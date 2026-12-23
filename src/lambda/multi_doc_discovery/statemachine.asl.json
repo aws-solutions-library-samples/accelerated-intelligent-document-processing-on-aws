@@ -76,6 +76,14 @@
           "IntervalSeconds": 10,
           "MaxAttempts": 6,
           "BackoffRate": 2.5
+        },
+        {
+          "ErrorEquals": [
+            "HookOnlyPolicyUnconfirmed"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -169,6 +177,14 @@
                 "IntervalSeconds": 10,
                 "MaxAttempts": 8,
                 "BackoffRate": 2.5
+              },
+              {
+                "ErrorEquals": [
+                  "HookOnlyPolicyUnconfirmed"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
               }
             ]
           }
@@ -218,6 +234,14 @@
           "IntervalSeconds": 10,
           "MaxAttempts": 6,
           "BackoffRate": 2.5
+        },
+        {
+          "ErrorEquals": [
+            "HookOnlyPolicyUnconfirmed"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
         }
       ],
       "Catch": [

@@ -32,6 +32,7 @@ vi.mock('../../../contexts/app', () => ({ default: () => ({ setSuccessMessage, s
 
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import type { ReviewItem } from '../../../graphql/generated/operation-types';
+import { isSkippableQueueItem } from '../../review-bulk/review-menu-items';
 import useSupervisorActions from '../use-supervisor-actions';
 
 const item = (objectKey: string, state: string): ReviewItem =>
@@ -89,6 +90,13 @@ describe('Skip review', () => {
       expect(remove?.disabled).toBe(false);
     }
     expect(adminItems(item('a.pdf', 'FINALIZING')).find((e) => e.id === 'remove')?.disabled).toBe(true);
+  });
+
+  it('is not offered for a case item, which has no machine results, nor counted by Skip All Reviews', () => {
+    render(<Harness />, { wrapper: English });
+    const caseItem = { ...item('CASE#C-1#s', 'OPEN'), subject: 'case' } as ReviewItem;
+    expect(adminItems(caseItem).map((e) => e.id)).toEqual(['assign', 'unassign', 'move']);
+    expect(isSkippableQueueItem(caseItem, true)).toBe(false);
   });
 
   it('confirms, calls skipReviewItem once per item with the reason and the review note, reports failures and reloads', async () => {

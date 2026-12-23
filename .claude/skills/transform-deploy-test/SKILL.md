@@ -68,8 +68,14 @@ per-variant parameter differences itself — notably that the headless template 
 
 ## Cost and duration — tell the user before starting
 
-Each run is a **full publish + deploy**: SAM build (Docker images, UI bundle) then
-a complete IDP stack, then teardown. **Budget 1–2 hours per variant**, and real
+Each run is a **full publish + deploy**: the publish builds every container image
+and the UI bundle on this host, so it needs Docker with buildx and Node.js (`make
+check-build-tools` lists what is missing). The test always sets
+`IDP_SKIP_DOCKERFILE_IMAGES=1` (`scripts/sdlc/transform_deploy_test.py`), so the two
+`dockerfile`-recipe extension images and their extensions are left out and the
+remote arm64 builder is never used,
+then a complete IDP stack, whose `ImageBootstrap` copies the images into the
+stack's repository and which builds nothing itself, then teardown. **Budget 1–2 hours per variant**, and real
 spend for that window — Bedrock/Textract calls for the sample document plus every
 resource in the stack.
 
@@ -105,7 +111,21 @@ against a GovCloud account. The script is built to run there unchanged.
 
 Never report a green commercial `govcloud` run as "GovCloud works".
 
-## In CI: the GovCloud jobs (manual)
+## In CI: the GovCloud jobs (manual, and failing at the image build on their runner)
+
+⚠️ **`govcloud_deploy` cannot build its container images on its current runner,
+so do not start it expecting a result.** The publish it runs builds the images
+with the docker-in-docker service, which has to run privileged, and the
+`gov:amd64` runner is not privileged. `dockerd` never starts, and the job fails
+at the toolchain check in `scripts/setup_build_tools.sh` before anything is
+published or deployed; the comment on `.docker_in_docker_service` in
+`.gitlab-ci.yml` gives the detail. Until the job has a privileged GovCloud runner
+or no longer needs docker-in-docker, the working route for a real GovCloud run is
+the `--govcloud` transform deploy test run by hand, from a host with Docker and
+GovCloud credentials:
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole run, or the
+`PHASE=` split below). The rest of this section describes the jobs as they are
+wired.
 
 `--govcloud` in a real GovCloud account has a manual button on GitLab:
 `govcloud_deploy`, then `govcloud_test`, then `govcloud_teardown` (which runs

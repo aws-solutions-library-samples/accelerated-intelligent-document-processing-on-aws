@@ -12,8 +12,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import create_only, hcl, suppressions
+from . import create_only, hcl, moved, oauth_urls, suppressions
 from .awscc_schema import ANY, AwsccSchema, Hint, awscc_type_name
+from .plugin import ClaimedResource, ModuleCall, Plugin, PluginError
 
 NO_VALUE = {"Ref": "AWS::NoValue"}
 INTRINSICS = {
@@ -46,8 +47,18 @@ RESOURCE_KEYS = {
 }
 STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
-#: IsStacknameLengthOK limit, refused at plan.
+#: ImageBootstrapPreflight limit, refused at plan.
 STACK_NAME_MAX_LENGTH = 25
+#: The same validation for an extension module (``--extension``): an extension
+#: has no preflight of its own, so the limit is CloudFormation's for a stack name,
+#: the name the same extension takes as a CloudFormation stack.
+EXTENSION_STACK_NAME_MAX_LENGTH = 128
+#: A CloudFormation dynamic reference. Only a whole value that is one Parameter
+#: Store reference with no version is translated (``Translator.ssm_parameter``);
+#: any other ``{{resolve:...}}`` would reach AWS as literal text, so it refuses
+#: the translation instead.
+DYNAMIC_REFERENCE = "{{resolve:"
+SSM_REFERENCE = re.compile(r"^\{\{resolve:ssm:(?P<name>(?:(?!\}\}).)+)\}\}$")
 #: The parameter every IDP template uses for an optional IAM permissions
 #: boundary; the bridge role the translator adds honours it too.
 PERMISSIONS_BOUNDARY_PARAMETER = "PermissionsBoundaryArn"
@@ -132,6 +143,10 @@ BARE_ARN_ATTR = "Arn without suffix"
 # in the standard template.
 TERRAFORM_DIRECTORY_READERS: dict[str, str] = {
     "DataMartRollupFunction": "data_mart_rollup enumerates the stack tree",
+    "AgentCoreMCPHandlerFunction": (
+        "the MCP batch tools build an IDPClient, which validates the stack and "
+        "reads its outputs and resources"
+    ),
 }
 DIRECTORY_PSEUDO = "IDP::TerraformResourceDirectory"
 DIRECTORY_KEY = "terraform/cfn-resource-directory.json"
@@ -142,8 +157,14 @@ DIRECTORY_KEY = "terraform/cfn-resource-directory.json"
 LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
     ("AWS::SSM::Parameter", "SettingsParameter"): (
         ["value"],
-        "UpdateSettingsFunction (custom resource UpdateSettings) merges the "
+        "UpdateSettingsFunction (custom resource UpdateSettingsValuesG2) merges the "
         "deployment's settings into this parameter at deploy time",
+    ),
+    ("AWS::Cognito::UserPoolClient", "UserPoolClient"): (
+        ["callback_urls", "logout_urls"],
+        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrlsG2) writes "
+        "the client's OAuth URL lists, adding the API Gateway Web UI's URL, which "
+        "the client cannot reference (idp_tf.oauth_urls)",
     ),
 }
 
@@ -155,44 +176,89 @@ LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
 # `ignore_changes`, plus `replace_triggered_by` a `terraform_data` holding the
 # value with every custom-resource output replaced by that resource's name, so
 # a change in anything else the value is made of still replaces the resource,
-# as it would under CloudFormation. idp_tf.safety finds the edges; a stateful
+# as it would under CloudFormation. The name is the resource's logical id before
+# any rename in renames.yaml (moved.original_identity), so renaming the custom
+# resource (the G2 renames) does not change the key and replace the resource that
+# reads it. idp_tf.safety finds the edges; a stateful
 # edge with no entry here fails the translation, and an entry naming nothing
 # fails it too.
 STABLE_CUSTOM_OUTPUTS: dict[tuple[str, str, str], str] = {
     ("AWS::Bedrock::DataSource", "S3DataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::Bedrock::DataSource", "WebDataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::OpenSearchServerless::Collection", "OSSCollection", "Name"): (
-        "AdjustedStackName (Custom::GetLowercase) lowercases the stack name, which "
+        "AdjustedStackNameG2 (Custom::GetLowercase) lowercases the stack name, which "
         "a deployment cannot change"
     ),
 }
 
 # Custom-resource attributes whose handler returns one of the resource's own
-# properties unchanged: (custom type, attribute) -> property. Terraform reads the
-# property instead of the invocation's result, so a reference to the attribute
-# neither waits for the bridge (which would put every key reference, the bridge's
-# own log group included, behind the check the bridge runs) nor is unknown at plan.
-# CloudFormation still orders every reference after the check, which is what the
-# attribute is for there.
-ECHOED_CUSTOM_ATTRS: dict[tuple[str, str], str] = {
-    # src/lambda/customer_managed_kms_key_check/index.py returns
+# properties unchanged: (custom type, Mode property or None, attribute) -> property.
+# Terraform reads the property instead of the invocation's result, so a reference
+# to the attribute neither waits for the bridge (which would put every key
+# reference, the bridge's own log group included, behind the check the bridge runs)
+# nor is unknown at plan. CloudFormation still orders every reference after the
+# check, which is what the attribute is for there.
+ECHOED_CUSTOM_ATTRS: dict[tuple[str, str | None, str], str] = {
+    # The image bootstrap's kms-key-check mode
+    # (lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py) returns
     # {"KeyArn": ResourceProperties.KeyArn} on every SUCCESS.
-    ("Custom::CustomerManagedKmsKeyCheck", "KeyArn"): "KeyArn",
+    ("Custom::IdpImageBootstrap", "kms-key-check", "KeyArn"): "KeyArn",
+    # The same check as its own function, before releases served it from the
+    # bootstrap; kept so that a published release's template still translates.
+    ("Custom::CustomerManagedKmsKeyCheck", None, "KeyArn"): "KeyArn",
 }
+
+
+@dataclass(frozen=True)
+class SourceRead:
+    """How Terraform reads a NoEcho custom resource's attribute from its source:
+    a data source of ``tf_type`` whose ``arguments`` are the resource's own
+    properties (``{argument: property}``), read at ``attribute``."""
+
+    tf_type: str
+    arguments: dict[str, str]
+    attribute: str
+
+
+# Custom-resource types whose handler answers NoEcho, so the bridge leaves the
+# response's Data out of the invocation's result (terraform/bridge/index.py): the
+# provider does not mark aws_lambda_invocation's result sensitive, and Terraform
+# prints it when the invocation is updated, replaced or destroyed. A GetAtt of one
+# of these attributes reads the value from where the handler reads it, through a
+# data source whose attribute the provider marks sensitive, instead of the result.
+# (custom type, attribute) -> read. tests/test_offline_templates.py (translator) ties
+# each entry to a handler that answers NoEcho.
+NO_ECHO_CUSTOM_READS: dict[tuple[str, str], SourceRead] = {
+    # src/lambda/resolve_oidc_client_secret answers GetSecretValue's SecretString
+    # for ResourceProperties.SecretArn.
+    ("Custom::ResolveSecret", "SecretValue"): SourceRead(
+        "aws_secretsmanager_secret_version",
+        {"secret_id": "SecretArn"},  # nosec B105 - a property name, not a credential
+        "secret_string",  # nosec B105 - a Terraform attribute name, not a credential
+    ),
+}
+
+
+def no_echo_reads(cfn_type: str) -> dict[str, SourceRead]:
+    """``{attribute: read}`` for a NoEcho custom resource type, else empty."""
+    return {a: r for (t, a), r in NO_ECHO_CUSTOM_READS.items() if t == cfn_type}
 
 
 def echoed_property(res: dict[str, Any], attr: str) -> Any:
     """The property a custom resource's ``attr`` echoes, or None."""
-    prop = ECHOED_CUSTOM_ATTRS.get((str(res.get("Type", "")), attr))
     props = res.get("Properties") or {}
+    mode = props.get("Mode")
+    prop = ECHOED_CUSTOM_ATTRS.get(
+        (str(res.get("Type", "")), mode if isinstance(mode, str) else None, attr)
+    )
     if prop is None or prop not in props:
         return None
     return props[prop]
@@ -291,12 +357,14 @@ def may_be_novalue(value: Any) -> bool:
 class Plan:
     logical_id: str
     cfn_type: str
-    kind: str  # awscc | aws | custom
+    kind: str  # awscc | aws | custom | module | plugin
     tf_type: str
     name: str
     condition: str | None
     props: dict[str, Any]
-    ref_attr: str = "id"
+    #: The attribute ``Ref`` reads, or for a hand mapping ``(attribute, format)``
+    #: when CloudFormation's Ref is a rewrite of one (``%s`` is the attribute).
+    ref_attr: Any = "id"
     getatt: Callable[[str], Any] | None = None
     extra_deps: list[str] = field(default_factory=list)
     # True when no Terraform resource has this plan's address (the CloudFormation
@@ -317,22 +385,42 @@ class Report:
         self.warnings.append(msg)
 
 
+#: ``aws`` (the default) sends every type to a hand mapping to hashicorp/aws and
+#: fails on a type without one, so the module needs no Cloud Control API.
+#: ``hybrid`` sends only ``aws_mappers.HYBRID_TYPES`` (and types awscc lacks) to
+#: hashicorp/aws and the rest to awscc, which every release before the aws mode
+#: generated; ``awscc`` sends everything awscc supports to awscc. The last two
+#: exist for comparison.
+MODES = ("aws", "hybrid", "awscc")
+
+
 class Translator:
     def __init__(
         self,
         template: dict[str, Any],
         schema: AwsccSchema,
-        mode: str = "hybrid",
+        mode: str = "aws",
         aws_mapped: frozenset[str] | None = None,
         survey: bool = False,
         nested_loader: Callable[[str], dict[str, Any]] | None = None,
+        renames: dict[str, dict[str, str]] | None = None,
+        stack_path: str = "",
+        plugin: Plugin | None = None,
     ):
-        from . import aws_mappers, aws_mappers_storage
+        from . import aws_mappers, mapper_registry
 
+        try:
+            # One writer for the Cognito client's OAuth URL lists; see
+            # idp_tf.oauth_urls for why Terraform needs this.
+            template = oauth_urls.custom_resource_writes_oauth_urls(template)
+        except oauth_urls.OAuthUrlsShapeError as e:
+            raise TranslationError(f"{oauth_urls.CUSTOM_RESOURCE}: {e}") from e
         self.t = template
         self.schema = schema
+        if mode not in MODES:
+            raise TranslationError(f"unknown mode {mode!r}; one of {MODES}")
         self.mode = mode
-        self.mappers = {**aws_mappers.MAPPERS, **aws_mappers_storage.STORAGE_MAPPERS}
+        self.mappers = mapper_registry.all_mappers()
         self.aws_mapped = (
             aws_mapped if aws_mapped is not None else aws_mappers.HYBRID_TYPES
         )
@@ -355,6 +443,15 @@ class Translator:
         self.survey = survey
         self.errors: list[str] = []
         self.nested_loader = nested_loader
+        #: A deployer's plug-in (``idp_tf.plugin``): every type it claims becomes
+        #: the module block it returns. ``None`` translates exactly as before.
+        self.plugin = plugin
+        #: Logical id -> (the plug-in's call, the resources its inputs reference);
+        #: filled on first use, so a reference resolves before its target renders.
+        self._plugin_calls: dict[str, tuple[ModuleCall, set[str]]] = {}
+        self._plugin_busy: set[str] = set()
+        #: Nested-stack path of logical ids; "" for the root.
+        self.stack_path = ""
         self.children: dict[str, Translator] = {}
         # Parameters a condition reads. Across a module boundary their values
         # can be resource attributes, unknown until apply, while count must be
@@ -368,6 +465,11 @@ class Translator:
         self._opaque = False
         # True while rendering a STABLE_CUSTOM_OUTPUTS replacement key.
         self._stable = False
+        # The rename table (moved.load_renames) and this template's nested-stack
+        # path from the main template, which name a custom resource in a
+        # replacement key by its logical id before any rename (_stable_name).
+        self.renames = renames or {}
+        self.stack_path = stack_path
         # Only the root reads the pseudo-parameters from data sources. A data
         # source inside a module that has depends_on is deferred to apply, which
         # would make every condition reading it unknown at plan time.
@@ -378,6 +480,14 @@ class Translator:
         self.bridge_dropped_deps: set[tuple[str, str]] = set()
         # Off for unit tests on fragments; the CLI turns it on for a real tree.
         self.directory_readers = False
+        # The root's stack_name length limit (EXTENSION_STACK_NAME_MAX_LENGTH for
+        # an extension module).
+        self.stack_name_max_length = STACK_NAME_MAX_LENGTH
+        # Parameter Store references read as data sources: rendered parameter
+        # name (HCL) -> data source label. Filled while rendering.
+        self.ssm_parameters: dict[str, str] = {}
+        # The same, by the reference's name as written: raw name -> labels.
+        self.ssm_labels: dict[str, set[str]] = {}
         # True while writing the resource directory, which keeps CloudFormation's
         # Ref semantics exactly.
         self._directory_mode = False
@@ -408,9 +518,25 @@ class Translator:
             elif rtype == "AWS::CloudFormation::Stack":
                 plan = Plan(lid, rtype, "module", "module", name, cond, props)
                 self._plan_module(plan)
+            elif self.plugin is not None and rtype in self.plugin.claims:
+                plan = Plan(lid, rtype, "plugin", "module", name, cond, props)
+                refusal = self.plugin_refusal(plan)
+                if refusal is not None:
+                    msg = f"{lid}: {rtype} is claimed by plug-in {self.plugin.name}, {refusal}"
+                    if not self.survey:
+                        raise TranslationError(msg)
+                    self.errors.append(msg)
+                    continue
+                # As for a nested stack: a reference to one output waits only for
+                # what feeds it, while CloudFormation's dependant waits for the
+                # whole resource (a bucket's encryption and public access block
+                # included), so a dependant waits for the whole module.
+                plan.extra_deps.append(plan.address)
             elif (
-                self.mode == "hybrid" and rtype in self.aws_mapped
-            ) or not self.schema.has(rtype):
+                self.mode == "aws"
+                or (self.mode == "hybrid" and rtype in self.aws_mapped)
+                or not self.schema.has(rtype)
+            ):
                 mapper = self.mappers.get(rtype)
                 if mapper is None:
                     msg = (
@@ -567,9 +693,21 @@ class Translator:
             aws_mapped=self.aws_mapped,
             survey=self.survey,
             nested_loader=self.nested_loader,
+            renames=self.renames,
+            stack_path=(
+                f"{self.stack_path}/{plan.logical_id}"
+                if self.stack_path
+                else plan.logical_id
+            ),
+            plugin=self.plugin,
         )
         child.is_root = False
         child.parent = self
+        child.stack_path = (
+            f"{self.stack_path}/{plan.logical_id}"
+            if self.stack_path
+            else plan.logical_id
+        )
         self.children[plan.name] = child
         # CloudFormation makes anything that references a nested stack wait for
         # the whole stack. A reference to one module output waits only for what
@@ -580,6 +718,13 @@ class Translator:
             self.errors.extend(f"{plan.logical_id}/{e}" for e in child.errors)
 
     # ----------------------------------------------------------- references
+    def _stable_name(self, name: str) -> str:
+        """The logical id a replacement key names custom resource ``name`` by:
+        the one it had before every rename in the table, so a rename leaves the
+        key, and the resource the key guards, unchanged."""
+        ident = f"{self.stack_path}/{name}" if self.stack_path else name
+        return moved.original_identity(ident, self.renames).split("/")[-1]
+
     def cond_ref(self, name: str) -> str:
         if name not in self.conditions:
             raise TranslationError(f"unknown condition {name}")
@@ -623,11 +768,30 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: Ref to unknown name {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}")
         if plan.kind == "custom":
             self._refs.add(name)
             inner = f"jsondecode({plan.address}{'[0]' if plan.condition else ''}"
             return inner + ".result).PhysicalResourceId"
+        if plan.kind == "plugin":
+            call = self.plugin_call(plan)
+            if call.ref is None:
+                raise TranslationError(
+                    f"{self._current}: Ref {name}, but plug-in "
+                    f"{self.plugin.name if self.plugin else ''} names no output "
+                    "for it (ModuleCall.ref)"
+                )
+            return self._wrap(plan, call.ref)
+        if plan.kind == "aws":
+            # A Ref that is no single attribute of the aws resource (CloudFormation
+            # joins several, as WAFv2's name|id|scope): the mapper renders it.
+            ref_expr = getattr(self.mappers[plan.cfn_type], "ref_expr", None)
+            if callable(ref_expr):
+                return str(ref_expr(self, plan))
+            if isinstance(plan.ref_attr, tuple):
+                # (attribute, format), as a mapper's GetAtt may give.
+                attr, fmt = plan.ref_attr
+                return fmt % self._wrap(plan, attr)
         return self._wrap(plan, plan.ref_attr)
 
     def getatt(self, name: str, attr: str) -> str:
@@ -642,7 +806,20 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: GetAtt on unknown {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}.{attr}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}.{attr}")
+        if plan.kind == "custom" and no_echo_reads(plan.cfn_type):
+            read = no_echo_reads(plan.cfn_type).get(attr)
+            if read is None:
+                raise TranslationError(
+                    f"{self._current}: GetAtt {name}.{attr}: {plan.cfn_type} answers "
+                    "NoEcho, so the bridge returns none of its Data, and "
+                    "NO_ECHO_CUSTOM_READS says how to read no other attribute"
+                )
+            self._refs.add(name)
+            address = f"data.{read.tf_type}.{plan.name}_value"
+            if plan.condition:
+                return f"one({address}[*].{read.attribute})"
+            return f"{address}.{read.attribute}"
         if plan.kind == "custom":
             self._refs.add(name)
             idx = "[0]" if plan.condition else ""
@@ -654,6 +831,16 @@ class Translator:
             if out not in self.children[plan.name].t.get("Outputs", {}):
                 raise TranslationError(
                     f"{self._current}: nested stack {name} has no output {out}"
+                )
+            return self._wrap(plan, out)
+        if plan.kind == "plugin":
+            call = self.plugin_call(plan)
+            out = call.attributes.get(attr)
+            if out is None:
+                raise TranslationError(
+                    f"{self._current}: GetAtt {name}.{attr}, but plug-in "
+                    f"{self.plugin.name if self.plugin else ''} names no output "
+                    f"for {attr} (ModuleCall.attributes)"
                 )
             return self._wrap(plan, out)
         if (
@@ -698,6 +885,8 @@ class Translator:
             return repr(v)
         if v is None:
             return "null"
+        if isinstance(v, str) and DYNAMIC_REFERENCE in v:
+            return self._dynamic_reference(v, hcl.string)
         if isinstance(v, str):
             if hint.kind == "str" and not json_ctx and v.lstrip()[:1] in ("{", "["):
                 # A JSON document written as text. awscc compares the stored
@@ -829,6 +1018,16 @@ class Translator:
             return f"split({hcl.string(delim)}, {self.expr(src)})"
         if fn == "Fn::Equals":
             a, b = arg
+            literal = (str, int, float, bool)
+            if isinstance(a, literal) and isinstance(b, literal):
+                # Two literals compare at translation time. checkov evaluates
+                # `tostring("true") == tostring("true")` as false and leaves out
+                # every resource counted on it, so a constant is also what keeps
+                # those resources scanned (idp_tf.oauth_urls.ALWAYS).
+                def text(x: Any) -> str:
+                    return str(x).lower() if isinstance(x, bool) else str(x)
+
+                return "true" if text(a) == text(b) else "false"
             return f"(tostring({self.expr(a)}) == tostring({self.expr(b)}))"
         if fn == "Fn::Not":
             return f"!({self.expr(arg[0])})"
@@ -847,6 +1046,10 @@ class Translator:
             text, variables = arg
         else:
             text, variables = arg, {}
+        if isinstance(text, str) and DYNAMIC_REFERENCE in text:
+            return self._dynamic_reference(
+                text, lambda name: self._sub([name, variables])
+            )
         out = []
         pos = 0
         for m in re.finditer(r"\$\{([^}]*)\}", text):
@@ -864,6 +1067,47 @@ class Translator:
             pos = m.end()
         out.append(hcl.escape_template(text[pos:]))
         return '"' + "".join(out) + '"'
+
+    def _dynamic_reference(self, text: str, render_name: Callable[[str], str]) -> str:
+        """A value holding ``{{resolve:...}}``: a whole-value Parameter Store
+        reference becomes an ``aws_ssm_parameter`` data source; anything else is
+        refused, because Terraform would send the reference to AWS as text."""
+        m = SSM_REFERENCE.match(text)
+        if m is None or ":" in m.group("name").rsplit("/", 1)[-1]:
+            raise TranslationError(
+                f"{self._current}: unsupported dynamic reference {text!r}; only a "
+                "whole value that is one {{resolve:ssm:<name>}} with no version is "
+                "translated"
+            )
+        return self.ssm_parameter(render_name(m.group("name")), m.group("name"))
+
+    def ssm_parameter(self, name_hcl: str, raw: str) -> str:
+        """The ``insecure_value`` of the data source reading the String parameter
+        ``name_hcl`` (an HCL string expression), declared once per name.
+
+        ``insecure_value`` rather than ``value``: the provider marks ``value``
+        sensitive for every parameter type, which would hide host values that are
+        not secret from every plan and make an output reading one fail. A
+        ``SecureString`` parameter is refused by the provider for
+        ``insecure_value``, which is the right answer for a dynamic reference
+        CloudFormation writes as ``ssm`` rather than ``ssm-secure``."""
+        label = self.ssm_parameters.get(name_hcl)
+        if label is None:
+            stem = hcl.snake(re.sub(r"\$\{[^}]*\}", "", raw).strip("/")) or "value"
+            label = f"ssm_{re.sub(r'_+', '_', stem).strip('_')}"
+            taken = set(self.ssm_parameters.values())
+            base, n = label, 2
+            while label in taken:
+                label, n = f"{base}_{n}", n + 1
+            self.ssm_parameters[name_hcl] = label
+        self.ssm_labels.setdefault(raw, set()).add(label)
+        return f"data.aws_ssm_parameter.{label}.insecure_value"
+
+    def _ssm_data_sources(self) -> str:
+        return "".join(
+            hcl.block(f'data "aws_ssm_parameter" "{label}"', [f"name = {name}"])
+            for name, label in sorted(self.ssm_parameters.items(), key=lambda x: x[1])
+        )
 
     # -------------------------------------------------------------- emitting
     def begin(self, lid: str) -> None:
@@ -1131,7 +1375,170 @@ class Translator:
         invocation = hcl.block(
             f'resource "aws_lambda_invocation" "{plan.name}"', head + lines + tail
         )
-        return permission + "\n" + invocation
+        reads = [
+            self.emit_no_echo_read(plan, read, head)
+            for _, read in sorted(no_echo_reads(plan.cfn_type).items())
+        ]
+        return "\n".join([permission, invocation, *reads])
+
+    def emit_no_echo_read(self, plan: Plan, read: SourceRead, head: list[str]) -> str:
+        """The data source a GetAtt of a NoEcho custom resource reads
+        (:data:`NO_ECHO_CUSTOM_READS`). It waits for the invocation, as anything
+        using the attribute waits for the custom resource under CloudFormation."""
+        lines = list(head)
+        for argument, prop in read.arguments.items():
+            if prop not in plan.props:
+                raise TranslationError(
+                    f"{plan.logical_id}: {plan.cfn_type} without {prop}, which "
+                    f"its NoEcho attribute is read from"
+                )
+            lines.append(f"{argument} = {self.expr(plan.props[prop])}")
+        lines.append(f"depends_on = [{plan.address}]")
+        return hcl.block(f'data "{read.tf_type}" "{plan.name}_value"', lines)
+
+    # -------------------------------------------------------------- plug-in
+    def plugin_refusal(self, plan: Plan) -> str | None:
+        """Why a claimed resource cannot be handed to the plug-in, or None.
+
+        Each of these is a declaration the translator applies to the resources
+        it writes, and cannot apply to a module it does not write: a
+        ``lifecycle`` block (``ignore_changes``, ``replace_triggered_by``) is not
+        an argument of a ``module`` block, and the directory readers get an
+        inline policy on their role and an environment variable. Refusing is
+        what keeps the declaration from being dropped without a word."""
+        lid, cfn_type = plan.logical_id, plan.cfn_type
+        if (cfn_type, lid) in LIFECYCLE_OVERRIDES:
+            return (
+                "but LIFECYCLE_OVERRIDES gives it ignore_changes, which a module "
+                "block cannot carry"
+            )
+        if any((t, n) == (cfn_type, lid) for t, n, _ in STABLE_CUSTOM_OUTPUTS):
+            return (
+                "but STABLE_CUSTOM_OUTPUTS gives it ignore_changes and "
+                "replace_triggered_by, which a module block cannot carry"
+            )
+        if cfn_type in UPDATED_BY_REPLACEMENT:
+            return (
+                "but UPDATED_BY_REPLACEMENT replaces it through "
+                "replace_triggered_by, which a module block cannot carry"
+            )
+        if lid in TERRAFORM_DIRECTORY_READERS or any(
+            self._reader_role(r) == lid for r in TERRAFORM_DIRECTORY_READERS
+        ):
+            return (
+                "but the translator adds the resource-directory variable and read "
+                "policy to it (TERRAFORM_DIRECTORY_READERS)"
+            )
+        return None
+
+    def _reader_role(self, function: str) -> str | None:
+        res = self.t.get("Resources", {}).get(function) or {}
+        role = (res.get("Properties") or {}).get("Role")
+        if isinstance(role, dict) and set(role) == {"Fn::GetAtt"}:
+            arg = role["Fn::GetAtt"]
+            return arg.split(".")[0] if isinstance(arg, str) else arg[0]
+        return None
+
+    def _module_root(self) -> str:
+        """Relative path from this module's directory to the tree's root module:
+        each nested module is ``modules/<name>/`` below its parent."""
+        depth, node = 0, self
+        while node.parent is not None:
+            depth, node = depth + 1, node.parent
+        return "/".join([".."] * (2 * depth)) or "."
+
+    def plugin_call(self, plan: Plan) -> ModuleCall:
+        """The plug-in's call for ``plan``, asked for once.
+
+        Called from the resource's own render and from any reference to it,
+        whichever comes first. The references its inputs make are recorded
+        against the resource, not against whatever was rendering when it was
+        first needed."""
+        lid = plan.logical_id
+        if lid in self._plugin_calls:
+            return self._plugin_calls[lid][0]
+        assert self.plugin is not None
+        if lid in self._plugin_busy:
+            raise TranslationError(
+                f"{lid}: the plug-in's inputs reference {lid} itself"
+            )
+        saved = (self._current, self._refs)
+        self._plugin_busy.add(lid)
+        self.begin(lid)
+        try:
+            resource = ClaimedResource(
+                logical_id=lid,
+                cfn_type=plan.cfn_type,
+                label=plan.name,
+                stack=self.stack_path,
+                condition=plan.condition,
+                properties=dict(plan.props),
+                root=self._module_root(),
+                _expr=self.expr,
+                _type_of=self._type_of,
+            )
+            try:
+                call = self.plugin.emit(resource)
+            except PluginError as exc:
+                raise TranslationError(str(exc)) from exc
+            refs = set(self._refs)
+            self._check_plugin_state(plan, call)
+        finally:
+            self._plugin_busy.discard(lid)
+            self._current, self._refs = saved
+        self._plugin_calls[lid] = (call, refs)
+        return call
+
+    def _check_plugin_state(self, plan: Plan, call: ModuleCall) -> None:
+        """A claimed resource that CloudFormation retains must say what inside its
+        module a delete keeps: idp-cli's delete matches exact resource addresses,
+        so a module address alone would keep nothing. (The same holds for a
+        stateful type and the plan guard; ``safety.stateful_addresses`` checks
+        that, where the stateful types are declared.)"""
+        assert self.plugin is not None
+        where = f"{plan.logical_id} ({plan.cfn_type}), plug-in {self.plugin.name}"
+        if plan.logical_id not in self.retained:
+            return
+        if call.retained is not None and not call.retained:
+            # An explicit empty tuple is not "use the default": it would record
+            # no retained address, and idp-cli delete --terraform would then
+            # empty and destroy what CloudFormation keeps.
+            raise TranslationError(
+                f"{where}: its DeletionPolicy keeps it, but the call sets "
+                "ModuleCall.retained to an empty tuple, so a delete would keep "
+                "nothing; name the resources a delete keeps, or leave retained "
+                "unset to use .stateful"
+            )
+        if not (call.retained or call.stateful):
+            raise TranslationError(
+                f"{where}: its DeletionPolicy keeps it, so the call must name the "
+                "resources a delete keeps (ModuleCall.retained or .stateful)"
+            )
+
+    def _type_of(self, lid: str) -> str | None:
+        res = self.t.get("Resources", {}).get(lid)
+        return res.get("Type") if isinstance(res, dict) else None
+
+    def emit_plugin(self, plan: Plan, res: dict[str, Any]) -> str:
+        """The module block a plug-in describes, with the translator's own
+        ``count`` and ``depends_on``."""
+        call = self.plugin_call(plan)
+        self._refs |= self._plugin_calls[plan.logical_id][1]
+        lines = [f"source = {hcl.string(call.source)}"]
+        if call.version is not None:
+            lines.append(f"version = {hcl.string(call.version)}")
+        lines.extend(f"{name} = {value}" for name, value in call.inputs.items())
+        head, tail = self.meta_lines(plan, res)
+        return hcl.block(f'module "{plan.name}"', head + lines + tail)
+
+    def plugin_state_addresses(self, plan: Plan, retained: bool) -> list[str]:
+        """Addresses, relative to this module, inside a claimed resource's module
+        that hold its data (``retained``: that a delete keeps)."""
+        call = self.plugin_call(plan)
+        inner = call.stateful
+        if retained and call.retained is not None:
+            inner = call.retained
+        return [f"{plan.address}.{a}" for a in inner]
 
     def emit_module(self, plan: Plan, res: dict[str, Any]) -> str:
         child = self.children[plan.name]
@@ -1158,6 +1565,9 @@ class Translator:
                     f"{plan.logical_id}: parameter {p} is not declared by the "
                     "nested template"
                 )
+            value = _omitted_to_default(
+                value, child.params[p], f"{plan.logical_id}.{p}"
+            )
             expr = self.expr(value)
             ptype = child.params[p].get("Type", "String")
             already_list = isinstance(value, list) or (
@@ -1258,6 +1668,9 @@ class Translator:
 
     def render(self) -> dict[str, str]:
         self.custom_tokens: list[str] = []
+        self.ssm_parameters = {}
+        self.ssm_labels = {}
+        self._plugin_calls = {}
         # Logical id -> the HCL emitted for it; read by the completeness check
         # and by the manifest, which records every address a resource became.
         self.emitted: dict[str, str] = {}
@@ -1291,6 +1704,8 @@ class Translator:
                     chunk = self.emit_custom(plan, res)
                 elif plan.kind == "module":
                     chunk = self.emit_module(plan, res)
+                elif plan.kind == "plugin":
+                    chunk = self.emit_plugin(plan, res)
                 else:
                     chunk = self.mappers[plan.cfn_type].emit(self, plan, res)
                 # The completeness check reads ``emitted``, so it gets the chunk
@@ -1312,6 +1727,26 @@ class Translator:
         }
         if self.rules:
             files["rules.tf"] = self._rules()
+        if self.ssm_parameters:
+            # Written after every other file, since outputs and conditions may
+            # read a parameter too.
+            files["ssm_parameters.tf"] = self._ssm_data_sources()
+        # A mapper that builds text itself (a state machine definition) does not
+        # pass its strings through expr(), so a dynamic reference it carried
+        # would reach AWS as literal text: refuse whatever is left, by file.
+        leaked = sorted(
+            name
+            for name, text in [*files.items(), *self.assets.items()]
+            if DYNAMIC_REFERENCE
+            in (text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+        )
+        if leaked:
+            raise TranslationError(
+                f"{self.stack_path or 'root'}: a CloudFormation dynamic reference "
+                f"({DYNAMIC_REFERENCE}...) is left as literal text in {leaked}; only "
+                "a whole property value that is one {{resolve:ssm:<name>}} is "
+                "translated"
+            )
         self.last_render = files
         return files
 
@@ -1331,13 +1766,13 @@ class Translator:
                         hcl.block(
                             "validation",
                             [
-                                # The main template's IsStacknameLengthOK refuses
-                                # more than 25; caught here at plan instead of
-                                # part-way through an apply.
+                                # The main template's ImageBootstrapPreflight
+                                # refuses more than 25; caught here at plan
+                                # instead of part-way through an apply.
                                 f"condition = length(var.{STACK_NAME_VAR}) "
-                                f"<= {STACK_NAME_MAX_LENGTH}",
+                                f"<= {self.stack_name_max_length}",
                                 'error_message = "stack_name must be at most '
-                                f'{STACK_NAME_MAX_LENGTH} characters."',
+                                f'{self.stack_name_max_length} characters."',
                             ],
                         ).rstrip(),
                         hcl.block(
@@ -1522,6 +1957,9 @@ class Translator:
             plan = self.plans.get(lid)
             if plan is None:
                 continue
+            if plan.kind == "plugin":
+                out.extend(self.plugin_state_addresses(plan, retained=True))
+                continue
             if not plan.virtual:
                 out.append(plan.address)
             out.extend(a for a in plan.extra_deps if not a.startswith("time_sleep."))
@@ -1564,22 +2002,39 @@ class Translator:
     def _plan_enforced_check(self, lid: str) -> bool:
         """True for a stack-name length check the root's ``stack_name``
         validation (``STACK_NAME_MAX_LENGTH``) already refuses at plan, before
-        anything is created, so waiting for it orders nothing."""
+        anything is created, so waiting for it orders nothing.
+
+        Two shapes: the image bootstrap's ``preflight`` resource, and the
+        ``Custom::StacknameCheck`` it replaced. The preflight also refuses an
+        update while another stack imports a changing export, but only for a
+        CloudFormation stack: under the bridge its ``StackId`` names no stack, so
+        the name check is all it does.
+        """
         res = self.t.get("Resources", {}).get(lid, {})
         props = res.get("Properties", {})
+        if not self.is_root:
+            return False
+        if res.get("Type") == "Custom::IdpImageBootstrap":
+            limit = props.get("StackNameMaxLength")
+            return (
+                props.get("Mode") == "preflight"
+                and props.get("StackName") == {"Ref": "AWS::StackName"}
+                and isinstance(limit, int)
+                and limit >= STACK_NAME_MAX_LENGTH
+            )
         limit = props.get("MaxLength")
         return (
-            self.is_root
-            and res.get("Type") == "Custom::StacknameCheck"
+            res.get("Type") == "Custom::StacknameCheck"
             and props.get("InputString") == {"Ref": "AWS::StackName"}
             and isinstance(limit, int)
             and limit >= STACK_NAME_MAX_LENGTH
         )
 
     def _creation_fixed_check(self, lid: str) -> bool:
-        """True for the root's ``Custom::CustomerManagedKmsKeyCheck``.
+        """True for the root's ``CustomerManagedKmsKeyArn`` check.
 
-        The deployment's key waits for it under CloudFormation so that clearing
+        Two shapes: the image bootstrap's ``kms-key-check`` resource, and the
+        ``Custom::CustomerManagedKmsKeyCheck`` it replaced. The deployment's key waits for it under CloudFormation so that clearing
         ``CustomerManagedKmsKeyArn`` on an existing stack is refused before a
         stack key is created. Under Terraform that edge would make the bridge
         unable to use the key at all (the bridge runs the check), and the
@@ -1590,9 +2045,14 @@ class Translator:
         as stateful. The check itself still runs through the bridge.
         """
         res = self.t.get("Resources", {}).get(lid, {})
+        kind = res.get("Type")
+        mode = (res.get("Properties") or {}).get("Mode")
         return (
             self.is_root
-            and res.get("Type") == "Custom::CustomerManagedKmsKeyCheck"
+            and (
+                kind == "Custom::CustomerManagedKmsKeyCheck"
+                or (kind == "Custom::IdpImageBootstrap" and mode == "kms-key-check")
+            )
             and not res.get("Condition")
         )
 
@@ -1719,6 +2179,70 @@ class Translator:
             else:
                 self._bridge_log_bucket = f"var.{BRIDGE_LOG_BUCKET_VAR}"
         return self._bridge_log_bucket
+
+    def bridge_vpc_config(self) -> tuple[str, str] | None:
+        """``(vpc_config HCL, guard)`` for the bridge function, or None.
+
+        The ``VpcConfig`` this template's own unconditional functions most often
+        set, rendered exactly as theirs is (one ``dynamic "vpc_config"`` per
+        ``Fn::If`` branch with a value), so the bridge is attached to the VPC
+        under the same condition, with the same subnets and security groups, as
+        the template's functions (issue 2737). ``guard`` is the HCL boolean under
+        which that renders a block (``"true"`` for an unconditional one); the
+        bridge role is granted the Lambda VPC access policy under it. A value the
+        bridge cannot wait for (``_bridge_usable``) is ignored, and so is one
+        whose use would need a ``DependsOn`` edge dropped. Ties go to the first in
+        template order. None when no function of this template sets one, and
+        None with a report warning when functions set one but the bridge can use
+        none of them: the bridge then stays outside the VPC its module is in.
+        """
+        if hasattr(self, "_bridge_vpc"):
+            return self._bridge_vpc
+        from .aws_mappers import LAMBDA, _block, _if_leaves
+
+        counts: dict[str, int] = {}
+        values: dict[str, Any] = {}
+        unusable = 0
+        for res in self.t.get("Resources", {}).values():
+            if res.get("Type") != "AWS::Lambda::Function" or res.get("Condition"):
+                continue
+            v = res.get("Properties", {}).get("VpcConfig")
+            if v is None or v == NO_VALUE:
+                continue
+            if self._bridge_usable(v) != set():
+                unusable += 1
+                continue
+            key = json.dumps(v, sort_keys=True, default=str)
+            counts[key] = counts.get(key, 0) + 1
+            values.setdefault(key, v)
+        self._bridge_vpc: tuple[str, str] | None = None
+        if not counts and unusable:
+            note = (
+                f"{unusable} function(s) set a VpcConfig the custom-resource bridge "
+                "cannot use without waiting for a custom resource, so the bridge "
+                "is not in the VPC"
+            )
+            if note not in self.report.warnings:
+                self.report.warn(note)
+        if counts:
+            v = values[max(counts, key=lambda k: counts[k])]
+            # Rendering records references; they belong to no resource's plan.
+            saved, self._refs = self._refs, set()
+            try:
+                body = _block(
+                    self, "vpc_config", LAMBDA.spec["VpcConfig"][2], v, "CfnBridge"
+                )
+                guards = [g for g, _ in _if_leaves(self, v, [])]
+            finally:
+                self._refs = saved
+            if guards:
+                guard = (
+                    guards[0]
+                    if len(guards) == 1
+                    else " || ".join(f"({g})" for g in guards)
+                )
+                self._bridge_vpc = (body, guard)
+        return self._bridge_vpc
 
     def permissions_boundary_variable(self) -> str | None:
         """The variable for this template's ``PermissionsBoundaryArn``, if any."""
@@ -2013,6 +2537,42 @@ def tags_are_create_only(cfn_type: str, tag_attribute: str) -> bool:
         len(p) == 1 and hcl.norm(p[0]) == hcl.norm(tag_attribute)
         for p in create_only.paths(cfn_type)
     )
+
+
+def _omitted_to_default(value: Any, param: dict[str, Any], where: str) -> Any:
+    """A nested-stack parameter value with ``AWS::NoValue`` replaced by the default.
+
+    CloudFormation leaves a nested parameter whose value resolves to
+    ``AWS::NoValue`` unset, so the nested template's ``Default`` applies. A Terraform
+    module argument cannot be left out conditionally, and ``null`` is not the
+    default (it reaches the variable as null, and ``split`` refuses it), so the
+    branch that would omit the parameter passes the default instead.
+    """
+    if value == NO_VALUE:
+        if "Default" not in param:
+            raise TranslationError(
+                f"{where}: AWS::NoValue for a nested parameter with no Default; "
+                "CloudFormation would refuse the stack"
+            )
+        default = param["Default"]
+        return (
+            ",".join(map(str, default)) if isinstance(default, list) else str(default)
+        )
+    if (
+        isinstance(value, dict)
+        and set(value) == {"Fn::If"}
+        and isinstance(value["Fn::If"], list)
+        and len(value["Fn::If"]) == 3
+    ):
+        cond, yes, no = value["Fn::If"]
+        return {
+            "Fn::If": [
+                cond,
+                _omitted_to_default(yes, param, where),
+                _omitted_to_default(no, param, where),
+            ]
+        }
+    return value
 
 
 def _literal_tag_keys(item: Any) -> list[str] | None:

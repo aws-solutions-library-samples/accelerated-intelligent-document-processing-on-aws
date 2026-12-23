@@ -10,6 +10,9 @@
       "Admin",
       "Author"
     ],
+    "activateRevision": [
+      "Admin"
+    ],
     "addDocumentsToTestSet": [
       "Admin"
     ],
@@ -27,6 +30,16 @@
     "addTestSetFromUpload": [
       "Admin",
       "Author"
+    ],
+    "answerTask": [
+      "Admin",
+      "Reviewer"
+    ],
+    "approveFeatureServiceRoles": [
+      "Admin"
+    ],
+    "approveRevision": [
+      "Admin"
     ],
     "assignTestSetDocuments": [
       "Admin"
@@ -64,6 +77,10 @@
       "Annotator",
       "Reviewer"
     ],
+    "claimTask": [
+      "Admin",
+      "Reviewer"
+    ],
     "claimTestSetDocument": [
       "Annotator"
     ],
@@ -89,6 +106,10 @@
       "Admin",
       "Author"
     ],
+    "compileRevision": [
+      "Admin",
+      "Author"
+    ],
     "completeReviewItem": [
       "Admin",
       "Annotator",
@@ -98,6 +119,9 @@
       "Admin",
       "Annotator",
       "Reviewer"
+    ],
+    "confirmCaseVerdict": [
+      "Admin"
     ],
     "convertRoutingDmn": [
       "Admin",
@@ -135,6 +159,10 @@
     "deleteBulkReviewJob": [
       "Admin",
       "Reviewer"
+    ],
+    "deleteCalibrationCase": [
+      "Admin",
+      "Author"
     ],
     "deleteChatSession": [
       "Admin",
@@ -180,6 +208,9 @@
     "deleteReviewQueue": [
       "Admin"
     ],
+    "deleteServicePrincipal": [
+      "Admin"
+    ],
     "deleteTenant": [
       "Admin"
     ],
@@ -194,9 +225,17 @@
     "deleteUser": [
       "Admin"
     ],
+    "diffCalibrationSet": [
+      "Admin",
+      "Author"
+    ],
     "estimateReviewEffort": [
       "Admin",
       "Annotator",
+      "Author"
+    ],
+    "evaluateDecision": [
+      "Admin",
       "Author"
     ],
     "forceReleaseReviewItem": [
@@ -209,6 +248,11 @@
     "generateRuleJson": [
       "Admin",
       "Author"
+    ],
+    "getAccumulators": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "getAgentJobStatus": [
       "Admin",
@@ -223,6 +267,20 @@
     "getBulkReviewJob": [
       "Admin",
       "Reviewer"
+    ],
+    "getCalibrationRun": [
+      "Admin",
+      "Author"
+    ],
+    "getCase": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
+    "getCaseState": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "getChatMessages": [
       "Admin",
@@ -288,6 +346,12 @@
       "Annotator",
       "Author"
     ],
+    "getExtensionTerraformConfiguration": [
+      "Admin"
+    ],
+    "getExtensionTerraformRun": [
+      "Admin"
+    ],
     "getFeatureLaunchUrl": [
       "Admin"
     ],
@@ -339,6 +403,11 @@
       "Annotator",
       "Reviewer"
     ],
+    "getPolicy": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "getPricing": [
       "Admin",
       "Author",
@@ -374,6 +443,11 @@
     "getReviewResult": [
       "Admin"
     ],
+    "getRuleSet": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "getSampleDocumentUrl": [
       "Admin",
       "Author",
@@ -385,6 +459,11 @@
       "Author",
       "Reviewer",
       "Viewer"
+    ],
+    "getTask": [
+      "Admin",
+      "Author",
+      "Reviewer"
     ],
     "getTestRun": [
       "Admin",
@@ -411,6 +490,16 @@
       "Admin",
       "Author"
     ],
+    "getWorkflow": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
+    "getWorkflowRevision": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "labelConfigProfileRevision": [
       "Admin",
       "Author"
@@ -434,6 +523,23 @@
     "listBulkReviewJobs": [
       "Admin",
       "Reviewer"
+    ],
+    "listCalibrationCases": [
+      "Admin",
+      "Author"
+    ],
+    "listCalibrationRuns": [
+      "Admin",
+      "Author"
+    ],
+    "listCalibrationSetVersions": [
+      "Admin",
+      "Author"
+    ],
+    "listCases": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "listCatalogFeatures": "ANY",
     "listChatSessions": "ANY",
@@ -530,6 +636,11 @@
       "Annotator",
       "Author"
     ],
+    "listPolicies": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "listReviewQueueItems": [
       "Admin",
       "Annotator",
@@ -538,10 +649,23 @@
     "listReviewQueues": [
       "Admin"
     ],
+    "listRuleSets": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "listSampleDocuments": [
       "Admin",
       "Author",
       "Viewer"
+    ],
+    "listServicePrincipals": [
+      "Admin"
+    ],
+    "listTasks": [
+      "Admin",
+      "Author",
+      "Reviewer"
     ],
     "listTenants": [
       "Admin"
@@ -552,6 +676,11 @@
     ],
     "listUsers": [
       "Admin"
+    ],
+    "listWorkflows": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "lookupDocumentsByAttribute": [
       "Admin",
@@ -590,7 +719,16 @@
       "Admin",
       "Reviewer"
     ],
+    "protectReviewEdits": [
+      "Admin",
+      "Author",
+      "Reviewer"
+    ],
     "publishTestSetVersion": [
+      "Admin",
+      "Author"
+    ],
+    "putCalibrationCase": [
       "Admin",
       "Author"
     ],
@@ -600,8 +738,23 @@
     "putConfigPrefixMapping": [
       "Admin"
     ],
+    "putPolicy": [
+      "Admin",
+      "Author"
+    ],
+    "putRuleSetDraft": [
+      "Admin",
+      "Author"
+    ],
+    "putServicePrincipal": [
+      "Admin"
+    ],
     "putTenant": [
       "Admin"
+    ],
+    "putWorkflowDraft": [
+      "Admin",
+      "Author"
     ],
     "queryKnowledgeBase": [
       "Admin",
@@ -631,6 +784,10 @@
     "releaseReviewItem": [
       "Admin",
       "Annotator",
+      "Reviewer"
+    ],
+    "releaseTask": [
+      "Admin",
       "Reviewer"
     ],
     "releaseTestSetDocument": [
@@ -669,6 +826,17 @@
     "resumeCircuitBreaker": [
       "Admin"
     ],
+    "retireRevision": [
+      "Admin"
+    ],
+    "revealProtectedValues": [
+      "Admin",
+      "Author",
+      "Reviewer"
+    ],
+    "reverseCaseVerdict": [
+      "Admin"
+    ],
     "revokeMcpCredential": [
       "Admin"
     ],
@@ -702,6 +870,11 @@
       "Admin",
       "Annotator",
       "Author"
+    ],
+    "searchCases": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "selectActiveTenant": [
       "Admin",
@@ -752,6 +925,17 @@
     "skipReviewItem": [
       "Admin"
     ],
+    "startCalibrationRun": [
+      "Admin",
+      "Author"
+    ],
+    "startCase": [
+      "Admin",
+      "Author"
+    ],
+    "startExtensionTerraformRun": [
+      "Admin"
+    ],
     "startMultiDocDiscovery": [
       "Admin",
       "Author"
@@ -772,6 +956,10 @@
       "Admin",
       "Author"
     ],
+    "syncBlueprints": [
+      "Admin",
+      "Author"
+    ],
     "takeOverReviewItem": [
       "Admin"
     ],
@@ -785,6 +973,10 @@
       "Admin"
     ],
     "updateAgentJobStatus": "IAM_ONLY",
+    "updateCalibrationCase": [
+      "Admin",
+      "Author"
+    ],
     "updateConfiguration": [
       "Admin",
       "Author"
@@ -842,6 +1034,10 @@
       "Author"
     ],
     "uploadSampleDocument": [
+      "Admin",
+      "Author"
+    ],
+    "validateDraft": [
       "Admin",
       "Author"
     ],

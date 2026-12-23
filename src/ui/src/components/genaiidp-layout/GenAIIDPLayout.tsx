@@ -9,7 +9,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { DocumentsContext } from '../../contexts/documents';
 import { Document } from '../../types/documents';
 
-import useNotifications from '../../hooks/use-notifications';
+import useNotifications, { WELCOME_NOTIFICATION_ID } from '../../hooks/use-notifications';
 import { mapNotificationsToFlashbar } from '../common/notification-flashbar';
 import useGraphQlApi from '../../hooks/use-graphql-api';
 import useAppContext from '../../contexts/app';
@@ -60,14 +60,39 @@ interface GenAIIDPLayoutProps {
   children?: React.ReactNode;
   /** Override the right-side info (Tools) panel. Defaults to the document ToolsPanel. */
   tools?: React.ReactNode;
+  /**
+   * Control whether the tools panel is open, for a caller that needs to open it
+   * from outside the layout (the Extensions routes, for a feature's openTools).
+   * Pass both or neither; without them the layout keeps the state itself.
+   */
+  toolsOpen?: boolean;
+  setToolsOpen?: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Render no breadcrumb trail: the stack's landing feature is shown full-bleed. */
+  hideBreadcrumbs?: boolean;
+  /**
+   * Leave out the host's "Welcome to GenAI IDP" banner, keeping every error and
+   * confirmation message: the landing feature is the application its users see.
+   */
+  hideWelcome?: boolean;
 }
 
-const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Element => {
+const GenAIIDPLayout = ({
+  children,
+  tools,
+  toolsOpen: controlledToolsOpen,
+  setToolsOpen: controlledSetToolsOpen,
+  hideBreadcrumbs = false,
+  hideWelcome = false,
+}: GenAIIDPLayoutProps): React.JSX.Element => {
   const { navigationOpen, setNavigationOpen } = useAppContext();
   const appLayoutLabels = useAppLayoutLabels();
 
-  const notifications = useNotifications();
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const allNotifications = useNotifications();
+  const notifications = hideWelcome ? allNotifications.filter((n) => n.id !== WELCOME_NOTIFICATION_ID) : allNotifications;
+  const [ownToolsOpen, setOwnToolsOpen] = useState(false);
+  const controlled = controlledToolsOpen !== undefined && controlledSetToolsOpen !== undefined;
+  const toolsOpen = controlled ? controlledToolsOpen : ownToolsOpen;
+  const setToolsOpen = controlled ? controlledSetToolsOpen : setOwnToolsOpen;
   const [selectedItems, setSelectedItems] = useState<Document[]>([]);
 
   const getInitialPeriodsToLoad = () => {
@@ -131,7 +156,7 @@ const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Ele
         navigation={<Navigation />}
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
-        breadcrumbs={<Breadcrumbs />}
+        breadcrumbs={hideBreadcrumbs ? undefined : <Breadcrumbs />}
         notifications={<Flashbar items={mapNotificationsToFlashbar(notifications)} />}
         tools={tools ?? <ToolsPanel />}
         toolsOpen={toolsOpen}

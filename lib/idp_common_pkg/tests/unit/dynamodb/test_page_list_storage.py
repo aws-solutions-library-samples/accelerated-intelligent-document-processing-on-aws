@@ -633,3 +633,32 @@ class TestCodec:
     )
     def test_size_matches_the_published_rules(self, value):
         assert stored_pages_module.dynamodb_attribute_size(value) == _ddb_size(value)
+
+
+def test_a_page_review_image_round_trips_and_is_omitted_when_unset(service):
+    """The image a hook sets for reviewers is stored beside ImageUri, and read back."""
+    document = Document(id=KEY, input_key=KEY, status=Status.OCR, num_pages=2)
+    for i in (1, 2):
+        document.pages[str(i)] = Page(
+            page_id=str(i),
+            image_uri=f"{BUCKET}/{KEY}/pages/{i}/image.jpg",
+            parsed_text_uri=f"{BUCKET}/{KEY}/pages/{i}/result.json",
+        )
+    review = f"{BUCKET}/{KEY}/pages/1/review-image.jpg"
+    document.pages["1"].review_image_uri = review
+    _write(service, document)
+
+    stored = {str(int(p["Id"])): p for p in expand_stored_pages(_raw())["Pages"]}
+    assert stored["1"]["ReviewImageUri"] == review
+    assert stored["1"]["ImageUri"].endswith("/pages/1/image.jpg")
+    assert "ReviewImageUri" not in stored["2"]
+
+    read = service.get_document(KEY)
+    assert read.pages["1"].review_image_uri == review
+    assert read.pages["1"].image_uri.endswith("/pages/1/image.jpg")
+    assert read.pages["2"].review_image_uri is None
+
+    as_dict = read.to_dict()
+    assert as_dict["pages"]["1"]["review_image_uri"] == review
+    assert "review_image_uri" not in as_dict["pages"]["2"]
+    assert Document.from_dict(as_dict).pages["1"].review_image_uri == review

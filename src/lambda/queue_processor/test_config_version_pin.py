@@ -108,13 +108,13 @@ class _Doc:
 
 
 def _mock_manager(
-    index_module, active_version="claims-pack-v0.4.0", use_bda=False, published_revision=None
+    index_module, active_version="claims-pack-v0.4.0", use_aws_blueprints=False, published_revision=None
 ):
     """Patch ConfigurationManager so resolve_active_version returns a known value."""
     manager = MagicMock()
     manager.resolve_active_version.return_value = active_version
     manager.resolve_published_revision.return_value = published_revision
-    manager.get_merged_configuration.return_value = MagicMock(use_bda=use_bda)
+    manager.get_merged_configuration.return_value = MagicMock(use_aws_blueprints=use_aws_blueprints)
     index_module.ConfigurationManager = MagicMock(return_value=manager)
     return manager
 
@@ -218,7 +218,7 @@ class TestConfigVersionPin:
         doc = _Doc(config_version=None)
         manager = MagicMock()
         manager.resolve_active_version.side_effect = RuntimeError("throttled")
-        manager.get_merged_configuration.return_value = MagicMock(use_bda=False)
+        manager.get_merged_configuration.return_value = MagicMock(use_aws_blueprints=False)
         index_module.ConfigurationManager = MagicMock(return_value=manager)
 
         index_module.start_workflow(doc)
@@ -227,11 +227,11 @@ class TestConfigVersionPin:
         index_module.sfn.start_execution.assert_called_once()
 
     def test_routing_flags_come_from_the_pinned_version(self, index_module):
-        """The use_bda/bda_project_arn lookup must read the SAME version that was
+        """The use_aws_blueprints/bda_project_arn lookup must read the SAME version that was
         just pinned, or the document could route as BDA under one config while
         the rest of the pipeline uses another."""
         doc = _Doc(config_version=None)
-        manager = _mock_manager(index_module, "bda-v2.0.0", use_bda=True)
+        manager = _mock_manager(index_module, "bda-v2.0.0", use_aws_blueprints=True)
         manager.get_bda_project_arn.return_value = "arn:aws:bedrock:::project/p"
 
         index_module.start_workflow(doc)
@@ -239,8 +239,8 @@ class TestConfigVersionPin:
         manager.get_merged_configuration.assert_called_with("bda-v2.0.0")
         manager.get_bda_project_arn.assert_called_with("bda-v2.0.0")
         payload = _sfn_input(index_module)
-        assert payload["use_bda"] is True
-        assert payload["bda_project_arn"] == "arn:aws:bedrock:::project/p"
+        assert payload["use_aws_blueprints"] is True
+        assert payload["blueprint_project_arn"] == "arn:aws:bedrock:::project/p"
 
     def test_no_config_table_skips_pinning_without_error(self, index_module):
         """CONFIG_TABLE unset (a degraded but survivable deploy) must not raise."""
@@ -260,10 +260,10 @@ def _pinned_and_head(manager, pinned_use_bda, head_use_bda, pinned_error=None):
 
     def get_merged_configuration(version, revision=None):
         if revision is None:
-            return MagicMock(use_bda=head_use_bda)
+            return MagicMock(use_aws_blueprints=head_use_bda)
         if pinned_error is not None:
             raise pinned_error
-        return MagicMock(use_bda=pinned_use_bda)
+        return MagicMock(use_aws_blueprints=pinned_use_bda)
 
     manager.get_merged_configuration.side_effect = get_merged_configuration
     manager.get_bda_project_arn.return_value = "arn:aws:bedrock:::project/p"
@@ -271,7 +271,7 @@ def _pinned_and_head(manager, pinned_use_bda, head_use_bda, pinned_error=None):
 
 @pytest.mark.unit
 class TestRoutingReadsThePinnedRevision:
-    """``use_bda`` comes from the document's pinned revision (#1619).
+    """``use_aws_blueprints`` comes from the document's pinned revision (#1619).
 
     The end-to-end form, against moto with a real revision history, is
     ``lib/idp_common_pkg/tests/unit/lambdas/test_queue_processor_pinned_routing.py``;
@@ -298,8 +298,8 @@ class TestRoutingReadsThePinnedRevision:
         }
         assert manager.get_merged_configuration.call_count == 1
         payload = _sfn_input(index_module)
-        assert payload["use_bda"] is pinned_use_bda
-        assert ("bda_project_arn" in payload) is pinned_use_bda
+        assert payload["use_aws_blueprints"] is pinned_use_bda
+        assert ("blueprint_project_arn" in payload) is pinned_use_bda
 
     def test_no_pin_reads_the_head_exactly_as_before(self, index_module):
         doc = _Doc(config_version="bda-v2.0.0", config_revision=None)
@@ -309,7 +309,7 @@ class TestRoutingReadsThePinnedRevision:
         index_module.start_workflow(doc)
 
         manager.get_merged_configuration.assert_called_once_with("bda-v2.0.0")
-        assert _sfn_input(index_module)["use_bda"] is True
+        assert _sfn_input(index_module)["use_aws_blueprints"] is True
 
     @pytest.mark.parametrize(
         "error",
@@ -334,8 +334,8 @@ class TestRoutingReadsThePinnedRevision:
             {},
         ]
         payload = _sfn_input(index_module)
-        assert payload["use_bda"] is True
-        assert payload["bda_project_arn"] == "arn:aws:bedrock:::project/p"
+        assert payload["use_aws_blueprints"] is True
+        assert payload["blueprint_project_arn"] == "arn:aws:bedrock:::project/p"
 
     def test_a_head_read_that_fails_after_the_pin_keeps_the_old_default(
         self, index_module
@@ -348,5 +348,5 @@ class TestRoutingReadsThePinnedRevision:
         index_module.start_workflow(doc)
 
         assert manager.get_merged_configuration.call_count == 2
-        assert _sfn_input(index_module)["use_bda"] is False
+        assert _sfn_input(index_module)["use_aws_blueprints"] is False
         index_module.sfn.start_execution.assert_called_once()

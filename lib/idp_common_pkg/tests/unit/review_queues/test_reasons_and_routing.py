@@ -3,7 +3,7 @@
 
 """Review reasons and the routing decision ProcessResults acts on.
 
-``build_reasons`` turns each section's confidence alerts (and, in BDA mode, a
+``build_reasons`` turns each section's confidence alerts (and, in Blueprint mode, a
 blueprint confidence under ``hitl.confidence_threshold``) into reasons, worst
 first; ``route_for_review`` decides whether a run holds for review, finalizes a
 disposed item, or neither. Both are exercised with plain stand-ins for the

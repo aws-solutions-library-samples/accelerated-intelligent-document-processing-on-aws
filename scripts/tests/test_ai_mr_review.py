@@ -1543,12 +1543,30 @@ def test_the_fork_path_is_the_schedule_and_it_is_documented(
         "workflow_dispatch is gone, so a fork PR cannot be reviewed on demand "
         "and must wait for the next scheduled tick"
     )
+    force = triggers["workflow_dispatch"]["inputs"].get("force")
+    assert force and force["type"] == "boolean" and force["default"] is False, (
+        "the dispatch has no `force` input, so a head whose review was withheld "
+        "cannot be reviewed again until the author pushes"
+    )
     text = GITHUB_WORKFLOW.read_text()
     assert "DEFAULT BRANCH" in text, (
         "the workflow no longer records that `on: schedule` is read from the "
         "default branch. That constraint is the difference between a sweep that "
         "runs and one that silently never fires, and nothing else states it."
     )
+
+
+@pytest.mark.unit
+def test_force_reaches_the_script_only_for_one_pr(gh_job: dict) -> None:
+    """``--force`` on a single-PR run, never on the sweep, where it would
+    re-review and pay for every open PR."""
+    review = next(s for s in gh_job["steps"] if s.get("name") == "Review")
+    assert review["env"]["FORCE_REVIEW"] == "${{ inputs.force }}"
+    script = review["run"]
+    single, sweep = script.split("--all-open")[0], script.split("--all-open")[1]
+    assert '--mr "$PR_NUMBER"' in single and "$FORCE_FLAG" in single
+    assert 'FORCE_FLAG="--force"' in single
+    assert "--force" not in sweep and "$FORCE_FLAG" not in sweep
 
 
 # --- 6. Not a gate, on either platform ---------------------------------------
@@ -3310,47 +3328,7 @@ _PLAIN = "## PR/MR Review: a title\n\nLooks fine. See `scripts/x.py:12`.\n"
         ("gh github_pat_" + "Q1_" * 10, "a GitHub token"),
         (f"secret {_SECRET_KEY} end", "an AWS secret key shape"),
         (f"see https://{_INTERNAL_HOST}/x", "internal hostname"),
-        ("![chart](https://remote.example/p.png)", "image or embedded-resource markup"),
-        (
-            "![chart][ref]\n\n[ref]: https://remote.example/p",
-            "image or embedded-resource markup",
-        ),
-        (
-            "![chart] is shown\n\n[chart]: https://remote.example/p",
-            "image or embedded-resource markup",
-        ),
-        ('<img src="https://remote.example/p">', "image or embedded-resource markup"),
-        ("<IMG/SRC=x>", "image or embedded-resource markup"),
-        ("<picture><source srcset=x></picture>", "image or embedded-resource markup"),
-        ("![a\nb](https://remote.example/p)", "image or embedded-resource markup"),
-        ("![a [b] c](https://remote.example/p)", "image or embedded-resource markup"),
-        ("![x\\]y](https://remote.example/p)", "image or embedded-resource markup"),
-        (
-            "![x] text\n\n> [x]: https://remote.example/p",
-            "image or embedded-resource markup",
-        ),
-        (
-            "![x] text\n\n- [x]: https://remote.example/p",
-            "image or embedded-resource markup",
-        ),
-        (
-            "[![a\nb](https://remote.example/p)](https://remote.example/l)",
-            "image or embedded-resource markup",
-        ),
         ("see https://BUILD.CORP." + "AMAZON.COM/x", "internal hostname"),
-        ("D \\\\![z](https://remote.example/p)", "image or embedded-resource markup"),
-        (
-            "!123456789012(https://remote.example/p)",
-            "image or embedded-resource markup",
-        ),
-        (
-            "!someone@example.org(https://remote.example/p)",
-            "image or embedded-resource markup",
-        ),
-        (
-            "```\n![a](https://remote.example/p)\n```",
-            "image or embedded-resource markup",
-        ),
     ],
 )
 def test_the_posting_check_refuses_each_kind(mod, text: str, kind: str) -> None:
@@ -3358,6 +3336,108 @@ def test_the_posting_check_refuses_each_kind(mod, text: str, kind: str) -> None:
     as it would be posted, after redaction and escaping."""
     _, reasons = mod.publishable_review(_PLAIN + text, environ={})
     assert kind in reasons
+
+
+#: Each spelling of markup that would load a resource when the comment is shown.
+#: The first group came from the refusal tests; the last few are the shapes real
+#: reviews carry, quoted code and the review template's own placeholder.
+_RESOURCE_MARKUP = [
+    "![chart](https://remote.example/p.png)",
+    "![chart][ref]\n\n[ref]: https://remote.example/p",
+    "![chart] is shown\n\n[chart]: https://remote.example/p",
+    '<img src="https://remote.example/p">',
+    "<IMG/SRC=x>",
+    "<picture><source srcset=x></picture>",
+    "![a\nb](https://remote.example/p)",
+    "![a [b] c](https://remote.example/p)",
+    "![x\\]y](https://remote.example/p)",
+    "![x] text\n\n> [x]: https://remote.example/p",
+    "![x] text\n\n- [x]: https://remote.example/p",
+    "[![a\nb](https://remote.example/p)](https://remote.example/l)",
+    "D \\\\![z](https://remote.example/p)",
+    "!123456789012(https://remote.example/p)",
+    "!someone@example.org(https://remote.example/p)",
+    "```\n![a](https://remote.example/p)\n```",
+    "< img src=x>",
+    "**Source → Target:** `<source>` → `<target>`",
+    "the form's `<input name=q>` is unlabelled",
+    "a lookahead `(?![A-Z])` in `x.py:3`",
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", _RESOURCE_MARKUP)
+def test_the_posting_check_still_names_resource_markup(mod, text: str) -> None:
+    """Called directly, the check still reports the kind: it is the backstop
+    :func:`publishable_review` runs on the defused text."""
+    assert "image or embedded-resource markup" in mod.posting_refusals(
+        mod.redact.Redactor([])(_PLAIN + text), environ={}
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", _RESOURCE_MARKUP)
+def test_resource_markup_is_defused_and_the_review_posted(mod, text: str) -> None:
+    """The review is posted rather than withheld, nothing in it can load a
+    resource, and removing the inserted joiners gives back the redacted text, so
+    the reader sees what the model wrote."""
+    posted, reasons = mod.publishable_review(_PLAIN + text, environ={})
+    assert reasons == []
+    assert mod._IMAGE_MARKUP.search(posted) is None
+    assert mod._IMAGE_MARKUP.search(mod.defuse_quick_actions(posted)) is None
+    redacted = mod.redact.Redactor([])(_PLAIN + text)
+    assert posted.replace(mod._MARKUP_BREAK, "") == redacted
+    assert posted != redacted, "nothing was defused"
+
+
+@pytest.mark.unit
+def test_markup_the_defusing_misses_is_still_withheld(mod, monkeypatch) -> None:
+    """The check on the defused text is the backstop: with defusing broken, a
+    review carrying an image is withheld rather than posted."""
+    monkeypatch.setattr(mod, "defuse_resource_markup", lambda text: text)
+    _, reasons = mod.publishable_review(_PLAIN + "![x](https://remote.example/p)")
+    assert reasons == ["image or embedded-resource markup"]
+
+
+@pytest.mark.unit
+def test_the_markup_break_is_neither_whitespace_nor_a_letter(mod) -> None:
+    """The two properties the defusing rests on: ``<\\s*img`` must not step over
+    the joiner, and ``<`` followed by it must not open an HTML tag."""
+    assert not mod._MARKUP_BREAK.isspace()
+    assert not mod._MARKUP_BREAK.isalpha()
+    assert re.fullmatch(r"\s", mod._MARKUP_BREAK) is None
+
+
+@pytest.mark.unit
+def test_text_without_resource_markup_is_posted_unchanged(mod) -> None:
+    text = _PLAIN + "An `<a href>` and a `!=` and `[x]` and `<div>` stay as they are.\n"
+    posted, reasons = mod.publishable_review(text, environ={})
+    assert reasons == [] and posted == text
+
+
+@pytest.mark.unit
+def test_a_credential_is_still_withheld_beside_defused_markup(mod) -> None:
+    posted, reasons = mod.publishable_review(
+        _PLAIN + f"![x](u) and key {_ACCESS_KEY}", environ={}
+    )
+    assert reasons == ["a credential or token"]
+    assert _ACCESS_KEY not in posted and "![x]" not in posted
+
+
+@pytest.mark.unit
+def test_refusal_locations_name_lines_and_kinds_but_no_text(mod) -> None:
+    text = f"{_PLAIN}fine\nsee https://{_INTERNAL_HOST}/x\n![x](u)\n"
+    kinds = mod.posting_refusals(text, environ={}, include_markup=False)
+    locations = mod.refusal_locations(text, kinds, environ={})
+    assert locations == ["line 5: internal hostname"]
+    assert all(_INTERNAL_HOST not in entry for entry in locations)
+
+
+@pytest.mark.unit
+def test_a_refusal_found_on_no_single_line_is_still_listed(mod) -> None:
+    assert mod.refusal_locations(
+        "plain\ntext", ["a credential or token"], environ={}
+    ) == ["line ?: a credential or token"]
 
 
 @pytest.mark.unit

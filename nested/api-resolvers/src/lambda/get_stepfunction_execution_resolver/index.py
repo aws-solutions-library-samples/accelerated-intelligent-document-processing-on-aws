@@ -22,8 +22,8 @@ from idp_common.config_scope import (
 
 # The failure vocabulary is shared with the three other readers of an execution history,
 # because four private copies of it is how this class of defect kept reopening. The
-# module imports nothing outside the standard library, so it is in Lambda Layer 1 (core)
-# alongside `config_scope` with no packaging change.
+# module imports nothing outside the standard library, so it is in idp_common's core,
+# which this function's image installs, alongside `config_scope`.
 from idp_common.stepfunctions_history import (
     FAILURE_RECOVERY_EVENTS,
     TASK_LEVEL_FAILURE_EVENTS,
@@ -33,7 +33,7 @@ from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure detailed logging
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Create boto3 client with logging
 stepfunctions = boto3.client("stepfunctions")

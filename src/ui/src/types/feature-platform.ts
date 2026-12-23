@@ -58,6 +58,13 @@ export interface CatalogFeature {
    * ship with the host, so they aren't region-scoped).
    */
   availableRegions: string[] | null;
+  /**
+   * How this host installs the extension: `cloudformation` (a stack, through the
+   * CloudFormation console) or `terraform` (a Terraform module). Used only to label
+   * the Install and Update actions; the action itself follows `getFeatureLaunchUrl`.
+   * Null or absent from an older host, which installs with CloudFormation.
+   */
+  installTool?: FeatureDeploymentTool | null;
 }
 
 export interface InstalledFeature {
@@ -75,7 +82,28 @@ export interface InstalledFeature {
   iconUrl: string | null;
   installedAt: string;
   installedBy: string | null;
+  /**
+   * The tool that deployed the extension, from its registration: `cloudformation`
+   * (a stack) or `terraform` (a module on a Terraform host). Null or absent for a
+   * registration written before the field existed, which is a CloudFormation stack.
+   */
+  deployer?: FeatureDeploymentTool | null;
+  /**
+   * Names of the host values the extension reads (`UserPoolId`, ...). Null for an
+   * extension that did not say (published before 0.7.0). Optional because a mocked
+   * or older response may omit it.
+   */
+  hostValues?: string[] | null;
+  /**
+   * How it reads them: `ssm` (Parameter Store, resolved when its stack is deployed,
+   * so a host update reaches it only when the extension is applied again) or
+   * `exports`. Null when the extension does not declare it.
+   */
+  hostValueSource?: string | null;
 }
+
+/** The tool a host, or one of its extensions, is deployed with. */
+export type FeatureDeploymentTool = 'cloudformation' | 'terraform';
 
 /**
  * Which authority must confirm an extension's subscription. Declared per
@@ -138,6 +166,69 @@ export interface FeatureLaunchUrl {
   stackName: string;
   /** JSON-encoded parameters map. */
   parameters: string;
+  /**
+   * The tool the host is deployed with. On a Terraform host `launchUrl` is empty and
+   * must not be opened: the extension is installed through
+   * `getExtensionTerraformConfiguration` instead. Null or absent from an older host,
+   * which is a CloudFormation host.
+   */
+  deploymentTool?: FeatureDeploymentTool | null;
+  /** True on a Terraform host whose extension Terraform runner is on. */
+  terraformRunnerEnabled?: boolean | null;
+}
+
+/** What an extension Terraform configuration or run does to the extension. */
+export type ExtensionTerraformAction = 'install' | 'update' | 'uninstall';
+
+/** The state of one run of the extension Terraform runner. */
+export type ExtensionTerraformRunStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+
+/** One file of an extension's Terraform root configuration. */
+export interface ExtensionTerraformFile {
+  name: string;
+  content: string;
+}
+
+/**
+ * One run of the extension Terraform runner (an ECS task in the host's account),
+ * as `startExtensionTerraformRun` and `getExtensionTerraformRun` return it.
+ */
+export interface ExtensionTerraformRun {
+  featureId: string;
+  runId: string;
+  action: ExtensionTerraformAction | string;
+  status: ExtensionTerraformRunStatus | string;
+  version: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  startedBy: string | null;
+  message: string | null;
+  /** The page of log lines after the `logToken` the call was given. */
+  logLines: string[] | null;
+  /** The token that reads the next page of the log. */
+  nextLogToken: string | null;
+}
+
+/**
+ * The Terraform root configuration and commands for one extension action on a
+ * Terraform host (`getExtensionTerraformConfiguration`). Nothing is applied by
+ * reading it.
+ */
+export interface ExtensionTerraformConfiguration {
+  featureId: string;
+  action: ExtensionTerraformAction | string;
+  deploymentTool: FeatureDeploymentTool | string;
+  runnerEnabled: boolean;
+  version: string | null;
+  stackName: string;
+  moduleUrl: string | null;
+  moduleSha256: string | null;
+  files: ExtensionTerraformFile[];
+  commands: string;
+  backendNote: string;
+  cliCommand: string;
+  /** A run for this extension that has not finished, if there is one. */
+  activeRun: ExtensionTerraformRun | null;
 }
 
 /**
@@ -152,6 +243,36 @@ export interface FeatureRegistration {
   version: string;
   /** Human-readable display name (should match the registered row). */
   displayName: string;
+  /**
+   * Optional entries for the host's side navigation. When present and non-empty,
+   * the host shows a section titled with the feature's display name, first in the
+   * navigation and expanded, whose links open `/features/<featureId>/<subPath>`.
+   * The host reads it once the bundle has registered, so it appears after the
+   * feature's page has been opened in the session; the stack's landing feature
+   * (`DefaultFeatureId`) is loaded by the navigation itself, so its section is
+   * there from sign-in. Navigation only: it grants nothing.
+   */
+  nav?: FeatureNavItem[];
+}
+
+/**
+ * One entry of `FeatureRegistration.nav`.
+ */
+export interface FeatureNavItem {
+  /** Link text, shown as given (the extension translates it, if it wants to). */
+  label: string;
+  /**
+   * Where the link goes, below `/features/<featureId>/`: `''` is the feature's
+   * root, `'claims'` opens `#/features/<featureId>/claims`. Leading and trailing
+   * slashes are ignored. The link is highlighted while the current sub-path is
+   * this one or below it, the longest match winning.
+   */
+  subPath: string;
+  /**
+   * A Cloudscape icon name (`'folder'`, `'search'`, ...). The side navigation has
+   * no leading-icon slot, so the host shows it after the label.
+   */
+  icon?: string;
 }
 
 /**
@@ -210,7 +331,40 @@ export interface FeatureContext {
    * optional (`locale?: string`): hosts older than this field do not pass it.
    */
   locale: Locale;
+  /**
+   * The part of the URL below `/features/<featureId>/`, without a leading or
+   * trailing slash: `''` at the feature's root, `'claims/1234'` at
+   * `#/features/<featureId>/claims/1234`. It excludes the query string. A change
+   * of sub-path re-renders the feature's component with the new value; it does
+   * not remount it. Extensions declare it optional: older hosts do not pass it.
+   */
+  subPath: string;
+  /**
+   * Moves the browser to `/features/<featureId>/<subPath>`, which is a URL a user
+   * can bookmark and the host routes straight back to this feature. `''` is the
+   * feature's root. The value is used as given, so encode each path segment you
+   * build from data (`encodeURIComponent(caseId)`); a query string is allowed.
+   * `replace: true` replaces the current history entry instead of adding one.
+   */
+  navigate: (subPath: string, options?: { replace?: boolean }) => void;
+  /**
+   * Supplies the content of the host's right-hand tools (help) panel while this
+   * feature's page is shown, in place of the host's Extensions panel. Pass `null`
+   * to give the panel back to the host. The host clears it when the feature's page
+   * unmounts or the user moves to another feature. Call it from an effect or an
+   * event handler, never during render; to change the content, call it again.
+   */
+  setToolsContent: (content: React.ReactNode | null) => void;
+  /** Opens the host's tools panel, showing whatever `setToolsContent` last supplied. */
+  openTools: () => void;
 }
+
+/**
+ * The part of FeatureContext that FeaturePage builds. FeatureLoader adds the
+ * tools-panel functions, because it is the component whose lifetime bounds the
+ * feature's ownership of the panel.
+ */
+export type FeatureHostContext = Omit<FeatureContext, 'setToolsContent' | 'openTools'>;
 
 declare global {
   interface Window {

@@ -114,6 +114,7 @@ class TestingOperation:
         wait: bool = False,
         timeout: int = 300,
         poll_interval: int = 5,
+        include_config: bool = True,
         **kwargs,
     ) -> TestRunResult:
         """Get Test Studio evaluation result for a test run.
@@ -124,6 +125,10 @@ class TestingOperation:
             wait: Wait for test run to complete if still in progress (default: False)
             timeout: Maximum wait time in seconds (default: 300)
             poll_interval: Polling interval in seconds (default: 5)
+            include_config: Include the configuration the run captured in
+                `raw_data["config"]` (default: True). Pass False to leave it out:
+                on a profile with one class per document it is most of the
+                response, which leaves less room for per-field detail.
             **kwargs: Additional parameters
 
         Returns:
@@ -140,6 +145,7 @@ class TestingOperation:
                 wait=wait,
                 timeout=timeout,
                 poll_interval=poll_interval,
+                include_config=include_config,
             )
 
             # Map to TestRunResult model

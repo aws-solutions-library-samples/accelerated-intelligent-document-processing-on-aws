@@ -13,10 +13,10 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { HashRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router';
 import SideNavigation from '@cloudscape-design/components/side-navigation';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import useUnsavedChangesGuard from '../use-unsaved-changes-guard';
 
@@ -58,24 +58,74 @@ const VIAS: Via[] = ['hash link', 'router link'];
 const where = () => screen.getByTestId('where').textContent;
 const editScreenShown = () => screen.queryByTestId('edit-screen') !== null;
 
-/** Browser Back (or Forward), waited for: jsdom traverses history asynchronously. */
-const traverse = async (delta: number, settled: () => void) => {
-  await act(async () => {
-    window.history.go(delta);
+/*
+ * jsdom moves through history on timers and fires `popstate` from them, so every wait
+ * below is on that event rather than on the clock. The listener is registered before
+ * anything is rendered, in the capture phase on `window`, so it runs ahead of the
+ * guard's own capture listener and sees each `popstate` even when the guard stops it
+ * from reaching the router.
+ */
+let popStateWaiters: Array<() => void> = [];
+const onPopStateSeen = () => {
+  const waiters = popStateWaiters;
+  popStateWaiters = [];
+  waiters.forEach((resolve) => resolve());
+};
+/**
+ * Resolves after the next `popstate` has been dispatched to every listener: the
+ * promise continuation is a microtask, which runs once the timer task dispatching
+ * the event has returned.
+ *
+ * It rejects if no `popstate` arrives within a bound far above any passing run, so a
+ * hook that stops producing the event fails here, naming what was awaited, instead
+ * of hanging to the test timeout with its act() still open for the next test.
+ */
+const POPSTATE_BOUND_MS = 5000;
+const nextPopState = (awaited: string) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      popStateWaiters = popStateWaiters.filter((waiter) => waiter !== settle);
+      reject(new Error(`no popstate within ${POPSTATE_BOUND_MS} ms for ${awaited}`));
+    }, POPSTATE_BOUND_MS);
+    const settle = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    popStateWaiters.push(settle);
   });
-  await waitFor(settled);
-  // Let any step the guard takes to restore the entry land too.
+
+let historyGo: MockInstance<History['go']>;
+
+/**
+ * Browser Back (or Forward), waited for event by event: the move's own `popstate`,
+ * then, when the guard answered it by stepping the browser back with
+ * `history.go()`, the `popstate` of that step as well. On return the router has
+ * rendered whatever it heard, and nothing the move set off is still pending.
+ */
+const traverse = async (delta: number) => {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const goCallsBefore = historyGo.mock.calls.length;
+    const moved = nextPopState(`history.go(${delta})`);
+    window.history.go(delta);
+    await moved;
+    const guardSteps = historyGo.mock.calls.length - goCallsBefore - 1;
+    // The guard answers a declined move with at most one step back; a second would
+    // move a real browser twice, though jsdom resolves both to the same entry.
+    expect(guardSteps).toBeLessThanOrEqual(1);
+    if (guardSteps === 1) await nextPopState("the guard's step back");
   });
 };
 
 describe('useUnsavedChangesGuard under HashRouter', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '#/list');
+    popStateWaiters = [];
+    window.addEventListener('popstate', onPopStateSeen, true);
+    historyGo = vi.spyOn(window.history, 'go');
   });
 
   afterEach(() => {
+    window.removeEventListener('popstate', onPopStateSeen, true);
     vi.restoreAllMocks();
   });
 
@@ -87,11 +137,20 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
    */
   const openEditScreen = async (dirty = true, via: Via = 'hash link') => {
     const view = renderApp(dirty);
-    act(() => {
-      if (via === 'router link') fireEvent.click(screen.getByText('Open editor'));
-      else window.location.hash = '#/edit';
-    });
-    await waitFor(() => expect(editScreenShown()).toBe(true));
+    if (via === 'router link') {
+      // The router pushes the entry and renders synchronously, inside the click's act().
+      fireEvent.click(screen.getByText('Open editor'));
+    } else {
+      // A fragment navigation fires `popstate` from a jsdom timer; the router renders
+      // from that event.
+      await act(async () => {
+        const moved = nextPopState('the hash change to #/edit');
+        window.location.hash = '#/edit';
+        await moved;
+      });
+    }
+    expect(editScreenShown()).toBe(true);
+    expect(where()).toBe('/edit');
     return view;
   };
 
@@ -104,12 +163,14 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(where()).toBe('/edit');
 
-    await traverse(-1, () => expect(confirm).toHaveBeenCalledTimes(3));
+    await traverse(-1);
+    expect(confirm).toHaveBeenCalledTimes(3);
     expect(window.location.hash).toBe('#/edit');
     expect(where()).toBe('/edit');
     expect(editScreenShown()).toBe(true);
 
-    await traverse(-1, () => expect(confirm).toHaveBeenCalledTimes(4));
+    await traverse(-1);
+    expect(confirm).toHaveBeenCalledTimes(4);
     expect(window.location.hash).toBe('#/edit');
     expect(editScreenShown()).toBe(true);
 
@@ -123,15 +184,18 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
     await openEditScreen(false, 'router link');
     // An entry ahead of the edit screen to go Forward to, left with nothing unsaved.
     fireEvent.click(screen.getByText('Test Studio'));
-    await waitFor(() => expect(where()).toBe('/test-studio'));
-    await traverse(-1, () => expect(editScreenShown()).toBe(true));
+    expect(where()).toBe('/test-studio');
+    await traverse(-1);
+    expect(editScreenShown()).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('edit a field'));
 
-    await traverse(1, () => expect(confirm).toHaveBeenCalledTimes(1));
+    await traverse(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(window.location.hash).toBe('#/edit');
     expect(editScreenShown()).toBe(true);
-    await traverse(1, () => expect(confirm).toHaveBeenCalledTimes(2));
+    await traverse(1);
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(window.location.hash).toBe('#/edit');
     expect(where()).toBe('/edit');
   });
@@ -140,12 +204,15 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await openEditScreen(true, via);
 
-    await traverse(-1, () => expect(confirm).toHaveBeenCalledTimes(1));
-    await traverse(-1, () => expect(confirm).toHaveBeenCalledTimes(2));
+    await traverse(-1);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await traverse(-1);
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(editScreenShown()).toBe(true);
 
     confirm.mockReturnValue(true);
-    await traverse(-1, () => expect(where()).toBe('/list'));
+    await traverse(-1);
+    expect(where()).toBe('/list');
     expect(confirm).toHaveBeenCalledTimes(3);
     expect(editScreenShown()).toBe(false);
   });
@@ -154,13 +221,18 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await openEditScreen();
     fireEvent.click(screen.getByText('focus field'));
-    await waitFor(() => expect(where()).toBe('/edit?field=Name'));
+    expect(where()).toBe('/edit?field=Name');
 
-    await traverse(-1, () => expect(where()).toBe('/edit'));
+    await traverse(-1);
+    expect(where()).toBe('/edit');
 
     expect(confirm).not.toHaveBeenCalled();
+    // The move was processed and the guard did not step the browser anywhere: the
+    // only history.go() is the test's own Back.
+    expect(historyGo).toHaveBeenCalledTimes(1);
     // The discriminator: the next Back does leave the screen, and is asked about.
-    await traverse(-1, () => expect(confirm).toHaveBeenCalledTimes(1));
+    await traverse(-1);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(editScreenShown()).toBe(true);
   });
 
@@ -168,8 +240,11 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await openEditScreen(false);
 
-    await traverse(-1, () => expect(where()).toBe('/list'));
+    await traverse(-1);
+    expect(where()).toBe('/list');
 
     expect(confirm).not.toHaveBeenCalled();
+    expect(historyGo).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe('#/list');
   });
 });

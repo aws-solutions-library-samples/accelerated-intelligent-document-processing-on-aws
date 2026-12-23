@@ -37,6 +37,7 @@ from idp_common.api_arguments import (
     encode_page_token,
     validate_start_key,
 )
+from idp_common.config_scope import scope_allows
 
 logger = logging.getLogger(__name__)
 
@@ -431,10 +432,34 @@ def _list_documents_date_shard(event: Dict[str, Any]) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Discovery jobs (DiscoveryTableDataSource)
 # --------------------------------------------------------------------------- #
-def _list_discovery_jobs(_event: Dict[str, Any]) -> Dict[str, Any]:
+# The attribute a discovery job row records its configuration profile in.
+_DISCOVERY_JOB_PROFILE_ATTRIBUTE = "version"
+
+
+def _discovery_job_in_scope(scope, item: Dict[str, Any]) -> bool:
+    """Whether a caller with ``scope`` may see or delete this job row.
+
+    The row's profile is the one the job saves its schema into. A row that
+    records no profile is outside every scope (fail closed), the rule
+    ``scope_allows`` applies to an unstamped document.
+    """
+    return scope_allows(list(scope), item.get(_DISCOVERY_JOB_PROFILE_ATTRIBUTE))
+
+
+def _list_discovery_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
+    """The discovery job rows, limited to the caller's configuration scope.
+
+    Admins and unscoped callers see every row, as before: discovery is a shared
+    workspace for Admins and Authors. A caller with ``allowedConfigVersions`` sees
+    only the rows whose profile is in that scope.
+    """
+    scope = _caller_scope(event)
     resp = _discovery_table().scan(Limit=50)
+    items = resp.get("Items", [])
+    if scope is not None:
+        items = [item for item in items if _discovery_job_in_scope(scope, item)]
     return {
-        "DiscoveryJobs": _to_native(resp.get("Items", [])),
+        "DiscoveryJobs": _to_native(items),
         "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
@@ -472,7 +497,24 @@ def _update_discovery_job_status(event: Dict[str, Any]) -> Any:
 
 
 def _delete_discovery_job(event: Dict[str, Any]) -> bool:
-    _discovery_table().delete_item(Key={"jobId": event["arguments"]["jobId"]})
+    """Delete a discovery job row, if the caller's configuration scope admits it.
+
+    For a caller with a scope the row is read first, and a row outside the scope,
+    a row recording no profile, and a missing row are all refused with the same
+    message, so the answer does not say whether another profile's job exists.
+    """
+    job_id = event["arguments"]["jobId"]
+    scope = _caller_scope(event)
+    table = _discovery_table()
+    if scope is not None:
+        item = table.get_item(Key={"jobId": job_id}).get("Item")
+        if item is None or not _discovery_job_in_scope(scope, item):
+            logger.warning(
+                "Denied deleteDiscoveryJob: the job's configuration profile is "
+                "outside the caller's allowedConfigVersions."
+            )
+            raise PermissionError(document_scope.REFUSAL)
+    table.delete_item(Key={"jobId": job_id})
     return True
 
 

@@ -17,7 +17,7 @@ This README provides a high-level overview of the package. For detailed document
 - [**Summarization**](idp_common/summarization/README.md): Document summary generation
 - [**DynamoDB**](idp_common/dynamodb/README.md): Document tracking storage in the TrackingTable, plus the [document service factory](idp_common/docs_service_README.md) most Lambdas call
 - [**Reporting**](idp_common/reporting/README.md): Analytics data storage and management
-- [**BDA**](idp_common/bda/README.md): Integration with Bedrock Data Automation
+- [**BDA**](idp_common/blueprints/README.md): Integration with Bedrock Data Automation
 
 ## ✨ Components
 
@@ -253,7 +253,11 @@ API's resolver (`uploadDocument`), the MCP `process` tool and the document delet
   intake route: inline `idp-attr-<name>` metadata (`-` in the name becomes `_`) and
   the `idp-attributes-uri` sidecar, which must be in the same bucket at exactly the
   document's key plus `.idp-attributes.json` (`sidecar_key_for(document_key)`) and
-  is read up to the 32 KB bound. It never raises for
+  is read up to the 32 KB bound. When the metadata also carries
+  `idp-attributes-sha256` (`SIDECAR_SHA256_METADATA_KEY`, the value
+  `sidecar_sha256(body)` gives), a sidecar whose bytes do not hash to it is dropped;
+  `uploadDocument` signs that field into every POST that uses a sidecar, and an
+  object without it is read as before. It never raises for
   bad input.
 - `idp_common.models.attributes_dropped_issue(dropped)` builds the document-level
   `ingest_attributes_dropped` warning, naming keys and reasons but never values.

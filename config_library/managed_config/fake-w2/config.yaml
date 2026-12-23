@@ -7,7 +7,7 @@ notes: >-
   Fake W-2 Tax Form configuration for evaluating extraction accuracy on synthetic
   US W-2 tax documents. Uses 45 flat ground truth fields matching standard W-2 boxes.
   Source: HuggingFace singhsays/fake-w2-us-tax-form-dataset (CC0: Public Domain).
-use_bda: false
+use_aws_blueprints: false
 summarization:
   enabled: false
 rule_validation:

@@ -173,6 +173,15 @@ client.manifest.validate(...)
 # Terraform-only operations (genai-idp-terraform migration)
 client.terraform.migrate_from_genai_idp_terraform.plan(...)
 
+# In-place upgrade pre-flight and recovery
+client.upgrade.check(...)
+client.upgrade.shimmed_functions(...)
+client.upgrade.restore_shims(...)
+client.upgrade.host_values(...)
+client.upgrade.host_values_from_terraform_plan(...)
+client.upgrade.reapply_extensions(...)
+client.upgrade.stale_extensions(...)
+
 # Fit check (sample documents against the stack)
 client.fit_check.run(...)
 
@@ -194,6 +203,7 @@ client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
 client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
+client.publish.push_images(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
@@ -253,6 +263,14 @@ with no change to your code. The hook applies only inside a process that importe
 Deploying and deleting a Terraform deployment through the SDK's CloudFormation path
 is refused; use `idp-cli deploy --terraform` and `idp-cli delete --terraform`, or
 Terraform itself.
+
+### Adopting awscc resources in your own root configuration
+
+`client.terraform.adopt_awscc(terraform_dir, module, module_address="module.idp", terraform_bin="terraform", *, apply=False)` prepares a root configuration you wrote yourself for its first plan against a module that no longer creates resources through `hashicorp/awscc`; `deploy_terraform` does the same on its own before its plan, and its plan guard then refuses a plan that skips one of the imports or deletes or replaces an adopted resource. It reads the state with `terraform state pull`, writes `idp-adopt-awscc.tf` (one `import` block per adopted resource, the import ids filled from the old resources' state) into `terraform_dir`, and with `apply=True` removes the old addresses from state. `module` is the new module's directory, zip or `idp-terraform.json`, whose `adoptions` list says what each old address becomes. It returns a `TerraformMigrationStepResult` whose `details` hold `imports`, `removed` and `leftoversDestroyed` (the `awscc` resources the new module no longer has, which the plan destroys through `awscc`). It is what `idp-cli terraform adopt-awscc` calls; see [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
+
+### Rewriting recorded dependencies in your own root configuration
+
+`client.terraform.rewrite_dependencies(terraform_dir, terraform_bin="terraform", *, apply=False, awscc_adopted=False)` clears the `Error: Cycle` an upgrade's plan can report for a root configuration you wrote yourself, as `deploy_terraform` does on its own when its plan reports it: it reads the configuration (following each module where `terraform init` installed it) and the state, and removes the dependencies the state recorded between resources the configuration still declares and resources it no longer declares. With `apply` it writes the state it pulled to a backup file under `~/.idp-cli/terraform-backups/`, outside `terraform_dir` and readable by its owner only (delete it once the upgrade has applied), and pushes the rewritten state; without, it counts them. It returns a `TerraformMigrationStepResult` with phase `rewrite-dependencies`, `details["removedDependencies"]` and the backup's absolute path in `backup_path`. It is `ok=False`, and changes nothing, when `terraform_dir` declares no resources, when the configuration calls a module `terraform init` has not installed, and when the state still holds `awscc` resources the module adopts, because `adopt_awscc` with `apply=True` has to run first; when the installed module carries no `idp-terraform.json` saying what it adopts, any `awscc` resource the configuration does not declare is refused unless `awscc_adopted=True`. Call it after the plan reports the cycle, then plan again. See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 
 ### Terraform migration
 
@@ -1520,6 +1538,7 @@ Deploy or update an IDP CloudFormation stack.
 - `wait` (bool, optional): Wait for operation to complete (default: True)
 - `no_rollback` (bool, optional): Disable rollback on failure (default: False)
 - `role_arn` (str, optional): CloudFormation service role ARN
+- `ecr_repository` (str, optional): An ECR repository you own, in the stack's Region, holding the release's images; sets `ExternalImageRepositoryUri` (see `idp-cli deploy --ecr-repository`). `stack.validate_ecr_repository(uri)` applies the same check on its own and raises `ValueError` naming the problem; an empty string switches back to the stack's own repository
 
 **Returns:** `StackDeploymentResult` with `success`, `operation`, `status`, `stack_name`, `stack_id`, `outputs`, and `error`
 
@@ -1537,6 +1556,45 @@ if result.success:
     print(f"Stack deployed: {result.stack_name}")
     print(f"Outputs: {result.outputs}")
 ```
+
+### upgrade.check()
+
+The pre-flight for an in-place upgrade: what the update will do to the previous release's functions, and every reason it would be refused. `client.stack.deploy` does not call it; `idp-cli deploy` does before it updates an existing stack.
+
+**Parameters:**
+- `stack_name` (str, optional): the deployed stack (uses the client default if not provided)
+- `template_path` (str, optional) or `template_url` (str, optional): the template the update will deploy, a local file or an S3 or HTTPS URL. Without one only the stack-side checks run
+
+**Returns:** an `UpgradePlan` (`idp_sdk._core.upgrade`) with `ok` (False when the update would be refused), `is_upgrade` (the update replaces previous-release zip functions), `refusals`, `notes`, `to_shim` (the previous-release functions `UpgradeNeutraliser` will shim), `shimmed` (functions that carry the shim now), `importers`, `deployed_version`, `target_version`, and `lines()`, the printable report.
+
+```python
+plan = client.upgrade.check(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok:
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url)
+```
+
+`upgrade.shimmed_functions(stack_name)` lists the functions of the stack's tree that carry the upgrade shim now, and `upgrade.restore_shims(stack_name)` removes it from each (the handler encoded in the shimmed one, and the layer list without the shim layer; the code is never touched), refusing while the stack is being updated. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
+
+### upgrade.host_values() and upgrade.reapply_extensions()
+
+The host-value pre-flight and re-apply that `idp-cli deploy` runs around an update of a host with extensions (see [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value)).
+
+- `upgrade.host_values(stack_name, template_path=None, template_url=None, parameters=None, rehearse=True)` creates a change set of the update (`IncludeNestedStacks`, the given `parameters` and every other one at its previous value), reads which host values it changes, deletes it, and names each installed extension that reads one. With `rehearse` each affected extension's re-apply is rehearsed with a change set of its own. Returns a `HostValuePlan` (`idp_sdk._core.host_value_drift`): `prediction.changes` (name to `ValueChange`: `certainty` `will change`, `may change` or `removed`, `new_value` where known), `prediction.complete`, `affected` (each with the names it reads and the `problem` that stops its re-apply, if any), `refusals`, `ok(allow_stale=False)`, `stale_lines()` (what an override leaves stale), `before` (the values published now) and `lines()`.
+- `upgrade.host_values_from_terraform_plan(plan_json, stack_name)` does the same from `terraform show -json` of a saved plan.
+- `upgrade.reapply_extensions(stack_name, plan=None, extension_ids=None, host_value_source=None, stale=False)` updates extension stacks with the template each runs now and every parameter's previous value, and waits: with `plan`, each one reading a value that differs between `plan.before` and now; with `extension_ids`, those (`host_value_source="ssm"` also switches them to Parameter Store); with `stale`, each one `stale_extensions` reports. Returns one `ReapplyResult` per extension (`outcome` `updated`, `unchanged`, `failed`, `refused`, or `skipped` for an extension the pre-flight found it cannot apply again and the update left stale; `ok` is True for `skipped`, so read `outcome` to know which stay stale).
+- `upgrade.stale_extensions(stack_name)` returns `(extension, stale names, unknown names)` for each extension whose stack was last updated while a value it reads held something other than what the host publishes now, from each parameter's history.
+
+```python
+plan = client.upgrade.host_values(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok():
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url, wait=True)
+    for result in client.upgrade.reapply_extensions(stack_name="my-idp", plan=plan):
+        print(result.text())
+```
+
+`client.stack.deploy_terraform(..., allow_stale_extensions=False)` runs the Terraform form itself and reports in the result's `host_value_lines` and `extension_reapply`.
 
 ### stack.delete()
 
@@ -1567,9 +1625,10 @@ print(f"Status: {result.status}")
 Deploy or destroy the accelerator with Terraform or OpenTofu, from a module published by `publish.build(terraform=True)`. These are what `idp-cli deploy --terraform` and `idp-cli delete --terraform` call; see [Terraform deployments](./idp-cli.md#terraform-deployments-1) for the behaviour.
 
 - `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan would create an `aws_iam_role_policy`, logs a `WARNING` on the `idp_sdk._core.terraform_deploy` logger naming each one and saying to deploy again; it never applies that plan, and a follow-up plan that fails is logged as a warning rather than raised. An update whose previous module version cannot be read from the directory's `.terraform/` or `.idp-module/` logs a warning that the check did not run. `init` runs with `-upgrade` only when the sha256 of the module zip differs from the one the directory was last initialised with.
-- `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, which the module merges into each `awscc` resource, and to the `aws` provider's `default_tags`. It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags: the `aws` resources lose them, but an `awscc` resource whose template sets no tags is then given `null`, which the provider may treat as keeping the tags it has, so do not rely on `{}` to remove them there. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
+- `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, and to the `aws` provider's `default_tags`, which tags every resource the module creates (a module from before it stopped using `awscc` also merges the variable into its `awscc` resources). It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags, which removes them from the `aws` resources; on an `awscc` resource of such an older module whose template sets no tags it gives `null`, which the provider may treat as keeping the tags it has. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
 - `terraform_state` (`deploy_terraform`) is `"local"` (the default; the state is `terraform.tfstate` in `terraform_dir`, as before the option existed) or `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`. Neither is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory that already holds a local state (moving it is not supported yet), for `"local"` on a directory whose `backend.tf` the SDK wrote, and for `"s3"` on a directory with a `backend.tf` the SDK did not write. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
-- `assume_role_arn` (both) is an IAM role the `aws` and `awscc` providers assume: `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
+- `cfn_stack_label` (`deploy_terraform`) set to `False` creates no CloudFormation label stack (the module's `enable_cfn_stack_label = false`), so the deployment makes no CloudFormation call; `True` creates it, and `None` (the default) keeps the choice the directory's `main.tf` records, creating the label for a new directory. Without the label, the SDK cannot address the deployment by stack name. When the label is already off (the directory's `main.tf` records it off and `cfn_stack_label` is not `True`) or a new directory is deployed with `False`, `deploy_terraform` itself makes no CloudFormation call: it does not check for a CloudFormation stack of the same name, keeps parameters from the directory's `idp-cli-parameters.json` rather than from a label, and returns no outputs. Turning off an existing label reads it once more before the apply, for the parameters it records.
+- `assume_role_arn` (both) is an IAM role the providers in `main.tf` assume (`aws`, and `awscc` for a module that still uses it): `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
 - `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
 
 Both raise `IDPConfigurationError` when the binary is missing or the inputs are invalid, and `IDPStackError` when a Terraform command fails.
@@ -1752,7 +1811,7 @@ Accessed via `client.publish.*`.
 
 ### publish.build()
 
-Build and publish IDP CloudFormation artifacts (SAM templates, Lambda functions, Lambda layers, UI, container images) to S3. Optionally also generates a **headless** (no-UI) template variant.
+Build and publish IDP CloudFormation artifacts (every Lambda function's container image, SAM templates with the image digests stamped in, the UI) to S3. Optionally also generates a **headless** (no-UI) template variant.
 
 This is the programmatic equivalent of `idp-cli publish` — see [Headless Deployment](./headless-deployment.md) and [IDP CLI — publish](./idp-cli.md#publish) for end-to-end examples.
 
@@ -1767,8 +1826,13 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `clean_build` (bool, optional): If `True`, delete all checksum files to force a full rebuild. Default: `False`.
 - `no_validate` (bool, optional): If `True`, skip CloudFormation template validation. Default: `False`.
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
-- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint. Default: `True`.
+- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. Every image the publish builds is pushed there (the copy [`publish.push_images()`](#publishpush_images) makes) right after the build and before any template is uploaded, and only `images.json` and the image manifests are uploaded to the artifacts bucket instead of the whole image layout, so a stack from this publish must be deployed with `ecr_repository` set to the same repository (see `stack.deploy`). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is exported to every tool the publish runs, the container image build included. Default: `None` (the variable, else the tool's own default).
+- `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
+- `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
+- `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -1781,10 +1845,13 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `version` (str, optional): Version string from the project's `VERSION` file
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
-- `error` (str, optional): Error message if the build failed
+- `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
+- `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
 
 **Raises:**
-- `IDPConfigurationError`: If the source directory is invalid or region cannot be determined
+- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region, or has nothing to push
 - `IDPStackError`: If the build pipeline fails
 
 ```python
@@ -1921,6 +1988,38 @@ client.publish.print_deployment_urls(
 )
 ```
 
+### publish.push_images()
+
+Push every image of a local OCI image layout to an ECR repository. `build(ecr_repository=...)` makes the same copy from inside the publish; this method repeats it on its own, for instance after a failed push. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
+
+The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
+
+**Parameters:**
+- `ecr_repository` (str, required): `<account>.dkr.ecr.<region>.amazonaws.com/<name>`, in `region`. A URI with a tag or digest is refused.
+- `layout_dir` (str, optional): The layout directory, holding `oci-layout`, `blobs/sha256/` and `images.json`. Default: the publisher's store, `<source_dir>/.aws-sam/images/oci`.
+- `source_dir` (str, optional): The project root, used only to find the default layout. Default: `"."`.
+- `region` (str, optional): AWS region. Falls back to the client's region.
+- `workers` (int, optional): Concurrent blob uploads. Default: 16, the point past which a measured copy got no faster.
+
+`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`). `mediaType` (which must agree with the manifest's own) and `stacks` (a list of strings) are checked when present, any other field is ignored, and the blob list is always read from the manifest itself.
+
+**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push), `untagged` (digests still without their content tag, which an untagged-expiry lifecycle rule could remove; normally empty) and `seconds`.
+
+**Raises:**
+- `IDPConfigurationError`: The URI is invalid or in another Region, or the repository does not exist
+- `IDPValidationError`: The layout is missing or malformed, or a digest does not match its bytes
+- `IDPProcessingError`: An AWS call failed. The message names the call and the repository, and says when the cause is a KMS key (disabled, or a key policy that does not let ECR use it) or a missing permission
+
+The caller needs `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`, `ecr:ListImages` and `ecr:DescribeImages` on the repository, and no KMS permission.
+
+```python
+result = client.publish.push_images(
+    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+    layout_dir=".aws-sam/images/oci",
+)
+print(result.verified, result.images["api-handler"])
+```
+
 ### Deploying a Headless Stack Programmatically
 
 To build a headless template and deploy it in one flow, combine `publish.build(headless=True)` with `stack.deploy(template_path=...)`:
@@ -1947,7 +2046,7 @@ deploy_result = client.stack.deploy(
 print("Deployed:", deploy_result.stack_name, deploy_result.status)
 ```
 
-For GovCloud, use `region="us-gov-west-1"` with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
+For GovCloud, use the supported region, `region="us-gov-west-1"`, with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
 
 ---
 
@@ -2002,6 +2101,7 @@ Validate a configuration file against system defaults.
 - `pattern` (str, optional): Pattern to validate against (default: `"pattern-2"`)
 - `show_merged` (bool, optional): Include merged configuration in result (default: False)
 - `strict` (bool, optional): Report deprecated/unknown fields as errors (default: False)
+- `region` (str, optional): The Region of the stack the file is for. When given, a model ID the file names whose cross-Region inference-profile prefix that Region cannot call (an `eu.` profile for `us-east-1`) is an error. It is not taken from the client or the environment, because validation names no stack. `config.upload()` passes the Region it finds the stack in
 
 **Returns:** `ConfigValidationResult` with `valid`, `validation_available`, `document_loaded`, `class_count`, `errors`, `warnings`, `deprecated_fields`, `unknown_fields`, and optional `merged_config`
 
@@ -2258,7 +2358,7 @@ deployment.
 
 ### config.activate()
 
-Activate a configuration profile. If the configuration uses BDA (`use_bda=True`), a BDA blueprint sync is performed before activation.
+Activate a configuration profile. If the configuration uses Blueprint mode (`use_aws_blueprints: true`), a blueprint sync to the profile's blueprint service is performed before activation.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to activate
@@ -2300,6 +2400,10 @@ activates the profile.
   `quality_threshold`, `augment`, `model_id`: as the `bootstrap` command's options
 - `generate_test_set` (bool): `False` skips the synthetic test set (default `True`)
 - `status_callback` (callable, optional): Receives `(percent, message)`
+- `model_lambda_hook_arn` (str, optional): As the command's `--model-lambda-hook-arn`:
+  every model call goes to this `GENAIIDP-` Lambda function, `model_id` is implied as
+  `LambdaHook` (another value raises `ValueError`), and the synthetic test set is
+  skipped
 
 **Returns:** `ConfigBootstrapResult` with `success`, `config_profile`, `class_schema`,
 `resolution_tier`, `catalog_match`, `test_set_id`, `docs_generated` and `error` (a
@@ -2348,7 +2452,7 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 succeeded and the ones that failed alike, so its length is `classes_synced +
 classes_failed` — in the order the sync reported them. It is the only part of the result
 that says *which* classes reached BDA rather than how many, and it is what
-`idp-cli config-sync-bda` prints under "Classes synced".
+`idp-cli config-sync-blueprints` prints under "Classes synced".
 
 ⚠️ **A successful entry names a class; a failed one may name something else.** Three
 values can appear that are not a class id you configured, each of them rare and
@@ -2359,7 +2463,7 @@ per-entry:
   a class under that id.
 - A BDA **blueprint name**, such as `idp-Invoice-a1b2c3d4`, on an entry that failed while
   syncing BDA → IDP — at that point the blueprint is the only handle the sync has on the
-  work. `idp-cli config-sync-bda` never shows one, because it prints the names only for a
+  work. `idp-cli config-sync-blueprints` never shows one, because it prints the names only for a
   sync that succeeded, but an SDK caller reading a partial result will see them.
 - `unknown`, where neither a class id nor a blueprint name was available.
 
@@ -2394,7 +2498,7 @@ to keep, which is indistinguishable from "keep nothing" and would delete every p
 blueprint in the account. A profile that exists with no classes *is* honoured, and does
 delete them all. The `syncBdaIdp` API operation with
 `direction: "cleanup_orphaned"` is the same operation through the resolver, and
-`idp-cli config-sync-bda --direction cleanup-orphaned` is the same operation on the
+`idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 
 Do **not** reach for [`stack.cleanup_orphaned()`](#stackcleanup_orphaned): despite the
@@ -3009,6 +3113,10 @@ Get Test Studio evaluation results for a specific test run.
 - `wait` (bool, optional): Wait for test run to complete if still in progress (default: False)
 - `timeout` (int, optional): Maximum wait time in seconds (default: 300)
 - `poll_interval` (int, optional): Polling interval in seconds (default: 5)
+- `include_config` (bool, optional): Include the configuration the run captured,
+  as `raw_data["config"]` (default: True). Pass `False` when you do not need it: on a
+  profile with one class per document it is most of the response, and the response's
+  size limit is what bounds how much per-field detail it can carry.
 
 **Returns:** `TestRunResult` with evaluation metrics
 

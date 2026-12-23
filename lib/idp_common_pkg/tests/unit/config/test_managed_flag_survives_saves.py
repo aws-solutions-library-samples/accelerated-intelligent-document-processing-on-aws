@@ -82,7 +82,11 @@ def _stack_shaped(preset: Path) -> Dict[str, Any]:
     body = yaml.safe_load(preset.read_text())
     body.pop("description", None)
     body.pop("pricing", None)
-    pattern = "pattern-1" if str(body.get("use_bda")).lower() == "true" else "pattern-2"
+    pattern = (
+        "pattern-1"
+        if str(body.get("use_aws_blueprints")).lower() == "true"
+        else "pattern-2"
+    )
     return merge_config_with_defaults(body, pattern=pattern, validate=False)
 
 
@@ -176,7 +180,7 @@ def _via_classes_discovery(mgr: ConfigurationManager, name: str) -> None:
 
 
 def _via_blueprint_optimizer(mgr: ConfigurationManager, name: str) -> None:
-    from idp_common.bda.blueprint_optimizer import BlueprintOptimizer
+    from idp_common.blueprints.optimizer import BlueprintOptimizer
 
     optimizer = object.__new__(BlueprintOptimizer)
     optimizer.config_manager = mgr
@@ -247,7 +251,7 @@ def _via_discovery_upload_resolver(mgr: ConfigurationManager, name: str) -> None
 def _via_bda_blueprint_service_class_write(
     mgr: ConfigurationManager, name: str
 ) -> None:
-    # Every class write in `BdaBlueprintService` is this one call; the service's
+    # Every class write in `BlueprintService` is this one call; the service's
     # BDA project calls around it are not on the save path.
     classes = mgr.get_raw_configuration(CONFIG_TYPE_CONFIG, name).get("classes", [])
     mgr.handle_update_custom_configuration(
@@ -452,7 +456,6 @@ def test_a_body_saved_without_managed_never_puts_it_in_the_body(manager, name):
 
 @pytest.fixture
 def update_configuration_module(monkeypatch):
-    monkeypatch.setitem(sys.modules, "cfnresponse", MagicMock())
     monkeypatch.syspath_prepend(str(_UPDATE_CONFIGURATION_DIR))
     sys.modules.pop("index", None)
     module = importlib.import_module("index")

@@ -44,7 +44,7 @@ guide rather than as what your release will show.
 
 What the passing run measured:
 
-- The adoption plan was `22 to import, 1558 to add, 21 to change, 0 to destroy`,
+- The adoption plan was `22 to import, 1646 to add, 21 to change, 0 to destroy`,
   with one refused change, the agent-jobs time-to-live rename the
   [hazards](#hazards) describe, accepted.
 - Every object in the kept buckets and every item in the kept tables was still there
@@ -69,10 +69,10 @@ are older than an hour has only the second of them:
 | Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15, waiting for DynamoDB to accept it: a table whose time-to-live was enabled less than about an hour ago refuses the change (only the test's freshly created deployment meets this) |
 | Adopt the user pool | under 1 |
 | Wait before `apply` | 61, because DynamoDB refuses the module's time-to-live setting until about an hour after the disable |
-| `apply` (plan, check, apply) | 33 |
+| `apply` (plan, check, apply) | 30 |
 | Restore the configuration, verify | 3 |
 | Detach, destroy plan, `check-destroy` | 1 |
-| Destroy the old deployment | 8 |
+| Destroy the old deployment | 5 |
 
 The [resource table](#what-happens-to-each-resource) marks each kind of resource as
 **measured** (adopted or recreated in a live run) or **inferred** (handled the same
@@ -84,7 +84,8 @@ for most resources, but have not been tried.
 
 You need:
 
-- Terraform 1.7 or later (or OpenTofu), and `idp-cli` from this repository (see
+- Terraform 1.7 or later (or OpenTofu 1.10 or later), and `idp-cli` from this
+  repository (see
   [IDP CLI](./idp-cli.md#installation)).
 - Credentials that can read and change both deployments' resources in the account,
   and access to the old deployment's Terraform directory and state. If Terraform
@@ -736,15 +737,18 @@ deployment needs more from it than upstream's did:
 - **Endpoints.** Upstream created only the endpoints its own functions used. Compare
   the list from step 2 with [the endpoints VPC Secured Mode
   requires](./vpc-secured-mode.md#required-vpc-endpoints): upstream's set does not
-  include `ecr.api`, `ecr.dkr` or `glue`, and `bedrock-data-automation-runtime` is
-  needed for BDA mode. Create the missing ones before `apply`, for example with
+  include `ecr.api` or `glue`, and `bedrock-data-automation-runtime` is
+  needed for Blueprint mode. Create the missing ones before `apply`, for example with
   `scripts/create_vpc_endpoints.sh`, which skips the endpoints that exist.
-- **Outbound internet access.** This repository's container images are built by
-  CodeBuild inside the VPC during the deployment, which needs to reach public
-  container registries and PyPI through a NAT gateway, or internal mirrors (see
-  [VPC Secured Mode](./vpc-secured-mode.md#prerequisites)). The
-  `bedrock-llm-processor-vpc` example's network is fully isolated, with no internet
-  gateway and no NAT, so it cannot build the images as it stands.
+- **The image bootstrap's endpoints.** The deployment builds nothing: every
+  function's container image is built when the release is published, and the image
+  bootstrap copies the images from the artifacts bucket into the deployment's ECR
+  repository. With `DeployInVPC=true` that function runs in `PrivateSubnetIds` and
+  calls S3, `ecr.api` and `lambda` (under Terraform it makes no CloudFormation call),
+  and `kms` when `CustomerManagedKmsKeyArn` is set, so a fully isolated network,
+  such as the `bedrock-llm-processor-vpc` example's (no internet gateway and no NAT),
+  needs those endpoints before `apply` (see
+  [VPC Secured Mode](./vpc-secured-mode.md#environments-without-internet-access)).
 
 After the migration the network is managed by neither deployment. To manage it with
 Terraform again, import it into a root configuration of your own with `import` blocks,
@@ -757,7 +761,7 @@ endpoints, and it would try to create a second set.
 Checked without AWS: that the old state's VPC resources are what `plan` refuses, and
 that once they are removed `plan` maps the rest of the state as it does for a
 deployment without a private network. Not measured: a live migration of an old
-deployment in a VPC, the endpoint gap, or the CodeBuild build inside it.
+deployment in a VPC, the endpoint gap, or the image bootstrap inside it.
 
 ### MCP
 
@@ -981,9 +985,9 @@ state.
    the one in the `idp-cli` directory's `main.tf`, and the same inputs. That `main.tf`
    passes each input as `<name> = var.<name>`, and `terraform.tfvars` beside it holds
    the values, some of which can be sensitive. Keep the block's name `idp`, so that
-   every resource keeps its `module.idp.` address. Configure the `aws` and `awscc`
-   providers for the same Region, and with the same `assume_role` if `main.tf` has
-   one. The module's provider constraints then apply to your whole root (see
+   every resource keeps its `module.idp.` address. Configure the providers `main.tf`
+   configures (`aws`, and `awscc` only if `main.tf` has it) for the same Region, and
+   with the same `assume_role` if `main.tf` has one. The module's provider constraints then apply to your whole root (see
    [Using the module beside your own resources](./terraform.md#using-the-module-beside-your-own-resources)).
 2. Save the deployment's state from the `idp-cli` directory:
 
@@ -1038,7 +1042,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Discovery bucket | Adopt | `aws_s3_bucket.discovery_bucket` | measured |
 | Access-log bucket | Adopt (fixed 180-day expiry) | `aws_s3_bucket.logging_bucket` | measured |
 | Reporting bucket | Kept by naming it in `ReportingBucketName` | none (not imported) | measured |
-| KMS key | Adopt; the module's key policy replaces the old one | `awscc_kms_key.customer_managed_encryption_key` | measured |
+| KMS key | Adopt; the module's key policy replaces the old one | `aws_kms_key.customer_managed_encryption_key` (`awscc_kms_key.customer_managed_encryption_key` with a module that still used `awscc`) | measured, at both addresses |
 | KMS key alias | Keep unmanaged, still pointing at the adopted key | none | inferred |
 | Tracking table | Adopt; the module's second index builds on adoption | `aws_dynamodb_table.tracking_table` | measured |
 | Configuration table | Adopt after `fix-config` | `aws_dynamodb_table.configuration_table` | measured |
@@ -1049,7 +1053,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Document-chat sessions table | Adopt | `module.apiresolverstack.aws_dynamodb_table.chat_document_sessions_table` | measured |
 | Agent jobs table | Adopt (see the time-to-live note below) | `aws_dynamodb_table.agent_table` | measured |
 | Cognito user pool | Adopt with `adopt-user-pool` | `aws_cognito_user_pool.user_pool` | measured |
-| Admin, Author, Reviewer, Viewer groups | Adopt | `awscc_cognito_user_pool_group.<role>_group` | measured |
+| Admin, Author, Reviewer, Viewer groups | Adopt | `aws_cognito_user_group.<role>_group` (`awscc_cognito_user_pool_group.<role>_group` with a module that still used `awscc`) | measured, at both addresses |
 | Admin user and its Admin membership | Adopt, when the username is exactly `--admin-email` | `aws_cognito_user.admin_user`, `aws_cognito_user_in_group.admin_user_to_group_attachment` | measured |
 | Other users and groups in the pool | Keep in the pool, unmanaged | none | measured |
 | Discovery tracking table | Recreate (its key schema differs) | | measured |

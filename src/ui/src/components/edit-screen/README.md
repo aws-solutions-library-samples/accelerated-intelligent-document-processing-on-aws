@@ -30,9 +30,17 @@ calls.
 | ---------------- | ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------- |
 | Direct edit      | `DocumentEdit.tsx`       | `direct-edit-model.tsx`          | `document-edit-adapter.ts`, `document-edit-save.ts`                                   |
 | Production item  | `ProductionItemEdit.tsx` | `production-item-edit-model.tsx` | `production-item-edit-adapter.ts`                                                     |
+| Case item        | `CaseItemEdit.tsx`       | `case-item-edit-model.tsx`       | `production-item-edit-adapter.ts`, without the document                               |
 | Test Studio item | `TestSetItemEdit.tsx`    | `test-set-item-edit-model.tsx`   | `test-set-item-edit-adapter.ts`, with the editor slots in `test-set-editor-slots.tsx` |
 
 A section result is read through `section-result.ts` (`fetchSectionResult`) in every mode.
+
+A case item is a review item about a step of a workflow case, opened at
+`/review-queues/cases/:key`. It has no document of its own, so its model shows the case,
+and the content parts its workflow gave it (`../review-queues/ContentParts.tsx`) beside
+the questionnaire, with no editor, and ends the review through the Production item's
+operations and dialogs. The holder's edits of an editable draft part are autosaved with
+the answers (`use-review-answers.ts`) and sent with Submit and Reject.
 
 ## Adding an action
 
@@ -119,7 +127,7 @@ none: the server decides where the run starts, and
   sends no start step. The model offers it (`sendBack`) to whoever may finish the
   item; the dialog shows the option when the model does (`canSendBack`). A refusal
   is shown inside the dialog.
-- **BDA mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
+- **Blueprint mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
   (`document-edit-status.ts`) for an item whose `processingMode` is `bda`: a BDA run
   cannot extract a section again, and the server refuses the regroup.
 - **Reports.** `EditDocumentHeader.ruleValidation` (`reportUri`, or

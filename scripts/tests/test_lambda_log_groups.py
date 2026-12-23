@@ -29,10 +29,12 @@ Rules enforced:
 4. A log group's ``Condition`` matches the ``Condition`` of the function it
    serves, so a group is never created on a stack whose function does not exist
    (and never missing on one where it does).
-5. A custom-resource handler with a declared log group has a role that denies
-   ``logs:CreateLogGroup`` on that group (#1754), so the last log lines of its
-   stack-delete invocation, which Lambda delivers after the group is deleted,
-   cannot recreate it with no retention. See ``_check_rule_5``.
+5. Every function with a declared log group has a role that denies
+   ``logs:CreateLogGroup`` on that group (#1754 for custom-resource handlers,
+   #2736 for every other function), so a log delivery after the group is
+   deleted, such as the last lines of a stack-delete invocation, cannot
+   recreate it with no retention or key. Every function is either in this
+   rule's universe or in ``CUSTOM_RESOURCE_ONLY``. See ``_check_rule_5``.
 
 Rule 1's exemption is for Lambdas that run **only** during a CloudFormation
 stack operation: a custom-resource handler, or an install hook invoked by
@@ -121,6 +123,7 @@ TEMPLATES = [
     "nested/api-resolvers/template.yaml",
     "nested/bedrockkb/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    "nested/workflows/template.yaml",
     "feature-platform/main-stack-extensions/template.yaml",
     "feature-platform/confbench-testset/template.yaml",
     "feature-platform/decision-model-decider/template.yaml",
@@ -135,6 +138,8 @@ TEMPLATES = [
     # their log volume is higher than several functions in the stacks above.
     "samples/lambda-hook-inference/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-bedrock-proxy/template.yaml",
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy/template.yaml",
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-sagemaker-hook/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-chandra-ocr-hook/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-mistral-ocr-hook/template.yaml",
@@ -160,28 +165,12 @@ FUNCTION_TYPES = {"AWS::Serverless::Function", "AWS::Lambda::Function"}
 # test_exemptions_are_really_custom_resource_only re-derives the property from
 # the template and fails if an entry is not actually custom-resource-only.
 CUSTOM_RESOURCE_ONLY: dict[str, set[str]] = {
-    "template.yaml": {
-        # ServiceToken handlers for Custom::/CustomResource resources.
-        "InitializeConcurrencyTableLambda",
-        "TestSetBucketNotificationFunction",
-        "DashboardMergerFunction",
-    },
-    "nested/bedrockkb/template.yaml": {
-        # Every Lambda in this stack is a ServiceToken handler.
-        "GetAdjustedStackNameFunction",
-        "GetSeedUrlsFunction",
-        "S3VectorManagerFunction",
-        "CreateOSSIndexLambdaFunction",
-        "StartIngestionJobFunction",
-    },
-    "feature-platform/main-stack-extensions/template.yaml": {
-        # Install-hook trio. Not ServiceToken handlers in THIS template — their
-        # ARNs are Exported and invoked by a feature stack's own custom resource
-        # at install time, so they run only during a feature stack operation.
-        "RegisterFeatureFunction",
-        "RegisterFeatureHooksFunction",
-        "ApplyFeatureConfigPresetFunction",
-    },
+    # No template has an entry today. The main template's custom-resource
+    # handlers, the nested/bedrockkb handlers and the main-stack-extensions
+    # install hooks used to; each now has a log group of its own, encrypted with
+    # the deployment's key and keeping the stack's retention, because #2626
+    # requires that of every log group the main deployment owns. The exemption
+    # stays available for the class, for a stack outside the main deployment.
 }
 
 
@@ -442,7 +431,8 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
 
     An exempt function must be reachable only during a stack operation: a
     ``ServiceToken`` target in this template, or an install hook whose ARN is
-    exported via a direct ``GetAtt`` on that function. It must also have no
+    exported via a direct ``GetAtt`` on that function, or built from its fixed
+    ``FunctionName``. It must also have no
     event source of any kind.
 
     Public, and it loads the template itself, because
@@ -474,8 +464,12 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
         if isinstance(body, dict)
     )
 
-    # (b) Install hook: ARN exported via a DIRECT GetAtt on this function,
-    # not merely a string that mentions it.
+    # (b) Install hook: ARN exported via a DIRECT GetAtt on this function, or
+    # built with Fn::Sub from this function's own fixed FunctionName (the feature
+    # platform's host functions, whose export must never change value) — not
+    # merely a string that mentions it.
+    fixed_name = ((resources[name].get("Properties") or {}).get("FunctionName")) or {}
+    fixed_name = fixed_name.get("Fn::Sub") if isinstance(fixed_name, dict) else None
     is_exported_hook = False
     for output in outputs.values():
         if not isinstance(output, dict) or not output.get("Export"):
@@ -486,6 +480,13 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
             target = attr.split(".")[0] if isinstance(attr, str) else str(attr[0])
             if target == name:
                 is_exported_hook = True
+        built = value.get("Fn::Sub") if isinstance(value, dict) else None
+        if (
+            isinstance(fixed_name, str)
+            and isinstance(built, str)
+            and built.endswith(f":function:{fixed_name}")
+        ):
+            is_exported_hook = True
 
     # (c) No event source of any kind.
     properties = resources[name].get("Properties") or {}
@@ -540,27 +541,25 @@ def test_exemptions_are_really_custom_resource_only(rel_path: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _custom_resource_log_groups(doc: dict) -> dict[str, set[str]]:
-    """``{function: log groups}`` for every custom-resource handler with a group.
+def _declared_log_groups(doc: dict) -> dict[str, set[str]]:
+    """``{function: log groups}`` for every function with a declared group.
 
-    A function counts when a ``ServiceToken`` in this template names it and its
-    ``LoggingConfig`` resolves to an ``AWS::Logs::LogGroup`` declared here. An
-    ``Fn::If`` between two groups yields both, and rule 5 needs a deny on each. CloudFormation sends each such function a ``Delete`` while it
-    deletes the stack, so these are the groups rule 5 is about. The functions in
-    ``CUSTOM_RESOURCE_ONLY`` declare no group and drop out on the second leg.
+    A function counts when its ``LoggingConfig`` resolves to an
+    ``AWS::Logs::LogGroup`` declared in this template. An ``Fn::If`` between two
+    groups yields both, and rule 5 needs a deny on each. The functions in
+    ``CUSTOM_RESOURCE_ONLY`` declare no group and are the only ones that drop out;
+    ``test_rule_5_universe_is_closed`` asserts that.
+
+    Rule 5 began (#1754) with custom-resource handlers only, the functions
+    CloudFormation is certain to invoke while it deletes the stack. Every other
+    function has the same exposure whenever its group is gone while it can still
+    run: a stack delete during a scheduled, queued or API-driven invocation, or a
+    group deleted by hand. #2736 widened the universe to every function.
     """
     resources = doc.get("Resources", {}) or {}
     log_groups = set(_log_groups(resources))
-    tokens: set[str] = set()
-    for body in resources.values():
-        if isinstance(body, dict):
-            tokens |= _referenced_logical_ids(
-                (body.get("Properties") or {}).get("ServiceToken")
-            )
     found: dict[str, set[str]] = {}
     for name, body in _functions(resources).items():
-        if name not in tokens:
-            continue
         groups = set()
         for branch in _branches(_logging_config_target(body)):
             if _resolves_exactly_to(branch, log_groups):
@@ -593,6 +592,27 @@ def _unconditional_statements(policy_items: Any) -> list[dict]:
         listed = listed if isinstance(listed, list) else [listed]
         statements.extend(s for s in listed if isinstance(s, dict))
     return statements
+
+
+def _statements_where_group_exists(policy_items: Any, condition: Any) -> list[dict]:
+    """Statements that deploy on every branch where a group with ``condition`` exists.
+
+    The unconditional ones, plus the true branch of a policy item wrapped in
+    ``Fn::If`` on exactly the group's own ``Condition``: the group exists only
+    when that condition holds, so a deny that deploys under it covers the group
+    wherever there is one to cover. Any other ``Fn::If`` is still left out.
+    """
+    if not isinstance(policy_items, list):
+        return []
+    usable = []
+    for item in policy_items:
+        branches = item.get("Fn::If") if isinstance(item, dict) else None
+        if isinstance(branches, list) and len(branches) == 3:
+            if condition is not None and branches[0] == condition:
+                usable.append(branches[1])
+        else:
+            usable.append(item)
+    return _unconditional_statements(usable)
 
 
 def _denies_creating(statement: dict, group: str) -> bool:
@@ -631,7 +651,12 @@ def _denies_creating(statement: dict, group: str) -> bool:
 
 
 def _check_rule_5(doc: dict) -> list[str]:
-    """Rule 5 (#1754): a custom-resource handler cannot recreate its own group.
+    """Rule 5 (#1754, #2736): no function can recreate its own declared group.
+
+    Every function with a declared group is checked (``_declared_log_groups``).
+    The case that motivated the rule is a custom-resource handler, and it is
+    the one worth reasoning through, because it shows why the deny is needed
+    even when nobody deletes a group by hand.
 
     Deleting the stack sends the handler a ``Delete``; Lambda delivers that
     invocation's last lines a few seconds after CloudFormation has deleted the
@@ -650,7 +675,7 @@ def _check_rule_5(doc: dict) -> list[str]:
     """
     resources = doc.get("Resources", {}) or {}
     problems = []
-    for name, groups in sorted(_custom_resource_log_groups(doc).items()):
+    for name, groups in sorted(_declared_log_groups(doc).items()):
         properties = resources[name].get("Properties") or {}
         role = properties.get("Role")
         if role is None:
@@ -669,8 +694,10 @@ def _check_rule_5(doc: dict) -> list[str]:
                 )
                 continue
             owner, items = role_id, (role_body.get("Properties") or {}).get("Policies")
-        statements = _unconditional_statements(items)
         for group in sorted(groups):
+            statements = _statements_where_group_exists(
+                items, (resources.get(group) or {}).get("Condition")
+            )
             if not any(_denies_creating(s, group) for s in statements):
                 problems.append(
                     f"{name}: {owner}'s policies do not deny logs:CreateLogGroup "
@@ -681,51 +708,52 @@ def _check_rule_5(doc: dict) -> list[str]:
 
 @pytest.mark.unit
 @pytest.mark.parametrize("rel_path", TEMPLATES)
-def test_custom_resource_functions_cannot_recreate_their_log_group(
+def test_functions_cannot_recreate_their_log_group(
     rel_path: str,
 ) -> None:
-    """Rule 5 (#1754): deleting the stack must not leave the group behind."""
+    """Rule 5 (#1754, #2736): a deleted group must stay deleted."""
     problems = _check_rule_5(_load(rel_path))
     assert not problems, (
-        f"{rel_path}: a custom-resource function's last log lines arrive after "
-        f"the stack delete removed its log group, and recreate it with no "
-        f"retention and no KMS key: {problems}. Add a Deny on "
-        f"logs:CreateLogGroup naming the group to the function's role (see "
+        f"{rel_path}: a function whose declared log group has been deleted (by a "
+        f"stack delete while it still runs, or by hand) recreates it on its next "
+        f"log delivery, with no retention and no KMS key: {problems}. Add a Deny "
+        f"on logs:CreateLogGroup naming the group to the function's role (see "
         f".claude/skills/infrastructure/SKILL.md)."
     )
 
 
 @pytest.mark.unit
-def test_rule_5_reaches_real_functions() -> None:
-    """Rule 5's universe is closed: every handler with a group is in it.
+def test_rule_5_universe_is_closed() -> None:
+    """Every function is in rule 5's universe or in ``CUSTOM_RESOURCE_ONLY``.
 
-    Walked independently of ``_custom_resource_log_groups``: any function some
-    resource's ``ServiceToken`` names that also has a ``LoggingConfig`` naming a
-    declared group must be in the universe with every such group. A derivation
-    that dropped members would leave rule 5 green over fewer functions.
+    Walked independently of ``_declared_log_groups``: any function whose
+    ``LoggingConfig`` names a declared group must be in the universe with every
+    such group, and any function outside the universe must be one the exemption
+    list names, so a function is never skipped without being accounted for. A
+    derivation that dropped members would leave rule 5 green over fewer
+    functions. ``test_every_template_with_lambdas_is_listed`` closes the other
+    axis, the set of templates.
     """
     total = 0
+    unaccounted = []
     for rel_path in TEMPLATES:
         doc = _load(rel_path)
         resources = doc.get("Resources", {}) or {}
         declared = set(_log_groups(resources))
-        universe = _custom_resource_log_groups(doc)
+        universe = _declared_log_groups(doc)
+        exempt = CUSTOM_RESOURCE_ONLY.get(rel_path, set())
         for name, body in _functions(resources).items():
-            targeted = any(
-                isinstance(other, dict)
-                and name
-                in _referenced_logical_ids(
-                    (other.get("Properties") or {}).get("ServiceToken")
-                )
-                for other in resources.values()
-            )
             named = _referenced_logical_ids(_logging_config_target(body)) & declared
-            if targeted and named:
+            if named:
                 assert universe.get(name) == named, (rel_path, name, universe.get(name))
                 total += 1
-        assert len(universe) == sum(
-            1 for name in universe if name in _functions(resources)
-        )
+            elif name not in exempt:
+                unaccounted.append(f"{rel_path}: {name}")
+        assert set(universe) <= set(_functions(resources))
+    assert not unaccounted, (
+        f"function(s) neither in rule 5's universe nor in CUSTOM_RESOURCE_ONLY: "
+        f"{unaccounted}"
+    )
     assert total, "rule 5 reaches no function at all"
 
 
@@ -1299,3 +1327,56 @@ def test_rule_5_needs_a_deny_on_every_group_an_fn_if_can_pick() -> None:
         "        LogGroup: !Ref G", "        LogGroup: !If [C, !Ref G, !Ref Other]"
     )
     assert _check_rule_5(_load_text(both)) == [], both
+
+
+@pytest.mark.unit
+def test_rule_5_covers_a_function_no_custom_resource_invokes() -> None:
+    """#2736: the universe is every function with a group, not only handlers."""
+    no_handler = _CR.format(policies="", extra="").replace(
+        "      ServiceToken: !GetAtt Handler.Arn", "      ServiceToken: arn:fixed"
+    )
+    assert "Handler.Arn" not in no_handler
+    assert _check_rule_5(_load_text(no_handler)) == [
+        "Handler: Handler's policies do not deny logs:CreateLogGroup on G"
+    ]
+
+
+_CONDITIONED = """
+Resources:
+  Handler:
+    Type: AWS::Serverless::Function
+    Condition: C
+    Properties:
+      LoggingConfig:
+        LogGroup: !Ref G
+      Role: !GetAtt R.Arn
+  G:
+    Type: AWS::Logs::LogGroup
+    Condition: C
+    Properties:
+      RetentionInDays: 30
+  R:
+    Type: AWS::IAM::Role
+    Properties:
+      Policies:
+        - !If
+          - {condition}
+          - PolicyName: p
+            PolicyDocument:
+              Statement:
+                - Effect: Deny
+                  Action: logs:CreateLogGroup
+                  Resource: {resource}
+          - !Ref AWS::NoValue
+"""
+
+
+@pytest.mark.unit
+def test_rule_5_accepts_a_deny_behind_the_groups_own_condition() -> None:
+    """A shared role may gate the deny on the group's Condition, and only that."""
+    good = _CONDITIONED.format(condition="C", resource=_BOTH)
+    assert _check_rule_5(_load_text(good)) == []
+    other = _CONDITIONED.format(condition="D", resource=_BOTH)
+    assert _check_rule_5(_load_text(other)) == [
+        "Handler: R's policies do not deny logs:CreateLogGroup on G"
+    ]

@@ -460,10 +460,22 @@ jobs:
 
   # The Terraform offline gate: translate template.yaml with terraform/translator,
   # then `init -backend=false` and `validate` the generated module with every pinned
-  # Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-  # it does need network access, for the binaries (verified against the published
-  # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-  # the providers. See scripts/terraform_check.py for what it does and does not prove.
+  # Terraform and OpenTofu release, then plan it offline with each Terraform release
+  # (`terraform test` against mock providers). It deploys nothing and needs no AWS
+  # credentials; it does need network access, for the binaries (verified against the
+  # published SHA256SUMS and the hashes committed in
+  # scripts/terraform_binaries.lock.json) and the providers. See
+  # scripts/terraform_check.py for what it does and does not prove. The job's name
+  # does not mention the plan step because it is a status-check context name,
+  # listed among the contexts the branch-protection checker expects; renaming it
+  # means changing that list and any branch protection that requires the context.
+  #
+  # The timeout leaves room for the offline plan, which runs one plan per pinned
+  # Terraform release and template variant, four at a time; the gate prints the
+  # plan step's wall time on its "== offline plan:" line. It is 60 minutes because
+  # the job's longest run had reached 35.9 minutes by December 2026, against the
+  # 40 it had, which left a slow runner or a slow registry no margin. GitLab's
+  # terraform_checks sets no timeout of its own and takes the project's default.
   #
   # This is also the only job with those binaries, so `make terraform-check` runs the
   # tests that need a real Terraform here (`make terraform-binary-tests`), with a
@@ -475,7 +487,7 @@ jobs:
   terraform_checks:
     name: Terraform Checks (offline translate + validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     permissions:
       contents: read
@@ -487,7 +499,7 @@ jobs:
       # Keep in step with TERRAFORM_*_VERSION / OPENTOFU_*_VERSION in the Makefile;
       # scripts/tests/test_ci_gate_parity.py fails if this, .gitlab-ci.yml and the
       # Makefile disagree.
-      TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.7.10 tofu@1.13.9"
+      TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.10.10 tofu@1.13.9"
       TERRAFORM_CHECK_CACHE: .cache/idp-terraform-check
 
     steps:
@@ -518,5 +530,82 @@ jobs:
           path: .cache/idp-terraform-check
           key: terraform-check-${{ runner.arch }}-${{ hashFiles('scripts/terraform_binaries.lock.json', 'terraform/translator/schemas/awscc.json') }}
 
-      - name: Translate offline, then init and validate with each binary
+      - name: Translate offline, then init, validate and mock-plan with each binary
         run: make terraform-check
+
+  # The workflows DMN engine (Java): compile, run its JUnit suite and build the jar,
+  # the same `mvn -B -q package` the workflows stack's CodeBuild project runs during
+  # deployment, where a failing test rolls the stack back. Before this job nothing
+  # built the engine before a deployment did, so a dependency bump that broke it
+  # (one Jackson module moved without the others) merged green. No path filter, so
+  # Dependabot's Maven pull requests run it and the context is always produced.
+  # Mirrors GitLab's `dmn_engine_checks`.
+  dmn_engine_checks:
+    name: DMN Engine Build and Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    container:
+      image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
+
+    steps:
+      # First: the Amazon Linux image ships neither make nor git, and
+      # actions/checkout needs git for a real clone.
+      - name: Install make and git
+        run: dnf install -y make git
+
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Cache the Maven repository
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/m2
+          key: dmn-engine-m2-${{ hashFiles('nested/workflows/src/dmn_engine/pom.xml') }}
+
+      - name: Build and test the DMN engine
+        run: make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$GITHUB_WORKSPACE/.cache/m2"
+
+  # The publish-time image build with real tools (`make images-smoke`): one arm64
+  # image per recipe, built twice into different directories with the second build's
+  # caches bypassed, then compared byte for byte, with the bytecode of every Python
+  # image read back and checked to be unchecked-hash. No AWS. It runs on the runner
+  # itself, not in a `container:`, because it needs the runner's Docker daemon; a
+  # COPY-only Dockerfile builds for arm64 on this x86_64 runner without emulation.
+  # IMAGES_SMOKE_REQUIRE_DOCKER makes an unreachable daemon a failure rather than a
+  # skip. The BuildKit image is pinned in images/base-images.lock.json and lives on
+  # Docker Hub; the repository variables BUILDKIT_IMAGE (a mirror copy, as
+  # <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS (PREFIX=REPLACEMENT, comma-
+  # separated) point the build at a mirror instead, to stay clear of Docker Hub's
+  # anonymous pull limits. Unset, they are empty and the pins apply.
+  # Mirrors GitLab's `images_smoke`.
+  images_smoke:
+    name: Image Build Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      # CPython 3.12 is the Lambda runtime's version, and the bytecode in the images
+      # must be written by it. Nothing is installed into it: the image build imports
+      # only the standard library, and scripts/images_smoke.py loads it by path.
+      - name: Set up Python 3.12
+        run: uv venv --python 3.12 .venv
+
+      - name: Build images twice and compare them
+        env:
+          IMAGES_SMOKE_REQUIRE_DOCKER: "1"
+          BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE }}
+          IDP_REGISTRY_MIRRORS: ${{ vars.IDP_REGISTRY_MIRRORS }}
+        run: make images-smoke PYTHON=.venv/bin/python

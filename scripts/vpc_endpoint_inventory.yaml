@@ -1,0 +1,667 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# The one maintained inventory of the AWS services (and the few other hosts) that
+# the solution's function code reaches, and how each is reached from a VPC whose
+# Lambda subnets have no 0.0.0.0/0 route.
+#
+# Loaded and validated by scripts/vpc_endpoint_inventory.py. What reads it:
+#
+#   * scripts/vpc-endpoints.yaml, scripts/create_vpc_endpoints.sh,
+#     scripts/deploy-vpc-endpoints.py and scripts/check-vpc-endpoints.sh are
+#     CHECKED against it by scripts/tests/test_vpc_endpoint_inventory.py and
+#     scripts/tests/test_vpc_endpoint_parameter_coverage.py. They are not
+#     generated: each has to run without this repository's Python tooling.
+#   * The endpoint tables in docs/vpc-secured-mode.md and
+#     docs/deployment-private-network.md are GENERATED from it:
+#       python3 scripts/vpc_endpoint_inventory.py --write-docs
+#   * The "needs egress" entries are the starting list for giving callers an
+#     egress path (python3 scripts/vpc_endpoint_inventory.py --needs-egress prints
+#     them). Direct boto3 callers in the scanned code, including functions
+#     written inline in a template, are complete (the test enforces it); indirect
+#     callers through idp_common, code outside the scan's scope (other
+#     feature-platform extensions), and non-boto3 calls are listed where known.
+#
+# Endpoint names were checked against the AWS PrivateLink documentation page
+# "AWS services that integrate with AWS PrivateLink"; whether each is available in
+# every Region and partition was not. An entry whose name is not on that page says
+# so in not_offered or needs_egress.
+#
+# The needs_egress entries decide which resources the EgressSubnetIds stack
+# parameter places on the egress subnets (scripts/vpc_egress.py resolves them): a
+# used_by item that names a function's code directory, a file inside it, or
+# <template>#<LogicalId> attaches that function. An item naming shared library
+# code attaches nothing by itself, so name the
+# functions that reach it through that code as well, as cognito-idp does, when they
+# should be attached.
+#
+# Fields of one entry:
+#
+#   name           Unique key: the endpoint suffix when there is one, otherwise the
+#                  service or host name.
+#   endpoint       com.amazonaws.<region>.<endpoint>. Absent when there is no endpoint
+#                  this stack's functions can use (needs_egress says why).
+#   type           Interface or Gateway (required with endpoint).
+#   boto3          boto3 service names that resolve to this entry. Every literal
+#                  service name in function code must be listed by exactly one
+#                  entry, and every name listed must still be found in that code.
+#   purpose        What the service is used for, in one line.
+#   used_by        Repository paths (function directories or idp_common modules),
+#                  or <template>#<LogicalId> for a function written inline, that
+#                  call it. For a "needs egress" entry
+#                  this list is complete for direct boto3 callers (the test
+#                  enforces it); otherwise it is a set of examples.
+#   used_by_note   Optional: callers this list cannot name (indirect callers,
+#                  "most functions").
+#   template       How scripts/vpc-endpoints.yaml offers it:
+#                    parameter: Create<Service>Endpoint
+#                    default:   true | false
+#                    deprecated: true   (optional; kept for old parameter files)
+#                  or  route_tables: true  for the Gateway endpoints, which the
+#                  template creates when RouteTableIds is set.
+#   create_script  How scripts/create_vpc_endpoints.sh offers it: default, or
+#                  optional (created with --with <endpoint>).
+#   needs_egress   Why an in-VPC caller cannot use an endpoint, so needs a NAT or
+#                  proxy route instead.
+#   not_offered    Why neither tool creates the endpoint even though one exists.
+#   note           Optional caveat shown in the documentation.
+#
+# Adding a service: add an entry, then either offer it in BOTH endpoint tools
+# (template parameter with default false, plus create_script: optional) or give a
+# needs_egress / not_offered reason. Regenerate the docs with --write-docs.
+
+entries:
+  # ── Gateway endpoints ─────────────────────────────────────────────────────
+  - name: s3
+    endpoint: s3
+    type: Gateway
+    boto3: [s3]
+    purpose: Document, configuration and result storage; CloudFormation custom-resource responses
+    used_by:
+      - src/lambda/queue_sender
+      - lib/idp_common_pkg/idp_common/s3
+    used_by_note: Most functions.
+    template: {route_tables: true}
+    create_script: default
+
+  - name: dynamodb
+    endpoint: dynamodb
+    type: Gateway
+    boto3: [dynamodb]
+    purpose: Tracking, configuration, concurrency and review tables
+    used_by:
+      - src/lambda/queue_processor
+      - lib/idp_common_pkg/idp_common/dynamodb
+    used_by_note: Most functions.
+    template: {route_tables: true}
+    create_script: default
+
+  # ── Interface endpoints offered by default ────────────────────────────────
+  - name: execute-api
+    endpoint: execute-api
+    type: Interface
+    boto3: []
+    purpose: The private REST API (and the Web UI when WebUIHosting=APIGateway), reached by browsers in the VPC
+    used_by: []
+    used_by_note: Browsers and other clients inside the VPC; no function calls it through boto3.
+    template: {parameter: CreateExecuteApiEndpoint, default: true}
+    create_script: optional
+
+  - name: sqs
+    endpoint: sqs
+    type: Interface
+    boto3: [sqs]
+    purpose: Document queue, review queues and test-run queues
+    used_by:
+      - src/lambda/queue_sender
+      - src/lambda/queue_processor
+      - lib/idp_common_pkg/idp_common/review_queues
+    template: {parameter: CreateSqsEndpoint, default: true}
+    create_script: default
+
+  - name: states
+    endpoint: states
+    type: Interface
+    boto3: [stepfunctions]
+    purpose: Starting, inspecting and stopping Step Functions workflows
+    used_by:
+      - src/lambda/queue_processor
+      - nested/api-resolvers/src/lambda/abort_workflow_resolver
+      - lib/idp_common_pkg/idp_common/monitoring
+    template: {parameter: CreateStatesEndpoint, default: true}
+    create_script: default
+
+  - name: kms
+    endpoint: kms
+    type: Interface
+    boto3: [kms]
+    purpose: Customer managed key checks (the image bootstrap's key check, the CloudFront decrypt-grant check) and signed pagination tokens
+    used_by:
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - src/lambda/customer_managed_kms_key_grant_check
+      - lib/idp_common_pkg/idp_common/page_tokens.py
+    used_by_note: Every call to a KMS-encrypted S3 object, table or queue also needs it.
+    template: {parameter: CreateKmsEndpoint, default: true}
+    create_script: default
+
+  - name: logs
+    endpoint: logs
+    type: Interface
+    boto3: [logs]
+    purpose: CloudWatch Logs API calls (error analysis log search, AgentCore gateway log groups)
+    used_by:
+      - src/lambda/agentcore_gateway_manager
+      - lib/idp_common_pkg/idp_common/monitoring
+    template: {parameter: CreateLogsEndpoint, default: true}
+    create_script: default
+
+  - name: bedrock-runtime
+    endpoint: bedrock-runtime
+    type: Interface
+    boto3: [bedrock-runtime]
+    purpose: Model invocation for classification, extraction, assessment, summarization, evaluation, rule validation and chat
+    used_by:
+      - lib/idp_common_pkg/idp_common/bedrock
+      - src/lambda/chat_stream_processor
+      - src/lambda/chat_with_document_processor
+    template: {parameter: CreateBedrockRuntimeEndpoint, default: true}
+    create_script: default
+
+  - name: ssm
+    endpoint: ssm
+    type: Interface
+    boto3: [ssm]
+    purpose: Parameter Store settings lookups
+    used_by:
+      - src/lambda/update_settings
+      - lib/idp_common_pkg/idp_common/utils
+    template: {parameter: CreateSsmEndpoint, default: true}
+    create_script: default
+
+  - name: ssmmessages
+    endpoint: ssmmessages
+    type: Interface
+    boto3: []
+    purpose: SSM Session Manager port forwarding to a test bastion
+    used_by: []
+    used_by_note: A Session Manager bastion only; no function calls it.
+    template: {parameter: CreateSsmMessagesEndpoint, default: true}
+    create_script: optional
+
+  - name: ec2messages
+    endpoint: ec2messages
+    type: Interface
+    boto3: []
+    purpose: SSM agent traffic for a test bastion
+    used_by: []
+    used_by_note: A Session Manager bastion only; no function calls it.
+    template: {parameter: CreateEc2MessagesEndpoint, default: true}
+    create_script: optional
+
+  - name: secretsmanager
+    endpoint: secretsmanager
+    type: Interface
+    boto3: [secretsmanager]
+    purpose: MCP credentials, external MCP agent secrets, OpenSearch index credentials
+    used_by:
+      - src/lambda/mcp_credential_manager
+      - src/lambda/mcp_identity_interceptor
+      - src/lambda/agentcore_mcp_handler
+      - lib/idp_common_pkg/idp_common/agents
+    template: {parameter: CreateSecretsManagerEndpoint, default: true}
+    create_script: optional
+
+  - name: lambda
+    endpoint: lambda
+    type: Interface
+    boto3: [lambda]
+    purpose: Function-to-function invocation (dispatcher, agents, decision models, hooks)
+    used_by:
+      - nested/api-resolvers/src/lambda/http_api_dispatcher
+      - lib/idp_common_pkg/idp_common/bedrock
+    template: {parameter: CreateLambdaEndpoint, default: true}
+    create_script: default
+
+  - name: events
+    endpoint: events
+    type: Interface
+    boto3: []
+    purpose: EventBridge
+    used_by: []
+    used_by_note: Offered by default by both tools; no function in the scanned code calls EventBridge through boto3.
+    template: {parameter: CreateEventsEndpoint, default: true}
+    create_script: default
+
+  - name: athena
+    endpoint: athena
+    type: Interface
+    boto3: [athena]
+    purpose: Reporting queries, the analytics agent and data-mart rollup
+    used_by:
+      - src/lambda/data_mart_rollup
+      - lib/idp_common_pkg/idp_common/agents
+    template: {parameter: CreateAthenaEndpoint, default: true}
+    create_script: optional
+
+  - name: textract
+    endpoint: textract
+    type: Interface
+    boto3: [textract]
+    purpose: Textract OCR, Textract Insights blueprints and its deploy-time OCR project
+    used_by:
+      - lib/idp_common_pkg/idp_common/ocr
+      - lib/idp_common_pkg/idp_common/blueprints
+      - src/lambda/textract_insights_ocr_project
+    template: {parameter: CreateTextractEndpoint, default: true}
+    create_script: default
+
+  - name: sts
+    endpoint: sts
+    type: Interface
+    boto3: [sts]
+    purpose: Role assumption (cross-account Bedrock, Blueprint mode) and caller identity
+    used_by:
+      - lib/idp_common_pkg/idp_common/bedrock
+      - lib/idp_common_pkg/idp_common/blueprints
+      - nested/bedrockkb/src/s3_vectors_manager
+    template: {parameter: CreateStsEndpoint, default: true}
+    create_script: default
+
+  - name: monitoring
+    endpoint: monitoring
+    type: Interface
+    boto3: [cloudwatch]
+    purpose: CloudWatch metrics and the deploy-time dashboard merge
+    used_by:
+      - src/lambda/workflow_tracker
+      - src/lambda/dashboard_merger
+      - lib/idp_common_pkg/idp_common/metrics
+    template: {parameter: CreateMonitoringEndpoint, default: true}
+    create_script: default
+
+  # ── The image bootstrap's endpoints, on by default in both tools ──────────
+  # The image bootstrap (ImageBootstrapFunction, from lib/idp_sdk) is the first
+  # function a create or an update runs. It also calls s3, dynamodb, lambda and
+  # kms, listed above.
+  - name: ecr.api
+    endpoint: ecr.api
+    type: Interface
+    boto3: [ecr]
+    purpose: The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update
+    used_by:
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - lib/idp_sdk/idp_sdk/_core/oci_ecr.py
+    template: {parameter: CreateEcrApiEndpoint, default: true}
+    create_script: default
+
+  - name: cloudformation
+    endpoint: cloudformation
+    type: Interface
+    boto3: [cloudformation]
+    purpose: The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration
+    used_by:
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - src/lambda/customer_managed_kms_key_grant_check
+      - src/lambda/data_mart_rollup
+      - lib/idp_common_pkg/idp_common/monitoring
+      - feature-platform/main-stack-extensions/lambdas/register_feature
+      - feature-platform/main-stack-extensions/lambdas/get_feature_launch_url
+    template: {parameter: CreateCloudFormationEndpoint, default: true}
+    create_script: default
+
+  # ── Created by default by create_vpc_endpoints.sh only ────────────────────
+  - name: glue
+    endpoint: glue
+    type: Interface
+    boto3: [glue]
+    purpose: Reporting catalog partitions and data-mart rollup
+    used_by:
+      - lib/idp_common_pkg/idp_common/reporting
+      - src/lambda/data_mart_rollup
+    template: {parameter: CreateGlueEndpoint, default: false}
+    create_script: default
+
+  # ── Optional endpoints (off by default in both tools) ─────────────────────
+  - name: sns
+    endpoint: sns
+    type: Interface
+    boto3: [sns]
+    purpose: Alert notifications (workflow failures, queue alarms, circuit breaker)
+    used_by:
+      - src/lambda/workflow_tracker
+      - src/lambda/queue_sender
+      - src/lambda/circuit_breaker_manager
+    template: {parameter: CreateSnsEndpoint, default: false}
+    create_script: optional
+
+  - name: servicequotas
+    endpoint: servicequotas
+    type: Interface
+    boto3: [service-quotas]
+    purpose: The capacity view and its alerts
+    used_by:
+      - src/lambda/calculate_capacity
+    template: {parameter: CreateServiceQuotasEndpoint, default: false}
+    create_script: optional
+
+  - name: tagging
+    endpoint: tagging
+    type: Interface
+    boto3: [resourcegroupstaggingapi]
+    purpose: Resource discovery by tag in the data-mart rollup
+    used_by:
+      - src/lambda/data_mart_rollup
+    template: {parameter: CreateTaggingEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-data-automation
+    endpoint: bedrock-data-automation
+    type: Interface
+    boto3: [bedrock-data-automation]
+    purpose: The deploy-time Bedrock Data Automation OCR project and Blueprint mode project management
+    used_by:
+      - src/lambda/bda_ocr_project
+      - lib/idp_common_pkg/idp_common/blueprints
+      - lib/idp_common_pkg/idp_common/ocr
+    note: Without it (and without egress) set EnableBDAOCRProject=false, or the deployment fails creating the OCR project.
+    template: {parameter: CreateBedrockDataAutomationEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-data-automation-runtime
+    endpoint: bedrock-data-automation-runtime
+    type: Interface
+    boto3: [bedrock-data-automation-runtime]
+    purpose: Blueprint mode on Bedrock Data Automation and the bda OCR backend
+    used_by:
+      - lib/idp_common_pkg/idp_common/blueprints
+      - lib/idp_common_pkg/idp_common/ocr
+      - patterns/unified/src/bda_processresults_function
+    template: {parameter: CreateBedrockDataAutomationRuntimeEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock
+    endpoint: bedrock
+    type: Interface
+    boto3: [bedrock]
+    purpose: Bedrock control plane (inference profile lookups, model fine-tuning)
+    used_by:
+      - lib/idp_common_pkg/idp_common/bedrock
+      - lib/idp_common_pkg/idp_common/model_finetuning
+      - src/lambda/finetuning_job_creator
+      - nested/api-resolvers/src/lambda/finetuning_jobs_resolver
+    template: {parameter: CreateBedrockEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-agent
+    endpoint: bedrock-agent
+    type: Interface
+    boto3: [bedrock-agent]
+    purpose: Document knowledge base ingestion (optional knowledge base stack)
+    used_by:
+      - nested/bedrockkb/src/start_ingestion_job_custom_resource
+      - nested/bedrockkb/src/s3_vectors_manager
+    template: {parameter: CreateBedrockAgentEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-agent-runtime
+    endpoint: bedrock-agent-runtime
+    type: Interface
+    boto3: [bedrock-agent-runtime]
+    purpose: Document knowledge base queries
+    used_by:
+      - nested/api-resolvers/src/lambda/query_knowledgebase_resolver
+    template: {parameter: CreateBedrockAgentRuntimeEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-agentcore-control
+    endpoint: bedrock-agentcore-control
+    type: Interface
+    boto3: [bedrock-agentcore-control]
+    purpose: AgentCore gateway and MCP credential provider management
+    used_by:
+      - src/lambda/agentcore_gateway_manager
+      - src/lambda/mcp_credential_manager
+      - src/lambda/mcp_interceptor_attach
+    template: {parameter: CreateBedrockAgentCoreControlEndpoint, default: false}
+    create_script: optional
+
+  - name: bedrock-agentcore
+    endpoint: bedrock-agentcore
+    type: Interface
+    boto3: []
+    purpose: AgentCore Code Interpreter sessions for the analytics agent
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents/analytics/tools/code_interpreter_tools.py
+    used_by_note: Called through the bedrock_agentcore SDK, so the boto3 scan cannot see it.
+    template: {parameter: CreateBedrockAgentCoreEndpoint, default: false}
+    create_script: optional
+
+  - name: rds-data
+    endpoint: rds-data
+    type: Interface
+    boto3: [rds-data]
+    purpose: Aurora vector store index setup (optional knowledge base stack)
+    used_by:
+      - nested/bedrockkb/src/opensearch_index_custom_resource
+    template: {parameter: CreateRdsDataEndpoint, default: false}
+    create_script: optional
+
+  - name: sagemaker.runtime
+    endpoint: sagemaker.runtime
+    type: Interface
+    boto3: [sagemaker-runtime]
+    purpose: Classification through a SageMaker endpoint you configure
+    used_by:
+      - lib/idp_common_pkg/idp_common/classification
+    template: {parameter: CreateSageMakerRuntimeEndpoint, default: false}
+    create_script: optional
+
+  - name: wafv2
+    endpoint: wafv2
+    type: Interface
+    boto3: [wafv2]
+    purpose: Updating the WAF IP set with the published Lambda service IP ranges (deploy time)
+    used_by:
+      - src/lambda/ipset_updater
+    used_by_note: No template deploys this function, so no deployed function calls wafv2 today.
+    template: {parameter: CreateWafv2Endpoint, default: false}
+    create_script: optional
+
+  - name: xray
+    endpoint: xray
+    type: Interface
+    boto3: [xray]
+    purpose: Trace lookups by the error analyzer agent and monitoring
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents
+      - lib/idp_common_pkg/idp_common/monitoring
+    template: {parameter: CreateXrayEndpoint, default: false}
+    create_script: optional
+
+  - name: s3vectors
+    endpoint: s3vectors
+    type: Interface
+    boto3: [s3vectors]
+    purpose: S3 Vectors index management (the knowledge base stack's default vector store, deploy time)
+    used_by:
+      - nested/bedrockkb/src/s3_vectors_manager
+    note: The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it.
+    template: {parameter: CreateS3VectorsEndpoint, default: false}
+    create_script: optional
+
+  # ── Endpoints neither tool creates ────────────────────────────────────────
+
+  - name: opensearchserverless
+    endpoint: aoss
+    type: Interface
+    boto3: [opensearchserverless]
+    purpose: OpenSearch Serverless index setup (optional knowledge base stack)
+    used_by:
+      - nested/bedrockkb/src/opensearch_index_custom_resource
+    not_offered: OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one.
+
+  - name: ecs
+    endpoint: ecs
+    type: Interface
+    boto3: [ecs]
+    purpose: Starting and reading the extension Terraform runner's task (Terraform host, EnableExtensionTerraformRunner=true)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    not_offered: Only ExtensionTerraformFunction calls it, and the egress subnets carry that function (see the iam entry), because the task it starts needs a route to IAM anyway.
+
+  - name: ec2
+    endpoint: ec2
+    type: Interface
+    boto3: [ec2]
+    purpose: Finding the default VPC's subnets, and reading VPC Block Public Access, for the extension Terraform runner on a host not in a VPC
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    not_offered: Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved.
+
+  # ── Retired: neither tool creates these ───────────────────────────────────
+  - name: codebuild
+    endpoint: codebuild
+    type: Interface
+    boto3: [codebuild]
+    purpose: Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish
+    used_by: []
+    used_by_note: No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys.
+    not_offered: No function this release deploys calls CodeBuild.
+
+  - name: ecr.dkr
+    endpoint: ecr.dkr
+    type: Interface
+    boto3: []
+    purpose: Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC
+    used_by: []
+    not_offered: Nothing in the VPC pulls or pushes images through the registry endpoint except the extension Terraform runner's task, which runs on the egress subnets (see the iam entry).
+
+  # ── Retired (kept so an older parameter file keeps deploying) ─────────────
+  - name: appsync-api
+    endpoint: appsync-api
+    type: Interface
+    boto3: []
+    purpose: Retired. AWS AppSync has been removed from the solution
+    used_by: []
+    template: {parameter: CreateAppSyncApiEndpoint, default: false, deprecated: true}
+
+  - name: appsync
+    endpoint: appsync
+    type: Interface
+    boto3: []
+    purpose: Retired. AWS AppSync has been removed from the solution
+    used_by: []
+    template: {parameter: CreateAppSyncControlEndpoint, default: false, deprecated: true}
+
+  # ── No usable endpoint: needs egress ──────────────────────────────────────
+  - name: cognito-idp
+    boto3: [cognito-idp]
+    purpose: User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens)
+    used_by:
+      - src/lambda/user_management
+      - src/lambda/user_sync
+      - src/lambda/external_idp_group_mapping
+      - src/lambda/mcp_credential_manager
+      - src/lambda/mcp_identity_interceptor
+      - lib/idp_common_pkg/idp_common/notifications/recipients.py
+      - lib/idp_common_pkg/idp_common/review_queues/annotators.py
+      - lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py
+      - src/lambda/workflow_tracker
+      - nested/api-resolvers/src/lambda/bulk_review_worker
+      - nested/api-resolvers/src/lambda/review_queues_resolver
+      - nested/api-resolvers/src/lambda/test_set_resolver
+      - nested/api-resolvers/src/lambda/bulk_review_resolver
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+      - src/lambda/webui_client_oauth_urls
+      - src/lambda/get_domain
+    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix.
+    needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
+
+  - name: iam
+    boto3: []
+    purpose: Creating, changing and deleting an extension's IAM roles when the extension Terraform runner applies its module (Terraform host, EnableExtensionTerraformRunner=true)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    used_by_note: The calls are Terraform's, from the runner's ECS task (feature-platform/main-stack-extensions/terraform_runner), which ExtensionTerraformFunction starts on the same subnets as itself; the function itself only starts the task. The task also pulls its image from ECR and calls the services of the extension's resources.
+    needs_egress: IAM is a global service whose API endpoint is not reachable through a VPC endpoint in most Regions, and an extension module creates IAM roles.
+
+  - name: cloudfront
+    boto3: [cloudfront]
+    purpose: Invalidating the Web UI's no-cache paths after each Web UI deployment (WebUIHosting=CloudFront)
+    used_by:
+      - src/lambda/webui_deployer
+    used_by_note: Best effort. Without a route the call fails once its retries time out, the deployer logs a warning and the deployment succeeds, and the distribution keeps serving the previous runtime-config.json and index.html until its cache expires.
+    needs_egress: CloudFront is a global service with no VPC endpoint.
+
+  - name: marketplace-entitlement
+    boto3: [marketplace-entitlement]
+    purpose: Feature entitlement checks and unsubscribe (feature platform)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/check_feature_entitlement
+      - feature-platform/main-stack-extensions/lambdas/unsubscribe_feature
+    needs_egress: AWS Marketplace Entitlement Service is not listed among the services that integrate with AWS PrivateLink.
+
+  - name: marketplace-agreement
+    boto3: [marketplace-agreement]
+    purpose: Buyer-side agreement lookup for feature entitlement (feature platform)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/check_feature_entitlement
+    needs_egress: The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`).
+
+  - name: huggingface.co
+    boto3: []
+    purpose: Downloading the sample test-set datasets at deploy time
+    used_by:
+      - src/lambda/docsplit_testset_deployer
+      - src/lambda/extractbenchpro_dataset_deployer
+      - src/lambda/fcc_dataset_deployer
+      - src/lambda/ocr_benchmark_deployer
+      - src/lambda/w2_dataset_deployer
+    needs_egress: A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress.
+
+  - name: mlflow-tracking-server
+    boto3: []
+    purpose: Logging evaluation runs to an MLflow tracking server (MlflowTrackingURI)
+    used_by:
+      - patterns/unified/src/mlflow_logger_function
+    needs_egress: Calls go through the mlflow client to the tracking server you configure. Whether a SageMaker managed MLflow server can be reached through an interface endpoint has not been verified for this inventory, so treat it as needing egress.
+
+  - name: opensearch-serverless-collection
+    boto3: []
+    purpose: Creating the vector index in the knowledge base's OpenSearch Serverless collection (KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, deploy time)
+    used_by:
+      - nested/bedrockkb/src/opensearch_index_custom_resource
+    used_by_note: Signed HTTPS to the collection endpoint `<collection-id>.<region>.aoss.amazonaws.com` through the opensearch-py client, so the boto3 scan cannot see it.
+    needs_egress: The knowledge base stack's network policy opens the collection to public access only, so a request through an OpenSearch Serverless VPC endpoint is refused.
+
+  - name: bedrock-mantle
+    boto3: []
+    purpose: OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS
+    used_by:
+      - lib/idp_common_pkg/idp_common/bedrock/openai_responses.py
+    used_by_note: Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it.
+    needs_egress: Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress.
+
+  - name: mcp.deepwiki.com
+    boto3: []
+    purpose: The code intelligence agent's DeepWiki MCP tool
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+    used_by_note: The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them.
+    needs_egress: A public internet host, not an AWS service.
+
+  - name: external-mcp-servers
+    boto3: []
+    purpose: External MCP agents connecting to the MCP server URLs you configure
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+    used_by_note: The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them.
+    needs_egress: The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted.

@@ -251,6 +251,10 @@
     "defaultMessage": "Packaging documents",
     "description": "Progress step under the Quick Start input while the attached documents are packaged for upload."
   },
+  "agentChat.quickStartUpload.policyUnconfirmed": {
+    "defaultMessage": "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
+    "description": "Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed."
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "defaultMessage": "Upload failed",
     "description": "Error under the Quick Start input when uploading the attached documents failed with no error message."
@@ -847,6 +851,14 @@
     "defaultMessage": "Open help panel",
     "description": "Screen-reader label of the button that opens the info panel."
   },
+  "blueprints.service.bedrockDataAutomation": {
+    "defaultMessage": "Amazon Bedrock Data Automation",
+    "description": "Name of an AWS service that Blueprint mode can run on (the default). A product name."
+  },
+  "blueprints.service.textractInsights": {
+    "defaultMessage": "Amazon Textract Insights",
+    "description": "Name of an AWS service that Blueprint mode can run on. A product name."
+  },
   "breadcrumbs.configuration.ariaLabel": {
     "defaultMessage": "Breadcrumbs",
     "description": "Screen-reader name of the breadcrumb navigation landmark on the Configuration pages."
@@ -1010,6 +1022,14 @@
   "breadcrumbs.uploadDocument.upload": {
     "defaultMessage": "Upload Documents",
     "description": "Last crumb of the breadcrumb trail on the Upload Documents page: the page itself."
+  },
+  "capacityPlanning.blueprintMode.noQuotaCause": {
+    "defaultMessage": "The configuration profile runs in Blueprint mode, which capacity planning does not support",
+    "description": "One item of the list of possible causes when the capacity calculation returned no quota requirements."
+  },
+  "capacityPlanning.blueprintMode.notSupported": {
+    "defaultMessage": "<strong>⚠️ Blueprint mode is not supported.</strong> This configuration profile processes documents with {service} (<code>use_aws_blueprints: true</code>). Capacity planning sizes the Pipeline mode steps (OCR, Classification, Extraction, Assessment, Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.",
+    "description": "Warning on the Capacity Planning page when the chosen configuration profile is in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights. <code> marks a configuration setting, which stays as is. \"Calculate Capacity Requirements\" names a button."
   },
   "capacityPlanning.escalationRate.description": {
     "defaultMessage": "Share of documents assumed to fail validation and be re-extracted with the escalation model. Used only until enough processed documents are available to measure the rate from metering. The results say which rate was used.",
@@ -2348,88 +2368,228 @@
     "description": "Button that removes the one-mapping filter from the change history."
   },
   "configuration.bdaSync.activateBody": {
-    "defaultMessage": "Activating version <strong>{profile}</strong> will first sync your IDP document classes to BDA blueprints, then set it as the active configuration profile.",
-    "description": "Warning in the dialog that confirms activating a configuration profile in BDA mode. {profile} is the profile name; <strong> marks it in bold."
+    "defaultMessage": "Activating version <strong>{profile}</strong> will first sync your IDP document classes to blueprints in {service}, then set it as the active configuration profile.",
+    "description": "Warning in the dialog that confirms activating a configuration profile in Blueprint mode. {profile} is the profile name; <strong> marks it in bold. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.bdaSync.activateHeader": {
     "defaultMessage": "Confirm Activate Profile",
-    "description": "Header of the dialog that confirms activating a configuration profile in BDA mode, which first syncs it to BDA."
+    "description": "Header of the dialog that confirms activating a configuration profile in Blueprint mode, which first syncs its blueprints to its project."
   },
   "configuration.bdaSync.activateNoProfile": {
     "defaultMessage": "No version selected. Please select a version to activate.",
     "description": "Warning in the activation dialog when no configuration profile is chosen."
   },
   "configuration.bdaSync.arnDescription": {
-    "defaultMessage": "Enter the ARN of the existing BDA Data Automation project.",
-    "description": "Hint under the BDA Project ARN field in the Sync to BDA dialog."
+    "defaultMessage": "Enter the ARN of the existing {service} project.",
+    "description": "Hint under the Blueprint project ARN field in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.bdaSync.arnInvalid": {
     "defaultMessage": "ARN must start with arn:aws",
-    "description": "Error under the BDA Project ARN field when the value is not an ARN. \"arn:aws\" is literal text."
+    "description": "Error under the Blueprint project ARN field when the value is not an ARN. \"arn:aws\" is literal text."
   },
   "configuration.bdaSync.arnLabel": {
-    "defaultMessage": "BDA Project ARN",
-    "description": "Label of the field, in the Sync to BDA dialog, for the ARN of the BDA project to sync to."
+    "defaultMessage": "Blueprint project ARN",
+    "description": "Label of the field, in the Sync blueprints to project dialog, for the ARN of the blueprint project to sync to."
   },
   "configuration.bdaSync.arnPlaceholder": {
     "defaultMessage": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
-    "description": "Placeholder of the BDA Project ARN field: the shape of a BDA project ARN. Keep it as is."
+    "description": "Placeholder of the Blueprint project ARN field when the profile selects Amazon Bedrock Data Automation: the shape of its project ARN. Keep it as is."
+  },
+  "configuration.bdaSync.arnPlaceholderTextractInsights": {
+    "defaultMessage": "arn:aws:textract:us-east-1:123456789012:project/...",
+    "description": "Placeholder of the Blueprint project ARN field when the profile selects Amazon Textract Insights: the shape of its project ARN. Keep it as is."
   },
   "configuration.bdaSync.cancel": {
     "defaultMessage": "Cancel",
-    "description": "Button that closes the BDA sync confirmation dialog without syncing or activating anything."
+    "description": "Button that closes the blueprint sync confirmation dialog without syncing or activating anything."
   },
   "configuration.bdaSync.confirmActivate": {
     "defaultMessage": "Confirm Activate",
-    "description": "Button that syncs the configuration profile to BDA and then activates it."
+    "description": "Button that syncs the configuration profile's blueprints to its project and then activates it."
   },
   "configuration.bdaSync.confirmSync": {
     "defaultMessage": "Confirm Sync",
-    "description": "Button in the Sync to BDA dialog that syncs the profile's document classes to the chosen BDA project."
+    "description": "Button in the Sync blueprints to project dialog that syncs the profile's document classes to the chosen blueprint project."
   },
   "configuration.bdaSync.createDescription": {
-    "defaultMessage": "A new BDA project will be automatically created for this configuration profile.",
-    "description": "Hint of the \"Create a new BDA project\" option in the Sync to BDA dialog."
+    "defaultMessage": "A new {service} project will be created automatically for this configuration profile.",
+    "description": "Hint of the \"Create a new blueprint project\" option in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.bdaSync.createLabel": {
-    "defaultMessage": "Create a new BDA project",
-    "description": "Sync to BDA dialog: the option that creates a new BDA project for the profile."
+    "defaultMessage": "Create a new blueprint project",
+    "description": "Sync blueprints to project dialog: the option that creates a new blueprint project for the profile."
   },
   "configuration.bdaSync.existingDescription": {
-    "defaultMessage": "Enter the ARN of an existing BDA project to sync to.",
-    "description": "Hint of the \"Use a different BDA project\" option in the Sync to BDA dialog."
+    "defaultMessage": "Enter the ARN of an existing {service} project to sync to.",
+    "description": "Hint of the \"Use a different blueprint project\" option in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.bdaSync.existingLabel": {
-    "defaultMessage": "Use a different BDA project",
-    "description": "Sync to BDA dialog: the option that syncs to another existing BDA project, given by its ARN."
+    "defaultMessage": "Use a different blueprint project",
+    "description": "Sync blueprints to project dialog: the option that syncs to another existing blueprint project, given by its ARN."
   },
   "configuration.bdaSync.linkedDescription": {
     "defaultMessage": "Update blueprints in the linked project: {arn}",
-    "description": "Hint of the \"Sync to linked project\" option. {arn} is the ARN of the linked BDA project."
+    "description": "Hint of the \"Sync to linked project\" option. {arn} is the ARN of the linked blueprint project."
   },
   "configuration.bdaSync.linkedLabel": {
     "defaultMessage": "Sync to linked project",
-    "description": "Sync to BDA dialog: the option that updates the BDA project already linked to the profile."
+    "description": "Sync blueprints to project dialog: the option that updates the blueprint project already linked to the profile."
   },
   "configuration.bdaSync.noLinkedProject": {
-    "defaultMessage": "No BDA project is linked to this version.",
-    "description": "Hint of the disabled \"Sync to linked project\" option when the profile has no linked BDA project."
+    "defaultMessage": "No blueprint project is linked to this version.",
+    "description": "Hint of the disabled \"Sync to linked project\" option when the profile has no linked blueprint project."
   },
   "configuration.bdaSync.projectDescription": {
-    "defaultMessage": "Choose how to sync your configuration to BDA.",
-    "description": "Hint under the BDA Project choice in the Sync to BDA dialog."
+    "defaultMessage": "Choose which blueprint project to sync your configuration to.",
+    "description": "Hint under the Blueprint project choice in the Sync blueprints to project dialog."
   },
   "configuration.bdaSync.projectLabel": {
-    "defaultMessage": "BDA Project",
-    "description": "Label of the choice, in the Sync to BDA dialog, of which BDA project to sync to."
+    "defaultMessage": "Blueprint project",
+    "description": "Label of the choice, in the Sync blueprints to project dialog, of which blueprint project to sync to."
   },
   "configuration.bdaSync.syncBody": {
-    "defaultMessage": "This will sync your IDP document classes as BDA blueprints for version <strong>{profile}</strong>.",
-    "description": "Information in the Sync to BDA dialog. {profile} is the configuration profile name; <strong> marks it in bold."
+    "defaultMessage": "This will sync your IDP document classes as blueprints in {service} for version <strong>{profile}</strong>.",
+    "description": "Information in the Sync blueprints to project dialog. {profile} is the configuration profile name; <strong> marks it in bold. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.bdaSync.syncHeader": {
-    "defaultMessage": "Sync to BDA",
-    "description": "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints."
+    "defaultMessage": "Sync blueprints to project",
+    "description": "Header of the dialog that syncs a configuration profile's document classes to the blueprints of its blueprint project, opened from the Actions menu item of the same name."
+  },
+  "configuration.blueprints.creatingBody": {
+    "defaultMessage": "Creating a {service} project and syncing blueprints... This may take a few moments. The project ARN will appear once creation is complete.",
+    "description": "Body of the banner shown while a blueprint project is being created, beside a spinner. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
+  },
+  "configuration.blueprints.creatingHeader": {
+    "defaultMessage": "Blueprint project creation in progress",
+    "description": "Header of the banner shown while a blueprint project is being created for the configuration profile."
+  },
+  "configuration.blueprints.fromArnLabel": {
+    "defaultMessage": "Blueprint project ARN",
+    "description": "Label of the field, in the Sync blueprints from project dialog, for the ARN of the blueprint project to sync from."
+  },
+  "configuration.blueprints.fromArnOptional": {
+    "defaultMessage": "Optional — leave empty to use the linked project.",
+    "description": "Hint under the Blueprint project ARN field when the profile has a linked blueprint project."
+  },
+  "configuration.blueprints.fromArnRequired": {
+    "defaultMessage": "Enter the ARN of the {service} project to sync from.",
+    "description": "Hint under the Blueprint project ARN field when the profile has no linked blueprint project. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
+  },
+  "configuration.blueprints.fromCancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the Sync blueprints from project dialog without syncing."
+  },
+  "configuration.blueprints.fromConfirm": {
+    "defaultMessage": "Sync blueprints",
+    "description": "Button of the Sync blueprints from project dialog that imports the project's blueprints as document classes."
+  },
+  "configuration.blueprints.fromHeader": {
+    "defaultMessage": "Sync blueprints from project",
+    "description": "Header of the dialog that imports the blueprints of a blueprint project as the configuration profile's document classes, opened from the Actions menu item of the same name."
+  },
+  "configuration.blueprints.fromLinkedProject": {
+    "defaultMessage": "Syncing from linked project: <code>{arn}</code>. You can enter a different ARN below to override.",
+    "description": "Sync blueprints from project dialog, when the profile has a linked blueprint project. {arn} is its ARN; <code> shows it in a code font."
+  },
+  "configuration.blueprints.fromMergeDescription": {
+    "defaultMessage": "Import project blueprints into configuration profile. Existing classes will be kept.",
+    "description": "Hint of the Merge sync mode in the Sync blueprints from project dialog."
+  },
+  "configuration.blueprints.fromMergeLabel": {
+    "defaultMessage": "Merge",
+    "description": "Sync blueprints from project dialog: the sync mode that keeps the existing classes."
+  },
+  "configuration.blueprints.fromModeDescription": {
+    "defaultMessage": "Choose how blueprints are applied to your configuration profile.",
+    "description": "Hint under the Sync mode choice in the Sync blueprints from project dialog."
+  },
+  "configuration.blueprints.fromModeLabel": {
+    "defaultMessage": "Sync mode",
+    "description": "Label of the choice, in the Sync blueprints from project dialog, between Replace and Merge."
+  },
+  "configuration.blueprints.fromNoLinkedProject": {
+    "defaultMessage": "No blueprint project is currently linked to this configuration profile. Enter the ARN of the {service} project to import blueprints from. The project will be linked to this version for future syncs.",
+    "description": "Sync blueprints from project dialog, when the profile has no linked blueprint project. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
+  },
+  "configuration.blueprints.fromReplaceDescription": {
+    "defaultMessage": "Align configuration profile with the blueprint project. Classes not in the project will be removed.",
+    "description": "Hint of the Replace sync mode in the Sync blueprints from project dialog."
+  },
+  "configuration.blueprints.fromReplaceLabel": {
+    "defaultMessage": "Replace",
+    "description": "Sync blueprints from project dialog: the sync mode that removes classes the project does not have."
+  },
+  "configuration.blueprints.fromReplaceWarning": {
+    "defaultMessage": "<strong>Replace</strong> mode will remove all document classes in this configuration profile that are not in the blueprint project.",
+    "description": "Warning in the Sync blueprints from project dialog while Replace is chosen. The bold text names that option."
+  },
+  "configuration.blueprints.lastSynced": {
+    "defaultMessage": "— Last synced: {time}",
+    "description": "Follows the linked blueprint project's ARN in the banner. {time} is the date and time of the last sync."
+  },
+  "configuration.blueprints.linkedHeader": {
+    "defaultMessage": "Blueprint project linked",
+    "description": "Header of the banner on a configuration profile in Blueprint mode that has a linked blueprint project."
+  },
+  "configuration.blueprints.linkedNeedsSyncHeader": {
+    "defaultMessage": "Blueprint project linked — sync required",
+    "description": "Header of the banner on a configuration profile in Blueprint mode whose linked blueprint project may be out of sync with its document classes."
+  },
+  "configuration.blueprints.linkedProject": {
+    "defaultMessage": "Blueprint project ({service}):",
+    "description": "Label before the ARN of the configuration profile's linked blueprint project, in the banner on a profile in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
+  },
+  "configuration.blueprints.menuSyncFrom": {
+    "defaultMessage": "Sync blueprints from project…",
+    "description": "Item of the Actions menu on a configuration profile in Blueprint mode: opens the dialog that imports the blueprints of the profile's blueprint project as document classes."
+  },
+  "configuration.blueprints.menuSyncTo": {
+    "defaultMessage": "Sync blueprints to project…",
+    "description": "Item of the Actions menu on a configuration profile in Blueprint mode: opens the dialog that syncs the profile's document classes to the blueprints of its blueprint project."
+  },
+  "configuration.blueprints.needsSyncBody": {
+    "defaultMessage": "Configuration and blueprint project may be out of sync. Use <strong>Sync blueprints to project</strong> to push your configuration classes as blueprints, or <strong>Sync blueprints from project</strong> to import existing project blueprints as configuration classes.",
+    "description": "Body of the banner on a configuration profile whose blueprint project may be out of sync. Each bold text names an item of the Actions menu."
+  },
+  "configuration.blueprints.noProjectBody": {
+    "defaultMessage": "Blueprint mode is on, with {service}, but no blueprint project is linked to this version. Use <strong>Sync blueprints to project</strong> to create or link a project, or <strong>Sync blueprints from project</strong> to import blueprints from an existing project.",
+    "description": "Body of the warning on a configuration profile in Blueprint mode that has no linked blueprint project. Each bold text names an item of the Actions menu. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
+  },
+  "configuration.blueprints.noProjectHeader": {
+    "defaultMessage": "Blueprint mode on — no project linked",
+    "description": "Header of the warning on a configuration profile in Blueprint mode that has no linked blueprint project."
+  },
+  "configuration.blueprints.syncErrorHeader": {
+    "defaultMessage": "Blueprint sync error",
+    "description": "Header of the error banner when syncing a configuration profile's document classes with its blueprint project failed."
+  },
+  "configuration.blueprints.syncStatus": {
+    "defaultMessage": "— Status: <strong>{status}</strong>",
+    "description": "Follows the linked blueprint project's ARN in the banner: the project's sync status as the server records it, for example in-sync. <strong> marks it in bold."
+  },
+  "configuration.blueprints.syncSucceededHeader": {
+    "defaultMessage": "Blueprint sync completed successfully",
+    "description": "Header of the success banner after syncing a configuration profile's document classes with its blueprint project."
+  },
+  "configuration.blueprints.syncedBoth": {
+    "defaultMessage": "Document classes have been synchronized in both directions.",
+    "description": "Success message after a two-way blueprint sync, when the server gave no message of its own."
+  },
+  "configuration.blueprints.syncedFrom": {
+    "defaultMessage": "Document classes have been synchronized from the blueprint project.",
+    "description": "Success message after Sync blueprints from project, when the server gave no message of its own."
+  },
+  "configuration.blueprints.syncedTo": {
+    "defaultMessage": "Document classes have been synchronized to the blueprint project.",
+    "description": "Success message after Sync blueprints to project, when the server gave no message of its own."
+  },
+  "configuration.builder.blueprintModeOff": {
+    "defaultMessage": "Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.",
+    "description": "Warning under the Blueprint mode toggle of the configuration form after it was turned off and not yet saved."
+  },
+  "configuration.builder.blueprintModeOn": {
+    "defaultMessage": "Switching to Blueprint mode replaces the OCR / Classification / Extraction steps with {service}. Those sections are hidden and the Blueprint mode settings apply instead. Save to keep this change.",
+    "description": "Warning under the Blueprint mode toggle of the configuration form after it was turned on and not yet saved. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "configuration.builder.generateWritersOnly": {
     "defaultMessage": "Generating a test set is available to Admins and Authors.",
@@ -2472,8 +2632,8 @@
     "description": "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name."
   },
   "configuration.layout.syncAction": {
-    "defaultMessage": "sync this profile with BDA",
-    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when Sync from BDA or Sync to BDA on a configuration profile failed."
+    "defaultMessage": "sync this profile's blueprints",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when Sync blueprints from project or Sync blueprints to project on a configuration profile failed."
   },
   "configuration.layout.unsavedChanges": {
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
@@ -2708,16 +2868,16 @@
     "description": "Header of the warning, in the Create New Profile dialog, that the file sets an unknown section splitting value."
   },
   "configuration.profiles.syncAction": {
-    "defaultMessage": "sync this profile to BDA",
-    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when the sync to BDA that runs before a BDA profile is activated failed."
+    "defaultMessage": "sync this profile's blueprints",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when the blueprint sync that runs before a profile in Blueprint mode is activated failed."
   },
   "configuration.profiles.syncErrorHeader": {
-    "defaultMessage": "BDA/IDP sync error",
-    "description": "Header of the error shown when activating a BDA profile could not sync its document classes to BDA first."
+    "defaultMessage": "Blueprint sync error",
+    "description": "Header of the error shown when activating a configuration profile in Blueprint mode could not first sync its document classes to its blueprint project."
   },
   "configuration.profiles.syncFailedGeneric": {
     "defaultMessage": "Sync operation failed",
-    "description": "Error when the sync to BDA before activating a profile failed and the server gave no reason."
+    "description": "Error when the blueprint sync before activating a profile failed and the server gave no reason."
   },
   "configuration.promptPreview.about.body": {
     "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
@@ -3075,6 +3235,10 @@
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."
   },
+  "configuration.toolsPanel.savingAndActions": {
+    "defaultMessage": "<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.",
+    "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu."
+  },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",
     "description": "Constraint text under the policy group field. {maxLength} is the maximum length (64)."
@@ -3356,8 +3520,8 @@
     "description": "Why Use As Evaluation Baseline on the document page is unavailable while its request to copy the document to the evaluation baseline is on its way."
   },
   "documentActions.reasons.bdaReprocess": {
-    "defaultMessage": "Not available in BDA mode: reprocessing would leave the changed sections without extracted data.",
-    "description": "Why an action of the document page that reprocesses the document is unavailable for a document processed with Bedrock Data Automation (BDA)."
+    "defaultMessage": "Not available in Blueprint mode: reprocessing would leave the changed sections without extracted data.",
+    "description": "Why an action of the document page that reprocesses the document is unavailable for a document processed in Blueprint mode, the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights)."
   },
   "documentActions.reasons.choosePages": {
     "defaultMessage": "Choose at least one page",
@@ -3918,6 +4082,14 @@
   "documents.chat.model.label": {
     "defaultMessage": "Model",
     "description": "Label of the model picker in the document chat panel."
+  },
+  "documents.chat.model.lambdaHook": {
+    "defaultMessage": "Custom Lambda function (LambdaHook)",
+    "description": "Shown in place of the chat model picker when the configuration profile sends every chat question to a custom Lambda function (the LambdaHook option) instead of a model."
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "defaultMessage": "Set by configuration profile \"{profile}\". Each answer appears when the function returns it, not word by word.",
+    "description": "Hint under the chat model name when the configuration profile sends chat to a custom Lambda function, whose answers arrive whole rather than streamed. {profile} is the name of the configuration profile."
   },
   "documents.chat.model.pending": {
     "defaultMessage": "(pending)",
@@ -5687,6 +5859,10 @@
     "defaultMessage": "View Page Text",
     "description": "Item of a page row's menu that shows the page's text, read-only."
   },
+  "documents.panel.field.blueprintService": {
+    "defaultMessage": "Blueprint service",
+    "description": "Document Details field label for the AWS service that processed the document in Blueprint mode (Amazon Bedrock Data Automation or Amazon Textract Insights). Shown only for a document processed in Blueprint mode."
+  },
   "documents.panel.field.completed": {
     "defaultMessage": "Completed",
     "description": "Document Details field label for the time processing completed."
@@ -5800,8 +5976,8 @@
     "description": "Beside the refresh buttons in Reports › Processing Flow on the document page: the dialog reloads the execution every 10 seconds. Keep the emoji."
   },
   "documents.processingFlow.beginningBda": {
-    "defaultMessage": "Bedrock Data Automation",
-    "description": "Name of the first processing step of a document processed in BDA mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. Bedrock Data Automation is the name of an AWS service."
+    "defaultMessage": "Blueprint processing",
+    "description": "Name of the first processing step of a document processed in Blueprint mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. The step runs on Amazon Bedrock Data Automation or Amazon Textract Insights, whichever the profile selects."
   },
   "documents.processingFlow.beginningPipeline": {
     "defaultMessage": "OCR",
@@ -6628,8 +6804,8 @@
     "description": "Shown in the edit page's Processing Report in place of a value the section's report does not record: a percentage, the extraction model, the action taken when schema validation fails, or the table parser's success rate."
   },
   "documents.reprocessModal.bdaNote": {
-    "defaultMessage": "<strong>NOTE:</strong> To ensure that BDA project blueprints are aligned with your selected configuration profile, be sure to execute \"Sync To BDA\" for your configuration profile from the View/Edit Configuration page.",
-    "description": "Reminder in the Reprocess dialog for a profile in BDA mode; \"Sync To BDA\" names a button and \"View/Edit Configuration\" a page."
+    "defaultMessage": "<strong>NOTE:</strong> To ensure that the blueprints of the {service} project are aligned with your selected configuration profile, be sure to run \"Sync blueprints to project\" for your configuration profile from the View/Edit Configuration page.",
+    "description": "Reminder in the Reprocess dialog for a profile in Blueprint mode; \"Sync blueprints to project\" names an item of the Actions menu and \"View/Edit Configuration\" a page. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights."
   },
   "documents.reprocessModal.cancel": {
     "defaultMessage": "Cancel",
@@ -7356,8 +7532,8 @@
     "description": "Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file."
   },
   "documents.upload.autoImport.alreadyImported": {
-    "defaultMessage": "This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
-    "description": "Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile."
+    "defaultMessage": "This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
+    "description": "Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile."
   },
   "documents.upload.autoImport.hint": {
     "defaultMessage": "This sample is tuned for the “{configId}” library configuration, which is not yet imported. It will be saved as a new configuration profile and selected for processing.",
@@ -7366,6 +7542,10 @@
   "documents.upload.autoImport.label": {
     "defaultMessage": "Also import and use its configuration ({configId})",
     "description": "Checkbox label: also import the library configuration the selected sample is tuned for, and process the sample with it. {configId} is the name of that configuration."
+  },
+  "documents.upload.autoImport.unavailable": {
+    "defaultMessage": "The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.",
+    "description": "Error when the configuration a sample is tuned for could not be read from the configuration library. The commonest cause is a stack-managed profile outside the user's configuration scope, which has no library copy. {configId} is the profile name; the quoted phrase is the checkbox label above it."
   },
   "documents.upload.errorNoFiles": {
     "defaultMessage": "Please select at least one file to upload",
@@ -7803,6 +7983,42 @@
     "defaultMessage": "Edit the document or view its source",
     "description": "Screen-reader name of the Edit | View switch, first in the edit page's action bar."
   },
+  "editScreen.caseItem.action.reject": {
+    "defaultMessage": "reject the item",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Reject failed on a case item's page."
+  },
+  "editScreen.caseItem.due": {
+    "defaultMessage": "Due",
+    "description": "Label, in a case item's Review information panel, of when the item is due: a date and time, or a dash when none is set."
+  },
+  "editScreen.caseItem.primaryHint": {
+    "defaultMessage": "Finish the review: submit your answers to the workflow.",
+    "description": "Hint of Submit in the action bar of a case item's page. Submit opens a dialog that asks for a reason and a note."
+  },
+  "editScreen.caseItem.rejectBody": {
+    "defaultMessage": "The review ends and the item is rejected. The workflow gets the rejection, with the answers you gave.",
+    "description": "Text of the dialog that Reject opens on a case item's page: what rejecting the item does."
+  },
+  "editScreen.caseItem.rejectHeader": {
+    "defaultMessage": "Reject this item",
+    "description": "Title of the dialog that Reject opens on a case item's page, which asks why the item is rejected."
+  },
+  "editScreen.caseItem.rejectHint": {
+    "defaultMessage": "End the review and reject this item. A reason is asked for first.",
+    "description": "Hover text of Reject in the action bar of a case item's page while it is available."
+  },
+  "editScreen.caseItem.step": {
+    "defaultMessage": "Step",
+    "description": "Label, in a case item's Review information panel, of the title of the workflow step that put the item in review (its id on an item created before titles were kept)."
+  },
+  "editScreen.caseItem.submitted": {
+    "defaultMessage": "{name} was submitted.",
+    "description": "Notice shown as a case item's page closes after Submit ended the review. {name} is the item's title."
+  },
+  "editScreen.caseItem.workflow": {
+    "defaultMessage": "Workflow",
+    "description": "Label, in a case item's Review information panel, of the name of the workflow its case runs (its id on an item created before names were kept). A case item is a review item about a step of a workflow case, such as an insurance claim."
+  },
   "editScreen.directEdit.baselineCopying": {
     "defaultMessage": "Copying {name} to the evaluation baseline. Its evaluation status shows when the copy is done.",
     "description": "Notice after Use As Evaluation Baseline on a document's edit page started copying the document to the evaluation baseline. {name} is the document's file name."
@@ -7908,8 +8124,8 @@
     "description": "Button of the dialog that asks before unsaved changes are lost: it closes the dialog and keeps the changes."
   },
   "editScreen.documentStatus.bdaRegroup": {
-    "defaultMessage": "Page grouping cannot be changed for a document processed with Bedrock Data Automation (BDA). Field values can still be edited.",
-    "description": "Why Edit Page Grouping is unavailable for a document processed with Bedrock Data Automation (BDA), the name of an AWS service."
+    "defaultMessage": "Page grouping cannot be changed for a document processed in Blueprint mode. Field values can still be edited.",
+    "description": "Why Edit Page Grouping is unavailable for a document processed in Blueprint mode, the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights)."
   },
   "editScreen.documentStatus.inReviewShort": {
     "defaultMessage": "This document is in a review queue",
@@ -8311,6 +8527,90 @@
     "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "defaultMessage": "Choose Apply edits before opening another section, so your edits to the real values are kept.",
+    "description": "Reason shown on the disabled Section menu of the edit page while edits made in the Show real values view have not been applied yet."
+  },
+  "editScreen.protectedValues.applyEdits": {
+    "defaultMessage": "Apply edits",
+    "description": "Button beside the Show real values toggle. Converts the edits made while real values are shown back to tokens and applies them to the section, which then saves as usual."
+  },
+  "editScreen.protectedValues.applyFailedBody": {
+    "defaultMessage": "Nothing was saved, and your edits are kept here. Choose Apply edits to try again.",
+    "description": "Body of the error shown when converting edits made to real values back to tokens failed. The edits are still on screen."
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "defaultMessage": "Your edits could not be turned into tokens",
+    "description": "Header of the error shown, above the fields that still show real values, when converting the edits made there back to tokens failed (for example the service was briefly unavailable)."
+  },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "defaultMessage": "The edits you made while real values were shown were not applied, and trying again will not apply them.",
+    "description": "Line added to the notice when Apply edits failed for a reason a retry cannot fix (retention passed, nothing stored, value protection not set up, or a value the view cannot turn back into a token), so the typed edits were discarded."
+  },
+  "editScreen.protectedValues.errorBody": {
+    "defaultMessage": "Nothing was changed. Try again, or ask an administrator to check your access.",
+    "description": "Body of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.errorHeader": {
+    "defaultMessage": "Real values could not be shown",
+    "description": "Header of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.expiredBody": {
+    "defaultMessage": "This document's real values were removed when their retention period ended. The fields show tokens.",
+    "description": "Body of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.expiredHeader": {
+    "defaultMessage": "Real values are no longer available",
+    "description": "Header of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.notProtectedBody": {
+    "defaultMessage": "Showing real values is not set up for this document's configuration profile, so the fields show tokens.",
+    "description": "Notice shown when a reviewer turns on Show real values but the document's configuration profile has no value_protection section naming the PII tokenizer."
+  },
+  "editScreen.protectedValues.originalPageAlt": {
+    "defaultMessage": "Original page {page}",
+    "description": "Alternative text of an original page image shown while real values are shown. {page} is the page number."
+  },
+  "editScreen.protectedValues.originalPagesHeader": {
+    "defaultMessage": "Original pages",
+    "description": "Heading above the original page images shown while real values are shown."
+  },
+  "editScreen.protectedValues.pagesOmitted": {
+    "defaultMessage": "{omitted, plural, one {# more page has} other {# more pages have}} no original image here: the view shows originals for at most 200 pages.",
+    "description": "Line under the original page images when the section has more pages than the real-values view returns originals for. {omitted} is the number of pages left out."
+  },
+  "editScreen.protectedValues.revealedBody": {
+    "defaultMessage": "Opening this view was recorded. Edits you make here are turned back into tokens when you choose Apply edits or turn real values off; real values are never saved.",
+    "description": "Body of the notice shown while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealedHeader": {
+    "defaultMessage": "Real values are shown",
+    "description": "Header of the notice above the fields while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealing": {
+    "defaultMessage": "Loading real values",
+    "description": "Spinner text while the real values of a tokenized section are fetched."
+  },
+  "editScreen.protectedValues.showRealValues": {
+    "defaultMessage": "Show real values",
+    "description": "Toggle in the header of the edit page's section editor, shown only to a user allowed to see real values and only when the section holds PII tokens. Switches the fields and page images from tokens such as [PII_NAME_0001] to the original values."
+  },
+  "editScreen.protectedValues.structuralBody": {
+    "defaultMessage": "Rows or fields holding tokens were added or removed while real values were shown, so none of the edits made there were applied. Add or remove rows with real values turned off, then turn them on to edit the values.",
+    "description": "Body of the error shown when edits made while real values were shown added or removed rows (or other structure) holding PII tokens, which cannot be converted back to tokens."
+  },
+  "editScreen.protectedValues.unavailableBody": {
+    "defaultMessage": "No real values are stored for this document: they passed their retention period, or were never stored. The fields show tokens.",
+    "description": "Body of the warning shown when no real values are stored for a tokenized document; the two causes cannot be told apart once the document's records are gone."
+  },
+  "editScreen.protectedValues.unavailableHeader": {
+    "defaultMessage": "Real values are not available",
+    "description": "Header of the warning shown when no real values are stored for a tokenized document."
+  },
+  "editScreen.protectedValues.unresolvedBody": {
+    "defaultMessage": "Some fields hold a token that could not be restored, so they show the token.",
+    "description": "Extra line in the real-values notice when a model altered a token and it could not be matched to a value."
+  },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
     "description": "Hint in the Visual Editor tab of the edit page's section editor while Show Evaluation is off and the document has an evaluation baseline. <b>Show Evaluation</b> names the toggle in the editor's header."
@@ -8684,8 +8984,8 @@
     "description": "Help panel note on the edit page's action bar, first in the list under the Process Changes note: what Process Changes does on a document that is not in a review queue. The run is the processing run it starts; its steps are processing steps."
   },
   "editScreen.toolsPanel.button.processChangesQueueItem": {
-    "defaultMessage": "On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in BDA mode).",
-    "description": "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; BDA mode is the processing mode that uses Bedrock Data Automation."
+    "defaultMessage": "On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in Blueprint mode).",
+    "description": "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; Blueprint mode is the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights)."
   },
   "editScreen.toolsPanel.button.processChangesTestStudio": {
     "defaultMessage": "On a Test Studio document, it also writes the labels as reviewed ground truth. When no draft version of the set is open, it asks first and opens the next version, leaving the current one as it is.",
@@ -8782,6 +9082,286 @@
   "editScreen.toolsPanel.title": {
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
+  },
+  "featurePage.landing.update": {
+    "defaultMessage": "Update",
+    "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
+  },
+  "featurePage.landing.updateAvailable": {
+    "defaultMessage": "Update available: v{version}",
+    "description": "One-line notice above the extension that is the home page of the application, shown only when a newer version of the extension is published. {version} is that version number, such as 1.2.0."
+  },
+  "featurePage.landing.updateWithTerraform": {
+    "defaultMessage": "Update with Terraform",
+    "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates the extension."
+  },
+  "featurePage.terraform.actionLabel": {
+    "defaultMessage": "Action",
+    "description": "Label of the field that says whether the run installs, updates or uninstalls the extension."
+  },
+  "featurePage.terraform.actionName": {
+    "defaultMessage": "{action, select, install {Install} update {Update} other {Uninstall}}",
+    "description": "Value of the Action field in the extension Terraform dialog. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.backendHeader": {
+    "defaultMessage": "Terraform state",
+    "description": "Header of the note that says where Terraform keeps the state of this extension. The note itself comes from the server."
+  },
+  "featurePage.terraform.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the confirmation that goes back without starting a run."
+  },
+  "featurePage.terraform.cliDescription": {
+    "defaultMessage": "The same action from a terminal, with idp-feature-cli, which writes these files and runs Terraform for you.",
+    "description": "Description under the Command-line equivalent header. idp-feature-cli is the name of a command and stays as it is."
+  },
+  "featurePage.terraform.cliHeader": {
+    "defaultMessage": "Command-line equivalent",
+    "description": "Header of the section that shows the same action as one idp-feature-cli command."
+  },
+  "featurePage.terraform.close": {
+    "defaultMessage": "Close",
+    "description": "Button at the foot of the extension Terraform dialog that closes it."
+  },
+  "featurePage.terraform.commandsDescription": {
+    "defaultMessage": "Run these in the directory that holds the files.",
+    "description": "Description under the Commands header of the extension Terraform dialog."
+  },
+  "featurePage.terraform.commandsHeader": {
+    "defaultMessage": "Commands",
+    "description": "Header of the section that shows the Terraform commands to run."
+  },
+  "featurePage.terraform.configIntro": {
+    "defaultMessage": "{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing on this tab changes your AWS account: apply the configuration below from your own Terraform pipeline.",
+    "description": "Introduction on the Terraform configuration tab of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.configTab": {
+    "defaultMessage": "Terraform configuration",
+    "description": "Tab of the extension Terraform dialog that shows the Terraform files and commands to apply from your own pipeline."
+  },
+  "featurePage.terraform.confirmApply": {
+    "defaultMessage": "Starting the run applies changes to resources in this AWS account.",
+    "description": "Body of the confirmation before an install or update run starts."
+  },
+  "featurePage.terraform.confirmButton": {
+    "defaultMessage": "{action, select, install {Start the installation} update {Start the update} other {Uninstall}}",
+    "description": "Button of the confirmation that starts the run. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.confirmDestroy": {
+    "defaultMessage": "Starting the run destroys the resources of this extension in this AWS account, and anything stored in them may be lost. This cannot be undone.",
+    "description": "Body of the confirmation before an uninstall run starts."
+  },
+  "featurePage.terraform.confirmHeader": {
+    "defaultMessage": "{action, select, install {Install {name} in this account?} update {Update {name} in this account?} other {Uninstall {name} from this account?}}",
+    "description": "Header of the confirmation before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.confirmTypeLabel": {
+    "defaultMessage": "To confirm, type the extension ID, {featureId}.",
+    "description": "Label of the field in which the admin types the extension ID to confirm an uninstall. {featureId} is the ID, such as my-extension."
+  },
+  "featurePage.terraform.confirmTypeMismatch": {
+    "defaultMessage": "The text does not match the extension ID.",
+    "description": "Error under the uninstall confirmation field when what was typed is not the extension ID."
+  },
+  "featurePage.terraform.conflictBody": {
+    "defaultMessage": "No new run was started, because another run for this extension has not finished. Its progress is shown below.",
+    "description": "Body shown when a run could not start because another run for the extension had not finished."
+  },
+  "featurePage.terraform.conflictHeader": {
+    "defaultMessage": "A run is already in progress",
+    "description": "Header shown when a run could not start because another run for the extension had not finished."
+  },
+  "featurePage.terraform.copied": {
+    "defaultMessage": "Copied",
+    "description": "Confirmation shown after a Terraform file or command was copied to the clipboard."
+  },
+  "featurePage.terraform.copy": {
+    "defaultMessage": "Copy",
+    "description": "Button that copies a Terraform file or a command to the clipboard."
+  },
+  "featurePage.terraform.copyCliCommand": {
+    "defaultMessage": "Copy the command",
+    "description": "Accessible label of the Copy button beside the idp-feature-cli command."
+  },
+  "featurePage.terraform.copyCommands": {
+    "defaultMessage": "Copy the commands",
+    "description": "Accessible label of the Copy button beside the Terraform commands."
+  },
+  "featurePage.terraform.copyFailed": {
+    "defaultMessage": "Could not copy",
+    "description": "Shown when the browser refused to copy a Terraform file or command to the clipboard."
+  },
+  "featurePage.terraform.copyFile": {
+    "defaultMessage": "Copy {file}",
+    "description": "Accessible label of the Copy button beside one Terraform file. {file} is the file name, such as main.tf."
+  },
+  "featurePage.terraform.deploymentName": {
+    "defaultMessage": "Deployment name",
+    "description": "Label of the name the extension is deployed under on this host, such as idp-feature-my-extension."
+  },
+  "featurePage.terraform.detailsHeader": {
+    "defaultMessage": "Module",
+    "description": "Header of the section that lists the published Terraform module of the extension (version, source and checksum)."
+  },
+  "featurePage.terraform.download": {
+    "defaultMessage": "Download",
+    "description": "Button beside one Terraform file that downloads it."
+  },
+  "featurePage.terraform.downloadAll": {
+    "defaultMessage": "Download all files",
+    "description": "Button that downloads every file of the Terraform root configuration, one download per file."
+  },
+  "featurePage.terraform.downloadFile": {
+    "defaultMessage": "Download {file}",
+    "description": "Accessible label of the Download button beside one Terraform file. {file} is the file name, such as main.tf."
+  },
+  "featurePage.terraform.extensionLabel": {
+    "defaultMessage": "Extension",
+    "description": "Label of the field that names the extension the run acts on."
+  },
+  "featurePage.terraform.failedBody": {
+    "defaultMessage": "The log above gives the reason. You can also apply the configuration from your own pipeline.",
+    "description": "Body of the error shown when a run failed."
+  },
+  "featurePage.terraform.failedHeader": {
+    "defaultMessage": "The run failed",
+    "description": "Header of the error shown when a run failed."
+  },
+  "featurePage.terraform.filesDescription": {
+    "defaultMessage": "Save these files in a directory of their own: together they are the Terraform root configuration for this action.",
+    "description": "Description under the Files header of the extension Terraform dialog."
+  },
+  "featurePage.terraform.filesHeader": {
+    "defaultMessage": "Files",
+    "description": "Header of the section that shows each file of the Terraform root configuration."
+  },
+  "featurePage.terraform.finishedAt": {
+    "defaultMessage": "Finished",
+    "description": "Label of the date and time a run finished."
+  },
+  "featurePage.terraform.installButton": {
+    "defaultMessage": "Install with Terraform",
+    "description": "Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that installs it."
+  },
+  "featurePage.terraform.installError": {
+    "defaultMessage": "Could not prepare the installation",
+    "description": "Header of the error shown under the Install with Terraform button when the server could not prepare the installation. The server message follows."
+  },
+  "featurePage.terraform.installHelp": {
+    "defaultMessage": "The button shows the Terraform configuration that installs the extension, which you apply from your own pipeline. When this host runs Terraform itself, you can also start the installation from there. The extension registers itself with this UI once it is deployed.",
+    "description": "Help text under the Install with Terraform button, on a host deployed with Terraform."
+  },
+  "featurePage.terraform.loadError": {
+    "defaultMessage": "Could not load the Terraform configuration",
+    "description": "Header of the error shown in the extension Terraform dialog when the configuration could not be read."
+  },
+  "featurePage.terraform.loading": {
+    "defaultMessage": "Loading the Terraform configuration",
+    "description": "Shown in the extension Terraform dialog while the Terraform configuration is being read from the server."
+  },
+  "featurePage.terraform.logAriaLabel": {
+    "defaultMessage": "Run log",
+    "description": "Accessible label of the box that shows the output of a run."
+  },
+  "featurePage.terraform.logEmpty": {
+    "defaultMessage": "No log output yet.",
+    "description": "Shown in the run log box before the run has written anything."
+  },
+  "featurePage.terraform.logHeader": {
+    "defaultMessage": "Log",
+    "description": "Header of the box that shows the output of a run as it arrives."
+  },
+  "featurePage.terraform.moduleSha256": {
+    "defaultMessage": "Module SHA-256",
+    "description": "Label of the SHA-256 checksum the Terraform module is checked against."
+  },
+  "featurePage.terraform.moduleSource": {
+    "defaultMessage": "Module source",
+    "description": "Label of the URL the published Terraform module of the extension is downloaded from."
+  },
+  "featurePage.terraform.noFiles": {
+    "defaultMessage": "The server returned no files for this action. Use the commands and the command-line equivalent below.",
+    "description": "Empty state of the Files section of the extension Terraform dialog."
+  },
+  "featurePage.terraform.readError": {
+    "defaultMessage": "Could not read the progress of the run: {error}. Trying again.",
+    "description": "Warning shown when the progress of a run could not be read; reading carries on. {error} is the text the server sent, shown as it is."
+  },
+  "featurePage.terraform.readErrorHeader": {
+    "defaultMessage": "Progress not updated",
+    "description": "Header of the warning shown when the progress of a run could not be read."
+  },
+  "featurePage.terraform.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button of the error in the extension Terraform dialog: reads the Terraform configuration again."
+  },
+  "featurePage.terraform.runId": {
+    "defaultMessage": "Run ID",
+    "description": "Label of the identifier of a run."
+  },
+  "featurePage.terraform.runIntro": {
+    "defaultMessage": "{action, select, install {Install {name} from here: this host runs Terraform with the configuration on the other tab.} update {Update {name} from here: this host runs Terraform with the configuration on the other tab.} other {Uninstall {name} from here: this host runs Terraform with the configuration on the other tab.}}",
+    "description": "Introduction on the Run in this account tab, before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.runTab": {
+    "defaultMessage": "Run in this account",
+    "description": "Tab of the extension Terraform dialog that starts the action in this AWS account and follows its progress."
+  },
+  "featurePage.terraform.runnerOff": {
+    "defaultMessage": "The extension Terraform runner is off on this host, so the configuration can only be applied from your own pipeline.",
+    "description": "Note on the Terraform configuration tab when the host cannot run Terraform itself."
+  },
+  "featurePage.terraform.runningNote": {
+    "defaultMessage": "Closing this window does not stop the run. Open it again to follow the run.",
+    "description": "Note under a run that has not finished."
+  },
+  "featurePage.terraform.startAnother": {
+    "defaultMessage": "Start another run",
+    "description": "Button shown after a run finished: goes back to the confirmation to start a new run."
+  },
+  "featurePage.terraform.startButton": {
+    "defaultMessage": "{action, select, install {Install in this account} update {Update in this account} other {Uninstall from this account}}",
+    "description": "Button that asks to start the action in this AWS account; a confirmation follows. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.startError": {
+    "defaultMessage": "Could not start the run",
+    "description": "Header of the error shown when the server refused to start a run. The server message follows."
+  },
+  "featurePage.terraform.startedAt": {
+    "defaultMessage": "Started",
+    "description": "Label of the date and time a run started."
+  },
+  "featurePage.terraform.startedBy": {
+    "defaultMessage": "Started by",
+    "description": "Label of the user who started a run."
+  },
+  "featurePage.terraform.status": {
+    "defaultMessage": "{status, select, PENDING {Pending} RUNNING {Running} SUCCEEDED {Succeeded} FAILED {Failed} other {{status}}}",
+    "description": "Status of a run of the extension Terraform runner. {status} is PENDING, RUNNING, SUCCEEDED or FAILED; any other value is shown as it is."
+  },
+  "featurePage.terraform.statusLabel": {
+    "defaultMessage": "Status",
+    "description": "Label of the status of a run."
+  },
+  "featurePage.terraform.succeeded": {
+    "defaultMessage": "{action, select, install {{name} is installed.} update {{name} is updated.} other {{name} is uninstalled.}} The list of extensions has been refreshed.",
+    "description": "Shown when a run succeeded. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.title": {
+    "defaultMessage": "{action, select, install {Install {name} with Terraform} update {Update {name} with Terraform} other {Uninstall {name} with Terraform}}",
+    "description": "Title of the dialog that installs, updates or uninstalls an extension on a host deployed with Terraform. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.uninstall": {
+    "defaultMessage": "Uninstall",
+    "description": "Button on the page of an extension installed with Terraform, for Admin users only: opens the dialog that uninstalls the extension."
+  },
+  "featurePage.terraform.updateButton": {
+    "defaultMessage": "Update with Terraform",
+    "description": "Button on the update notice of an installed extension, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates it."
+  },
+  "featurePage.terraform.version": {
+    "defaultMessage": "Version",
+    "description": "Label of the extension version in the extension Terraform dialog."
   },
   "guidedTour.i18n.closeAnnotation": {
     "defaultMessage": "Close annotation",
@@ -9474,6 +10054,82 @@
   "home.toolsPanels.whoUsesIt": {
     "defaultMessage": "Who uses it",
     "description": "Sub-heading in a Home info panel, above the list of roles that use the page."
+  },
+  "hookOnly.feature.agentCompanionChat": {
+    "defaultMessage": "The agent chat is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the agents have no hook path.",
+    "description": "Shown on the Agent Companion Chat and Agent Analysis pages in place of the question box, and as the reason a setting of the agent chat is disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.errorAnalyzer": {
+    "defaultMessage": "Troubleshoot is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the error analyzer has no hook path.",
+    "description": "Reason on the disabled Troubleshoot button of a document, which runs the error analyzer agent, and on its model setting. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.generic": {
+    "defaultMessage": "This feature is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and this feature has no hook path.",
+    "description": "Why a feature is not offered, for a feature with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.knowledgeBaseQuery": {
+    "defaultMessage": "Knowledge base queries are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the knowledge base has no hook path.",
+    "description": "Shown on the Knowledge Base page in place of the question box. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.multiDocumentDiscovery": {
+    "defaultMessage": "Multi-document discovery is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and multi-document discovery has no hook path.",
+    "description": "Shown on the Multiple Documents tab of the Discovery page in place of the upload form, and as the reason its model settings are disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.quickStart": {
+    "defaultMessage": "Quick Start is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and Quick Start has no hook path.",
+    "description": "Why Quick Start is not offered. A hook-only configuration profile sends every model call to a custom Lambda function (the LambdaHook); keep LambdaHook as it is."
+  },
+  "hookOnly.feature.workflowAgentSteps": {
+    "defaultMessage": "Workflow agent steps are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and an agent step has no hook path.",
+    "description": "Why the agent steps of a workflow do not run. Keep LambdaHook as it is."
+  },
+  "hookOnly.field.enterLambdaHook": {
+    "defaultMessage": "Hook-only profile: enter LambdaHook and set its hook ARN.",
+    "description": "Under a free-text model setting (the embeddings model) on the Configuration page when the profile is hook-only. Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.lambdaHookOnly": {
+    "defaultMessage": "Hook-only profile: LambdaHook is the only model offered. Set its hook ARN below.",
+    "description": "Under a model setting on the Configuration page when the profile is hook-only, so the picker offers only LambdaHook (a custom Lambda function). Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.lambdaHookOrEmpty": {
+    "defaultMessage": "Hook-only profile: choose LambdaHook, or leave it empty so that no other model is named.",
+    "description": "Under an escalation model setting on the Configuration page when the profile is hook-only: the picker offers LambdaHook (a custom Lambda function) and an empty choice. Keep LambdaHook as it is."
+  },
+  "hookOnly.field.schemaOverride": {
+    "defaultMessage": "Hook-only profile: an override can only be LambdaHook, or empty to use the global setting.",
+    "description": "Under the model override pickers of a document class in the schema editor, when the profile is hook-only (every model call goes through a LambdaHook). Keep LambdaHook as it is."
+  },
+  "hookOnly.field.valueNotAllowed": {
+    "defaultMessage": "{value} is not allowed in a hook-only profile, and a save is refused: choose LambdaHook.",
+    "description": "Warning under a model setting on the Configuration page when the profile is hook-only and the setting still names another model. {value} is that model id, as stored. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.bdaOcrBackend": {
+    "defaultMessage": "Bedrock Data Automation is not offered in a hook-only profile: it runs its own models on the document, which cannot go through a LambdaHook.",
+    "description": "Under the OCR backend picker on the Configuration page, when the profile is hook-only, so the Bedrock Data Automation choice is not offered. Keep the product name and LambdaHook as they are."
+  },
+  "hookOnly.option.blueprintMode": {
+    "defaultMessage": "Blueprint mode cannot be on in a hook-only profile: the managed service calls its own models, which cannot go through a LambdaHook.",
+    "description": "Under the Blueprint mode toggle on the Configuration page, when the profile is hook-only. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.generic": {
+    "defaultMessage": "Some choices are not offered in a hook-only profile, because their model calls cannot go through a LambdaHook.",
+    "description": "Under a setting on the Configuration page when the profile is hook-only, for an option with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.setting.agentCompanionChat": {
+    "defaultMessage": "Not used in a hook-only profile: the agent chat is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of the agent chat on the Configuration page, when the profile being edited is hook-only (every model call goes through a LambdaHook)."
+  },
+  "hookOnly.setting.errorAnalyzer": {
+    "defaultMessage": "Not used in a hook-only profile: Troubleshoot (the error analyzer) is turned off while a hook-only profile is active.",
+    "description": "Under the disabled model setting of the error analyzer agent on the Configuration page, when the profile being edited is hook-only. Troubleshoot is the name of the button on a document."
+  },
+  "hookOnly.setting.generic": {
+    "defaultMessage": "Not used in a hook-only profile: the feature this setting belongs to is turned off while a hook-only profile is active.",
+    "description": "Under a disabled setting on the Configuration page, when the profile being edited is hook-only, for a feature with no message of its own."
+  },
+  "hookOnly.setting.multiDocumentDiscovery": {
+    "defaultMessage": "Not used in a hook-only profile: multi-document discovery is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of multi-document discovery on the Configuration page, when the profile being edited is hook-only."
   },
   "i18n.switcher.ariaLabel": {
     "defaultMessage": "Language, currently {language}",
@@ -10539,6 +11195,10 @@
     "defaultMessage": "{count, plural, one {assigned} other {assigned}}",
     "description": "Read by screen readers after the count badge of the Tasks link, as in \"3 assigned\". {count} is the number of review items assigned to the user; the badge itself shows the number."
   },
+  "navigation.landing.documentProcessing": {
+    "defaultMessage": "Document processing",
+    "description": "Collapsed group of the side navigation shown to business users whose home page is an extension: it holds the usual sections of the application (Home, Documents, Configuration and so on). Sentence case."
+  },
   "navigation.quickStart.button": {
     "defaultMessage": "Quick Start",
     "description": "Button above the side navigation that opens the Quick Start guide of the application."
@@ -10582,6 +11242,62 @@
   "navigation.testStudio.sets": {
     "defaultMessage": "Test Sets",
     "description": "Side navigation link, in the Test Studio section, to the Test Sets tab."
+  },
+  "navigation.updateStack.acknowledge": {
+    "defaultMessage": "Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again, or the update may fail.} other {{names} may keep old host values until they are applied again, or the update may fail.}}",
+    "description": "Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as \"Alpha and Beta\"; {count} is how many there are."
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "defaultMessage": "Update in the console anyway.",
+    "description": "Checkbox in the Update available popover, shown when the list of installed extensions failed to load, that shows the link to the CloudFormation console once ticked."
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "defaultMessage": "Names the extensions this update affects:",
+    "description": "Label above a command line (idp-cli upgrade check) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "defaultMessage": "Checking installed extensions",
+    "description": "Loading indicator in the Update available popover, for Admin users, while the list of installed extensions is read; the link to the CloudFormation console appears once it is."
+  },
+  "navigation.updateStack.commandCopied": {
+    "defaultMessage": "Command copied",
+    "description": "Confirmation shown after a command line of the Update available popover is copied to the clipboard."
+  },
+  "navigation.updateStack.copyCommand": {
+    "defaultMessage": "Copy command",
+    "description": "Screen-reader label of the copy button next to a command line in the Update available popover."
+  },
+  "navigation.updateStack.copyFailed": {
+    "defaultMessage": "Could not copy the command",
+    "description": "Error shown when a command line of the Update available popover could not be copied to the clipboard."
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "defaultMessage": "Updates the stack and applies the extensions again:",
+    "description": "Label above a command line (idp-cli deploy ... --wait) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "defaultMessage": "After an update in the console, applies again the extensions that hold an old value:",
+    "description": "Label above a command line (idp-cli upgrade reapply-extensions) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.staleBody": {
+    "defaultMessage": "An update made in the console does not apply {count, plural, one {this extension} other {these extensions}} again. An extension in Parameter Store mode keeps the old value of anything the update changes. One that imports the main stack's exports makes such an update fail.",
+    "description": "Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. \"Parameter Store\" is an AWS product name and stays as it is; \"exports\" are CloudFormation stack exports."
+  },
+  "navigation.updateStack.staleHeader": {
+    "defaultMessage": "Extensions that read host values",
+    "description": "Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool)."
+  },
+  "navigation.updateStack.staleItem": {
+    "defaultMessage": "<strong>{name}</strong>: {values}",
+    "description": "One item of the list in the warning of the Update available popover. {name} is the display name of an installed extension; {values} is the list of the host value names it reads, such as \"UserPoolId and UserPoolClientId\", whose names stay in English; <strong> puts the name in bold."
+  },
+  "navigation.updateStack.unknownBody": {
+    "defaultMessage": "Whether this update affects any installed extension is not known. This command names the extensions it affects:",
+    "description": "Text of the warning in the Update available popover when the list of installed extensions failed to load. A command line follows it."
+  },
+  "navigation.updateStack.unknownHeader": {
+    "defaultMessage": "Installed extensions could not be read",
+    "description": "Header of a warning in the Update available popover, for Admin users, when the list of installed extensions failed to load."
   },
   "policySchema.specificity.alertBody": {
     "defaultMessage": "A policy rule should state a general requirement that any document of this type can be checked against. Reword the rule, or mark it as reviewed if the values are limits the policy states.",
@@ -12027,6 +12743,10 @@
     "defaultMessage": "Complete the review",
     "description": "Review outcome option: the review is finished with the corrections made."
   },
+  "reviewQueues.completionModal.completeCaseDescription": {
+    "defaultMessage": "Your answers go back to the workflow, which continues with them.",
+    "description": "Help under the Complete the review option for a case item, a review item about a step of a workflow case: completing it returns the answers to the workflow."
+  },
   "reviewQueues.completionModal.completeDescription": {
     "defaultMessage": "Your corrections are kept and processing continues with them.",
     "description": "Help under the Complete the review option."
@@ -12044,8 +12764,8 @@
     "description": "Primary button of the review completion dialog when Send back for reprocessing is chosen."
   },
   "reviewQueues.completionModal.discardWarning": {
-    "defaultMessage": "The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in BDA mode).",
-    "description": "Warning shown when Send back for reprocessing is chosen. Classification is a processing step; BDA mode is the processing mode that uses Bedrock Data Automation."
+    "defaultMessage": "The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in Blueprint mode).",
+    "description": "Warning shown when Send back for reprocessing is chosen. Classification is a processing step; Blueprint mode is the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights)."
   },
   "reviewQueues.completionModal.errorHeader": {
     "defaultMessage": "The document was not sent back",
@@ -12110,6 +12830,98 @@
   "reviewQueues.completionModal.sendBackDescription": {
     "defaultMessage": "The document is processed again without this review. It can return to a review queue afterwards.",
     "description": "Help under the Send back for reprocessing option."
+  },
+  "reviewQueues.contentParts.amount": {
+    "defaultMessage": "Amount",
+    "description": "Column header of the amounts in a table of line items."
+  },
+  "reviewQueues.contentParts.check": {
+    "defaultMessage": "Check",
+    "description": "Column header of what was checked, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.checks": {
+    "defaultMessage": "Checks",
+    "description": "Heading of a table of rule checks, passed or not, shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.citation": {
+    "defaultMessage": "Quote",
+    "description": "Heading of a quote from a source document shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.document": {
+    "defaultMessage": "Document",
+    "description": "Heading of a document whose pages open beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draft": {
+    "defaultMessage": "Draft",
+    "description": "Heading of a drafted text (such as a letter) shown beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draftHint": {
+    "defaultMessage": "You can edit this text. Your version goes to the workflow with your answers.",
+    "description": "Under the heading of a drafted text (such as a letter) that the person working a case item may edit before submitting."
+  },
+  "reviewQueues.contentParts.facts": {
+    "defaultMessage": "Facts",
+    "description": "Heading of a table of labelled values shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.item": {
+    "defaultMessage": "Item",
+    "description": "Column header of what a line is, in a table of line items, or what an earlier result was about, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.limit": {
+    "defaultMessage": "Limit",
+    "description": "Column header of the most that can be used, in a table of totals."
+  },
+  "reviewQueues.contentParts.lineItems": {
+    "defaultMessage": "Line items",
+    "description": "Heading of a table of line items (such as the lines of a bill) shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.name": {
+    "defaultMessage": "Name",
+    "description": "Column header, in the tables beside a case item’s questions, of what a value or a total is."
+  },
+  "reviewQueues.contentParts.note": {
+    "defaultMessage": "Note",
+    "description": "Column header of the notes in a table of line items or of earlier results."
+  },
+  "reviewQueues.contentParts.outcome": {
+    "defaultMessage": "Outcome",
+    "description": "Column header of how an earlier review ended, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.page": {
+    "defaultMessage": "Page {page}",
+    "description": "Where a quote beside a case item’s questions is from: the page of its document. {page} is the page number."
+  },
+  "reviewQueues.contentParts.passed": {
+    "defaultMessage": "Passed",
+    "description": "Column header, in a table of rule checks, of whether a check passed: Yes or No."
+  },
+  "reviewQueues.contentParts.priorResults": {
+    "defaultMessage": "Earlier results",
+    "description": "Heading of a table of earlier review results shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.reason": {
+    "defaultMessage": "Reason",
+    "description": "Column header of why a check passed or not, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.section": {
+    "defaultMessage": "Section {section}",
+    "description": "Where a quote beside a case item’s questions is from: the section of its document. {section} is its number or name."
+  },
+  "reviewQueues.contentParts.status": {
+    "defaultMessage": "Status",
+    "description": "Column header of the statuses in a table of line items."
+  },
+  "reviewQueues.contentParts.totals": {
+    "defaultMessage": "Totals",
+    "description": "Heading of a table of amounts used and their limits shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.used": {
+    "defaultMessage": "Used",
+    "description": "Column header of the amount used so far, in a table of totals."
+  },
+  "reviewQueues.contentParts.value": {
+    "defaultMessage": "Value",
+    "description": "Column header of the values in a table of facts."
   },
   "reviewQueues.myQueues.column.items": {
     "defaultMessage": "Items",
@@ -12287,6 +13099,10 @@
     "defaultMessage": "Assign to…",
     "description": "Button above an Admin's view of a review queue's Documents table that assigns the selected items to an Annotator (opens a dialog). The count of assignable items is appended in parentheses."
   },
+  "reviewQueues.queuePage.casesTitle": {
+    "defaultMessage": "Cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when every item is about a workflow case: one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.queuePage.claim": {
     "defaultMessage": "Claim",
     "description": "Button above an Annotator's view of a review queue's Documents table, and item of a row's menu, that assigns the items to the Annotator. The count of selected items waiting for review is appended to the button in parentheses."
@@ -12343,9 +13159,13 @@
     "defaultMessage": "Production review queue.",
     "description": "Description under a production review queue's name on its page, when the queue has no description of its own."
   },
+  "reviewQueues.queuePage.documentsAndCasesTitle": {
+    "defaultMessage": "Documents and cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when it lists documents and workflow cases."
+  },
   "reviewQueues.queuePage.documentsTitle": {
     "defaultMessage": "Documents",
-    "description": "Title of a review queue's table of documents, on the queue's page."
+    "description": "Title of a review queue's table of documents, on the queue's page, while it lists documents only (or nothing)."
   },
   "reviewQueues.queuePage.keyMetrics": {
     "defaultMessage": "Key Metrics",
@@ -13235,6 +14055,10 @@
     "defaultMessage": "Completed",
     "description": "Event in a review item's history: the review was completed."
   },
+  "reviewQueues.reviewHistory.event.created": {
+    "defaultMessage": "Created by a workflow",
+    "description": "Event in a review item's history: a workflow created the item, asking a person to review a step of a case."
+  },
   "reviewQueues.reviewHistory.event.draftSaved": {
     "defaultMessage": "Edits saved",
     "description": "Event in a review item's history: the reviewer saved their edits as a draft."
@@ -13731,9 +14555,17 @@
     "defaultMessage": "Age",
     "description": "Column header of a review work table, and the name of that column in the table's settings: how long ago the item entered its queue or was assigned."
   },
+  "reviewQueues.workItemsTable.column.case": {
+    "defaultMessage": "Case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) whose items are all about workflow cases, and the name of that column in the table's settings: the case's title, as a link to its item's page. A workflow case is one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.workItemsTable.column.document": {
     "defaultMessage": "Document",
     "description": "Column header of a review work table (Home › Tasks, a queue page), and the name of that column in the table's settings: the document, as a link to its edit page."
+  },
+  "reviewQueues.workItemsTable.column.documentOrCase": {
+    "defaultMessage": "Document or case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) that lists documents and workflow cases, and the name of that column in the table's settings: the document or the case's title, as a link to its page."
   },
   "reviewQueues.workItemsTable.column.owner": {
     "defaultMessage": "Annotator",
@@ -13777,7 +14609,7 @@
   },
   "reviewQueues.workItemsTable.openDocument": {
     "defaultMessage": "Open {objectKey}",
-    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name."
+    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name, or a workflow case's title."
   },
   "reviewQueues.workItemsTable.preferences.cancel": {
     "defaultMessage": "Cancel",
@@ -14285,7 +15117,7 @@
   },
   "routing.input.processingMode": {
     "defaultMessage": "Processing mode",
-    "description": "Routing input: BDA mode or Pipeline mode."
+    "description": "Routing input: Blueprint mode or Pipeline mode."
   },
   "routing.input.reviewReason": {
     "defaultMessage": "Review reason",
@@ -14913,7 +15745,7 @@
   },
   "runPlan.reason.revisionChangesMode": {
     "defaultMessage": "The chosen revision changes the processing mode, so the run starts at the beginning.",
-    "description": "Why a later start step cannot be chosen: the chosen configuration revision switches between BDA mode and Pipeline mode."
+    "description": "Why a later start step cannot be chosen: the chosen configuration revision switches between Blueprint mode and Pipeline mode."
   },
   "runPlan.reason.revisionHasPreprocessingHook": {
     "defaultMessage": "The chosen revision has a preprocessing hook, which a later start would skip.",
@@ -14925,7 +15757,7 @@
   },
   "runPlan.reason.stepNotInMode": {
     "defaultMessage": "This step does not exist in the document's processing mode.",
-    "description": "Why a start step cannot be chosen: the step is not part of BDA mode or Pipeline mode, whichever the document uses."
+    "description": "Why a start step cannot be chosen: the step is not part of Blueprint mode or Pipeline mode, whichever the document uses."
   },
   "runPlan.reason.unknownStep": {
     "defaultMessage": "This is not a step a run can start at.",
@@ -14941,7 +15773,7 @@
   },
   "runPlan.step.beginning": {
     "defaultMessage": "Beginning",
-    "description": "Start step option: the run starts at the first step. Shown for a document processed in BDA mode."
+    "description": "Start step option: the run starts at the first step. Shown for a document processed in Blueprint mode."
   },
   "runPlan.step.classification": {
     "defaultMessage": "Classification",
@@ -14974,6 +15806,46 @@
   "runPlan.stepPipeline.beginning": {
     "defaultMessage": "OCR (beginning)",
     "description": "Start step option for a document processed in Pipeline mode: the run starts at OCR, the first step."
+  },
+  "runtimeConfig.error.missing": {
+    "defaultMessage": "The configuration file {file} has no value for {field}.",
+    "description": "Shown under the heading when a required setting is absent or empty. {file} is the file name; {field} is the setting name as written in the file, for example userPoolId (not translated)."
+  },
+  "runtimeConfig.error.notJson": {
+    "defaultMessage": "The configuration file {file} is not valid JSON.",
+    "description": "Shown under the heading when the file downloaded but cannot be parsed. {file} is the file name, runtime-config.json."
+  },
+  "runtimeConfig.error.notObject": {
+    "defaultMessage": "The configuration file {file} does not contain a JSON object.",
+    "description": "Shown under the heading when the file parses but is not an object (for example a list). {file} is the file name."
+  },
+  "runtimeConfig.error.reload": {
+    "defaultMessage": "Reload",
+    "description": "Button on the configuration error page that reloads the browser page."
+  },
+  "runtimeConfig.error.remedy": {
+    "defaultMessage": "If the stack was deployed or updated in the last few minutes, reload the page. If the problem continues, ask your administrator to check the web UI deployment of the stack.",
+    "description": "Advice under the reason on the configuration error page."
+  },
+  "runtimeConfig.error.schemaVersion": {
+    "defaultMessage": "The configuration file {file} has schema version {found}, but this version of the web UI reads only schema version {expected}.",
+    "description": "Shown under the heading when the file was written for another version of the web UI. {file} is the file name; {found} is the version found in the file as written there (for example 2, or \"undefined\"); {expected} is the number this UI reads."
+  },
+  "runtimeConfig.error.title": {
+    "defaultMessage": "The web UI could not load its configuration",
+    "description": "Heading of the page shown instead of the web UI when the deployment configuration file the UI reads at start-up is missing or invalid."
+  },
+  "runtimeConfig.error.unreachable": {
+    "defaultMessage": "The configuration file {file} could not be fetched.",
+    "description": "Shown under the heading when the browser could not download the file (network error). {file} is the file name, runtime-config.json."
+  },
+  "runtimeConfig.error.unreachableStatus": {
+    "defaultMessage": "The configuration file {file} could not be fetched (HTTP status {status}).",
+    "description": "Shown under the heading when the server answered the download of the file with an error. {file} is the file name, runtime-config.json; {status} is the HTTP status code, for example 403."
+  },
+  "runtimeConfig.error.wrongType": {
+    "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
+    "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
   },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
@@ -15114,6 +15986,22 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
+  },
+  "testStudio.comparison.omittedDetail.header": {
+    "defaultMessage": "Some detailed metrics are not in this comparison",
+    "description": "Header of a notice on the page comparing test runs, shown when parts of one or more runs’ metrics are not in the comparison because of their size."
+  },
+  "testStudio.comparison.omittedDetail.headlineComplete": {
+    "defaultMessage": "Accuracy, average confidence, average weighted score and total cost are complete for every run.",
+    "description": "Closing sentence of the notice on the page comparing test runs about metrics that are not in the comparison because of their size."
+  },
+  "testStudio.comparison.omittedDetail.leftOut": {
+    "defaultMessage": "<link>{run}</link>: {count, plural, one {{parts} is left out of this comparison because of its size. The run’s results page shows it.} other {{parts} are left out of this comparison because of their size. The run’s results page shows them.}}",
+    "description": "One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with \"and\"; {count} is how many there are. These parts did not fit the comparison with the other runs, and are still shown on the run’s own results page."
+  },
+  "testStudio.comparison.omittedDetail.notOnResultsPage": {
+    "defaultMessage": "<link>{run}</link>: {count, plural, one {{parts} is too large to store with the run or to return with its results, so its results page does not show it either.} other {{parts} are too large to store with the run or to return with its results, so its results page does not show them either.}}",
+    "description": "One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with \"and\"; {count} is how many there are. These parts were too large either to be stored with the run or to be returned with the rest of its results, so the run’s own results page does not show them."
   },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
@@ -15367,6 +16255,30 @@
     "defaultMessage": "Confidence:",
     "description": "Prefix before a confidence calibration metric name in the test run breakdown table."
   },
+  "testStudio.results.configExport.exportFailed.body": {
+    "defaultMessage": "The file could not be created from the configuration this test run captured, so nothing was downloaded.",
+    "description": "Body of the error shown in the Export Configuration dialog when creating the JSON or YAML file from a test run’s captured configuration failed."
+  },
+  "testStudio.results.configExport.exportFailed.header": {
+    "defaultMessage": "The configuration could not be exported",
+    "description": "Header of an error in the Export Configuration dialog on a test run results page, shown when the user chose Export and the file could not be created."
+  },
+  "testStudio.results.configExport.fetchFailed.body": {
+    "defaultMessage": "The configuration this test run captured could not be loaded, so it cannot be exported. Try again in a moment.",
+    "description": "Body of the error shown when loading a test run’s captured configuration for export failed."
+  },
+  "testStudio.results.configExport.fetchFailed.header": {
+    "defaultMessage": "The configuration could not be loaded",
+    "description": "Header of an error on a test run results page, shown when the user chose to export the configuration the run captured and loading it failed."
+  },
+  "testStudio.results.configExport.noConfig.body": {
+    "defaultMessage": "This test run has no captured configuration, so there is nothing to export.",
+    "description": "Body of the warning shown when a test run has no captured configuration to export."
+  },
+  "testStudio.results.configExport.noConfig.header": {
+    "defaultMessage": "No configuration to export",
+    "description": "Header of a warning on a test run results page, shown when the user chose to export the configuration the run captured and the run has none."
+  },
   "testStudio.results.emptyPredictions": {
     "defaultMessage": "Empty Predictions",
     "description": "Metric name: fields the extractor returned no value for."
@@ -15382,6 +16294,62 @@
   "testStudio.results.olderSectionsNotScored": {
     "defaultMessage": "{sections, plural, one {# older section not scored} other {# older sections not scored}}",
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
+  },
+  "testStudio.results.omittedDetail.body": {
+    "defaultMessage": "{count, plural, one {This run’s {parts} is not shown because its data is too large to store or to return with the rest of the results.} other {This run’s {parts} are not shown because their data is too large to store or to return with the rest of the results.}} Its accuracy, average confidence, average weighted score and total cost are complete.",
+    "description": "Body of the notice on a test run results page. {parts} is a list of the names of the results panels and metrics left out of the page because of their size, joined with \"and\"; {count} is how many there are. Average cost per page is deliberately not in the closing list: it needs the cost breakdown, which can be one of the parts not stored."
+  },
+  "testStudio.results.omittedDetail.classificationErrors": {
+    "defaultMessage": "Classification errors",
+    "description": "Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.confidenceMetrics": {
+    "defaultMessage": "confidence calibration metrics",
+    "description": "Name of a group of results metrics (AUROC, ECE, Brier score) in the notice about metrics that were not stored: how well confidence scores predicted correctness."
+  },
+  "testStudio.results.omittedDetail.costBreakdown": {
+    "defaultMessage": "Estimated Cost",
+    "description": "Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.fieldMetrics": {
+    "defaultMessage": "Field Level Metrics",
+    "description": "Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.gradedPacketMetrics": {
+    "defaultMessage": "graded packet metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: scores for multi-document packets."
+  },
+  "testStudio.results.omittedDetail.header": {
+    "defaultMessage": "Some detailed metrics for this run are too large to show",
+    "description": "Header of a notice on a test run results page, shown when parts of the run’s metrics are left out of the page because of their size: either they did not fit the run’s record, or they did not fit the response with the rest of the results."
+  },
+  "testStudio.results.omittedDetail.splitClassificationMetrics": {
+    "defaultMessage": "split metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: page classification and document splitting accuracy."
+  },
+  "testStudio.results.omittedDetail.weightedOverallScores": {
+    "defaultMessage": "Weighted Overall Score Distribution",
+    "description": "Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.reRun.failed.header": {
+    "defaultMessage": "The test run could not be started",
+    "description": "Header of an error in the Re-Run Test dialog on a test run results page, shown when the user chose Re-Run Test and no new run was started. The body under it says why, and may be a message from the service in English."
+  },
+  "testStudio.results.reRun.invalidFileCount": {
+    "defaultMessage": "Number of files must be a whole number greater than zero.",
+    "description": "Body of the Re-Run Test dialog error when the Number of files field does not hold a positive whole number."
+  },
+  "testStudio.results.reRun.noRun": {
+    "defaultMessage": "The service answered without a new test run. Check Test Executions before you try again.",
+    "description": "Body of the Re-Run Test dialog error when the request to start a test run returned no run. Test Executions is the Test Studio tab that lists test runs."
+  },
+  "testStudio.results.reRun.noTestSet": {
+    "defaultMessage": "This test run does not name the test set it ran, so it cannot be run again.",
+    "description": "Body of the Re-Run Test dialog error when the test run being re-run has no test set recorded."
+  },
+  "testStudio.results.reRun.tooManyFiles": {
+    "defaultMessage": "Number of files cannot be more than {max}, the number of files in the test set.",
+    "description": "Body of the Re-Run Test dialog error when the Number of files field is larger than the test set. {max} is the number of files in the test set."
   },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
@@ -15614,6 +16582,38 @@
   "topNavigation.user.withRole": {
     "defaultMessage": "{user} ({role})",
     "description": "Text of the user menu button in the top navigation. {user} is the display name or username, {role} the role label (Admin, Author, Reviewer, Viewer or Annotator)."
+  },
+  "userManagement.testSets.createDescription": {
+    "defaultMessage": "The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.",
+    "description": "Help text under the test-set field in the Create user dialog, shown only when the persona is Annotator."
+  },
+  "userManagement.testSets.editDescription": {
+    "defaultMessage": "Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.",
+    "description": "Help text under the test-set field in the Edit access scope dialog, shown only for an Annotator."
+  },
+  "userManagement.testSets.empty": {
+    "defaultMessage": "No test sets found",
+    "description": "Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set."
+  },
+  "userManagement.testSets.label": {
+    "defaultMessage": "Assigned test sets",
+    "description": "Label of the test-set field in the Edit access scope dialog, shown only for an Annotator."
+  },
+  "userManagement.testSets.labelOptional": {
+    "defaultMessage": "Assigned test sets <em>- optional</em>",
+    "description": "Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty."
+  },
+  "userManagement.testSets.noneCell": {
+    "defaultMessage": "None (Production queues only)",
+    "description": "Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them."
+  },
+  "userManagement.testSets.noneNote": {
+    "defaultMessage": "With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.",
+    "description": "Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. \"Eligible Annotators\" is the name of a review queue setting."
+  },
+  "userManagement.testSets.placeholder": {
+    "defaultMessage": "Choose test sets",
+    "description": "Placeholder of the test-set selector in the Create user and Edit access scope dialogs."
   },
   "welcome.page.description": {
     "defaultMessage": "Get a working configuration in minutes — or jump straight into the console.",

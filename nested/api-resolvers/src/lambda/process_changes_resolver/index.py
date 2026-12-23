@@ -590,7 +590,7 @@ _BDA_MODE_MESSAGE = (
 
 
 def _assert_not_a_bda_structural_edit(document, modified_sections, modified_pages):
-    """Refuse a section or page change to a document that would reprocess in BDA mode.
+    """Refuse a section or page change to a document that would reprocess in Blueprint mode.
 
     A BDA run keeps the sections a document already has (the workflow skips Bedrock
     Data Automation when any section exists), and this handler clears each changed
@@ -598,7 +598,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     regenerates it, so the change would lose those values. Applies to every caller,
     Admin included: it is about what the run can do, not who asked.
 
-    Stated as a capability rather than a list of edit kinds: in BDA mode this
+    Stated as a capability rather than a list of edit kinds: in Blueprint mode this
     operation changes no section and no page. Any entry in either list is refused,
     and an empty request — field values already saved, reprocessed for evaluation
     and summarization — is unaffected.
@@ -606,7 +606,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     The mode is the one the requeued run will take: the routing rule the queue
     processor applies (``idp_common.config.configuration_manager.bda_routing``),
     including that an unpinned document is processed under the ACTIVE profile and
-    that ``use_bda`` is read from the configuration revision the document is pinned
+    that ``use_aws_blueprints`` is read from the configuration revision the document is pinned
     to (the requeued document carries that pin to the queue processor, which routes
     by it), or from the profile head when it has none. The revision body lives in
     the Configuration bucket (``CONFIGURATION_BUCKET``). Every read is made strict
@@ -852,7 +852,7 @@ def update_document_sections(event):
 
     In a review, the run that follows its completion extracts again the sections the
     regroup added or whose pages it changed. A BDA run cannot, so a document that is
-    processed in BDA mode is not regrouped in a review. The drafts of the sections a
+    processed in Blueprint mode is not regrouped in a review. The drafts of the sections a
     regroup removes are deleted once the grouping is saved, so a section that is later
     given one of their ids starts with no corrections.
     """
@@ -1390,6 +1390,7 @@ def handler(event, context):
             _assert_not_a_bda_structural_edit(
                 document, modified_sections, modified_pages
             )
+            _assert_page_uris_are_the_pages_own(object_key, modified_pages)
             _assert_no_other_run(object_key, document)
 
             # Set bucket names from environment variables (fix for null bucket issue)
@@ -1821,6 +1822,50 @@ def handler(event, context):
         }
 
 
+#: The page text and confidence locations a page edit may name.
+_PAGE_URI_ARGUMENTS = ("newTextUri", "newConfidenceUri")
+
+
+def _assert_page_uris_are_the_pages_own(object_key, modified_pages):
+    """Refuse a page edit naming a text or confidence location outside the page's own.
+
+    A page's OCR outputs live in the Output bucket under
+    ``<document key>/pages/<page id>/``, and the pipeline reads the confidence
+    location a page edit stores, so a ``newTextUri`` or ``newConfidenceUri`` is
+    accepted only there. Checked for every page before anything is written.
+    """
+    from idp_common.utils import parse_s3_uri
+
+    output_bucket = os.environ.get("OUTPUT_BUCKET") or ""
+    for modified_page in modified_pages or []:
+        page_id = modified_page.get("pageId")
+        prefix = f"{object_key}/pages/{page_id}/"
+        for argument in _PAGE_URI_ARGUMENTS:
+            uri = modified_page.get(argument)
+            if not uri:
+                continue
+            try:
+                bucket, key = parse_s3_uri(str(uri))
+            except ValueError:
+                bucket, key = "", ""
+            if (
+                not output_bucket
+                or bucket != output_bucket
+                or not key.startswith(prefix)
+                or len(key) == len(prefix)
+            ):
+                logger.warning(
+                    "Refusing a page edit of page %s naming a %s outside the page's "
+                    "own location",
+                    page_id,
+                    argument,
+                )
+                raise _refusal(
+                    f"BAD_ARGUMENT: {argument} of page {page_id} must name an object "
+                    "under that page's own location in the output bucket"
+                )
+
+
 def process_page_changes(document, modified_pages, modified_section_ids):
     """
     Process page-level modifications
@@ -1835,7 +1880,7 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         page_id_str = str(page_id)
         text_modified = modified_page.get("textModified", False)
         class_reset = modified_page.get("classReset", False)
-        new_text_uri = modified_page.get("newTextUri")
+        # Checked by _assert_page_uris_are_the_pages_own before any write.
         new_confidence_uri = modified_page.get("newConfidenceUri")
 
         logger.info(
@@ -1885,11 +1930,9 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         elif text_modified:
             logger.info(f"Text modified for page {page_id}")
 
-            # Update page URIs if provided
-            if new_text_uri:
-                page.text_uri = new_text_uri
-                logger.info(f"Updated text URI for page {page_id}: {new_text_uri}")
-
+            # The edited text is rewritten in place at the page's own text
+            # location, so a newTextUri (which the web UI sends as that same
+            # location) changes no page attribute.
             if new_confidence_uri:
                 page.text_confidence_uri = new_confidence_uri
                 logger.info(

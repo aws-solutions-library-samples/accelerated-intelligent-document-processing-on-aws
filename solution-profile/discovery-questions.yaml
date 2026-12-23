@@ -274,7 +274,7 @@ questions:
     implications:
       - when: only English, Spanish, Italian, Portuguese, French or German
         then: >-
-          Textract covers these for the default OCR features; BDA mode also listed
+          Textract covers these for the default OCR features; Blueprint mode also listed
           these six when its documentation was last checked (2025-09-19), and the
           BDA documentation is the authority. See docs/languages.md.
         refs: [capability:ocr-backends, capability:bda-mode]
@@ -404,8 +404,8 @@ questions:
           the burst with the CLI load test before go-live. See
           docs/configuration.md and docs/idp-cli.md.
         refs: [capability:load-testing, delivery:load-test]
-      - when: BDA mode is planned
-        then: Capacity Planning does not support BDA mode; size it from a load test instead. See docs/capacity-planning.md.
+      - when: Blueprint mode is planned
+        then: Capacity Planning does not support Blueprint mode; size it from a load test instead. See docs/capacity-planning.md.
         refs: [capability:bda-mode, delivery:load-test]
     follow_ups: [latency-target, multi-tenant]
 
@@ -532,7 +532,7 @@ questions:
           fields; how to send every document, or a sample, to review is not
           described and needs confirming during build. See docs/review-queues.md.
         refs: [capability:hitl-review-queues]
-      - when: BDA mode
+      - when: Blueprint mode
         then: Without confidence scoring, only BDA's blueprint confidence can queue a document. See docs/human-review.md.
         refs: [capability:bda-mode]
       - when: review is on and other systems consume results

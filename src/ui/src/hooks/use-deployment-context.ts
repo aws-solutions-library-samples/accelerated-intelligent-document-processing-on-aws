@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import useSettingsContext from '../contexts/settings';
 import type { DeploymentContext } from '../utils/github-feedback';
+import { getRuntimeConfig } from '../runtime-config';
 
 /**
  * Assembles the current deployment's environment details (version, region,
@@ -15,7 +16,7 @@ const useDeploymentContext = (): DeploymentContext => {
 
   return {
     version: s?.Version as string | undefined,
-    region: import.meta.env.VITE_AWS_REGION as string | undefined,
+    region: getRuntimeConfig().region || undefined,
     stackName: s?.StackName as string | undefined,
     pattern: s?.IDPPattern as string | undefined,
     buildDateTime: s?.BuildDateTime as string | undefined,

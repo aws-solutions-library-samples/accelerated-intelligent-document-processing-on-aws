@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import {
@@ -40,11 +40,16 @@ import { formatConfigVersionLink } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
+import OmittedDetailNotice from './OmittedDetailNotice';
+import RunConfigExportAlert from './RunConfigExportAlert';
+import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
 import {
   parseCostBreakdown,
+  averageWeightedScoreOf,
   calculateAvgCostPerPage,
   parseAccuracyBreakdown,
   parseSplitClassificationMetrics,
@@ -69,6 +74,11 @@ const messages = defineMessages<{
   emptyPredictionsValue: { readonly count: number; readonly wrong: number };
   emptyPredictionsValueWithAuroc: { readonly count: number; readonly wrong: number; readonly auroc: string };
   olderSectionsNotScored: { readonly sections: number };
+  reRunFailedHeader: NoMessageValues;
+  reRunNoTestSet: NoMessageValues;
+  reRunInvalidFileCount: NoMessageValues;
+  reRunTooManyFiles: { readonly max: number };
+  reRunNoRun: NoMessageValues;
 }>({
   confidencePrefix: {
     id: 'testStudio.results.confidencePrefix',
@@ -101,7 +111,41 @@ const messages = defineMessages<{
     defaultMessage: '{sections, plural, one {# older section not scored} other {# older sections not scored}}',
     description: 'Appended to the empty-predictions value when some sections were evaluated before this measure existed.',
   },
+  reRunFailedHeader: {
+    id: 'testStudio.results.reRun.failed.header',
+    defaultMessage: 'The test run could not be started',
+    description:
+      'Header of an error in the Re-Run Test dialog on a test run results page, shown when the user chose Re-Run Test and no new run was started. The body under it says why, and may be a message from the service in English.',
+  },
+  reRunNoTestSet: {
+    id: 'testStudio.results.reRun.noTestSet',
+    defaultMessage: 'This test run does not name the test set it ran, so it cannot be run again.',
+    description: 'Body of the Re-Run Test dialog error when the test run being re-run has no test set recorded.',
+  },
+  reRunInvalidFileCount: {
+    id: 'testStudio.results.reRun.invalidFileCount',
+    defaultMessage: 'Number of files must be a whole number greater than zero.',
+    description: 'Body of the Re-Run Test dialog error when the Number of files field does not hold a positive whole number.',
+  },
+  reRunTooManyFiles: {
+    id: 'testStudio.results.reRun.tooManyFiles',
+    defaultMessage: 'Number of files cannot be more than {max}, the number of files in the test set.',
+    description:
+      'Body of the Re-Run Test dialog error when the Number of files field is larger than the test set. {max} is the number of files in the test set.',
+  },
+  reRunNoRun: {
+    id: 'testStudio.results.reRun.noRun',
+    defaultMessage: 'The service answered without a new test run. Check Test Executions before you try again.',
+    description:
+      'Body of the Re-Run Test dialog error when the request to start a test run returned no run. Test Executions is the Test Studio tab that lists test runs.',
+  },
 });
+
+/** Why the last Re-Run attempt started no run; `failed` carries the service's own message. */
+type ReRunProblem =
+  | { readonly kind: 'noTestSet' | 'invalidFileCount' | 'noRun' }
+  | { readonly kind: 'tooManyFiles'; readonly max: number }
+  | { readonly kind: 'failed'; readonly detail: string };
 
 interface CostItem {
   context: string;
@@ -1057,6 +1101,7 @@ interface SelectedRange {
 }
 
 const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): React.JSX.Element => {
+  const intl = useIntl();
   const { addTestRun } = useAppContext();
   const { versions } = useConfigurationVersions();
   // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
@@ -1070,6 +1115,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [showReRunModal, setShowReRunModal] = useState(false);
   const [reRunContext, setReRunContext] = useState('');
   const [reRunNumberOfFiles, setReRunNumberOfFiles] = useState('');
+  // Why the last Re-Run attempt started no run, shown in the Re-Run dialog.
+  const [reRunProblem, setReRunProblem] = useState<ReRunProblem | null>(null);
   const [testSetFileCount, setTestSetFileCount] = useState<number | null>(null);
   const [testSetStatus, setTestSetStatus] = useState<string | null>(null);
   const [testSetFilePattern, setTestSetFilePattern] = useState<string | null>(null);
@@ -1082,6 +1129,33 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [showConfigExportModal, setShowConfigExportModal] = useState(false);
   const [configExportFormat, setConfigExportFormat] = useState('json');
   const [configExportFileName, setConfigExportFileName] = useState('');
+  // The run's captured configuration, fetched when the export is opened rather
+  // than with the results: getTestRun leaves it out unless asked (#2701),
+  // because on a large profile it is most of the reply. Keyed by run so a
+  // fetched configuration is never exported under another run's id.
+  const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(false);
+  // Why the last attempt to open the export found nothing to export, shown on the page.
+  const [configProblem, setConfigProblem] = useState<RunConfigProblem | null>(null);
+  // Why the last export from the open dialog failed, shown in the dialog.
+  const [exportProblem, setExportProblem] = useState<RunConfigProblem | null>(null);
+  // The component is not remounted when the selected run changes, and until the
+  // new run's results arrive it still shows the previous run's, with that run's
+  // Config button. The reset below runs for another run and again when the shown
+  // results change, and counts each time; an attempt to open the export notes the
+  // count when it starts, so a fetch still in flight across a reset knows it is
+  // stale and leaves the export closed. The reset clears the spinner, which is why
+  // a stale fetch can return without touching it.
+  const configRequest = useRef(0);
+  const shownResultsRunId = results?.testRunId;
+  useEffect(() => {
+    configRequest.current += 1;
+    setRunConfig(null);
+    setConfigLoading(false);
+    setConfigProblem(null);
+    setExportProblem(null);
+    setShowConfigExportModal(false);
+  }, [testRunId, shownResultsRunId]);
 
   const checkTestSetStatus = async () => {
     if (!results?.testSetId) return;
@@ -1202,16 +1276,19 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
 
   const hasAccuracyData = results.overallAccuracy !== null && results.overallAccuracy !== undefined;
 
-  // Calculate average weighted overall score. ``parseWeightedOverallScoresFinite``
-  // drops documents whose weighted score isn't a finite number — the
-  // aggregation Lambda already omits excluded (no-op) docs, but this also
-  // guards against any stray null/NaN in older cached payloads so the mean
-  // isn't pulled down by a synthetic 0.0.
-  const averageWeightedScore = (() => {
-    if (!results.weightedOverallScores) return null;
-    const values = Object.values(parseWeightedOverallScoresFinite(results.weightedOverallScores as string));
-    return values.length > 0 ? values.reduce((sum, score) => sum + score, 0) / values.length : null;
-  })();
+  // How many documents have a usable weighted score. The two score panels key on
+  // this rather than on ``weightedOverallScores`` itself, which arrives as an
+  // AWSJSON string: the string ``"{}"`` of a run whose scores were not stored
+  // (#2687) is truthy and ``Object.keys`` of it has length 2, so both panels
+  // rendered empty for such a run, and would now do so beneath the notice saying
+  // they are not available.
+  const scoredDocumentCount = results.weightedOverallScores
+    ? Object.keys(parseWeightedOverallScoresFinite(results.weightedOverallScores as string)).length
+    : 0;
+
+  // Average weighted overall score: the resolver's mean, or the mean of the finite
+  // per-document scores when the response has none (see averageWeightedScoreOf).
+  const averageWeightedScore = averageWeightedScoreOf(results);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const costBreakdown: any = results.costBreakdown ? parseCostBreakdown(results.costBreakdown as string) : null;
@@ -1242,7 +1319,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const _confusionMatrix: any = results.confusionMatrix ? parseConfusionMatrix(results.confusionMatrix as string) : null;
 
-  // Helper function to get merged config from results.config
+  // Helper function to get the merged config from the fetched run configuration
   // The config may be stored as a JSON string (possibly double-stringified) with {Default: {...}, Custom: {...}} or already merged
   const getMergedConfig = (config: unknown): Record<string, unknown> | null => {
     if (!config) return null;
@@ -1292,13 +1369,26 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   };
 
   // Open config export modal
-  const openConfigExportModal = () => {
-    if (!results?.config) {
-      console.error('No config data available');
+  const openConfigExportModal = async () => {
+    if (!results?.testRunId) return;
+    const runId = results.testRunId as string;
+    const request = configRequest.current;
+    setConfigLoading(true);
+    setConfigProblem(null);
+    const loaded = await loadRunConfig(runConfig, runId, fetchRunConfig);
+    // The page shows another run now: this one's configuration is not its to
+    // export, and the reset that made this attempt stale has cleared the spinner.
+    if (configRequest.current !== request) return;
+    setConfigLoading(false);
+    if (loaded.problem) {
+      setRunConfig(null);
+      setConfigProblem(loaded.problem);
       return;
     }
+    setRunConfig(loaded.runConfig);
+    setExportProblem(null);
     // Set default filename based on testRunId
-    setConfigExportFileName(`test-run-${results.testRunId}-config`);
+    setConfigExportFileName(`test-run-${runId}-config`);
     setConfigExportFormat('json');
     setShowConfigExportModal(true);
   };
@@ -1306,9 +1396,10 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // Handle config export
   const handleConfigExport = () => {
     try {
-      const mergedConfig = getMergedConfig(results.config);
+      const mergedConfig = getMergedConfig(configForRun(runConfig, results?.testRunId));
       if (!mergedConfig) {
         console.error('No config data available');
+        setExportProblem('exportFailed');
         return;
       }
 
@@ -1338,6 +1429,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       setShowConfigExportModal(false);
     } catch (err) {
       console.error('Export failed:', err);
+      setExportProblem('exportFailed');
     }
   };
 
@@ -1349,8 +1441,10 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
     const testSetId = results?.testSetId;
     console.log('Using testSetId:', testSetId);
 
+    setReRunProblem(null);
     if (!testSetId) {
       console.error('No testSetId found in results. Cannot re-run without testSetId.');
+      setReRunProblem({ kind: 'noTestSet' });
       return;
     }
 
@@ -1359,10 +1453,12 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       const numFiles = parseInt(reRunNumberOfFiles.trim(), 10);
       if (isNaN(numFiles) || numFiles <= 0) {
         console.error('Invalid numberOfFiles value');
+        setReRunProblem({ kind: 'invalidFileCount' });
         return;
       }
       if (testSetFileCount !== null && numFiles > testSetFileCount) {
         console.error(`numberOfFiles (${numFiles}) exceeds test set file count (${testSetFileCount})`);
+        setReRunProblem({ kind: 'tooManyFiles', max: testSetFileCount });
         return;
       }
     }
@@ -1407,6 +1503,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         window.location.hash = '#/test-studio?tab=executions';
       } else {
         console.error('No startTestRun data in result');
+        setReRunProblem({ kind: 'noRun' });
       }
     } catch (err) {
       console.error('GraphQL call failed:', err);
@@ -1416,15 +1513,32 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           console.error(`Error ${index}:`, errorItem.message);
         });
       }
+      setReRunProblem({ kind: 'failed', detail: getErrorMessage(err) });
     } finally {
       setReRunLoading(false);
     }
     console.log('=== handleReRun END ===');
   };
 
+  const reRunProblemText = (problem: ReRunProblem): string => {
+    switch (problem.kind) {
+      case 'failed':
+        return problem.detail;
+      case 'tooManyFiles':
+        return intl.formatMessage(messages.reRunTooManyFiles, { max: problem.max });
+      case 'noTestSet':
+        return intl.formatMessage(messages.reRunNoTestSet);
+      case 'invalidFileCount':
+        return intl.formatMessage(messages.reRunInvalidFileCount);
+      case 'noRun':
+        return intl.formatMessage(messages.reRunNoRun);
+    }
+  };
+
   const reRunButton = results?.testSetId ? (
     <Button
       onClick={() => {
+        setReRunProblem(null);
         setShowReRunModal(true);
       }}
       iconName="arrow-right"
@@ -1435,7 +1549,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   ) : null;
 
   const configButton = (
-    <Button onClick={openConfigExportModal} iconName="download">
+    <Button onClick={() => void openConfigExportModal()} iconName="download" loading={configLoading}>
       Config
     </Button>
   );
@@ -1467,6 +1581,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       }
     >
       <SpaceBetween direction="vertical" size="l">
+        <RunConfigExportAlert problem={configProblem} onDismiss={() => setConfigProblem(null)} />
+
         {/* Overall Status */}
         <Box>
           <Badge color={getStatusColor(results.status as string) as 'blue' | 'green' | 'grey' | 'red'}>{String(results.status)}</Badge>
@@ -1516,6 +1632,11 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
             score against.
           </Alert>
         )}
+
+        {/* Detail left out of this response because of its size (too large for
+            the run's record, or for the reply): the panels built from it are
+            empty, and this says why (#2687). */}
+        <OmittedDetailNotice omittedDetail={results.omittedDetail} />
 
         {/* Key Metrics */}
         <ColumnLayout columns={6} variant="text-grid">
@@ -1598,7 +1719,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         </ColumnLayout>
 
         {/* Weighted Overall Scores Distribution Chart */}
-        {results.weightedOverallScores && Object.keys(results.weightedOverallScores).length > 1 && (
+        {scoredDocumentCount > 0 && (
           <Container
             header={
               <Header
@@ -1619,9 +1740,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                   // Total-only ("N documents") when nothing is excluded, so the
                   // subtitle still gives useful context on the happy path without
                   // shouting about an exclusion condition that doesn't exist.
-                  const scored = results.weightedOverallScores
-                    ? Object.keys(parseWeightedOverallScoresFinite(results.weightedOverallScores as string)).length
-                    : 0;
+                  const scored = scoredDocumentCount;
                   const excluded = Number(results.excludedDocumentCount ?? 0);
                   const total = scored + excluded;
                   if (total === 0) return undefined;
@@ -1798,7 +1917,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         {/* Lowest Scoring Documents Table. Suppressed for a draft-labeling run:
             nothing was scored, so the table rendered its headers over an empty
             body — directly under an alert explaining that there are no scores. */}
-        {results?.weightedOverallScores && !results.isDraftLabeling && (
+        {scoredDocumentCount > 0 && !results.isDraftLabeling && (
           <Container
             header={
               <Header
@@ -1919,6 +2038,11 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         }
       >
         <SpaceBetween size="m">
+          {reRunProblem && (
+            <Alert type="error" dismissible onDismiss={() => setReRunProblem(null)} header={intl.formatMessage(messages.reRunFailedHeader)}>
+              {reRunProblemText(reRunProblem)}
+            </Alert>
+          )}
           <Box>
             <strong>Test Set:</strong> {String(results?.testSetName || 'N/A')}
             <br />
@@ -2036,6 +2160,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         }
       >
         <SpaceBetween direction="vertical" size="l">
+          <RunConfigExportAlert problem={exportProblem} onDismiss={() => setExportProblem(null)} />
           <FormField label="File format">
             <RadioGroup
               value={configExportFormat}

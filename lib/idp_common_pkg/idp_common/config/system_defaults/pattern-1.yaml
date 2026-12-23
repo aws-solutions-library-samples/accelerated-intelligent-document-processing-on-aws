@@ -2,31 +2,41 @@
 # SPDX-License-Identifier: MIT-0
 
 # =============================================================================
-# BDA MODE SYSTEM DEFAULTS (Bedrock Data Automation, `use_bda: true`)
+# BLUEPRINT MODE SYSTEM DEFAULTS (`use_aws_blueprints: true`)
 # =============================================================================
-# BDA mode uses Amazon Bedrock Data Automation (BDA), which provides:
+# Blueprint mode hands a document to an AWS managed blueprint service (Amazon
+# Bedrock Data Automation or Amazon Textract Insights, see blueprint_service),
+# which provides:
 #   - Built-in OCR (no separate Textract step)
-#   - Built-in classification via BDA Blueprints
-#   - Built-in extraction via BDA Blueprints
+#   - Built-in splitting and classification via blueprints
+#   - Built-in extraction via blueprints
 #
-# BDA handles OCR, classification, and extraction internally via Blueprints,
-# so these sections are NOT included in BDA mode's defaults.
+# The service handles OCR, classification, and extraction internally, so these
+# sections are NOT included in Blueprint mode's defaults.
 # Only LLM-based features (confidence, summarization, agents, etc.) are configured.
 # =============================================================================
 
-# Processing mode: bda = Bedrock Data Automation
-use_bda: true
+# Processing mode: Blueprint mode
+use_aws_blueprints: true
 
-# Only inherit modules relevant to BDA mode
+# The service Blueprint mode runs on when use_aws_blueprints is true:
+#   bedrock-data-automation - Amazon Bedrock Data Automation (default)
+#   textract-insights       - Amazon Textract Insights
+# Chosen when the profile is synced (Sync blueprints / idp-cli
+# config-sync-blueprints); each document then runs on the service its linked
+# project belongs to.
+blueprint_service: bedrock-data-automation
+
+# Only inherit modules relevant to Blueprint mode
 # Note: base-ocr, base-classification, base-extraction are NOT inherited.
 # base-confidence.yaml + base-geometry.yaml are the v0.6 homes of what was formerly
 # one assessment module: per-field confidence moved to `extraction.confidence`,
 # bounding-box geometry to `extraction.geometry`, and the HITL knobs to top-level
-# `hitl`. Both are inherited here — as they are in base.yaml — so BDA mode keeps
+# `hitl`. Both are inherited here — as they are in base.yaml — so Blueprint mode keeps
 # the confidence/geometry/HITL defaults it carried before that split. They
 # contribute only the `confidence` and `geometry` sub-sections of `extraction`,
 # never the LLM extraction settings BDA does not use.
-# base-routing.yaml is the review routing table, which is evaluated in BDA mode
+# base-routing.yaml is the review routing table, which is evaluated in Blueprint mode
 # as it is in Pipeline mode.
 _inherits:
   - base-notes.yaml
@@ -39,4 +49,4 @@ _inherits:
   - base-agents.yaml
   - base-discovery.yaml
 
-notes: "BDA mode default configuration - Bedrock Data Automation (BDA)"
+notes: "Blueprint mode default configuration - AWS managed blueprints (Bedrock Data Automation or Textract Insights)"

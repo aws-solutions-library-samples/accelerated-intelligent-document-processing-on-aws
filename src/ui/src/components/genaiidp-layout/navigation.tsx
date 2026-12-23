@@ -4,12 +4,14 @@ import React, { useMemo } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import { useLocation } from 'react-router';
 import type { SideNavigationProps } from '@cloudscape-design/components';
-import { Badge, Box, Button, Link, Popover, SideNavigation, SpaceBetween } from '@cloudscape-design/components';
+import { Badge, Box, Button, Popover, SideNavigation, SpaceBetween } from '@cloudscape-design/components';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import useCatalogFeatures from '../../hooks/use-catalog-features';
 import { BROWSE_CATALOG_HREF, buildFeaturesNavSection, COMING_SOON_HREF } from './feature-platform-nav-items';
+import UpdateStackPopoverContent, { hostValueExtensions } from './UpdateStackPopoverContent';
+import type { InstalledFeature } from '../../types/feature-platform';
 import useLatestVersion from '../../hooks/use-latest-version';
 import useInbox from '../../hooks/use-inbox';
 import { buildInboxNavLink } from '../inbox/inbox-nav-link';
@@ -17,6 +19,9 @@ import { TourHotspot } from '../../contexts/tourHotspots';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import { buildReviewStudioNavSection, buildHomeNavSection } from './review-queues-nav-items';
 import useQuickStartAvailable from '../../hooks/use-quick-start-available';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import useFeatureNavSources from '../../hooks/use-feature-nav-sources';
+import { activeFeatureNavHref, buildFeatureNavSection, containsHref, isLandingUser, parseLandingGroups } from './feature-nav-sections';
 import './navigation.css';
 
 import {
@@ -43,6 +48,7 @@ import {
   JOBS_PATH,
   REVIEW_QUEUES_PATH,
 } from '../../routes/constants';
+import { getRuntimeConfig } from '../../runtime-config';
 
 const messages = defineMessages<{
   documentsSection: NoMessageValues;
@@ -84,10 +90,9 @@ const messages = defineMessages<{
   updateBadge: NoMessageValues;
   latestVersion: { readonly version: string; readonly strong: MessageTag };
   currentVersion: { readonly version: string; readonly strong: MessageTag };
-  updateStackLink: NoMessageValues;
-  updateStackHelp: NoMessageValues;
   contactAdministrator: NoMessageValues;
   quickStart: NoMessageValues;
+  landingDocumentProcessing: NoMessageValues;
 }>({
   documentsSection: {
     id: 'navigation.documents.section',
@@ -302,17 +307,6 @@ const messages = defineMessages<{
     description:
       'Second line of the Update available popover. {version} is the version number deployed here, such as 0.4.2; <strong> puts it in bold.',
   },
-  updateStackLink: {
-    id: 'navigation.deploymentInfo.updateStackLink',
-    defaultMessage: 'Update stack in CloudFormation →',
-    description:
-      'Link in the Update available popover, for Admin users, that opens the AWS CloudFormation console on the stack update page (new tab).',
-  },
-  updateStackHelp: {
-    id: 'navigation.deploymentInfo.updateStackHelp',
-    defaultMessage: 'Opens the AWS CloudFormation console with the new template URL pre-filled. Review parameters before applying.',
-    description: 'Small print under the CloudFormation link of the Update available popover, for Admin users.',
-  },
   contactAdministrator: {
     id: 'navigation.deploymentInfo.contactAdministrator',
     defaultMessage: 'Contact your administrator to update this deployment to the latest version.',
@@ -322,6 +316,12 @@ const messages = defineMessages<{
     id: 'navigation.quickStart.button',
     defaultMessage: 'Quick Start',
     description: 'Button above the side navigation that opens the Quick Start guide of the application.',
+  },
+  landingDocumentProcessing: {
+    id: 'navigation.landing.documentProcessing',
+    defaultMessage: 'Document processing',
+    description:
+      'Collapsed group of the side navigation shown to business users whose home page is an extension: it holds the usual sections of the application (Home, Documents, Configuration and so on). Sentence case.',
   },
 });
 
@@ -660,8 +660,20 @@ const buildCfnUpdateStackUrl = (region: string | undefined, stackName: string | 
  * region), shared by every navigation. Null until any of it is known. The release check
  * it reads is open to every signed-in user; only the popover's CloudFormation link is
  * Admin's.
+ *
+ * `installed` is the caller's useInstalledFeatures result, passed in rather than read
+ * here so the navigation fetches the list once. The Admin's popover uses it to warn
+ * about extensions that read host values, or that the list could not be read
+ * (UpdateStackPopoverContent); a deployment with no feature platform has no extensions
+ * and gets the popover as before. A navigation that loads no extensions (the queue
+ * workers', none of whom is an Admin) passes nothing.
  */
-const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
+const useDeploymentInfoNavSection = (installed?: {
+  readonly features: readonly InstalledFeature[];
+  readonly loading?: boolean;
+  readonly error?: Error | null;
+  readonly featurePlatformOff?: boolean;
+}): SideNavigationProps.Item | null => {
   const intl = useIntl();
   const { settings } = useSettingsContext();
   const { isAdmin } = useUserRole();
@@ -670,35 +682,41 @@ const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
   const currentVersion = settings?.Version as string | undefined;
   const { latestVersion, templateUrl, isUpdateAvailable } = useLatestVersion(currentVersion);
 
-  const deployedRegion = import.meta.env.VITE_AWS_REGION as string | undefined;
+  const deployedRegion = getRuntimeConfig().region || undefined;
   const stackName = settings?.StackName as string | undefined;
 
   // Build the "Update available" popover content. Admin users get a clickable
   // CFN console deep-link; non-admins see a non-actionable hint pointing them
   // at their administrator. Both see the version diff.
   const cfnUpdateStackUrl = buildCfnUpdateStackUrl(deployedRegion, stackName, templateUrl);
+  const installedFeatures = installed?.features ?? [];
+  const versionSummary = (
+    <Box>
+      <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
+      <br />
+      <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
+    </Box>
+  );
+  // buildCfnUpdateStackUrl returns a link only when it has a stack name and a template URL.
+  const adminCanUpdate = isAdmin && !!cfnUpdateStackUrl && !!stackName && !!templateUrl;
+  // The warning, its commands and the acknowledgement need the room of a large popover.
+  const featuresUnknown = !!installed?.error && !installed?.featurePlatformOff;
+  const popoverSize = adminCanUpdate && (featuresUnknown || hostValueExtensions(installedFeatures).length > 0) ? 'large' : 'medium';
   const updatePopoverContent =
-    isAdmin && cfnUpdateStackUrl ? (
-      <SpaceBetween size="xs">
-        <Box>
-          <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
-          <br />
-          <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
-        </Box>
-        <Link external href={cfnUpdateStackUrl}>
-          <FormattedMessage {...messages.updateStackLink} />
-        </Link>
-        <Box variant="small" color="text-body-secondary">
-          <FormattedMessage {...messages.updateStackHelp} />
-        </Box>
-      </SpaceBetween>
+    adminCanUpdate && cfnUpdateStackUrl && stackName && templateUrl ? (
+      <UpdateStackPopoverContent
+        versionSummary={versionSummary}
+        cfnUpdateStackUrl={cfnUpdateStackUrl}
+        stackName={stackName}
+        templateUrl={templateUrl}
+        region={deployedRegion}
+        features={installedFeatures}
+        featuresLoading={installed?.loading ?? false}
+        featuresUnknown={featuresUnknown}
+      />
     ) : (
       <SpaceBetween size="xs">
-        <Box>
-          <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
-          <br />
-          <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
-        </Box>
+        {versionSummary}
         <Box variant="small" color="text-body-secondary">
           <FormattedMessage {...messages.contactAdministrator} />
         </Box>
@@ -734,7 +752,7 @@ const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
             header={intl.formatMessage(messages.updateAvailable)}
             dismissButton={false}
             position="right"
-            size="medium"
+            size={popoverSize}
             triggerType="custom"
             content={updatePopoverContent}
           >
@@ -781,16 +799,36 @@ const FullNavigation = ({
   const path = location.pathname;
   let activeHref = `#${DEFAULT_PATH}`;
   const { settings } = useSettingsContext();
-  const { loading: roleLoading, isAdmin, isAuthor, isViewerOnly, isQueueWorker, canReview } = useUserRole();
+  const { loading: roleLoading, groups, isAdmin, isAuthor, isViewerOnly, isQueueWorker, canReview } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
+  // While the active profile is hook-only the knowledge base and the agent chat are
+  // refused (they have no hook path), so their links are not offered.
+  const hookOnly = useActiveProfileHookOnly();
   const reviewWork = useOptionalReviewWork();
   const reviewCount = reviewWork?.count ?? null;
   // Home (the Inbox) is everyone's; its Tasks and Queues are for Annotators, who are
   // assigned HITL work. Review Studio › Review Management is Admin-only.
   const showHitl = isAdmin;
-  const { features: installedFeatures } = useInstalledFeatures();
+  const {
+    features: installedFeatures,
+    loading: installedFeaturesLoading,
+    error: installedFeaturesError,
+    featurePlatformOff,
+  } = useInstalledFeatures();
   const { features: catalogFeatures } = useCatalogFeatures();
   const { unreadCount } = useInbox();
+  const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || undefined;
+  // Extensions that declare side-navigation entries (FeatureRegistration.nav), the
+  // landing feature first. Navigation only: the routes and the API are unchanged.
+  const featureNavSources = useFeatureNavSources(installedFeatures, defaultFeatureId);
+  // A business user whose every group is a landing group gets the landing feature's
+  // section and, collapsed below it, the rest of the navigation. An Admin never does.
+  const landingUser = isLandingUser({
+    groups: groups ?? [],
+    landingGroups: parseLandingGroups(settings?.LandingFeatureGroups),
+    isAdmin,
+    defaultFeatureId,
+  });
 
   // Dynamic "Extensions" section: installed features plus catalog features
   // with showInNav !== false, ending with a "Browse catalog" link. Always
@@ -854,7 +892,7 @@ const FullNavigation = ({
       /pattern[\s\-_]?2/.test(pattern); // Regex: "pattern" followed by optional separator, then "2"
 
     // Custom Models is only available in us-east-1 (Nova fine-tuning region requirement)
-    const deployedRegion = import.meta.env.VITE_AWS_REGION as string | undefined;
+    const deployedRegion = getRuntimeConfig().region || undefined;
     const isCustomModelsSupported = deployedRegion === 'us-east-1';
 
     // Build list of items to hide from the Configuration section, by href: the text
@@ -867,46 +905,63 @@ const FullNavigation = ({
     // settings say so, so a stack without MCP never shows a dead link. Keyed on the
     // link's href, which does not change with the language.
     const showMcpConfiguration = Boolean(settings?.McpServerEndpoint);
+    // Links to features refused while the active profile is hook-only, in any section.
+    const hookOnlyHidden = new Set<string>(hookOnly ? [`#${DOCUMENTS_KB_QUERY_PATH}`, `#${AGENT_CHAT_PATH}`] : []);
 
     // Transform navigation items: hide unsupported items, grey out region-restricted items
-    return baseItems
-      .map((rawItem) => {
-        const item = rawItem as { type?: string; items?: unknown[] };
-        if (isSectionLedBy(item, CONFIGURATION_HREF)) {
-          const section = item as unknown as SideNavigationProps.Section;
-          return {
-            ...item,
-            items: section.items
-              .filter((subItem) => !hiddenConfigItems.has((subItem as { href?: string }).href ?? ''))
-              .filter((subItem) => showMcpConfiguration || (subItem as { href?: string }).href !== MCP_CONFIGURATION_HREF)
-              .map((subItem) => {
-                const link = subItem as SideNavigationProps.Link;
-                // Grey out Custom Models with region badge when not in us-east-1
-                if (link.href === CUSTOM_MODELS_HREF && !isCustomModelsSupported) {
-                  return {
-                    ...link,
-                    href: '#custom-models-unavailable',
-                    info: React.createElement(
-                      Popover,
-                      {
-                        dismissButton: false,
-                        position: 'right',
-                        size: 'medium',
-                        triggerType: 'custom',
-                        content: intl.formatMessage(messages.customModelsRegionNote),
-                      },
-                      React.createElement(Badge, { color: 'grey' }, intl.formatMessage(messages.customModelsRegionBadge)),
-                    ),
-                  };
-                }
-                return subItem;
-              }),
-          };
-        }
-        return item;
-      })
-      .filter((item) => !hiddenConfigItems.has((item as { href?: string }).href ?? ''));
-  }, [baseItems, settings?.IDPPattern, settings?.McpServerEndpoint, intl]);
+    return (
+      baseItems
+        .map((rawItem) => {
+          const item = rawItem as { type?: string; items?: unknown[] };
+          if (isSectionLedBy(item, CONFIGURATION_HREF)) {
+            const section = item as unknown as SideNavigationProps.Section;
+            return {
+              ...item,
+              items: section.items
+                .filter((subItem) => !hiddenConfigItems.has((subItem as { href?: string }).href ?? ''))
+                .filter((subItem) => showMcpConfiguration || (subItem as { href?: string }).href !== MCP_CONFIGURATION_HREF)
+                .map((subItem) => {
+                  const link = subItem as SideNavigationProps.Link;
+                  // Grey out Custom Models with region badge when not in us-east-1
+                  if (link.href === CUSTOM_MODELS_HREF && !isCustomModelsSupported) {
+                    return {
+                      ...link,
+                      href: '#custom-models-unavailable',
+                      info: React.createElement(
+                        Popover,
+                        {
+                          dismissButton: false,
+                          position: 'right',
+                          size: 'medium',
+                          triggerType: 'custom',
+                          content: intl.formatMessage(messages.customModelsRegionNote),
+                        },
+                        React.createElement(Badge, { color: 'grey' }, intl.formatMessage(messages.customModelsRegionBadge)),
+                      ),
+                    };
+                  }
+                  return subItem;
+                }),
+            };
+          }
+          if (hookOnlyHidden.size > 0 && Array.isArray(item.items)) {
+            return { ...item, items: item.items.filter((subItem) => !hookOnlyHidden.has((subItem as { href?: string }).href ?? '')) };
+          }
+          return item;
+        })
+        .filter((item) => !hiddenConfigItems.has((item as { href?: string }).href ?? ''))
+        .filter((item) => !hookOnlyHidden.has((item as { href?: string }).href ?? ''))
+        // A section left with no links (Assistants, when both are refused) is not shown.
+        .filter(
+          (item) =>
+            !(
+              hookOnlyHidden.size > 0 &&
+              Array.isArray((item as { items?: unknown[] }).items) &&
+              (item as { items: unknown[] }).items.length === 0
+            ),
+        )
+    );
+  }, [baseItems, settings?.IDPPattern, settings?.McpServerEndpoint, intl, hookOnly]);
 
   // Determine active link based on current path
   if (path.includes(PRICING_PATH)) {
@@ -953,14 +1008,48 @@ const FullNavigation = ({
   } else if (path === AGENT_CHAT_PATH) {
     activeHref = `#${AGENT_CHAT_PATH}`;
   } else if (path.startsWith(FEATURES_PATH_PREFIX)) {
-    activeHref = `#${path}`;
+    // A declared entry of the feature on the page, else the page's own URL (the
+    // feature's link in the Extensions section, at its root).
+    activeHref = activeFeatureNavHref(path, featureNavSources) ?? `#${path}`;
   }
+  const resolvedActiveHref = resolveActiveHref(pinned, activeHref);
 
   // Create navigation items with deployment info
-  const navigationItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
+  const hostItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
 
-  const deploymentInfo = useDeploymentInfoNavSection();
-  if (deploymentInfo) navigationItems.push(deploymentInfo);
+  const deploymentInfo = useDeploymentInfoNavSection({
+    features: installedFeatures,
+    loading: installedFeaturesLoading,
+    error: installedFeaturesError,
+    featurePlatformOff,
+  });
+  if (deploymentInfo) hostItems.push(deploymentInfo);
+
+  // Sections declared by extensions come first, expanded. A page that passes its own
+  // `items` gets exactly those.
+  const featureSections: SideNavigationProps.Item[] = items ? [] : featureNavSources.map(buildFeatureNavSection);
+  let navigationItems: SideNavigationProps.Item[];
+  if (landingUser && !items) {
+    const hasLandingSection = featureNavSources[0]?.featureId === defaultFeatureId;
+    const landingSection = hasLandingSection ? featureSections[0] : undefined;
+    const otherSections = hasLandingSection ? featureSections.slice(1) : featureSections;
+    const groupItems = [...otherSections, ...hostItems];
+    navigationItems = [
+      ...(landingSection ? [landingSection] : []),
+      {
+        type: 'section',
+        text: intl.formatMessage(messages.landingDocumentProcessing),
+        // Collapsed, unless the page shown is one of its entries and not one of the
+        // landing section's (the landing feature's own Extensions link is in here
+        // too), so the user can see where they are.
+        defaultExpanded:
+          containsHref(groupItems, resolvedActiveHref) && !(landingSection && containsHref([landingSection], resolvedActiveHref)),
+        items: groupItems,
+      },
+    ];
+  } else {
+    navigationItems = [...featureSections, ...hostItems];
+  }
 
   if (roleLoading && !items) {
     return (
@@ -982,12 +1071,7 @@ const FullNavigation = ({
           </TourHotspot>
         </div>
       )}
-      <SideNavigation
-        items={withNavHotspots(navigationItems)}
-        header={header}
-        activeHref={resolveActiveHref(pinned, activeHref)}
-        onFollow={onFollowHandler}
-      />
+      <SideNavigation items={withNavHotspots(navigationItems)} header={header} activeHref={resolvedActiveHref} onFollow={onFollowHandler} />
     </div>
   );
 };

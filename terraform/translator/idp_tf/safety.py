@@ -7,7 +7,9 @@ Two questions are answered over a whole translated tree (the root
 **Which addresses are stateful.** ``STATEFUL_TYPES`` names every resource type
 whose replacement or deletion loses something the template cannot recreate: the
 data in a bucket or table, the users of a user pool, what a key encrypted, an
-ingested knowledge base. The addresses are computed from that list at
+ingested knowledge base. Any resource with a ``LIFECYCLE_OVERRIDES`` entry is
+stateful too, whatever its type, because a second writer owns part of its value
+(the settings parameter, the Cognito app client). The addresses are computed from that list at
 translation time and written into ``idp-terraform.json`` as
 ``statefulAddresses``; ``idp-cli deploy --terraform`` refuses a plan that
 deletes or replaces any of them (and any ``retainedAddresses``) unless told
@@ -84,12 +86,16 @@ NOT_STATEFUL: dict[str, str] = {
         "transient messages; a replacement loses only messages in flight, as "
         "it does under CloudFormation"
     ),
-    "AWS::ECR::Repository": "images, which the DockerBuild custom resource rebuilds",
+    "AWS::ECR::Repository": (
+        "images, which the image bootstrap re-copies from the published layout on "
+        "its next Update"
+    ),
     "AWS::Glue::Table": "metadata over objects in S3, recreated from the template",
     "AWS::Glue::Database": "metadata, recreated from the template",
     "AWS::SSM::Parameter": (
         "written from the template, except a parameter with a second writer, "
-        "which is stateful through LIFECYCLE_OVERRIDES (see stateful_reason)"
+        "which is stateful through LIFECYCLE_OVERRIDES (see stateful_reason); "
+        "so is any other resource with an entry there, such as UserPoolClient"
     ),
 }
 
@@ -117,7 +123,25 @@ def stateful_addresses(tr: Translator, prefix: str = "") -> list[str]:
     for lid, plan in tr.plans.items():
         if plan.kind == "module" or plan.virtual:
             continue
-        if stateful_reason(tr, lid) is not None:
+        reason = stateful_reason(tr, lid)
+        if reason is None:
+            continue
+        if plan.kind == "plugin":
+            # A module address matches no resource in a plan; the plug-in names
+            # the resources inside its module that hold the data, and must.
+            inner = tr.plugin_state_addresses(plan, False)
+            if not inner:
+                from .translate import TranslationError
+
+                raise TranslationError(
+                    f"{lid} ({plan.cfn_type}), plug-in "
+                    f"{tr.plugin.name if tr.plugin else ''}: the type holds data "
+                    f"({reason}), so the call must name the resources inside the "
+                    "module that hold it (ModuleCall.stateful); without them "
+                    "idp-cli's plan guard could not refuse replacing them"
+                )
+            out.extend(prefix + a for a in inner)
+        else:
             out.append(prefix + plan.address)
     for name, child in tr.children.items():
         out.extend(stateful_addresses(child, f"{prefix}module.{name}."))

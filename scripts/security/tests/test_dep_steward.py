@@ -1269,7 +1269,7 @@ class TestAllowlistProposals:
         [item] = _plan(tmp_path, report, lock, _meta())
         assert item["class"] == "human"
         assert "allowlist_proposal" not in item
-        assert "never allowlisted" in item["reason"]
+        assert "never proposes allowlisting" in item["reason"]
 
     def test_an_unmapped_advisory_inside_the_age_window_gets_no_proposal(
         self, tmp_path

@@ -22,7 +22,7 @@
 # completeness on your own invoices before relying on it, and remove it to fall
 # back to the separate pass.
 
-use_bda: false
+use_aws_blueprints: false
 
 notes: "RealKIE-FCC-Verified 1S-TopK settings (simple integrated extraction+confidence in a single LLM call). Summarization and chat disabled by default."
 

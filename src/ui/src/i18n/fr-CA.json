@@ -251,6 +251,10 @@
     "message": "Préparation des documents",
     "sourceHash": "60467322e15e60c1"
   },
+  "agentChat.quickStartUpload.policyUnconfirmed": {
+    "message": "La découverte n’a pas démarré, car les paramètres du profil de configuration n’ont pas pu être confirmés pour l’instant. Réessayez dans un moment.",
+    "sourceHash": "764c56f35e21b175"
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "message": "Échec du téléversement",
     "sourceHash": "6efc5d27f30b20c1"
@@ -847,6 +851,14 @@
     "message": "Ouvrir le panneau d’aide",
     "sourceHash": "b80b66fedb3cb3c9"
   },
+  "blueprints.service.bedrockDataAutomation": {
+    "message": "Amazon Bedrock Data Automation",
+    "sourceHash": "b0995c673db479d1"
+  },
+  "blueprints.service.textractInsights": {
+    "message": "Amazon Textract Insights",
+    "sourceHash": "ae446139a7c5caa8"
+  },
   "breadcrumbs.configuration.ariaLabel": {
     "message": "Chemin de navigation",
     "sourceHash": "73667278486b9c9d"
@@ -1010,6 +1022,14 @@
   "breadcrumbs.uploadDocument.upload": {
     "message": "Téléverser des documents",
     "sourceHash": "82076a78def897d0"
+  },
+  "capacityPlanning.blueprintMode.noQuotaCause": {
+    "message": "Le profil de configuration s’exécute en mode Plans, que la planification de la capacité ne prend pas en charge",
+    "sourceHash": "f0f11bbb4834dfcd"
+  },
+  "capacityPlanning.blueprintMode.notSupported": {
+    "message": "<strong>⚠️ Le mode Plans n’est pas pris en charge.</strong> Ce profil de configuration traite les documents avec {service} (<code>use_aws_blueprints: true</code>). La planification de la capacité dimensionne uniquement les étapes du mode Pipeline (OCR, classification, extraction, évaluation de la confiance, synthèse); ses exigences de quotas ne s’appliquent donc pas à ce profil, et Calculer les exigences de capacité est désactivé.",
+    "sourceHash": "76c487c6e6d2d0a5"
   },
   "capacityPlanning.escalationRate.description": {
     "message": "Proportion des documents présumés échouer à la validation et être réextraits avec le modèle d’escalade. Utilisée uniquement jusqu’à ce qu’il y ait suffisamment de documents traités pour mesurer le taux à partir du mesurage. Les résultats indiquent quel taux a été utilisé.",
@@ -2348,8 +2368,8 @@
     "sourceHash": "2fff39d09ab7745f"
   },
   "configuration.bdaSync.activateBody": {
-    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans BDA, puis en fera le profil de configuration actif.",
-    "sourceHash": "4afd779d3b677c02"
+    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
+    "sourceHash": "d7c26447133433d7"
   },
   "configuration.bdaSync.activateHeader": {
     "message": "Confirmer l’activation du profil",
@@ -2360,20 +2380,24 @@
     "sourceHash": "af621dfc40168240"
   },
   "configuration.bdaSync.arnDescription": {
-    "message": "Entrez l’ARN du projet BDA Data Automation existant.",
-    "sourceHash": "4d55dcd6aad036c7"
+    "message": "Entrez l’ARN du projet {service} existant.",
+    "sourceHash": "bf7f3d31e1b8317a"
   },
   "configuration.bdaSync.arnInvalid": {
     "message": "L’ARN doit commencer par arn:aws",
     "sourceHash": "dfee048fcf036884"
   },
   "configuration.bdaSync.arnLabel": {
-    "message": "ARN du projet BDA",
-    "sourceHash": "7b25c17f2ac78fbe"
+    "message": "ARN du projet de plans",
+    "sourceHash": "328e0614c37aecbb"
   },
   "configuration.bdaSync.arnPlaceholder": {
     "message": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
     "sourceHash": "8c581d31d97fa0f6"
+  },
+  "configuration.bdaSync.arnPlaceholderTextractInsights": {
+    "message": "arn:aws:textract:us-east-1:123456789012:project/...",
+    "sourceHash": "524a83b15485d3a7"
   },
   "configuration.bdaSync.cancel": {
     "message": "Annuler",
@@ -2388,20 +2412,20 @@
     "sourceHash": "674bfd708a237edd"
   },
   "configuration.bdaSync.createDescription": {
-    "message": "Un nouveau projet BDA sera créé automatiquement pour ce profil de configuration.",
-    "sourceHash": "f1b1f656315b679f"
+    "message": "Un nouveau projet {service} sera créé automatiquement pour ce profil de configuration.",
+    "sourceHash": "e1eaf2ec4ba5c35d"
   },
   "configuration.bdaSync.createLabel": {
-    "message": "Créer un nouveau projet BDA",
-    "sourceHash": "93c5407b95aef106"
+    "message": "Créer un nouveau projet de plans",
+    "sourceHash": "f4c0b567909b22d6"
   },
   "configuration.bdaSync.existingDescription": {
-    "message": "Entrez l’ARN d’un projet BDA existant avec lequel synchroniser.",
-    "sourceHash": "c3b1471394194bce"
+    "message": "Entrez l’ARN d’un projet {service} existant avec lequel synchroniser.",
+    "sourceHash": "ed6164f681af55c0"
   },
   "configuration.bdaSync.existingLabel": {
-    "message": "Utiliser un autre projet BDA",
-    "sourceHash": "07051443dc35f242"
+    "message": "Utiliser un autre projet de plans",
+    "sourceHash": "fe270ce3d10eb859"
   },
   "configuration.bdaSync.linkedDescription": {
     "message": "Mettre à jour les plans du projet lié : {arn}",
@@ -2412,24 +2436,160 @@
     "sourceHash": "d319f47773f33d20"
   },
   "configuration.bdaSync.noLinkedProject": {
-    "message": "Aucun projet BDA n’est lié à cette version.",
-    "sourceHash": "e559b2fd6443c4ce"
+    "message": "Aucun projet de plans n’est lié à cette version.",
+    "sourceHash": "7e75f1fe2a916a79"
   },
   "configuration.bdaSync.projectDescription": {
-    "message": "Choisissez comment synchroniser votre configuration avec BDA.",
-    "sourceHash": "33e0c14c704ac806"
+    "message": "Choisissez le projet de plans avec lequel synchroniser votre configuration.",
+    "sourceHash": "fb8b68724083045e"
   },
   "configuration.bdaSync.projectLabel": {
-    "message": "Projet BDA",
-    "sourceHash": "7dc65527312cc60c"
+    "message": "Projet de plans",
+    "sourceHash": "144d038d3c860b01"
   },
   "configuration.bdaSync.syncBody": {
-    "message": "Vos classes de document IDP seront synchronisées comme plans BDA pour la version <strong>{profile}</strong>.",
-    "sourceHash": "3a05831f56584bdc"
+    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour la version <strong>{profile}</strong>.",
+    "sourceHash": "3d7ec21eb913f84f"
   },
   "configuration.bdaSync.syncHeader": {
-    "message": "Synchroniser avec BDA",
-    "sourceHash": "bca9acd39bf9963e"
+    "message": "Synchroniser les plans vers le projet",
+    "sourceHash": "f948c293a851622a"
+  },
+  "configuration.blueprints.creatingBody": {
+    "message": "Création d’un projet {service} et synchronisation des plans... Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
+    "sourceHash": "98276c5d72852f73"
+  },
+  "configuration.blueprints.creatingHeader": {
+    "message": "Création du projet de plans en cours",
+    "sourceHash": "e004fd322b2a57ac"
+  },
+  "configuration.blueprints.fromArnLabel": {
+    "message": "ARN du projet de plans",
+    "sourceHash": "328e0614c37aecbb"
+  },
+  "configuration.blueprints.fromArnOptional": {
+    "message": "Facultatif — laissez vide pour utiliser le projet lié.",
+    "sourceHash": "7268386c12490b47"
+  },
+  "configuration.blueprints.fromArnRequired": {
+    "message": "Entrez l’ARN du projet {service} à partir duquel synchroniser.",
+    "sourceHash": "2e48cbab0af26785"
+  },
+  "configuration.blueprints.fromCancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.blueprints.fromConfirm": {
+    "message": "Synchroniser les plans",
+    "sourceHash": "66de5e58894b1c71"
+  },
+  "configuration.blueprints.fromHeader": {
+    "message": "Synchroniser les plans à partir du projet",
+    "sourceHash": "24f4121cb80173e6"
+  },
+  "configuration.blueprints.fromLinkedProject": {
+    "message": "Synchronisation à partir du projet lié : <code>{arn}</code>. Vous pouvez entrer un autre ARN ci-dessous pour le remplacer.",
+    "sourceHash": "d1ba3e3045b24c79"
+  },
+  "configuration.blueprints.fromMergeDescription": {
+    "message": "Importer les plans du projet dans le profil de configuration. Les classes existantes seront conservées.",
+    "sourceHash": "fc243063c2cfede7"
+  },
+  "configuration.blueprints.fromMergeLabel": {
+    "message": "Fusionner",
+    "sourceHash": "8851aaa7d08ca1ae"
+  },
+  "configuration.blueprints.fromModeDescription": {
+    "message": "Choisissez comment les plans sont appliqués à votre profil de configuration.",
+    "sourceHash": "c0422f438752b5c2"
+  },
+  "configuration.blueprints.fromModeLabel": {
+    "message": "Mode de synchronisation",
+    "sourceHash": "41b7d2112ca18e7d"
+  },
+  "configuration.blueprints.fromNoLinkedProject": {
+    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à cette version pour les synchronisations futures.",
+    "sourceHash": "a66c347d80062391"
+  },
+  "configuration.blueprints.fromReplaceDescription": {
+    "message": "Aligner le profil de configuration sur le projet de plans. Les classes absentes du projet seront supprimées.",
+    "sourceHash": "11371261d7861b3b"
+  },
+  "configuration.blueprints.fromReplaceLabel": {
+    "message": "Remplacer",
+    "sourceHash": "95e154398a4bc009"
+  },
+  "configuration.blueprints.fromReplaceWarning": {
+    "message": "Le mode <strong>Remplacer</strong> supprimera de ce profil de configuration toutes les classes de document qui ne sont pas dans le projet de plans.",
+    "sourceHash": "a55388e6707b68d1"
+  },
+  "configuration.blueprints.lastSynced": {
+    "message": "— Dernière synchronisation : {time}",
+    "sourceHash": "0ddbebc5ded54c78"
+  },
+  "configuration.blueprints.linkedHeader": {
+    "message": "Projet de plans lié",
+    "sourceHash": "8fcd8c2f91b95de8"
+  },
+  "configuration.blueprints.linkedNeedsSyncHeader": {
+    "message": "Projet de plans lié — synchronisation requise",
+    "sourceHash": "d6c892e5a72ee0c8"
+  },
+  "configuration.blueprints.linkedProject": {
+    "message": "Projet de plans ({service}) :",
+    "sourceHash": "7f7db197e52609d4"
+  },
+  "configuration.blueprints.menuSyncFrom": {
+    "message": "Synchroniser les plans à partir du projet…",
+    "sourceHash": "f418e8679ded9eb0"
+  },
+  "configuration.blueprints.menuSyncTo": {
+    "message": "Synchroniser les plans vers le projet…",
+    "sourceHash": "d596c8b0de1a8b66"
+  },
+  "configuration.blueprints.needsSyncBody": {
+    "message": "La configuration et le projet de plans ne sont peut-être plus synchronisés. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour envoyer vos classes de configuration comme plans, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans existants du projet comme classes de configuration.",
+    "sourceHash": "a3f7869ef6264349"
+  },
+  "configuration.blueprints.noProjectBody": {
+    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à cette version. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
+    "sourceHash": "6d025391ef2418bd"
+  },
+  "configuration.blueprints.noProjectHeader": {
+    "message": "Mode Plans activé — aucun projet lié",
+    "sourceHash": "3cfc5b6c5ff8d9be"
+  },
+  "configuration.blueprints.syncErrorHeader": {
+    "message": "Erreur de synchronisation des plans",
+    "sourceHash": "666bd81195c88cb8"
+  },
+  "configuration.blueprints.syncStatus": {
+    "message": "— Statut : <strong>{status}</strong>",
+    "sourceHash": "d6974952e7eeb909"
+  },
+  "configuration.blueprints.syncSucceededHeader": {
+    "message": "Synchronisation des plans réussie",
+    "sourceHash": "bdbed836c3ce31c7"
+  },
+  "configuration.blueprints.syncedBoth": {
+    "message": "Les classes de document ont été synchronisées dans les deux sens.",
+    "sourceHash": "d6c729e4e7662dc8"
+  },
+  "configuration.blueprints.syncedFrom": {
+    "message": "Les classes de document ont été synchronisées à partir du projet de plans.",
+    "sourceHash": "214958ee1e03b3ec"
+  },
+  "configuration.blueprints.syncedTo": {
+    "message": "Les classes de document ont été synchronisées vers le projet de plans.",
+    "sourceHash": "cfdbdb62e4f09863"
+  },
+  "configuration.builder.blueprintModeOff": {
+    "message": "La désactivation du mode Plans rétablit le pipeline OCR / classification / extraction et masque les paramètres du mode Plans. Enregistrez pour conserver cette modification.",
+    "sourceHash": "e103f92fff460a25"
+  },
+  "configuration.builder.blueprintModeOn": {
+    "message": "Le passage au mode Plans remplace les étapes OCR / classification / extraction par {service}. Ces sections sont masquées et les paramètres du mode Plans s’appliquent à la place. Enregistrez pour conserver cette modification.",
+    "sourceHash": "e59ac56c95179a8f"
   },
   "configuration.builder.generateWritersOnly": {
     "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
@@ -2472,8 +2632,8 @@
     "sourceHash": "3db87faf4115ea44"
   },
   "configuration.layout.syncAction": {
-    "message": "synchroniser ce profil avec BDA",
-    "sourceHash": "2115867b350cf835"
+    "message": "synchroniser les plans de ce profil",
+    "sourceHash": "7a32c40ab5d40b93"
   },
   "configuration.layout.unsavedChanges": {
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
@@ -2708,12 +2868,12 @@
     "sourceHash": "caac75677dca32c1"
   },
   "configuration.profiles.syncAction": {
-    "message": "synchroniser ce profil vers BDA",
-    "sourceHash": "cb737f8d4e29cde9"
+    "message": "synchroniser les plans de ce profil",
+    "sourceHash": "7a32c40ab5d40b93"
   },
   "configuration.profiles.syncErrorHeader": {
-    "message": "Erreur de synchronisation BDA/IDP",
-    "sourceHash": "f836086ad018c780"
+    "message": "Erreur de synchronisation des plans",
+    "sourceHash": "666bd81195c88cb8"
   },
   "configuration.profiles.syncFailedGeneric": {
     "message": "L’opération de synchronisation a échoué",
@@ -3075,6 +3235,10 @@
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",
     "sourceHash": "45526c37ae89f806"
   },
+  "configuration.toolsPanel.savingAndActions": {
+    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
+    "sourceHash": "02ec09b99d60c5b7"
+  },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",
     "sourceHash": "7eb879e423e0868d"
@@ -3356,8 +3520,8 @@
     "sourceHash": "17b872f770ad53c1"
   },
   "documentActions.reasons.bdaReprocess": {
-    "message": "Non disponible en mode BDA : le retraitement laisserait les sections modifiées sans données extraites.",
-    "sourceHash": "417e59a58bf5c00c"
+    "message": "Non disponible en mode Plans : le retraitement laisserait les sections modifiées sans données extraites.",
+    "sourceHash": "25fcd9da544ab381"
   },
   "documentActions.reasons.choosePages": {
     "message": "Choisissez au moins une page",
@@ -3918,6 +4082,14 @@
   "documents.chat.model.label": {
     "message": "Modèle",
     "sourceHash": "5e2c614c23f02239"
+  },
+  "documents.chat.model.lambdaHook": {
+    "message": "Fonction Lambda personnalisée (LambdaHook)",
+    "sourceHash": "5f9290445aef22c1"
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "message": "Défini par le profil de configuration « {profile} ». Chaque réponse s’affiche lorsque la fonction la renvoie, et non mot par mot.",
+    "sourceHash": "941586df90d6727b"
   },
   "documents.chat.model.pending": {
     "message": "(en attente)",
@@ -5687,6 +5859,10 @@
     "message": "Afficher le texte de la page",
     "sourceHash": "0ef7093837dff0a3"
   },
+  "documents.panel.field.blueprintService": {
+    "message": "Service de plans",
+    "sourceHash": "be4037b597a98aed"
+  },
   "documents.panel.field.completed": {
     "message": "Terminé",
     "sourceHash": "22a970d2e5b1cc23"
@@ -5800,8 +5976,8 @@
     "sourceHash": "f83df5a033c2a0b5"
   },
   "documents.processingFlow.beginningBda": {
-    "message": "Bedrock Data Automation",
-    "sourceHash": "5abb5985c31e1e88"
+    "message": "Traitement par plans",
+    "sourceHash": "8a6da41fb74e3a54"
   },
   "documents.processingFlow.beginningPipeline": {
     "message": "OCR",
@@ -6628,8 +6804,8 @@
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.reprocessModal.bdaNote": {
-    "message": "<strong>REMARQUE :</strong> Pour vous assurer que les plans de projet BDA sont alignés avec votre profil de configuration sélectionné, assurez-vous d’exécuter « Synchroniser vers BDA » pour votre profil de configuration à partir de la page Afficher/Modifier la configuration.",
-    "sourceHash": "7594b90f5fc2e9c7"
+    "message": "<strong>REMARQUE :</strong> Pour vous assurer que les plans du projet {service} sont alignés avec votre profil de configuration sélectionné, assurez-vous d’exécuter « Synchroniser les plans vers le projet » pour votre profil de configuration à partir de la page Afficher/Modifier la configuration.",
+    "sourceHash": "8c46dcf62f2735a2"
   },
   "documents.reprocessModal.cancel": {
     "message": "Annuler",
@@ -7356,8 +7532,8 @@
     "sourceHash": "29a9dfc22c07c3b6"
   },
   "documents.upload.autoImport.alreadyImported": {
-    "message": "Cet exemple est réglé pour le profil de configuration « {configId} » déjà importé, qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
-    "sourceHash": "5b3b37a981aed2e8"
+    "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
+    "sourceHash": "cdafd2d3865b8908"
   },
   "documents.upload.autoImport.hint": {
     "message": "Cet exemple est réglé pour la configuration de la bibliothèque « {configId} », qui n’est pas encore importée. Il sera enregistré en tant que nouveau profil de configuration et sélectionné pour traitement.",
@@ -7366,6 +7542,10 @@
   "documents.upload.autoImport.label": {
     "message": "Importer et utiliser également sa configuration ({configId})",
     "sourceHash": "11747ad41d7a7323"
+  },
+  "documents.upload.autoImport.unavailable": {
+    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
+    "sourceHash": "193d748e41d7447d"
   },
   "documents.upload.errorNoFiles": {
     "message": "Veuillez sélectionner au moins un fichier à téléverser",
@@ -7803,6 +7983,42 @@
     "message": "Modifier le document ou consulter sa source",
     "sourceHash": "9e15829b98ef69a5"
   },
+  "editScreen.caseItem.action.reject": {
+    "message": "rejeter l’élément",
+    "sourceHash": "7fb0fb8734e720e7"
+  },
+  "editScreen.caseItem.due": {
+    "message": "Échéance",
+    "sourceHash": "9071738f145962a6"
+  },
+  "editScreen.caseItem.primaryHint": {
+    "message": "Terminez la révision : soumettez vos réponses au flux de travail.",
+    "sourceHash": "5d2b00313717ea91"
+  },
+  "editScreen.caseItem.rejectBody": {
+    "message": "La révision prend fin et l’élément est rejeté. Le flux de travail reçoit le rejet, avec les réponses que vous avez données.",
+    "sourceHash": "b44d9513c90f9f46"
+  },
+  "editScreen.caseItem.rejectHeader": {
+    "message": "Rejeter cet élément",
+    "sourceHash": "bc48aea185ea8a49"
+  },
+  "editScreen.caseItem.rejectHint": {
+    "message": "Mettez fin à la révision et rejetez cet élément. Un motif vous est d’abord demandé.",
+    "sourceHash": "6ebe0614527a924f"
+  },
+  "editScreen.caseItem.step": {
+    "message": "Étape",
+    "sourceHash": "8e6a6cca7aae1d1e"
+  },
+  "editScreen.caseItem.submitted": {
+    "message": "{name} a été soumis.",
+    "sourceHash": "7f94b03510190a3f"
+  },
+  "editScreen.caseItem.workflow": {
+    "message": "Flux de travail",
+    "sourceHash": "2e2d5c5649b718b5"
+  },
   "editScreen.directEdit.baselineCopying": {
     "message": "Copie de {name} vers la référence d’évaluation en cours. Son statut d’évaluation s’affichera une fois la copie terminée.",
     "sourceHash": "50a128ed59136490"
@@ -7908,8 +8124,8 @@
     "sourceHash": "e76fd2add01005ae"
   },
   "editScreen.documentStatus.bdaRegroup": {
-    "message": "Le regroupement de pages ne peut pas être modifié pour un document traité avec Bedrock Data Automation (BDA). Les valeurs des champs peuvent toujours être modifiées.",
-    "sourceHash": "c7dcfe72e542ef1c"
+    "message": "Le regroupement de pages ne peut pas être modifié pour un document traité en mode Plans. Les valeurs des champs peuvent toujours être modifiées.",
+    "sourceHash": "74b9a6c7516e613b"
   },
   "editScreen.documentStatus.inReviewShort": {
     "message": "Ce document est dans une file d’attente de révision",
@@ -8311,6 +8527,90 @@
     "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, libérez l’élément ou rejetez le document, et indiquez le motif.",
     "sourceHash": "6e1d071bdc6f9f88"
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "message": "Choisissez Appliquer les modifications avant d’ouvrir une autre section, pour conserver vos modifications des valeurs réelles.",
+    "sourceHash": "24864a3b928ec06f"
+  },
+  "editScreen.protectedValues.applyEdits": {
+    "message": "Appliquer les modifications",
+    "sourceHash": "5d6201e3714b181e"
+  },
+  "editScreen.protectedValues.applyFailedBody": {
+    "message": "Rien n’a été enregistré et vos modifications sont conservées ici. Choisissez Appliquer les modifications pour réessayer.",
+    "sourceHash": "09d8d2833a55cf2e"
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "message": "Vos modifications n’ont pas pu être converties en jetons",
+    "sourceHash": "d460232c2c8d1999"
+  },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "message": "Les modifications faites pendant l’affichage des valeurs réelles n’ont pas été appliquées, et réessayer ne les appliquera pas.",
+    "sourceHash": "2c6413418cfd301e"
+  },
+  "editScreen.protectedValues.errorBody": {
+    "message": "Rien n’a été modifié. Réessayez ou demandez à un administrateur de vérifier vos accès.",
+    "sourceHash": "e7c5eb12272ea67d"
+  },
+  "editScreen.protectedValues.errorHeader": {
+    "message": "Impossible d’afficher les valeurs réelles",
+    "sourceHash": "18ef2777cddad6f7"
+  },
+  "editScreen.protectedValues.expiredBody": {
+    "message": "Les valeurs réelles de ce document ont été supprimées à la fin de leur période de conservation. Les champs affichent des jetons.",
+    "sourceHash": "c94f0ed9437cbe30"
+  },
+  "editScreen.protectedValues.expiredHeader": {
+    "message": "Les valeurs réelles ne sont plus disponibles",
+    "sourceHash": "8cd5cac493244302"
+  },
+  "editScreen.protectedValues.notProtectedBody": {
+    "message": "L’affichage des valeurs réelles n’est pas configuré pour le profil de configuration de ce document; les champs affichent donc des jetons.",
+    "sourceHash": "e390d89c92964287"
+  },
+  "editScreen.protectedValues.originalPageAlt": {
+    "message": "Page originale {page}",
+    "sourceHash": "593161bbc207c0a1"
+  },
+  "editScreen.protectedValues.originalPagesHeader": {
+    "message": "Pages originales",
+    "sourceHash": "fc8ae16449442658"
+  },
+  "editScreen.protectedValues.pagesOmitted": {
+    "message": "{omitted, plural, one {# page de plus n’a} other {# pages de plus n’ont}} pas d’image originale ici : l’affichage présente les originaux de 200 pages au plus.",
+    "sourceHash": "3b7865bac25c461d"
+  },
+  "editScreen.protectedValues.revealedBody": {
+    "message": "L’ouverture de cet affichage a été enregistrée. Les modifications que vous faites ici sont reconverties en jetons lorsque vous choisissez Appliquer les modifications ou désactivez les valeurs réelles; les valeurs réelles ne sont jamais enregistrées.",
+    "sourceHash": "1c0763420672bade"
+  },
+  "editScreen.protectedValues.revealedHeader": {
+    "message": "Les valeurs réelles sont affichées",
+    "sourceHash": "4ee07c01d9e288bf"
+  },
+  "editScreen.protectedValues.revealing": {
+    "message": "Chargement des valeurs réelles",
+    "sourceHash": "49886910f3ae40ea"
+  },
+  "editScreen.protectedValues.showRealValues": {
+    "message": "Afficher les valeurs réelles",
+    "sourceHash": "529c4dbe56b636a9"
+  },
+  "editScreen.protectedValues.structuralBody": {
+    "message": "Des lignes ou des champs contenant des jetons ont été ajoutés ou supprimés pendant l’affichage des valeurs réelles; aucune des modifications faites dans cet affichage n’a donc été appliquée. Ajoutez ou supprimez des lignes lorsque les valeurs réelles sont masquées, puis affichez-les pour modifier les valeurs.",
+    "sourceHash": "4a728e05a3f97661"
+  },
+  "editScreen.protectedValues.unavailableBody": {
+    "message": "Aucune valeur réelle n’est conservée pour ce document : leur période de conservation est terminée, ou elles n’ont jamais été conservées. Les champs affichent des jetons.",
+    "sourceHash": "90efdafefcf55a5b"
+  },
+  "editScreen.protectedValues.unavailableHeader": {
+    "message": "Les valeurs réelles ne sont pas disponibles",
+    "sourceHash": "b152f0211398df95"
+  },
+  "editScreen.protectedValues.unresolvedBody": {
+    "message": "Certains champs contiennent un jeton qui n’a pas pu être rétabli; ils affichent donc le jeton.",
+    "sourceHash": "94f0dc2c16feef18"
+  },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
     "sourceHash": "fdf40e58cf927ae8"
@@ -8684,8 +8984,8 @@
     "sourceHash": "35b569f47c55efee"
   },
   "editScreen.toolsPanel.button.processChangesQueueItem": {
-    "message": "Pour un élément de file d’attente, on vous demande comment la révision se termine et les étapes de l’exécution qui suit sont listées. <b>Terminer la révision</b> conserve vos corrections; une section dont vous avez modifié les pages est d’abord extraite de nouveau. <b>Renvoyer pour retraitement</b> abandonne vos corrections et tout regroupement de pages, et le document est traité de nouveau à partir de la classification (depuis le début en mode BDA).",
-    "sourceHash": "480cb5d62ad20ce5"
+    "message": "Pour un élément de file d’attente, on vous demande comment la révision se termine et les étapes de l’exécution qui suit sont listées. <b>Terminer la révision</b> conserve vos corrections; une section dont vous avez modifié les pages est d’abord extraite de nouveau. <b>Renvoyer pour retraitement</b> abandonne vos corrections et tout regroupement de pages, et le document est traité de nouveau à partir de la classification (depuis le début en mode Plans).",
+    "sourceHash": "aefc3a559dfb3c25"
   },
   "editScreen.toolsPanel.button.processChangesTestStudio": {
     "message": "Sur un document du Studio de test, il enregistre aussi les étiquettes comme vérité terrain révisée. Si aucune version brouillon du jeu n’est ouverte, il demande d’abord une confirmation, puis ouvre la version suivante sans modifier la version actuelle.",
@@ -8782,6 +9082,286 @@
   "editScreen.toolsPanel.title": {
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
+  },
+  "featurePage.landing.update": {
+    "message": "Mettre à jour",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.landing.updateAvailable": {
+    "message": "Mise à jour disponible : v{version}",
+    "sourceHash": "72a02a8c458a40f4"
+  },
+  "featurePage.landing.updateWithTerraform": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.terraform.actionLabel": {
+    "message": "Action",
+    "sourceHash": "64cff1319d2fd2cb"
+  },
+  "featurePage.terraform.actionName": {
+    "message": "{action, select, install {Installation} update {Mise à jour} other {Désinstallation}}",
+    "sourceHash": "7ebb339410649d58"
+  },
+  "featurePage.terraform.backendHeader": {
+    "message": "État Terraform",
+    "sourceHash": "86f1c102b88577b8"
+  },
+  "featurePage.terraform.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "featurePage.terraform.cliDescription": {
+    "message": "La même action depuis un terminal, avec idp-feature-cli, qui écrit ces fichiers et exécute Terraform pour vous.",
+    "sourceHash": "b40243432ae64e25"
+  },
+  "featurePage.terraform.cliHeader": {
+    "message": "Équivalent en ligne de commande",
+    "sourceHash": "8a2d209b5800d2e5"
+  },
+  "featurePage.terraform.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.terraform.commandsDescription": {
+    "message": "Exécutez-les dans le répertoire qui contient les fichiers.",
+    "sourceHash": "a04f37b9428922b1"
+  },
+  "featurePage.terraform.commandsHeader": {
+    "message": "Commandes",
+    "sourceHash": "b269dc4e81a528a4"
+  },
+  "featurePage.terraform.configIntro": {
+    "message": "{action, select, install {Cet hôte est déployé avec Terraform : l’extension {name} est donc installée comme module Terraform.} update {Cet hôte est déployé avec Terraform : l’extension {name} est donc mise à jour comme module Terraform.} other {Cet hôte est déployé avec Terraform : l’extension {name} est donc désinstallée par la destruction de son module Terraform.}} Rien dans cet onglet ne modifie votre compte AWS : appliquez la configuration ci-dessous à partir de votre propre pipeline Terraform.",
+    "sourceHash": "42cc5b2740dc482c"
+  },
+  "featurePage.terraform.configTab": {
+    "message": "Configuration Terraform",
+    "sourceHash": "2abd6860367afc52"
+  },
+  "featurePage.terraform.confirmApply": {
+    "message": "Le lancement de l’exécution applique des modifications aux ressources de ce compte AWS.",
+    "sourceHash": "e93ba2cbe173f4ca"
+  },
+  "featurePage.terraform.confirmButton": {
+    "message": "{action, select, install {Lancer l’installation} update {Lancer la mise à jour} other {Désinstaller}}",
+    "sourceHash": "13fe36a49ac5c412"
+  },
+  "featurePage.terraform.confirmDestroy": {
+    "message": "Le lancement de l’exécution détruit les ressources de cette extension dans ce compte AWS, et tout ce qui y est stocké peut être perdu. Cette opération est irréversible.",
+    "sourceHash": "926e3c2ff6618ede"
+  },
+  "featurePage.terraform.confirmHeader": {
+    "message": "{action, select, install {Installer {name} dans ce compte?} update {Mettre à jour {name} dans ce compte?} other {Désinstaller {name} de ce compte?}}",
+    "sourceHash": "bd624e986bc5e286"
+  },
+  "featurePage.terraform.confirmTypeLabel": {
+    "message": "Pour confirmer, saisissez l’identifiant de l’extension, {featureId}.",
+    "sourceHash": "3e8fe8a010c78621"
+  },
+  "featurePage.terraform.confirmTypeMismatch": {
+    "message": "Le texte ne correspond pas à l’identifiant de l’extension.",
+    "sourceHash": "4ff0c9e829ec7ac4"
+  },
+  "featurePage.terraform.conflictBody": {
+    "message": "Aucune nouvelle exécution n’a été lancée, car une autre exécution de cette extension n’est pas terminée. Sa progression est affichée ci-dessous.",
+    "sourceHash": "25f04094712b5e04"
+  },
+  "featurePage.terraform.conflictHeader": {
+    "message": "Une exécution est déjà en cours",
+    "sourceHash": "cd96c5b33e42063d"
+  },
+  "featurePage.terraform.copied": {
+    "message": "Copié",
+    "sourceHash": "8d525e5f158b9afe"
+  },
+  "featurePage.terraform.copy": {
+    "message": "Copier",
+    "sourceHash": "e21f935f11d7e966"
+  },
+  "featurePage.terraform.copyCliCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.terraform.copyCommands": {
+    "message": "Copier les commandes",
+    "sourceHash": "c474bcaac0adb3d6"
+  },
+  "featurePage.terraform.copyFailed": {
+    "message": "Impossible de copier",
+    "sourceHash": "d5cb934f8035e733"
+  },
+  "featurePage.terraform.copyFile": {
+    "message": "Copier {file}",
+    "sourceHash": "d1c4eddecd3b36d3"
+  },
+  "featurePage.terraform.deploymentName": {
+    "message": "Nom du déploiement",
+    "sourceHash": "e01636273fd0e5f5"
+  },
+  "featurePage.terraform.detailsHeader": {
+    "message": "Module",
+    "sourceHash": "f148224ae44fb843"
+  },
+  "featurePage.terraform.download": {
+    "message": "Télécharger",
+    "sourceHash": "d6eafe8235910042"
+  },
+  "featurePage.terraform.downloadAll": {
+    "message": "Télécharger tous les fichiers",
+    "sourceHash": "21bcf9c7d4f1b5ee"
+  },
+  "featurePage.terraform.downloadFile": {
+    "message": "Télécharger {file}",
+    "sourceHash": "e34a9798b5c342ef"
+  },
+  "featurePage.terraform.extensionLabel": {
+    "message": "Extension",
+    "sourceHash": "395aeb955e2ed7fc"
+  },
+  "featurePage.terraform.failedBody": {
+    "message": "Le journal ci-dessus en donne la raison. Vous pouvez aussi appliquer la configuration à partir de votre propre pipeline.",
+    "sourceHash": "e120f19a082830c8"
+  },
+  "featurePage.terraform.failedHeader": {
+    "message": "L’exécution a échoué",
+    "sourceHash": "8bf8a07ead651105"
+  },
+  "featurePage.terraform.filesDescription": {
+    "message": "Enregistrez ces fichiers dans un répertoire distinct : ensemble, ils forment la configuration racine Terraform de cette action.",
+    "sourceHash": "b9dd5719400dbc65"
+  },
+  "featurePage.terraform.filesHeader": {
+    "message": "Fichiers",
+    "sourceHash": "abc7e9892806b047"
+  },
+  "featurePage.terraform.finishedAt": {
+    "message": "Fin",
+    "sourceHash": "7804f7a79a9eee32"
+  },
+  "featurePage.terraform.installButton": {
+    "message": "Installer avec Terraform",
+    "sourceHash": "d0e8f9cca5f22963"
+  },
+  "featurePage.terraform.installError": {
+    "message": "Impossible de préparer l’installation",
+    "sourceHash": "a39d76ca64b53069"
+  },
+  "featurePage.terraform.installHelp": {
+    "message": "Le bouton affiche la configuration Terraform qui installe l’extension, que vous appliquez à partir de votre propre pipeline. Lorsque cet hôte exécute lui-même Terraform, vous pouvez aussi y lancer l’installation. L’extension s’inscrit auprès de cette interface Web une fois déployée.",
+    "sourceHash": "d46176c5a32ed06d"
+  },
+  "featurePage.terraform.loadError": {
+    "message": "Impossible de charger la configuration Terraform",
+    "sourceHash": "6578fe4f8bb32567"
+  },
+  "featurePage.terraform.loading": {
+    "message": "Chargement de la configuration Terraform",
+    "sourceHash": "7188eefafa40a0c3"
+  },
+  "featurePage.terraform.logAriaLabel": {
+    "message": "Journal d’exécution",
+    "sourceHash": "22ae6e9aa73ddd8e"
+  },
+  "featurePage.terraform.logEmpty": {
+    "message": "Aucune sortie de journal pour l’instant.",
+    "sourceHash": "f164850854d0d838"
+  },
+  "featurePage.terraform.logHeader": {
+    "message": "Journal",
+    "sourceHash": "21e49eb2b299c9f7"
+  },
+  "featurePage.terraform.moduleSha256": {
+    "message": "SHA-256 du module",
+    "sourceHash": "d5f8cb09b725f6ac"
+  },
+  "featurePage.terraform.moduleSource": {
+    "message": "Source du module",
+    "sourceHash": "18bac6bc92bca249"
+  },
+  "featurePage.terraform.noFiles": {
+    "message": "Le serveur n’a renvoyé aucun fichier pour cette action. Utilisez les commandes et l’équivalent en ligne de commande ci-dessous.",
+    "sourceHash": "f5738b8bc07a2ccf"
+  },
+  "featurePage.terraform.readError": {
+    "message": "Impossible de lire la progression de l’exécution : {error}. Nouvelle tentative en cours.",
+    "sourceHash": "905232ac95018177"
+  },
+  "featurePage.terraform.readErrorHeader": {
+    "message": "Progression non mise à jour",
+    "sourceHash": "1f1d955dd35f6d52"
+  },
+  "featurePage.terraform.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "featurePage.terraform.runId": {
+    "message": "Identifiant de l’exécution",
+    "sourceHash": "26d3e7aaace43436"
+  },
+  "featurePage.terraform.runIntro": {
+    "message": "{action, select, install {Installez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} update {Mettez à jour {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} other {Désinstallez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.}}",
+    "sourceHash": "769cd6682541d185"
+  },
+  "featurePage.terraform.runTab": {
+    "message": "Exécuter dans ce compte",
+    "sourceHash": "4eada516225a1301"
+  },
+  "featurePage.terraform.runnerOff": {
+    "message": "L’exécuteur Terraform des extensions est désactivé sur cet hôte : la configuration ne peut donc être appliquée qu’à partir de votre propre pipeline.",
+    "sourceHash": "b26167103aa6214f"
+  },
+  "featurePage.terraform.runningNote": {
+    "message": "La fermeture de cette fenêtre n’arrête pas l’exécution. Rouvrez-la pour suivre l’exécution.",
+    "sourceHash": "161f49c61f9f6a68"
+  },
+  "featurePage.terraform.startAnother": {
+    "message": "Lancer une autre exécution",
+    "sourceHash": "a3dbfd9d6e85f1b7"
+  },
+  "featurePage.terraform.startButton": {
+    "message": "{action, select, install {Installer dans ce compte} update {Mettre à jour dans ce compte} other {Désinstaller de ce compte}}",
+    "sourceHash": "71db7a97375a4cde"
+  },
+  "featurePage.terraform.startError": {
+    "message": "Impossible de lancer l’exécution",
+    "sourceHash": "dd9cac14d44bc1ad"
+  },
+  "featurePage.terraform.startedAt": {
+    "message": "Début",
+    "sourceHash": "ecbc89cd37a03734"
+  },
+  "featurePage.terraform.startedBy": {
+    "message": "Lancée par",
+    "sourceHash": "0eb0a4c8e7d79d1d"
+  },
+  "featurePage.terraform.status": {
+    "message": "{status, select, PENDING {En attente} RUNNING {En cours} SUCCEEDED {Réussie} FAILED {Échouée} other {{status}}}",
+    "sourceHash": "03c47ddceafd139f"
+  },
+  "featurePage.terraform.statusLabel": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "featurePage.terraform.succeeded": {
+    "message": "{action, select, install {L’extension {name} est installée.} update {L’extension {name} est mise à jour.} other {L’extension {name} est désinstallée.}} La liste des extensions a été actualisée.",
+    "sourceHash": "30d539b0b564e921"
+  },
+  "featurePage.terraform.title": {
+    "message": "{action, select, install {Installer {name} avec Terraform} update {Mettre à jour {name} avec Terraform} other {Désinstaller {name} avec Terraform}}",
+    "sourceHash": "7a5d2f68ef8c28de"
+  },
+  "featurePage.terraform.uninstall": {
+    "message": "Désinstaller",
+    "sourceHash": "fe199528850a4e24"
+  },
+  "featurePage.terraform.updateButton": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.terraform.version": {
+    "message": "Version",
+    "sourceHash": "dd167905de0defca"
   },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
@@ -9474,6 +10054,82 @@
   "home.toolsPanels.whoUsesIt": {
     "message": "Qui l’utilise",
     "sourceHash": "0932a559613ceb22"
+  },
+  "hookOnly.feature.agentCompanionChat": {
+    "message": "Le clavardage avec l’agent est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que les agents ne permettent pas.",
+    "sourceHash": "c242835ec0f7942d"
+  },
+  "hookOnly.feature.errorAnalyzer": {
+    "message": "Dépanner est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que l’analyseur d’erreurs ne permet pas.",
+    "sourceHash": "ed3d1d3f4119eb57"
+  },
+  "hookOnly.feature.generic": {
+    "message": "Cette fonctionnalité est désactivée, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que cette fonctionnalité ne permet pas.",
+    "sourceHash": "3deaa566619f950b"
+  },
+  "hookOnly.feature.knowledgeBaseQuery": {
+    "message": "Les requêtes dans la base de connaissances sont désactivées, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que la base de connaissances ne permet pas.",
+    "sourceHash": "ba6c1835e9e4fa2c"
+  },
+  "hookOnly.feature.multiDocumentDiscovery": {
+    "message": "La découverte multidocument est désactivée, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que la découverte multidocument ne permet pas.",
+    "sourceHash": "e9f1eb28941b911c"
+  },
+  "hookOnly.feature.quickStart": {
+    "message": "Le démarrage rapide est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que le démarrage rapide ne permet pas.",
+    "sourceHash": "6618899a040fa498"
+  },
+  "hookOnly.feature.workflowAgentSteps": {
+    "message": "Les étapes d’agent des flux de travail sont désactivées, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce qu’une étape d’agent ne permet pas.",
+    "sourceHash": "dcb4041e4af9b7b5"
+  },
+  "hookOnly.field.enterLambdaHook": {
+    "message": "Profil réservé au LambdaHook : entrez LambdaHook et indiquez l’ARN de son point d’ancrage.",
+    "sourceHash": "082f01e1462f7cc9"
+  },
+  "hookOnly.field.lambdaHookOnly": {
+    "message": "Profil réservé au LambdaHook : LambdaHook est le seul modèle proposé. Indiquez l’ARN de son point d’ancrage ci-dessous.",
+    "sourceHash": "a73c3c6b0bbbe7b8"
+  },
+  "hookOnly.field.lambdaHookOrEmpty": {
+    "message": "Profil réservé au LambdaHook : choisissez LambdaHook ou laissez le champ vide pour qu’aucun autre modèle ne soit indiqué.",
+    "sourceHash": "20cd0e65050fc518"
+  },
+  "hookOnly.field.schemaOverride": {
+    "message": "Profil réservé au LambdaHook : un remplacement ne peut être que LambdaHook, ou vide pour utiliser le paramètre global.",
+    "sourceHash": "2030f7003bcbbe7f"
+  },
+  "hookOnly.field.valueNotAllowed": {
+    "message": "{value} n’est pas permis dans un profil réservé au LambdaHook, et l’enregistrement sera refusé : choisissez LambdaHook.",
+    "sourceHash": "4a719cb13eb036db"
+  },
+  "hookOnly.option.bdaOcrBackend": {
+    "message": "Bedrock Data Automation n’est pas proposé dans un profil réservé au LambdaHook : il exécute ses propres modèles sur le document, qui ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "64ab3dcb35babfd9"
+  },
+  "hookOnly.option.blueprintMode": {
+    "message": "Le mode Plans ne peut pas être activé dans un profil réservé au LambdaHook : le service géré appelle ses propres modèles, qui ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "06fb975df2f94978"
+  },
+  "hookOnly.option.generic": {
+    "message": "Certains choix ne sont pas proposés dans un profil réservé au LambdaHook, car leurs appels de modèle ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "027cd90d63e93fcf"
+  },
+  "hookOnly.setting.agentCompanionChat": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : le clavardage avec l’agent est désactivé tant qu’un tel profil est actif.",
+    "sourceHash": "17780fbea75b4f89"
+  },
+  "hookOnly.setting.errorAnalyzer": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : Dépanner (l’analyseur d’erreurs) est désactivé tant qu’un tel profil est actif.",
+    "sourceHash": "d6bd21bba8a03d74"
+  },
+  "hookOnly.setting.generic": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : la fonctionnalité dont relève ce paramètre est désactivée tant qu’un tel profil est actif.",
+    "sourceHash": "055f4c8a2312f252"
+  },
+  "hookOnly.setting.multiDocumentDiscovery": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : la découverte multidocument est désactivée tant qu’un tel profil est actif.",
+    "sourceHash": "433e555bd4aa5364"
   },
   "i18n.switcher.ariaLabel": {
     "message": "Langue, actuellement {language}",
@@ -10539,6 +11195,10 @@
     "message": "{count, plural, one {attribuée} other {attribuées}}",
     "sourceHash": "a843badba614871c"
   },
+  "navigation.landing.documentProcessing": {
+    "message": "Traitement de documents",
+    "sourceHash": "cd738a44164e9360"
+  },
   "navigation.quickStart.button": {
     "message": "Démarrage rapide",
     "sourceHash": "328908a83269e0db"
@@ -10582,6 +11242,62 @@
   "navigation.testStudio.sets": {
     "message": "Jeux de tests",
     "sourceHash": "559683ef410c3f27"
+  },
+  "navigation.updateStack.acknowledge": {
+    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau, ou la mise à jour peut échouer.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau, ou la mise à jour peut échouer.}}",
+    "sourceHash": "d4d77ee555e4d348"
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "message": "Mettre à jour dans la console quand même.",
+    "sourceHash": "be1c9bdfecba829d"
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "message": "Indique les extensions que cette mise à jour touche :",
+    "sourceHash": "1a20a15d3ae05d1e"
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "message": "Vérification des extensions installées",
+    "sourceHash": "d4c3f1c170ca17a7"
+  },
+  "navigation.updateStack.commandCopied": {
+    "message": "Commande copiée",
+    "sourceHash": "e5c02424e511e1ef"
+  },
+  "navigation.updateStack.copyCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "9a01feecae675f2f"
+  },
+  "navigation.updateStack.copyFailed": {
+    "message": "Impossible de copier la commande",
+    "sourceHash": "a70ef9447420334c"
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "message": "Met à jour la pile et applique de nouveau les extensions :",
+    "sourceHash": "16177f3f02016bf5"
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "message": "Après une mise à jour dans la console, applique de nouveau les extensions qui conservent une ancienne valeur :",
+    "sourceHash": "7fa3e8b825e012ab"
+  },
+  "navigation.updateStack.staleBody": {
+    "message": "Une mise à jour effectuée dans la console n’applique pas de nouveau {count, plural, one {cette extension} other {ces extensions}}. Une extension en mode Parameter Store conserve l’ancienne valeur de tout ce que la mise à jour change. Une extension qui importe les exportations de la pile principale fait échouer une telle mise à jour.",
+    "sourceHash": "1f8d0458ed73075d"
+  },
+  "navigation.updateStack.staleHeader": {
+    "message": "Extensions qui lisent des valeurs de l’hôte",
+    "sourceHash": "35d61e236953fe1b"
+  },
+  "navigation.updateStack.staleItem": {
+    "message": "<strong>{name}</strong> : {values}",
+    "sourceHash": "a378bd38265cb18e"
+  },
+  "navigation.updateStack.unknownBody": {
+    "message": "Il est impossible de savoir si cette mise à jour touche une extension installée. Cette commande indique les extensions qu’elle touche :",
+    "sourceHash": "29640b19a126e49a"
+  },
+  "navigation.updateStack.unknownHeader": {
+    "message": "Impossible de lire les extensions installées",
+    "sourceHash": "cdec8255ef9d708e"
   },
   "policySchema.specificity.alertBody": {
     "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",
@@ -12027,6 +12743,10 @@
     "message": "Terminer la révision",
     "sourceHash": "f37ad14ee8682544"
   },
+  "reviewQueues.completionModal.completeCaseDescription": {
+    "message": "Vos réponses sont renvoyées au flux de travail, qui se poursuit avec celles-ci.",
+    "sourceHash": "5b407c180e261aee"
+  },
   "reviewQueues.completionModal.completeDescription": {
     "message": "Vos corrections sont conservées et le traitement se poursuit avec celles-ci.",
     "sourceHash": "1bea6a07f493e278"
@@ -12044,8 +12764,8 @@
     "sourceHash": "a7b87f6843ab4ba3"
   },
   "reviewQueues.completionModal.discardWarning": {
-    "message": "Les corrections et tout regroupement de pages sont abandonnés, et le document est traité de nouveau à partir de la classification (depuis le début en mode BDA).",
-    "sourceHash": "c50ac9b8c5288ea8"
+    "message": "Les corrections et tout regroupement de pages sont abandonnés, et le document est traité de nouveau à partir de la classification (depuis le début en mode Plans).",
+    "sourceHash": "9841d1bdafce0201"
   },
   "reviewQueues.completionModal.errorHeader": {
     "message": "Le document n’a pas été renvoyé",
@@ -12110,6 +12830,98 @@
   "reviewQueues.completionModal.sendBackDescription": {
     "message": "Le document est traité de nouveau sans cette révision. Il peut ensuite revenir dans une file d’attente de révision.",
     "sourceHash": "ddac51345f7f67f6"
+  },
+  "reviewQueues.contentParts.amount": {
+    "message": "Montant",
+    "sourceHash": "49e96d7cdf58069c"
+  },
+  "reviewQueues.contentParts.check": {
+    "message": "Vérification",
+    "sourceHash": "9d60841e0a7891df"
+  },
+  "reviewQueues.contentParts.checks": {
+    "message": "Vérifications",
+    "sourceHash": "de07d07209556c79"
+  },
+  "reviewQueues.contentParts.citation": {
+    "message": "Citation",
+    "sourceHash": "eb4cdebd82bf1194"
+  },
+  "reviewQueues.contentParts.document": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "reviewQueues.contentParts.draft": {
+    "message": "Ébauche",
+    "sourceHash": "ebf12ef47cf575b3"
+  },
+  "reviewQueues.contentParts.draftHint": {
+    "message": "Vous pouvez modifier ce texte. Votre version est transmise au flux de travail avec vos réponses.",
+    "sourceHash": "ca128e85ca569290"
+  },
+  "reviewQueues.contentParts.facts": {
+    "message": "Faits",
+    "sourceHash": "3683709dabc0ad05"
+  },
+  "reviewQueues.contentParts.item": {
+    "message": "Élément",
+    "sourceHash": "652bcc3a47842889"
+  },
+  "reviewQueues.contentParts.limit": {
+    "message": "Limite",
+    "sourceHash": "674b0ed54bf76673"
+  },
+  "reviewQueues.contentParts.lineItems": {
+    "message": "Postes",
+    "sourceHash": "c22ebe5a6c1c49a2"
+  },
+  "reviewQueues.contentParts.name": {
+    "message": "Nom",
+    "sourceHash": "dcd1d5223f73b3a9"
+  },
+  "reviewQueues.contentParts.note": {
+    "message": "Note",
+    "sourceHash": "d8da2c49df39d91d"
+  },
+  "reviewQueues.contentParts.outcome": {
+    "message": "Issue",
+    "sourceHash": "4e80abb5b14656d4"
+  },
+  "reviewQueues.contentParts.page": {
+    "message": "Page {page}",
+    "sourceHash": "7b2478a95138b0b2"
+  },
+  "reviewQueues.contentParts.passed": {
+    "message": "Réussie",
+    "sourceHash": "436fe71bb9561f05"
+  },
+  "reviewQueues.contentParts.priorResults": {
+    "message": "Résultats précédents",
+    "sourceHash": "c47df54738b144ea"
+  },
+  "reviewQueues.contentParts.reason": {
+    "message": "Motif",
+    "sourceHash": "f81ab834de5f8491"
+  },
+  "reviewQueues.contentParts.section": {
+    "message": "Section {section}",
+    "sourceHash": "ea1a1fb310fec739"
+  },
+  "reviewQueues.contentParts.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "reviewQueues.contentParts.totals": {
+    "message": "Totaux",
+    "sourceHash": "6bd6df68b5e9d5a5"
+  },
+  "reviewQueues.contentParts.used": {
+    "message": "Utilisé",
+    "sourceHash": "ae7d8dfac9ff5e0f"
+  },
+  "reviewQueues.contentParts.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
   },
   "reviewQueues.myQueues.column.items": {
     "message": "Éléments",
@@ -12287,6 +13099,10 @@
     "message": "Attribuer à…",
     "sourceHash": "ee88736d2d159b88"
   },
+  "reviewQueues.queuePage.casesTitle": {
+    "message": "Dossiers",
+    "sourceHash": "2249bd503ec47d72"
+  },
   "reviewQueues.queuePage.claim": {
     "message": "Réclamer",
     "sourceHash": "4ca41db028253700"
@@ -12342,6 +13158,10 @@
   "reviewQueues.queuePage.defaultDescription": {
     "message": "File d’attente de révision de production.",
     "sourceHash": "15c763cf421a1110"
+  },
+  "reviewQueues.queuePage.documentsAndCasesTitle": {
+    "message": "Documents et dossiers",
+    "sourceHash": "68e40e9c8192570c"
   },
   "reviewQueues.queuePage.documentsTitle": {
     "message": "Documents",
@@ -13235,6 +14055,10 @@
     "message": "Terminé",
     "sourceHash": "22a970d2e5b1cc23"
   },
+  "reviewQueues.reviewHistory.event.created": {
+    "message": "Créé par un flux de travail",
+    "sourceHash": "4d4d6a693022d805"
+  },
   "reviewQueues.reviewHistory.event.draftSaved": {
     "message": "Modifications enregistrées",
     "sourceHash": "4d1339c2d68f971d"
@@ -13731,9 +14555,17 @@
     "message": "Âge",
     "sourceHash": "39b7370f30a36139"
   },
+  "reviewQueues.workItemsTable.column.case": {
+    "message": "Dossier",
+    "sourceHash": "15f86e24ed25aed1"
+  },
   "reviewQueues.workItemsTable.column.document": {
     "message": "Document",
     "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "reviewQueues.workItemsTable.column.documentOrCase": {
+    "message": "Document ou dossier",
+    "sourceHash": "92eecb45c1856ecc"
   },
   "reviewQueues.workItemsTable.column.owner": {
     "message": "Annotateur",
@@ -14975,6 +15807,46 @@
     "message": "OCR (début)",
     "sourceHash": "5775f84bc08a7a92"
   },
+  "runtimeConfig.error.missing": {
+    "message": "Le fichier de configuration {file} ne fournit aucune valeur pour {field}.",
+    "sourceHash": "5219e309b4ae5747"
+  },
+  "runtimeConfig.error.notJson": {
+    "message": "Le fichier de configuration {file} n’est pas du JSON valide.",
+    "sourceHash": "57a6d9cbb1db64e7"
+  },
+  "runtimeConfig.error.notObject": {
+    "message": "Le fichier de configuration {file} ne contient pas d’objet JSON.",
+    "sourceHash": "38c30a35bd1fbe7e"
+  },
+  "runtimeConfig.error.reload": {
+    "message": "Recharger",
+    "sourceHash": "bdc090ec61e3fcfc"
+  },
+  "runtimeConfig.error.remedy": {
+    "message": "Si la pile a été déployée ou mise à jour au cours des dernières minutes, rechargez la page. Si le problème persiste, demandez à votre administrateur de vérifier le déploiement de l’interface Web de la pile.",
+    "sourceHash": "cb7d0354c150b700"
+  },
+  "runtimeConfig.error.schemaVersion": {
+    "message": "Le fichier de configuration {file} utilise la version de schéma {found}, mais cette version de l’interface Web ne lit que la version de schéma {expected}.",
+    "sourceHash": "501e52893426292e"
+  },
+  "runtimeConfig.error.title": {
+    "message": "L’interface Web n’a pas pu charger sa configuration",
+    "sourceHash": "dda9488a9ebc3341"
+  },
+  "runtimeConfig.error.unreachable": {
+    "message": "Le fichier de configuration {file} n’a pas pu être téléchargé.",
+    "sourceHash": "1d9f99ae105f1968"
+  },
+  "runtimeConfig.error.unreachableStatus": {
+    "message": "Le fichier de configuration {file} n’a pas pu être téléchargé (code d’état HTTP {status}).",
+    "sourceHash": "556250082141cfa6"
+  },
+  "runtimeConfig.error.wrongType": {
+    "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
+    "sourceHash": "b4eaee8bd346f9dd"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
@@ -15114,6 +15986,22 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
+  },
+  "testStudio.comparison.omittedDetail.header": {
+    "message": "Certaines mesures détaillées ne figurent pas dans cette comparaison",
+    "sourceHash": "7c2d5f9b7158c6fd"
+  },
+  "testStudio.comparison.omittedDetail.headlineComplete": {
+    "message": "La précision, la confiance moyenne, le score pondéré moyen et le coût total sont complets pour chaque exécution de test.",
+    "sourceHash": "2e3e4338ba73603c"
+  },
+  "testStudio.comparison.omittedDetail.leftOut": {
+    "message": "<link>{run}</link> : {count, plural, one {l’élément suivant est exclu de cette comparaison en raison de sa taille, mais la page de résultats de l’exécution l’affiche : {parts}.} other {les éléments suivants sont exclus de cette comparaison en raison de leur taille, mais la page de résultats de l’exécution les affiche : {parts}.}}",
+    "sourceHash": "a2dc7ca60b34e174"
+  },
+  "testStudio.comparison.omittedDetail.notOnResultsPage": {
+    "message": "<link>{run}</link> : {count, plural, one {l’élément suivant est trop volumineux pour être enregistré avec l’exécution ou renvoyé avec ses résultats, donc sa page de résultats ne l’affiche pas non plus : {parts}.} other {les éléments suivants sont trop volumineux pour être enregistrés avec l’exécution ou renvoyés avec ses résultats, donc sa page de résultats ne les affiche pas non plus : {parts}.}}",
+    "sourceHash": "f47e95d8dba786c2"
   },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
@@ -15367,6 +16255,30 @@
     "message": "Confiance :",
     "sourceHash": "170d7271521ab27b"
   },
+  "testStudio.results.configExport.exportFailed.body": {
+    "message": "Le fichier n’a pas pu être créé à partir de la configuration enregistrée par cette exécution de test, aucun téléchargement n’a donc eu lieu.",
+    "sourceHash": "f980211588e1befb"
+  },
+  "testStudio.results.configExport.exportFailed.header": {
+    "message": "La configuration n’a pas pu être exportée",
+    "sourceHash": "657cd16ea5956334"
+  },
+  "testStudio.results.configExport.fetchFailed.body": {
+    "message": "La configuration enregistrée par cette exécution de test n’a pas pu être chargée, elle ne peut donc pas être exportée. Réessayez dans un instant.",
+    "sourceHash": "6c67cd101f987dd5"
+  },
+  "testStudio.results.configExport.fetchFailed.header": {
+    "message": "La configuration n’a pas pu être chargée",
+    "sourceHash": "fb414d781ff1b6e6"
+  },
+  "testStudio.results.configExport.noConfig.body": {
+    "message": "Cette exécution de test n’a enregistré aucune configuration, il n’y a donc rien à exporter.",
+    "sourceHash": "1860537a467d2891"
+  },
+  "testStudio.results.configExport.noConfig.header": {
+    "message": "Aucune configuration à exporter",
+    "sourceHash": "134601641b735e53"
+  },
   "testStudio.results.emptyPredictions": {
     "message": "Prédictions vides",
     "sourceHash": "b0be36f8ac88379e"
@@ -15382,6 +16294,62 @@
   "testStudio.results.olderSectionsNotScored": {
     "message": "{sections,plural,one{# section plus ancienne non notée} other{# sections plus anciennes non notées}}",
     "sourceHash": "0ddaeae14d5da194"
+  },
+  "testStudio.results.omittedDetail.body": {
+    "message": "{count, plural, one {L’élément suivant de cette exécution n’est pas affiché, car ses données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.} other {Les éléments suivants de cette exécution ne sont pas affichés, car leurs données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.}} Sa précision, sa confiance moyenne, son score pondéré moyen et son coût total sont complets.",
+    "sourceHash": "16edaa34b325fc8e"
+  },
+  "testStudio.results.omittedDetail.classificationErrors": {
+    "message": "« Classification errors »",
+    "sourceHash": "35046381d4bb898f"
+  },
+  "testStudio.results.omittedDetail.confidenceMetrics": {
+    "message": "mesures d’étalonnage de la confiance",
+    "sourceHash": "bd84f65d7027356b"
+  },
+  "testStudio.results.omittedDetail.costBreakdown": {
+    "message": "« Estimated Cost »",
+    "sourceHash": "9fe72bd10b6ce479"
+  },
+  "testStudio.results.omittedDetail.fieldMetrics": {
+    "message": "« Field Level Metrics »",
+    "sourceHash": "e00beeec258fcd2c"
+  },
+  "testStudio.results.omittedDetail.gradedPacketMetrics": {
+    "message": "mesures graduées des paquets",
+    "sourceHash": "9bd0b225783627b7"
+  },
+  "testStudio.results.omittedDetail.header": {
+    "message": "Certaines mesures détaillées de cette exécution sont trop volumineuses pour être affichées",
+    "sourceHash": "c2beb663772d4268"
+  },
+  "testStudio.results.omittedDetail.splitClassificationMetrics": {
+    "message": "mesures de découpage",
+    "sourceHash": "a322b0a68dea07e2"
+  },
+  "testStudio.results.omittedDetail.weightedOverallScores": {
+    "message": "« Weighted Overall Score Distribution »",
+    "sourceHash": "5f768436f6995664"
+  },
+  "testStudio.results.reRun.failed.header": {
+    "message": "L’exécution de test n’a pas pu être lancée",
+    "sourceHash": "249a1da1d3b28ff1"
+  },
+  "testStudio.results.reRun.invalidFileCount": {
+    "message": "Le nombre de fichiers doit être un nombre entier supérieur à zéro.",
+    "sourceHash": "1df9aeb1ab9f15f4"
+  },
+  "testStudio.results.reRun.noRun": {
+    "message": "Le service a répondu sans nouvelle exécution de test. Consultez Exécutions de test avant de réessayer.",
+    "sourceHash": "392eb06f75708cbf"
+  },
+  "testStudio.results.reRun.noTestSet": {
+    "message": "Cette exécution de test n’indique pas le jeu de tests qu’elle a exécuté, elle ne peut donc pas être relancée.",
+    "sourceHash": "572b9656e54a2140"
+  },
+  "testStudio.results.reRun.tooManyFiles": {
+    "message": "Le nombre de fichiers ne peut pas dépasser {max}, le nombre de fichiers du jeu de tests.",
+    "sourceHash": "6a2a7d4ad4ea0eba"
   },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
@@ -15614,6 +16582,38 @@
   "topNavigation.user.withRole": {
     "message": "{user} ({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.testSets.createDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",
+    "sourceHash": "437053088b0fd6fb"
+  },
+  "userManagement.testSets.editDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir dans le Studio de test. Vider ce champ retire l’accès à chaque jeu; cela ne donne pas accès à tous les jeux.",
+    "sourceHash": "fc0a3e9ec322790d"
+  },
+  "userManagement.testSets.empty": {
+    "message": "Aucun jeu de tests trouvé",
+    "sourceHash": "1787d63b6fa462b6"
+  },
+  "userManagement.testSets.label": {
+    "message": "Jeux de tests attribués",
+    "sourceHash": "eea7ac3d81e34911"
+  },
+  "userManagement.testSets.labelOptional": {
+    "message": "Jeux de tests attribués <em>- facultatif</em>",
+    "sourceHash": "c1ae32029c2d9b3c"
+  },
+  "userManagement.testSets.noneCell": {
+    "message": "Aucun (files d’attente de production seulement)",
+    "sourceHash": "3038e2acdd09dd57"
+  },
+  "userManagement.testSets.noneNote": {
+    "message": "Sans jeu de tests, cet annotateur ne peut ouvrir aucun jeu de tests et traite uniquement les files d’attente de révision de production qui l’inscrivent parmi les Annotateurs admissibles.",
+    "sourceHash": "e74bb209166d2e63"
+  },
+  "userManagement.testSets.placeholder": {
+    "message": "Choisir des jeux de tests",
+    "sourceHash": "fce54699a43d8aaa"
   },
   "welcome.page.description": {
     "message": "Obtenez une configuration fonctionnelle en quelques minutes — ou sautez directement dans la console.",

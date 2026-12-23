@@ -119,6 +119,16 @@ def _stub_modules() -> dict[str, types.ModuleType]:
     )
     mod("idp_common.agents.factory", agent_factory=types.SimpleNamespace())
     mod("idp_common.config_scope", unscoped_is_denied=lambda: False)
+    # No hook-only profile is active here; test_hook_only_refusal.py drives the
+    # real refusal.
+    mod("idp_common.config")
+    refused = type("HookOnlyFeatureRefused", (ValueError,), {})
+    mod(
+        "idp_common.config.hook_only",
+        HookOnlyFeatureRefused=refused,
+        HookOnlyPolicyUnconfirmed=type("HookOnlyPolicyUnconfirmed", (refused,), {}),
+        refuse_if_active_profile_is_hook_only=lambda *a, **k: None,
+    )
     # Ownership is decided before the turn; these tests are about what the stream
     # emits, so every claim succeeds.
     mod(

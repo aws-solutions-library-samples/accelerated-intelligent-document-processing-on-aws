@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from typing import Any, Callable
 
 import boto3
@@ -2462,7 +2463,14 @@ def test_a_policy_cloudformation_already_deleted_is_skipped_quietly(
         deployer._delete_own_response_headers_policy(stack_id)
     assert policies.read == ["P-MINE"]
     assert policies.deleted == []
-    assert caplog.records == []
+    # Only the teardown's own warnings: caplog collects every logger, and botocore
+    # logs "Found credentials in environment variables" at INFO on the first lookup
+    # in a process, which is any test's whenever another has left the root at INFO.
+    assert [
+        r
+        for r in caplog.records
+        if r.name.startswith("idp_sdk") and r.levelno >= logging.WARNING
+    ] == []
 
 
 def test_an_unreadable_resource_list_deletes_no_policy(

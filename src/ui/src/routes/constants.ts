@@ -135,14 +135,15 @@ export const parseEditOrigin = (search: string): EditOrigin | undefined => {
   return (EDIT_ORIGINS as readonly string[]).includes(from ?? '') ? (from as EditOrigin) : undefined;
 };
 /**
- * An internal route with `from=` added when it is an edit page (a document's, or a
- * Test Studio item's), so the page's breadcrumbs lead back to where it was opened.
- * Any other route is returned unchanged.
+ * An internal route with `from=` added when it is an edit page (a document's, a Test
+ * Studio item's or a case item's), so the page's breadcrumbs lead back to where it was
+ * opened. Any other route is returned unchanged.
  */
 export const withEditOrigin = (route: string, from: EditOrigin): string => {
   const [path, query = ''] = route.split('?');
   const isEdit =
-    (path.startsWith(`${DOCUMENTS_PATH}/`) && path.endsWith('/edit')) || /^\/review-queues\/test-sets\/[^/]+\/items\/[^/]+$/.test(path);
+    (path.startsWith(`${DOCUMENTS_PATH}/`) && path.endsWith('/edit')) ||
+    /^\/review-queues\/(test-sets\/[^/]+\/items|cases)\/[^/]+$/.test(path);
   if (!isEdit) return route;
   const params = new URLSearchParams(query);
   params.set('from', from);
@@ -210,3 +211,5 @@ export const LEGACY_REVIEW_ITEM_PATH = `${REVIEW_QUEUES_PATH}/items`;
 export const REVIEW_SUPERVISOR_PATH = `${REVIEW_QUEUES_PATH}/supervise`;
 /** Route path of one system-wide production review queue's page, by queue id. */
 export const productionQueuePath = (queue: string): string => `${REVIEW_QUEUES_PATH}/queues/${encodeURIComponent(queue)}`;
+/** Route path of a case item's page (a workflow case's step in review), by its key; mirrors Python's `notifications.links.case_item_link`. */
+export const caseItemPath = (key: string): string => `${REVIEW_QUEUES_PATH}/cases/${encodeURIComponent(key)}`;

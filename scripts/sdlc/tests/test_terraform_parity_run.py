@@ -107,8 +107,9 @@ class _Paginator:
 
 
 class _Cfn:
-    def __init__(self, stacks, described):
+    def __init__(self, stacks, described, template_error=None):
         self.stacks, self.described = stacks, described
+        self.template_error = template_error
 
     def get_paginator(self, name):
         assert name == "list_stack_resources"
@@ -119,6 +120,50 @@ class _Cfn:
 
     def describe_type(self, Type, TypeName):
         return {"Schema": json.dumps({"primaryIdentifier": ["/properties/Id"]})}
+
+    def get_template(self, StackName, TemplateStage):
+        """The twin's processed template, as GetTemplate returns a stack built
+        from a SAM template: JSON, so boto3 hands back a dict. The tool reads
+        it for the custom resource attribute the function's environment takes."""
+        assert TemplateStage == "Processed"
+        if self.template_error is not None:
+            raise self.template_error
+        return {"TemplateBody": TWIN_TEMPLATE}
+
+
+#: The part of the twin's processed template the tool reads: a function whose
+#: environment takes a custom resource's attribute through Fn::If.
+TWIN_TEMPLATE = {
+    "AWSTemplateFormatVersion": "2010-09-09",
+    "Resources": {
+        "Project": {
+            "Type": "Custom::BDAOCRProject",
+            "Properties": {"ServiceToken": "arn:fn", "StackName": TWIN},
+        },
+        "Function": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+                "Environment": {
+                    "Variables": {
+                        "PROJECT_ARN": {
+                            "Fn::If": [
+                                "HasProject",
+                                {"Fn::GetAtt": ["Project", "ProjectArn"]},
+                                "",
+                            ]
+                        }
+                    }
+                }
+            },
+        },
+    },
+}
+PROJECT_ARN = "arn:aws:bedrock:us-west-2:123456789012:data-automation-project/{}"
+
+
+class _Lambda:
+    def get_function(self, FunctionName):
+        return {"Code": {"ImageUri": "123456789012.dkr.ecr/image:tag"}}
 
 
 class _S3:
@@ -159,14 +204,115 @@ def _summary(lid, rtype, physical):
     }
 
 
-def _session(tf_secret=SECRET_VALUE, cfn_secret=SECRET_VALUE, tf_extra=()):
-    """The twin and the Terraform deployment: an app client each, and a CodeBuild
-    project each that differs only where the committed baseline says it does, so
-    the real baseline has no stale entry."""
+#: One resource per committed baseline entry: (logical id, type, twin id,
+#: Terraform id, twin props, Terraform props). Each pair differs only where the
+#: baseline says it does, so the real baseline has no stale entry.
+_INVITE = {"EmailMessage": "Your username is {username}"}
+_TARGET = {"Id": "Track", "Arn": "arn:fn", "RetryPolicy": {"MaximumRetryAttempts": 3}}
+_BASELINED = [
+    (
+        "CrawlerSecurity",
+        "AWS::Glue::SecurityConfiguration",
+        "g1",
+        "g2",
+        {
+            "EncryptionConfiguration": {
+                "S3Encryptions": [{"S3EncryptionMode": "SSE-S3"}]
+            }
+        },
+        {
+            "EncryptionConfiguration": {
+                "S3Encryptions": [{"S3EncryptionMode": "SSE-S3"}],
+                "CloudWatchEncryption": {"CloudWatchEncryptionMode": "DISABLED"},
+                "JobBookmarksEncryption": {"JobBookmarksEncryptionMode": "DISABLED"},
+            }
+        },
+    ),
+    (
+        "Pool",
+        "AWS::Cognito::UserPool",
+        "us-west-2_c",
+        "us-west-2_t",
+        {"AdminCreateUserConfig": {"InviteMessageTemplate": _INVITE}},
+        {
+            "AdminCreateUserConfig": {
+                "InviteMessageTemplate": {**_INVITE, "SMSMessage": "{####}"}
+            }
+        },
+    ),
+    (
+        "Function",
+        "AWS::Lambda::Function",
+        "f1",
+        "f2",
+        {"Environment": {"Variables": {"PROJECT_ARN": PROJECT_ARN.format("8467e3")}}},
+        {
+            "Environment": {
+                "Variables": {
+                    "PROJECT_ARN": PROJECT_ARN.format("eab639"),
+                    "IDP_TF_RESOURCE_DIRECTORY": "s3://bridge/dir.json",
+                }
+            }
+        },
+    ),
+    (
+        "Role",
+        "AWS::IAM::Role",
+        "r1",
+        "r2",
+        {"RoleName": "r1"},
+        {
+            "RoleName": "r2",
+            "Policies": [
+                {
+                    "PolicyName": "terraform-resource-directory-read",
+                    "PolicyDocument": {"Statement": []},
+                }
+            ],
+        },
+    ),
+    (
+        "Rule",
+        "AWS::Events::Rule",
+        "e1",
+        "e2",
+        {"Targets": [_TARGET]},
+        {
+            "Targets": [
+                {
+                    **_TARGET,
+                    "RetryPolicy": {
+                        "MaximumRetryAttempts": 3,
+                        "MaximumEventAgeInSeconds": 86400,
+                    },
+                }
+            ]
+        },
+    ),
+    (
+        "Admin",
+        "AWS::Cognito::UserPoolUser",
+        "u1",
+        "u2",
+        {"UserAttributes": [{"Name": "sub", "Value": "3801f390-e021"}]},
+        {"UserAttributes": [{"Name": "sub", "Value": "1811f3f0-5071"}]},
+    ),
+]
+#: The explained differences _BASELINED produces, one per entry (the Glue
+#: security configuration carries two).
+BASELINED_DIFFERENCES = 7
+
+
+def _session(
+    tf_secret=SECRET_VALUE, cfn_secret=SECRET_VALUE, tf_extra=(), template_error=None
+):
+    """The twin and the Terraform deployment: an app client each, a custom
+    resource each, and one resource each per committed baseline entry."""
     stacks = {
         TWIN: [
             _summary("Client", "AWS::Cognito::UserPoolClient", "c1"),
-            _summary("Build", "AWS::CodeBuild::Project", "b1"),
+            _summary("Project", "Custom::BDAOCRProject", "bda-ocr-project:c"),
+            *(_summary(lid, t, c) for lid, t, c, *_ in _BASELINED),
         ]
     }
     described = {
@@ -183,7 +329,8 @@ def _session(tf_secret=SECRET_VALUE, cfn_secret=SECRET_VALUE, tf_extra=()):
         "root": {
             "resources": [
                 _summary("Client", "AWS::Cognito::UserPoolClient", "t1"),
-                _summary("Build", "AWS::CodeBuild::Project", "b2"),
+                _summary("Project", "Custom::BDAOCRProject", "bda-ocr-project:t"),
+                *(_summary(lid, t, x) for lid, t, _c, x, *_ in _BASELINED),
                 *tf_extra,
             ],
             "nested": {},
@@ -198,19 +345,16 @@ def _session(tf_secret=SECRET_VALUE, cfn_secret=SECRET_VALUE, tf_extra=()):
             "ClientName": f"{STACK}-client",
             "ClientSecret": tf_secret,
         },
-        ("AWS::CodeBuild::Project", "b1"): {"Name": "b1", "Artifacts": {"Type": "S3"}},
-        ("AWS::CodeBuild::Project", "b2"): {
-            "Name": "b2",
-            "Artifacts": {"Type": "S3", "OverrideArtifactName": False},
-            "LogsConfig": {"CloudWatchLogs": {"Status": "ENABLED"}},
-        },
     }
+    for _lid, rtype, cid, tid, cprops, tprops in _BASELINED:
+        props[(rtype, cid)] = cprops
+        props[(rtype, tid)] = tprops
     return _Session(
         {
-            "cloudformation": _Cfn(stacks, described),
+            "cloudformation": _Cfn(stacks, described, template_error),
             "s3": _S3({("bridge", "dir.json"): directory}),
             "cloudcontrol": _CloudControl(props),
-            "lambda": object(),
+            "lambda": _Lambda(),
             "sqs": object(),
         }
     )
@@ -228,7 +372,7 @@ def test_the_reads_ride_out_throttling(cbd):
 def test_two_matching_deployments_are_the_same(cbd):
     verdict = cbd.check_terraform_parity(TWIN, STACK, ROLE, session=_session())
     assert verdict["status"] == "same", verdict
-    assert "2 difference(s) explained" in verdict["detail"]
+    assert f"{BASELINED_DIFFERENCES} difference(s) explained" in verdict["detail"]
     assert cbd.terraform_parity_rows(verdict) == {
         cbd.TERRAFORM_PARITY_STEP: {"status": "passed", "error": ""}
     }
@@ -246,6 +390,17 @@ def test_a_difference_fails_and_no_value_is_printed(cbd, capsys):
     assert SECRET_VALUE not in out and SECRET_VALUE not in verdict["detail"]
     row = cbd.terraform_parity_rows(verdict)[cbd.TERRAFORM_PARITY_STEP]
     assert row["status"] == "failed"
+
+
+def test_a_template_that_cannot_be_read_is_a_difference_not_an_error(cbd):
+    """The template is read only to recognise a custom resource's attribute;
+    when that read fails the run still compares, and the attribute's value is
+    reported as a difference rather than hidden or turned into an error."""
+    verdict = cbd.check_terraform_parity(
+        TWIN, STACK, ROLE, session=_session(template_error=RuntimeError("Denied"))
+    )
+    assert verdict["status"] == "differs"
+    assert "Function .Environment.Variables.PROJECT_ARN" in verdict["detail"]
 
 
 def test_a_resource_on_one_side_only_fails(cbd):

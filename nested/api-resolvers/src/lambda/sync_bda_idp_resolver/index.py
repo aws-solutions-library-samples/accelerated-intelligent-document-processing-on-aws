@@ -7,12 +7,18 @@ import re
 from typing import Any, Dict, Optional
 
 import boto3
-from idp_common.bda.bda_blueprint_service import (
+from idp_common.blueprints.service import (
     EMPTY_BLUEPRINT_WARNING,
-    BdaBlueprintService,  # type: ignore[import-untyped]
+    BlueprintService,  # type: ignore[import-untyped]
     classes_not_sent,
 )
 from idp_common.api_adapter import caller_safe_error_message
+from idp_common.blueprints.backend import (
+    BACKEND_BDA,
+    backend_for_project_arn,
+    configured_backend_for_version,
+    service_label,
+)
 from idp_common.config import ConfigurationManager
 from idp_common.config_scope import (
     ScopeLookupError,
@@ -89,8 +95,10 @@ def _get_user_allowed_config_versions(caller_email: str, caller_sub: str = ""):
 
 
 _BDA_PROJECT_ARN_RE = re.compile(
-    r"^arn:(?P<partition>aws[a-z-]*):bedrock:(?P<region>[a-z0-9-]+):"
-    r"(?P<account>\d{12}):data-automation-project/[A-Za-z0-9_-]{1,128}$"
+    r"^arn:(?P<partition>aws[a-z-]*):(?:bedrock:(?P<region>[a-z0-9-]+):"
+    r"(?P<account>\d{12}):data-automation-project/[A-Za-z0-9_-]{1,128}"
+    # A Textract Insights project (blueprint_service: textract-insights).
+    r"|textract:(?P<tregion>[a-z0-9-]+):(?P<taccount>\d{12}):project/[A-Za-z0-9-]{12,36})$"
 )
 
 
@@ -109,7 +117,7 @@ def _require_own_bda_project_arn(arn: Any, context: Any) -> None:
     match = _BDA_PROJECT_ARN_RE.match(arn) if isinstance(arn, str) else None
     if match is None:
         raise BdaProjectArnRefused(
-            "bdaProjectArn must be a Bedrock Data Automation project ARN"
+            "bdaProjectArn must be a Bedrock Data Automation or Textract Insights project ARN"
         )
     own: Optional[list] = None
     function_arn = getattr(context, "invoked_function_arn", None)
@@ -120,13 +128,19 @@ def _require_own_bda_project_arn(arn: Any, context: Any) -> None:
         "account": own[4] if own else None,
         "region": os.environ.get("AWS_REGION") or (own[3] if own else None),
     }
+    textract = match.group("tregion") is not None
     for part, value in expected.items():
-        if value is not None and match.group(part) != value:
+        group = (
+            {"region": "tregion", "account": "taccount"}.get(part, part)
+            if textract
+            else part
+        )
+        if value is not None and match.group(group) != value:
             logger.warning(
                 "Rejected bdaProjectArn: its %s is not this deployment's", part
             )
             raise BdaProjectArnRefused(
-                "bdaProjectArn must name a Bedrock Data Automation project in this "
+                "bdaProjectArn must name a Bedrock Data Automation or Textract Insights project in this "
                 "deployment's account and Region"
             )
 
@@ -151,6 +165,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     # steps of a sync, both of which can raise, so "the sync raised" does not mean
     # "nothing was removed from the project".
     bda_service = None
+    # Named once the project is resolved; before that a failure says "blueprint".
+    service = "blueprint"
 
     try:
         logger.info("Starting BDA/IDP sync")
@@ -274,6 +290,13 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # Resolve BDA project ARN using priority chain
         bda_project_arn = None
         arn_source = None
+        # The service a project is created on (blueprint_service), and the one a linked
+        # project must belong to before an IDP-to-service sync writes it.
+        backend = (
+            configured_backend_for_version(manager, versionName)
+            if manager
+            else BACKEND_BDA
+        )
 
         # Check for CREATE_NEW sentinel — user explicitly wants a new BDA project
         force_create_new = explicit_bda_arn == "CREATE_NEW"
@@ -293,6 +316,19 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # Priority 2: Version tracking table (skip if CREATE_NEW was requested)
         if not bda_project_arn and not force_create_new and manager:
             tracked_arn = manager.get_bda_project_arn(versionName)
+            if (
+                tracked_arn
+                and backend_for_project_arn(tracked_arn) != backend
+                and sync_direction in ("idp_to_bda", "bidirectional")
+            ):
+                # The profile now selects the other service. Its classes are synced
+                # to a project on that service, created below; the old project is
+                # left untouched rather than deleted.
+                logger.info(
+                    f"Version '{versionName}' selects blueprint_service={backend} but is "
+                    f"linked to {tracked_arn}; creating a project on {backend}"
+                )
+                tracked_arn = None
             if tracked_arn:
                 bda_project_arn = tracked_arn
                 arn_source = "version-tracking"
@@ -310,7 +346,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             if manager:
                 manager.set_bda_sync_status(versionName, "creating")
             try:
-                bda_service = BdaBlueprintService()
+                bda_service = BlueprintService(backend=backend)
                 bda_project_arn = bda_service.get_or_create_project_for_version(
                     versionName
                 )
@@ -331,7 +367,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                     "success": False,
                     "error": {
                         "type": "CONFIGURATION_ERROR",
-                        "message": f"Failed to create BDA project for version '{versionName}'. {detail}",
+                        "message": f"Failed to create the {service_label(backend)} project for version '{versionName}'. {detail}",
                     },
                     "processedClasses": [],
                     "direction": sync_direction,
@@ -343,15 +379,19 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 "success": False,
                 "error": {
                     "type": "CONFIGURATION_ERROR",
-                    "message": f"No BDA project linked to version '{versionName}'. "
-                    f"Please provide a BDA Project ARN or sync to BDA first to create one.",
+                    "message": f"No blueprint project linked to version '{versionName}'. "
+                    "Provide a project ARN, or sync the profile's blueprints first to "
+                    "create one.",
                 },
                 "processedClasses": [],
                 "direction": sync_direction,
             }
 
+        # The service the project belongs to, as every message below names it.
+        service = service_label(backend_for_project_arn(bda_project_arn))
+
         # Initialize BDA service with the resolved project ARN
-        bda_service = BdaBlueprintService(dataAutomationProjectArn=bda_project_arn)
+        bda_service = BlueprintService(dataAutomationProjectArn=bda_project_arn)
         bda_service.dataAutomationProjectArn = bda_project_arn
 
         # Handle cleanup_orphaned direction separately
@@ -408,7 +448,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 listed += f", and {len(orphaned_arns) - len(shown)} more (see the logs)"
             orphan_detail = (
                 f". WARNING: {len(orphaned_arns)} blueprint(s) were removed from the "
-                f"BDA project but could not be deleted, so they remain in the account, "
+                f"{service} project but could not be deleted, so they remain in the "
+                f"account, "
                 f"count against the blueprint limit and can still be matched by name "
                 f"prefix. They are removed by the orphaned-blueprint cleanup — this "
                 f"same operation with direction 'cleanup_orphaned'. Affected: "
@@ -430,8 +471,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         unsent_classes = classes_not_sent(result)
         unsent_detail = (
             f". WARNING: {len(unsent_classes)} document class(es) were not sent "
-            f"to BDA because they have no field a BDA blueprint can hold, and BDA "
-            f"rejects a blueprint with none: {', '.join(unsent_classes)}"
+            f"to {service} because they have no field a blueprint can hold, and "
+            f"{service} rejects a blueprint with none: {', '.join(unsent_classes)}"
             if unsent_classes
             else ""
         )
@@ -519,9 +560,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         else:
             # Complete success
             direction_label = {
-                "bda_to_idp": "from BDA to IDP",
-                "idp_to_bda": "from IDP to BDA",
-                "bidirectional": "bidirectionally",
+                "bda_to_idp": f"from the {service} project",
+                "idp_to_bda": f"to the {service} project",
+                "bidirectional": f"in both directions with the {service} project",
             }.get(sync_direction, sync_direction)
 
             # Build message with warning info if any
@@ -552,7 +593,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 # also dropped and are also reported here.
                 message += (
                     f". WARNING: Some properties were skipped and are not part of "
-                    f"the extraction contract. Most are a current BDA limitation - "
+                    f"the extraction contract. Most are a current blueprint limitation - "
                     f"objects and arrays nested inside objects are not yet "
                     f"supported - and can be included by flattening the schema so "
                     f"the nested structures sit in top-level $defs. See the "
@@ -600,7 +641,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             )
             orphan_note = (
                 f" WARNING: it also left {len(failed_orphans)} blueprint(s) removed "
-                f"from the BDA project but not deleted. Run this operation with "
+                f"from the {service} project but not deleted. Run this operation with "
                 f"direction 'cleanup_orphaned' to remove them."
             )
         return {

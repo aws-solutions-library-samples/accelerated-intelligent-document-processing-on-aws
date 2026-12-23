@@ -160,7 +160,7 @@ class _Manager:
     """A ConfigurationManager: the mode of a revision, and what is published."""
 
     def __init__(self, *, bda=(), hooks=(), published=None, active="default"):
-        self._bda = set(bda)  # (profile, revision) pairs in BDA mode
+        self._bda = set(bda)  # (profile, revision) pairs in Blueprint mode
         self._hooks = set(hooks)  # (profile, revision) pairs with a hook
         self._published = published or {}
         self._active = active
@@ -172,7 +172,7 @@ class _Manager:
         self.config_reads.append((version, revision))
         pair = (version, revision)
         return SimpleNamespace(
-            use_bda=pair in self._bda,
+            use_aws_blueprints=pair in self._bda,
             preprocessing=SimpleNamespace(enabled=True, arn="arn:hook")
             if pair in self._hooks
             else None,
@@ -1906,7 +1906,7 @@ class TestOrigins:
         ]
 
     def test_a_send_back_to_the_beginning_keeps_the_pins_too(self, harness):
-        """In BDA mode a send-back starts at the beginning, where the row is
+        """In Blueprint mode a send-back starts at the beginning, where the row is
         created again."""
         harness.manager = _Manager(bda={("tenant-a", 3)}, published={"tenant-a": 5})
         harness.documents.add(_document(revision=3, status=Status.HITL_IN_PROGRESS))
@@ -2584,6 +2584,50 @@ class TestAKeptProfileThatNoLongerExists:
         (outcome,) = harness.service.reprocess([KEY], version="tenant-a")
 
         assert outcome.status == QUEUED
+
+    def test_a_named_profile_that_does_not_exist_is_refused(
+        self, harness, monkeypatch, purge
+    ):
+        """Naming a profile with no head refuses the document before any write."""
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "missing",
+        )
+        harness.documents.add(_document("named.pdf", profile="tenant-a"))
+        harness.documents.add(_document("unpinned.pdf", profile=None))
+
+        outcomes = harness.service.reprocess(
+            ["named.pdf", "unpinned.pdf"], version="missing"
+        )
+
+        assert [o.object_key for o in outcomes] == ["named.pdf", "unpinned.pdf"]
+        for outcome in outcomes:
+            assert outcome.status == REFUSED
+            assert outcome.reason == reprocess_module.PROFILE_NOT_FOUND
+            assert "'missing'" in outcome.message
+            assert "does not exist" in outcome.message
+        assert harness.documents.rows["named.pdf"].config_version == "tenant-a"
+        assert harness.documents.rows["unpinned.pdf"].config_version is None
+        assert harness.created() == []
+        assert harness.documents.updated == []
+        assert harness.queue.sent == []
+        purge.assert_not_called()
+
+    def test_a_named_profile_that_exists_is_queued(self, harness, monkeypatch):
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "missing",
+        )
+        harness.documents.add(_document(profile="tenant-a"))
+
+        (outcome,) = harness.service.reprocess([KEY], version="tenant-b")
+
+        assert outcome.status == QUEUED
+        assert [(k, v) for k, v, _ in harness.created()] == [(KEY, "tenant-b")]
 
     def test_a_check_that_fails_keeps_the_pin(self, harness, monkeypatch):
         harness.manager = _Manager()

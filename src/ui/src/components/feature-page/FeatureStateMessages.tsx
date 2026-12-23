@@ -4,7 +4,9 @@
 import React from 'react';
 import { Alert, Box, Button, Container, Header, Link, SpaceBetween, Spinner } from '@cloudscape-design/components';
 
-import type { FeatureEntitlement, FeatureLicenseMode } from '../../types/feature-platform';
+import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+
+import type { FeatureDeploymentTool, FeatureEntitlement, FeatureLicenseMode } from '../../types/feature-platform';
 import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
@@ -202,6 +204,43 @@ export const SubscriptionRequired: React.FC<{
   );
 };
 
+/**
+ * The Install and Update wording for a host that installs extensions with Terraform.
+ * Only these go through react-intl: the CloudFormation wording around them is
+ * untouched, so a CloudFormation host renders exactly what it did before.
+ */
+const terraformMessages = defineMessages<{
+  install: NoMessageValues;
+  installHelp: NoMessageValues;
+  installError: NoMessageValues;
+  update: NoMessageValues;
+}>({
+  install: {
+    id: 'featurePage.terraform.installButton',
+    defaultMessage: 'Install with Terraform',
+    description:
+      'Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that installs it.',
+  },
+  installHelp: {
+    id: 'featurePage.terraform.installHelp',
+    defaultMessage:
+      'The button shows the Terraform configuration that installs the extension, which you apply from your own pipeline. When this host runs Terraform itself, you can also start the installation from there. The extension registers itself with this UI once it is deployed.',
+    description: 'Help text under the Install with Terraform button, on a host deployed with Terraform.',
+  },
+  installError: {
+    id: 'featurePage.terraform.installError',
+    defaultMessage: 'Could not prepare the installation',
+    description:
+      'Header of the error shown under the Install with Terraform button when the server could not prepare the installation. The server message follows.',
+  },
+  update: {
+    id: 'featurePage.terraform.updateButton',
+    defaultMessage: 'Update with Terraform',
+    description:
+      'Button on the update notice of an installed extension, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates it.',
+  },
+});
+
 /** Installable (not yet installed) — admin sees this.
  *
  * For OSS features there is no subscription concept, so the wording is purely
@@ -222,7 +261,9 @@ export const InstallPrompt: React.FC<{
   loading: boolean;
   onInstall: () => void;
   errorMessage: string | null;
-}> = ({ featureDisplayName, description, docsUrl, isOss, unverified, loading, onInstall, errorMessage }) => (
+  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
+  installTool?: FeatureDeploymentTool | null;
+}> = ({ featureDisplayName, description, docsUrl, isOss, unverified, loading, onInstall, errorMessage, installTool }) => (
   <Container
     header={
       <Header
@@ -266,20 +307,40 @@ export const InstallPrompt: React.FC<{
           </>
         )}
       </Alert>
-      {errorMessage && (
-        <Alert type="error" header="Failed to build launch URL">
-          {errorMessage}
-        </Alert>
+      {installTool === 'terraform' ? (
+        <>
+          {errorMessage && (
+            <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
+              {errorMessage}
+            </Alert>
+          )}
+          <Box>
+            <Button variant="primary" loading={loading} onClick={onInstall}>
+              <FormattedMessage {...terraformMessages.install} />
+            </Button>
+          </Box>
+          <Box color="text-body-secondary">
+            <FormattedMessage {...terraformMessages.installHelp} />
+          </Box>
+        </>
+      ) : (
+        <>
+          {errorMessage && (
+            <Alert type="error" header="Failed to build launch URL">
+              {errorMessage}
+            </Alert>
+          )}
+          <Box>
+            <Button variant="primary" iconName="external" loading={loading} onClick={onInstall}>
+              Launch stack in CloudFormation Console
+            </Button>
+          </Box>
+          <Box color="text-body-secondary">
+            The button opens the CloudFormation Console pre-filled with the feature&apos;s template and parameters. Review the parameters
+            and click <b>Create stack</b> — the feature will register itself back to this UI once deployed (typically 2–3 minutes).
+          </Box>
+        </>
       )}
-      <Box>
-        <Button variant="primary" iconName="external" loading={loading} onClick={onInstall}>
-          Launch stack in CloudFormation Console
-        </Button>
-      </Box>
-      <Box color="text-body-secondary">
-        The button opens the CloudFormation Console pre-filled with the feature&apos;s template and parameters. Review the parameters and
-        click <b>Create stack</b> — the feature will register itself back to this UI once deployed (typically 2–3 minutes).
-      </Box>
       <LearnMore docsUrl={docsUrl} />
     </SpaceBetween>
   </Container>
@@ -352,14 +413,16 @@ export const UpdateAvailableBanner: React.FC<{
   isAdmin: boolean;
   onUpdate?: () => void;
   loading?: boolean;
-}> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading }) => (
+  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
+  installTool?: FeatureDeploymentTool | null;
+}> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool }) => (
   <Alert
     type="info"
     header={`Update available: v${latestVersion}`}
     action={
       isAdmin && onUpdate ? (
         <Button loading={loading} onClick={onUpdate}>
-          Update
+          {installTool === 'terraform' ? <FormattedMessage {...terraformMessages.update} /> : 'Update'}
         </Button>
       ) : undefined
     }

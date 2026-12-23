@@ -28,6 +28,13 @@
    "RestApiId",
    "StageName"
   ],
+  "AWS::ApiGatewayV2::Api": [
+   "ProtocolType"
+  ],
+  "AWS::ApiGatewayV2::Stage": [
+   "ApiId",
+   "StageName"
+  ],
   "AWS::Bedrock::DataSource": [
    "DataSourceConfiguration/Type",
    "KnowledgeBaseId",
@@ -138,6 +145,28 @@
    "EncryptionConfiguration/KmsKey",
    "RepositoryName"
   ],
+  "AWS::ECS::Cluster": [
+   "ClusterName"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions",
+   "Cpu",
+   "EnableFaultInjection",
+   "EphemeralStorage",
+   "ExecutionRoleArn",
+   "Family",
+   "InferenceAccelerators",
+   "IpcMode",
+   "Memory",
+   "NetworkMode",
+   "PidMode",
+   "PlacementConstraints",
+   "ProxyConfiguration",
+   "RequiresCompatibilities",
+   "RuntimePlatform",
+   "TaskRoleArn",
+   "Volumes"
+  ],
   "AWS::Events::Rule": [
    "Name"
   ],
@@ -174,6 +203,10 @@
    "AliasName"
   ],
   "AWS::KMS::Key": [],
+  "AWS::Lambda::Alias": [
+   "FunctionName",
+   "Name"
+  ],
   "AWS::Lambda::EventInvokeConfig": [
    "FunctionName",
    "Qualifier"
@@ -211,6 +244,13 @@
   "AWS::Lambda::Url": [
    "Qualifier",
    "TargetFunctionArn"
+  ],
+  "AWS::Lambda::Version": [
+   "CodeSha256",
+   "Description",
+   "FunctionName",
+   "ProvisionedConcurrencyConfig",
+   "RuntimePolicy"
   ],
   "AWS::Logs::LogGroup": [
    "LogGroupName"

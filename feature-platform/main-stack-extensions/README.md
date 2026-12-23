@@ -7,11 +7,11 @@ Nothing here modifies the existing main stack; this directory is self-contained 
 
 | Piece | Purpose |
 |-------|---------|
-| `InstalledFeatures` DDB table | One row per installed feature stack. pk = `featureId`. Holds stackName, version, uiBundlePath, featureApiEndpoint, installedBy, installedAt. |
+| `InstalledFeatures` DDB table | One row per installed feature stack. pk = `featureId`. Holds stackName, version, uiBundlePath, featureApiEndpoint, installedBy, installedAt, and the feature's Workflow API service-role registration when it has one (`workflowServicePrincipals`, `workflowServiceRolesStatus`; see [Workflow API: who the caller is](../../docs/workflows-api.md#who-the-caller-is)). |
 | 6 UI-facing resolver Lambdas | `listCatalogFeatures`, `listInstalledFeatures`, `checkFeatureEntitlement`, `getFeatureLaunchUrl`, `subscribeFeature`, `unsubscribeFeature`. Their ARNs are plain (un-exported) stack Outputs that the main `template.yaml` forwards into the host REST dispatcher's field→function map, so the UI reaches them at `POST /op/<field>` on the host's API Gateway REST API. |
-| 3 install-hook resolver Lambdas | `registerFeature`/`unregisterFeature`, `registerFeatureHooks`/`unregisterFeatureHooks`, `applyFeatureConfigPreset`/`removeFeatureConfigPreset` (one Lambda per pair). These are **not** reachable through the REST dispatcher — a feature stack's own `ui-deployer` custom resource invokes them directly with `lambda:InvokeFunction`. |
+| 3 install-hook resolver Lambdas | `registerFeature`/`unregisterFeature`, `registerFeatureHooks`/`unregisterFeatureHooks`, `applyFeatureConfigPreset`/`removeFeatureConfigPreset` (one Lambda per pair). These are **not** reachable through the REST dispatcher — a feature stack's own `ui-deployer` custom resource invokes them directly with `lambda:InvokeFunction`. Each has a fixed name, `<MainStackName>-fp-register-feature`, `-fp-register-feature-hooks` and `-fp-apply-feature-config-preset`, which extensions resolve when they run, and each removal ignores a `featureVersion` older than the one registered. |
 | `WebUIBucket` prefix-scoped policy | Allow same-account principals with session tag `idp:feature-id=<id>` to write under `features/<id>/*`. Used by the feature-stack's UI-deployer custom resource. |
-| Extra stack Exports | The three install-hook function ARNs (`<MainStackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn`, `-ApplyFeatureConfigPresetFunctionArn`), plus re-exports of host resources feature stacks need: `-UserPoolId`, `-UserPoolClientId`, `-WebUIBucketName`/`-WebUIBucketArn`, `-InstalledFeaturesTableName`/`-InstalledFeaturesTableArn`, `-TrackingTableName`/`-TrackingTableArn`, `-ConfigurationTableName`/`-ConfigurationTableArn`, `-ConfigurationBucketName` (for a feature that saves configuration profiles and so must record their revisions), `-CustomerManagedEncryptionKeyArn`, and the Input/Output/Working/Discovery/Reporting/TestSet bucket and UsersTable names. |
+| Extra stack Exports | The three install-hook function ARNs (`<MainStackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn`, `-ApplyFeatureConfigPresetFunctionArn`), built from the fixed names so that their values cannot change again and kept for extensions written before the fixed names (this release's extensions import none of the three), plus re-exports of host resources feature stacks need: `-UserPoolId`, `-UserPoolClientId`, `-WebUIBucketName`/`-WebUIBucketArn`, `-InstalledFeaturesTableName`/`-InstalledFeaturesTableArn`, `-TrackingTableName`/`-TrackingTableArn`, `-ConfigurationTableName`/`-ConfigurationTableArn`, `-ConfigurationBucketName` (for a feature that saves configuration profiles and so must record their revisions), `-CustomerManagedEncryptionKeyArn`, and the Input/Output/Working/Discovery/Reporting/TestSet bucket and UsersTable names. |
 
 ## Files
 
@@ -84,7 +84,7 @@ authenticates. See [`docs/migration-appsync-to-rest.md`](../../docs/migration-ap
 profile, and three of the seven hook points — `postOcr`, `postClassification`,
 `postExtraction` — exist only on the Pipeline branch of the unified state machine.
 So a registration at one of them while the active configuration sets
-`use_bda: true` produces a hook that is never invoked.
+`use_aws_blueprints: true` produces a hook that is never invoked.
 
 With `onError: fail` that registration is **refused** (a `ValueError`, which fails
 the feature stack's install): the policy declares a gate, and a hook that cannot
@@ -104,7 +104,7 @@ hooks is unaffected by a hook already stored in `Config#default`. The shared
 implementation is `idp_common.config.hook_reachability.reject_inert_gating_hooks`,
 which the `updateConfiguration` mutation uses too.
 
-Registration time cannot be the whole check, because `use_bda` can change after a
+Registration time cannot be the whole check, because `use_aws_blueprints` can change after a
 hook is registered — the dispatcher repeats the audit on every document and
 records it at `$.HookResults.preprocessing.Payload.unreachableHooks`. Both halves
 are described in

@@ -16,7 +16,7 @@ import type { ReprocessDocumentResult, ReprocessOption } from '../../graphql/gen
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from './ConfigRevisionSelector';
 import useConfiguration from '../../hooks/use-configuration';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import {
   DEFAULT_START_STEP,
   FAILED_STATUS,
@@ -35,7 +35,7 @@ const messages = defineMessages<{
   confirm: { readonly count: number };
   cancel: NoMessageValues;
   reprocess: NoMessageValues;
-  bdaNote: { readonly strong: MessageTag };
+  bdaNote: { readonly strong: MessageTag; readonly service: string };
   profileLabel: NoMessageValues;
   profileDescription: NoMessageValues;
   profileLoading: NoMessageValues;
@@ -80,9 +80,9 @@ const messages = defineMessages<{
   bdaNote: {
     id: 'documents.reprocessModal.bdaNote',
     defaultMessage:
-      '<strong>NOTE:</strong> To ensure that BDA project blueprints are aligned with your selected configuration profile, be sure to execute "Sync To BDA" for your configuration profile from the View/Edit Configuration page.',
+      '<strong>NOTE:</strong> To ensure that the blueprints of the {service} project are aligned with your selected configuration profile, be sure to run "Sync blueprints to project" for your configuration profile from the View/Edit Configuration page.',
     description:
-      'Reminder in the Reprocess dialog for a profile in BDA mode; "Sync To BDA" names a button and "View/Edit Configuration" a page.',
+      'Reminder in the Reprocess dialog for a profile in Blueprint mode; "Sync blueprints to project" names an item of the Actions menu and "View/Edit Configuration" a page. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   profileLabel: {
     id: 'documents.reprocessModal.profile.label',
@@ -188,7 +188,7 @@ const messages = defineMessages<{
   },
 });
 
-/** Renders a `<strong>...</strong>` element value: the lead-in of the BDA reminder. */
+/** Renders a `<strong>...</strong>` element value: the lead-in of the Blueprint-mode reminder. */
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 interface ReprocessDocumentItem {
@@ -231,7 +231,7 @@ const ReprocessDocumentModal = ({
   // Each document's result, once a reprocess queued no run for some of them.
   const [results, setResults] = useState<readonly ReprocessDocumentResult[] | null>(null);
   const { versions, getVersionOptions } = useConfigurationVersions();
-  // BDA mode is a property of the selected configuration profile (`use_bda`), not of
+  // Blueprint mode is a property of the selected configuration profile (`use_aws_blueprints`), not of
   // the stack: every stack deploys the unified pattern. `useConfiguration` keeps the
   // previous profile's configuration while a new one loads and after a failed read,
   // so the answer is used only once a load for the selected profile has finished.
@@ -247,7 +247,7 @@ const ReprocessDocumentModal = ({
     }
   }, [configLoading, configError, configVersionName]);
   const isBdaProfile =
-    configVersionName !== null && configLoadedFor === configVersionName && !configError && isBdaModeConfig(selectedConfig);
+    configVersionName !== null && configLoadedFor === configVersionName && !configError && usesAwsBlueprints(selectedConfig);
 
   // Reset selected version when modal closes so it picks up the correct version next time
   useEffect(() => {
@@ -430,7 +430,10 @@ const ReprocessDocumentModal = ({
 
         {isBdaProfile && (
           <Alert type="info">
-            <FormattedMessage {...messages.bdaNote} values={{ strong }} />
+            <FormattedMessage
+              {...messages.bdaNote}
+              values={{ strong, service: blueprintServiceName(blueprintService(selectedConfig), intl) }}
+            />
           </Alert>
         )}
 

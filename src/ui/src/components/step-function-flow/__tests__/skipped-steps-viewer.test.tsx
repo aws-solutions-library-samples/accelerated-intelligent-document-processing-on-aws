@@ -202,14 +202,14 @@ describe('other runs', () => {
     expect(document.querySelector('.step-details')!.textContent).toContain('Skipped by the run plan. This run started at OCR.');
   });
 
-  it('names the first step of a BDA run after what it does', async () => {
+  it('names the first step of a Blueprint-mode run after what it does, whichever service runs it', async () => {
     const steps = [step('CheckRunPlan', 0, 'Choice'), step('SummarizationStep', 1)];
     graphql.mockResolvedValue(
       answer(steps, JSON.stringify({ runPlan: runPlan({ mode: 'bda', startStep: 'summarization', skipPolicyRuleValidation: true }) })),
     );
     await open();
 
-    expect(skipped().map((node) => node.name)).toEqual(['Bedrock Data Automation', 'Policy Rule Validation']);
+    expect(skipped().map((node) => node.name)).toEqual(['Blueprint processing', 'Policy Rule Validation']);
   });
 
   it('says a run after a completed review started at Apply Review Changes', async () => {

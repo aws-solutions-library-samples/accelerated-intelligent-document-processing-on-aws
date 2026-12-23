@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import idp_common_carriers
 import pytest
 import yaml
 from repo_files import tracked_paths
@@ -89,6 +90,12 @@ def _env(body: dict) -> dict:
 
 
 def _code_dir(template: Path, body: dict) -> Path | None:
+    if (body.get("Properties") or {}).get("PackageType") == "Image":
+        # A container image names its code in Metadata.IdpImage.source.
+        path = idp_common_carriers.function_code_dir(
+            template.resolve().relative_to(REPO_ROOT.resolve()).as_posix(), body
+        )
+        return path if path is not None and path.is_dir() else None
     code = (body.get("Properties") or {}).get("CodeUri")
     if not isinstance(code, str) or code.startswith("s3://"):
         return None

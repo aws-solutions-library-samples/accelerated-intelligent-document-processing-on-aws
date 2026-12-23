@@ -4,12 +4,12 @@
 """Why a document is in review: typed reasons built from its confidence alerts.
 
 A section's ``confidence_threshold_alerts`` are computed during processing
-(assessment or extraction in Pipeline mode, BDA processing in BDA mode): a field
+(assessment or extraction in Pipeline mode, BDA processing in Blueprint mode): a field
 raises one when its confidence is below its own threshold
 (``x-aws-idp-confidence-threshold`` in the class schema), or below
 ``hitl.confidence_threshold`` when it has none. Each alert becomes a
 ``low_confidence`` reason, so routing agrees exactly with the alerts users see.
-BDA mode adds a ``blueprint_confidence`` reason when the matched blueprint's
+Blueprint mode adds a ``blueprint_confidence`` reason when the matched blueprint's
 confidence is under ``hitl.confidence_threshold``, or when the blueprint matched
 but its confidence is unscored (``Section.blueprint_unscored``), at every
 threshold, as legacy HITL marks it; that reason carries a score of 0.0. With
@@ -117,7 +117,7 @@ def build_reasons(
 ) -> list[ReviewReason]:
     """Every reason for the document's sections, worst first (callers truncate).
 
-    ``config`` supplies the schema titles used as field labels and, in BDA mode,
+    ``config`` supplies the schema titles used as field labels and, in Blueprint mode,
     ``hitl.confidence_threshold`` for the blueprint confidence.
 
     A section whose id is in ``confirmed_sections`` gives no reason: a reviewer

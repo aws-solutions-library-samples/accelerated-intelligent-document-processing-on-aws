@@ -86,7 +86,7 @@ A benchmark shows:
 - **Every cost.** Some costs are floors. Claude Haiku 5.5 bills a prompt over 100,000 tokens
   at a higher long-context rate, which we can't price for agentic extraction's calls, and a
   retried AWS Lambda attempt is billed without being metered.
-- **Coverage.** The benchmarks cover Pipeline mode, not BDA mode. Most extraction results
+- **Coverage.** The benchmarks cover Pipeline mode, not Blueprint mode. Most extraction results
   come from [RealKIE-FCC-Verified](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified)
   invoices, real documents with checked ground truth but one kind of document. Handwritten
   forms and packets with field ground truth are not covered yet.

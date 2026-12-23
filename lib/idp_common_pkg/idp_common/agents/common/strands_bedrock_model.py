@@ -67,7 +67,19 @@ def create_strands_bedrock_model(
         BEDROCK_MAX_RETRIES: Maximum retry attempts (default: 5)
         BEDROCK_CONNECT_TIMEOUT: Connection timeout in seconds (default: 10)
         BEDROCK_READ_TIMEOUT: Read timeout in seconds (default: 300)
+
+    Raises:
+        HookOnlyFeatureRefused: the active configuration profile is hook-only
+            (``model_routing.require_lambda_hook``), so no agent may call Bedrock
+            directly. Routes refuse their own feature first, with a message
+            naming it; this is the backstop for any agent they do not cover.
     """
+    from idp_common.config.hook_only import (
+        refuse_direct_agent_if_active_profile_is_hook_only,
+    )
+
+    refuse_direct_agent_if_active_profile_is_hook_only()
+
     # Get retry configuration from environment
     max_retries = int(os.environ.get("BEDROCK_MAX_RETRIES", "5"))
     connect_timeout = float(os.environ.get("BEDROCK_CONNECT_TIMEOUT", "10.0"))

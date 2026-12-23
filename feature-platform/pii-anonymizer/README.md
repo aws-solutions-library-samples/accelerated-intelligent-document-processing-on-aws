@@ -50,7 +50,12 @@ the re-sync procedure.
    column.
 3. That upload re-triggers processing — the redacted copy is processed under the
    **companion** configuration profile (which has preprocessing switched off, so it is
-   not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).
+   not redacted again). If the hook does run on a copy, it skips it: it recognises
+   its own copies by the `submission-source: pii-anonymizer` metadata it writes on
+   them (a browser upload cannot set that key), and a copy written before it
+   stamped that metadata by the companion profile together with the `(REDACTED)`
+   marker. The marker in a file name does not by itself exempt a document: an
+   upload is redacted whatever it is called, and its copy carries a second marker.
 4. Depending on **mode**, the hook either deletes the original or lets it run too.
 
 ## Modes
@@ -113,8 +118,16 @@ copy in `feature-ui/src/ConfigPairingView.tsx`).
 
 PDF (redacted PDF out — always via the image path so the copy is a real,
 flattened PDF with no leaked text layer), images (JPG/PNG/TIFF/BMP/WEBP), TXT,
-CSV. Office formats (DOCX/XLSX) work via the vendored processors but are lower-fidelity;
+CSV. Office formats (DOCX/XLSX/XLS) work via the vendored processors but are lower-fidelity;
 audio is out of scope.
+
+A document the hook cannot redact (any other format, including legacy `.doc`) is
+handled by mode. In `redactcopy_and_stop` the hook fails, so with `onError: fail`
+(which the wizard and the preset set for this mode) the document is recorded as
+failed with a message naming its extension and is not processed unredacted; its
+original is kept. In
+`redactcopy_and_continue` the original is processed as that mode always does, no
+redacted copy is made, and the hook logs a warning.
 
 ## Not a sole compliance control
 
@@ -125,7 +138,7 @@ compliance-critical use — position as strong risk-reduction, not a guarantee.
 
 ```
 feature.yaml              # manifest (preprocessing hook + writes-documents)
-template.yaml             # hook Lambda + deps layer + audit table + API + ui-deployer
+template.yaml             # hook and tokenizer images + audit table + API + ui-deployer
 config-preset/pii-preprocessing.yaml
 hook/handler.py           # the preprocessing hook (+ vendor/ closure)
 feature-api/handler.py    # Redaction Report API

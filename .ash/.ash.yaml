@@ -108,15 +108,58 @@ global_settings:
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-
-        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2
-        from cdn.sheetjs.com. The advisory has no `fixed` event because npm's xlsx
+        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2,
+        the cdn.sheetjs.com build vendored as src/ui/vendor/xlsx-0.20.2.tgz. The advisory has no `fixed` event because npm's xlsx
         is abandoned, so every version matches its open-ended range.
     - rule_id: 'GHSA-5pgg-2g8v-p4x9'
       path: 'src/ui/**'
       reason: >-
-        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
-        cdn.sheetjs.com — the version the advisory names as the fix. Same
+        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2, the
+        cdn.sheetjs.com build vendored in src/ui/vendor/ — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
+    # The entries below twin the remaining allowlist entries. Most are marked
+    # "unmapped": GitHub has not yet tied those advisories to a package, so a
+    # scanner matching by package reports them only once it does. The domutils
+    # entries GHSA-67qx-9g9r-35qr and GHSA-42h4-gpjh-8xhf are mapped. The full
+    # reasons are in the allowlist.
+    - rule_id: 'GHSA-6xp2-w4qm-823q'
+      path: 'src/ui/**'
+      reason: >-
+        node-fetch cross-port redirect keeps credentials. Dev-only, under
+        @graphql-codegen/cli's loaders; codegen reads a local schema file, so no
+        request is made. No fix published.
+    - rule_id: 'GHSA-c283-v27w-33x5'
+      path: 'lib/idp_common_pkg/**'
+      reason: >-
+        setuptools exclusion patterns and NFD file names. No tracked file name is
+        non-ASCII and nothing uses exclude_package_data. No fix published.
+    - rule_id: 'GHSA-wgr2-f5gv-87rx'
+      path: 'lib/idp_common_pkg/**'
+      reason: >-
+        bleach object data URI. Only via nbconvert in the dev extra; no
+        first-party code imports bleach. No fix published.
+    - rule_id: 'GHSA-67qx-9g9r-35qr'
+      path: 'docs-site/**'
+      reason: >-
+        domutils getFeed media-object multiplication. Docs build time only;
+        nothing in docs-site parses feeds. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-42h4-gpjh-8xhf'
+      path: 'docs-site/**'
+      reason: >-
+        domutils removeSubsets CPU (republished from the withdrawn GHSA-7qxh-jj2g-65rc). Docs
+        build time only; svgo replaces css-select's domutils adapter with its
+        own. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-q489-h3j7-j39m'
+      path: '**'
+      reason: >-
+        PyYAML base-60 integer quadratic time in safe_load. Reachable with model
+        output but bounded (0.8 s for a 180 KB scalar), one request at a time.
+        No fix published.
+    - rule_id: 'GHSA-xf29-59h2-f9gj'
+      path: '**'
+      reason: >-
+        picomatch ** and newlines. Build and test tooling over the repository's
+        own paths only, none containing a newline. No fix published.
 
 # NOT suppressed, deliberately:
 #

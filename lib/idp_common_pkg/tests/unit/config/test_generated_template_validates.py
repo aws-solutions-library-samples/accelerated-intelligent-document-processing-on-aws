@@ -163,7 +163,7 @@ def _without_long_prompts(data):
 
 def _sections(defaults):
     """The top-level sections of a defaults tree: every key holding a mapping or a
-    list. ``notes`` and ``use_bda`` are scalars and are not sections."""
+    list. ``notes`` and ``use_aws_blueprints`` are scalars and are not sections."""
     return {k for k, v in defaults.items() if isinstance(v, (dict, list))}
 
 
@@ -345,7 +345,7 @@ def test_template_sections_is_the_derived_section_set(pattern):
         ["not-a-section"],
         ["min", "summarization"],
         ["notes"],
-        ["use_bda"],
+        ["use_aws_blueprints"],
     ],
 )
 def test_an_unknown_name_in_a_list_is_refused(features):

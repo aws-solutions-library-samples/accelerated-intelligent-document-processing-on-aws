@@ -300,7 +300,7 @@ def test_a_curated_sample_uses_its_table_entry(tmp_path, monkeypatch):
 
     assert name == "Lending Package"
     assert "mortgage" in desc
-    assert config_id == "lending-package-sample"
+    assert config_id == "lending-package-pipeline"
 
 
 def test_a_batch_directory_is_keyed_by_its_bare_name(tmp_path, monkeypatch):
@@ -1023,6 +1023,7 @@ def _manifest(version=_FEATURE_VERSION, **overrides):
         "configPreset": None,
         "agentSource": None,
         "template": types.SimpleNamespace(path="template.yaml"),
+        "workflowServiceRoles": [],
     }
     fields.update(overrides)
     return types.SimpleNamespace(**fields)
@@ -1154,6 +1155,34 @@ def test_a_fresh_feature_is_validated_built_packaged_and_uploaded(
     # The catalog's artifactPrefix is version-free: the feature template
     # self-locates its versioned artifacts from its baked FEATURE_VERSION.
     assert _VERSION not in catalog_entry["artifactPrefix"]
+
+
+@mock_aws
+def test_a_template_accepting_the_host_value_switch_says_so_in_its_catalog_entry(
+    tmp_path, monkeypatch, aws_credentials, feature_publisher_factory
+):
+    """The host's getFeatureLaunchUrl passes HostValueSource=ssm only for an entry
+    carrying hostValueSources, so the publish has to write it from the template."""
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    feature_dir = _feature_tree(tmp_path)
+    _write(
+        feature_dir / "template.yaml",
+        "Parameters:\n"
+        "  HostValueSource:\n"
+        "    Type: String\n"
+        "    Default: exports\n"
+        "    AllowedValues: [exports, ssm]\n"
+        "Resources: {}\n",
+    )
+    pub = _publisher(s3)
+    _packaging_recorder(pub)
+
+    _, catalog_entry = pub._build_and_upload_single_feature(
+        feature_dir, lambda d: _manifest(), feature_publisher_factory
+    )
+    assert catalog_entry["hostValueSources"] == ["exports", "ssm"]
 
 
 @mock_aws
@@ -1645,6 +1674,37 @@ def test_a_declared_agent_source_with_no_zip_aborts_publish(
 
 
 @mock_aws
+def test_a_feature_template_with_a_non_ascii_value_is_not_uploaded(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """The baked feature template is checked before it is uploaded.
+
+    ``GetTemplate`` returns a non-ASCII character as ``?``, so a feature stack
+    updated from its own read-back template would change the value. The check
+    runs on the baked text because the version is substituted into it.
+    """
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    feature_dir = _feature_tree(tmp_path)
+    _write(
+        feature_dir / "template.yaml",
+        "Description: sample v<FEATURE_VERSION_TOKEN> - a feature\n",
+    )
+    bundle = feature_dir / "feature-ui" / "dist" / "ui-bundle.js"
+    pub = _recording_publisher(s3)
+
+    with pytest.raises(SystemExit) as exc:
+        pub._upload_sample_feature_artifacts(
+            feature_dir, _manifest(version="1.0.0—rc"), bundle
+        )
+
+    assert exc.value.code == 1
+    assert any("U+2014 EM DASH" in e for e in pub.errors)
+    assert "Contents" not in s3.list_objects_v2(Bucket=_BUCKET)
+
+
+@mock_aws
 def test_the_manifest_and_latest_objects_carry_the_metadata_the_host_reads(
     tmp_path, monkeypatch, aws_credentials
 ):
@@ -1745,3 +1805,20 @@ def test_the_source_template_is_used_when_no_packaged_one_is_given(
         hashlib.sha256(text.encode()).hexdigest()
         != hashlib.sha256((feature_dir / "template.yaml").read_bytes()).hexdigest()
     )
+
+
+def test_every_curated_config_id_names_a_profile_a_stack_has_or_can_import():
+    """Each configId in the curated table is a stack-managed profile (which every
+    stack deploys) or a unified preset (which the UI imports under that name), so
+    the upload panel never offers a configuration it cannot find."""
+    from pathlib import Path
+
+    from idp_sdk._core.publish import IDPPublisher
+
+    repo = Path(__file__).resolve().parents[4]
+    for key, (_name, _desc, config_id) in IDPPublisher._SAMPLE_OVERRIDES.items():
+        if config_id is None:
+            continue
+        managed = repo / "config_library" / "managed_config" / config_id / "config.yaml"
+        preset = repo / "config_library" / "unified" / config_id
+        assert managed.is_file() or preset.is_dir(), (key, config_id)

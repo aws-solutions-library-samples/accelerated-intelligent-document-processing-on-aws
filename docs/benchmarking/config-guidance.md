@@ -125,10 +125,11 @@ Headline results at v0.6.16:
 
 1. **Advanced (agentic) extraction is now the cheaper mode on table-heavy documents.** On the
    19-cell × 7-document grid at the control model, Textract TABLES with advanced extraction
-   costs **$0.3020 per document against simple mode's $0.5592**, and BDA **$0.3022 against
+   costs **$0.3020 per document against simple mode's $0.5592**, and the BDA-labelled cell,
+   which ran the same pipeline (see [§1](#configuration-axes-measured)), **$0.3022 against
    $0.5561**, both at recall 1.000 and cell accuracy 1.000 over 4,410 `cells_compared`, and
    the advanced cells are also the faster ones. At the shipped default on one 400-row
-   document the TABLES and BDA advanced cells cost **$0.252 and $0.246 against simple's
+   document the TABLES and BDA-labelled advanced cells cost **$0.252 and $0.246 against simple's
    $0.536**, means of five repeats each. The exceptions are Textract LAYOUT, which produces no Markdown tables for the
    tool to parse and where advanced mode is still **1.9×** simple's cost, and
    `integrated` confidence on the agentic path (§2, §3, §4).
@@ -233,7 +234,7 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 ### Configuration axes measured
 | Axis | Values |
 |------|--------|
-| OCR | Textract LAYOUT, Textract TABLES, BDA, Bedrock-LLM |
+| OCR | Textract LAYOUT, Textract TABLES, BDA (ran the pipeline — see below), Bedrock-LLM |
 | Extraction mode | simple (1 call) · advanced (agentic sharding + table tool) |
 | Assessment | off · separate (Nova Lite pass) · integrated (inline) |
 | Enforcement | `off` · `warn` (shipped default) · `escalate` |
@@ -253,6 +254,16 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 granularity, modality and strategy are held at the shipped default — `page` granularity,
 text and images, `combined` — in every pipeline cell of §2–§5.5; §5.6 is the only place
 they vary, on a different corpus and through a different driver.
+
+⚠️ **The BDA rows in this guide are Pipeline-mode results, not BDA results.** The BDA cells
+(`core-bda-*`, shown as "BDA / …" in the tables) set `use_bda: true`, and no BDA project was
+linked to their configuration profiles on the benchmark stacks, so the product processed
+every one of their runs in Pipeline mode. Every one of those runs metered the pipeline's
+OCR, classification and extraction phases and none metered BDA pages. Read them as one more
+pipeline configuration, not as a measurement of BDA, and do not choose between BDA
+and Textract on the strength of them. The benchmark harness now links a BDA project to a BDA
+cell before running it and excludes any run that took the pipeline from that cell's figures;
+see [BDA cells](index.md#bda-cells).
 
 ---
 
@@ -1058,7 +1069,10 @@ Bedrock-LLM OCR on the 100-row `longdesc_100`, split the document into two secti
 returned 64 of 100 rows because **Bedrock's content filter withheld the extraction reply for
 the other section** (`extraction_failed`, severity `error`, status `COMPLETED`). Every other
 Opus 5.5 run is complete. Opus 5.5 did this for **$87.51 against $107.68 — 19% less** — and
-both are flat-rate, so that one is a true ratio. It is also the faster of the two, 234 s
+both are flat-rate, so that one is a true ratio. Both were priced at the `global.` band, which
+their `us.` rows carried at the time; Opus 5.5's `us.` row has carried the 1.1× regional band
+since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+so a new run of it is priced 10% higher per token. It is also the faster of the two, 234 s
 against 269 s per document (median 126 s against 136 s). The v0.6.14 edition measured the
 pair at 17% less, so the ratio has held across three releases while both arms got cheaper.
 
@@ -1363,7 +1377,12 @@ include the first run; where a comparison depends on it, the warm repeats are st
 The comparator is Opus 5 rather than the shipped default because the claim under test names Opus
 5: cheaper input and output ($4/$20 per 1M against $5/$25), a cache read at 0.05× input where
 every other model here is 0.1×, and fewer tokens for the same task. Those three compound, and the
-rate card predicts about −20%. The suite is **two documents** — `small_narrow` (3 pp / 100 rows)
+rate card predicts about −20%. Those are the `global.` rates, which both models' `us.` rows
+carried when this study ran, so its figures compare the two at one band. Since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812)
+the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00) while the Opus 5 `us.` row still
+carries $5.00/$25.00, so a new run is priced at 0.88× and the rate card predicts about −12%.
+The suite is **two documents** — `small_narrow` (3 pp / 100 rows)
 and `med_narrow` (9 pp / 400 rows) — × two modes × two models × 5 repeats. The two larger
 documents `astravalue` uses are deliberately absent: Opus 5 and Opus 5.5 share one window and one
 sizing budget, so in simple mode both arms would be refused on both documents.

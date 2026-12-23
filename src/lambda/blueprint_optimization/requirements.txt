@@ -1,6 +1,4 @@
-# idp_common provided by Lambda Layer 1 (base)
-# Layer 1 includes: core + docs_service + image
-
+../../../lib/idp_common_pkg[dmn,docs_service,image]
 aws-requests-auth==0.4.3
 boto3>=1.42.0
 botocore>=1.42.0

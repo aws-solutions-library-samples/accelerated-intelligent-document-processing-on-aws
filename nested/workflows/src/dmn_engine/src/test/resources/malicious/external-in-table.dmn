@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" name="m" namespace="urn:test:m">
+  <decision id="d" name="d"><variable id="d_v" name="d"/>
+    <decisionTable id="t" hitPolicy="FIRST"><input id="i"><inputExpression id="ie" typeRef="number"><text>1</text></inputExpression></input><output id="o" name="o"/><rule id="r"><inputEntry id="r_i"><text>-</text></inputEntry><outputEntry id="r_o"><text>(function(a) external {java: {class: "java.lang.Math", method signature: "abs(double)"}})(-1)</text></outputEntry></rule></decisionTable>
+  </decision>
+</definitions>

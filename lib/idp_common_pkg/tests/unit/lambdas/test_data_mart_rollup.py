@@ -1544,6 +1544,26 @@ class TestControlPlaneRowBuilding:
         # 0.0000166667 / 0.0000133334 ≈ 1.25 (per-request cost is tiny).
         assert 1.20 < ratio < 1.30
 
+    def test_lambda_constants_match_the_shipped_lambda_pricing(self, rollup):
+        """The rollup prices Lambda from its own constants, not the config table,
+        so pin them to the shipped `lambda/duration` and `lambda/requests` rows.
+        Every function is arm64 since 0.7.0, so the arm64 constant is the one
+        that must equal `lambda/duration`; a copy nothing compared is how the
+        x86_64 rate outlived the move to arm64 by a release."""
+        raw, _ = _shipped_pricing_config()
+        prices = {
+            (entry["name"], unit["name"]): float(unit["price"])
+            for entry in raw["pricing"]
+            for unit in entry["units"]
+        }
+        assert (
+            rollup.LAMBDA_ARM64_GB_SECOND_PRICE
+            == prices[("lambda/duration", "gb_seconds")]
+        )
+        assert rollup.LAMBDA_REQUEST_PRICE == pytest.approx(
+            prices[("lambda/requests", "requests")], rel=1e-12, abs=0
+        )
+
     def test_lambda_cost_includes_per_request_price(self, rollup):
         """Per-request cost ($0.20/1M) must be added — previously omitted
         entirely, undercounting by ~20% for high-invocation, short-duration

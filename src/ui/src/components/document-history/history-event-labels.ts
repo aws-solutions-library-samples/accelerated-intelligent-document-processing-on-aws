@@ -11,6 +11,11 @@ import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessage
 
 /** Each event code the server records, and its label. */
 export const historyEventMessageByCode = defineMessages({
+  created: {
+    id: 'reviewQueues.reviewHistory.event.created',
+    defaultMessage: 'Created by a workflow',
+    description: "Event in a review item's history: a workflow created the item, asking a person to review a step of a case.",
+  },
   claimed: {
     id: 'reviewQueues.reviewHistory.event.claimed',
     defaultMessage: 'Claimed',

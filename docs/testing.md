@@ -28,7 +28,7 @@ record of its last run.
 | Layer | Needs AWS? | Runs in CI? | Entry point |
 |---|---|---|---|
 | [1. Offline test suites](#1-offline-test-suites) | no | ✅ both CIs, but through two other targets — see below | `make test` |
-| [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` |
+| [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` · `make images-smoke` |
 | [3. Web UI unit tests](#3-web-ui-unit-tests) | no | ✅ both CIs | `make ui-test` |
 | [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs (`dep-audit` nightly and when a dependency file changes) | `make srt-scan` · `make dep-audit` |
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
@@ -172,7 +172,7 @@ Adding an exclusion, or lifting one of these, fails that guard until this table 
 the registry agree — it is checked in both directions, so a row that outlives the
 exclusion it describes fails too.
 
-### The `integration`-marked tier runs in no CI
+### The `integration`-marked tier runs nightly on GitLab, and on no merge request
 
 Separate from the directory exclusions above, the tests marked
 `@pytest.mark.integration` are deselected from every suite on this page. **The
@@ -187,9 +187,31 @@ there would silently change collection for every suite that resolves to it.
 Those tests call live AWS — real Bedrock, Textract, S3 and DynamoDB rather than
 `moto` — and within `idp_common` they are the only ones that do. (Layers 5 to 7
 below need AWS too, but none of them is a marked pytest suite.) They run with
-`make test-integration-all`, or per-package with `make test-integration`, and
-**nothing else runs them**: not `make test`, not GitHub, not GitLab. A person
-typing the target is the whole of their coverage.
+`make test-integration-all`, or per-package with `make test-integration`. In CI
+**one job runs them**: GitLab's `integration_marked_tests`, which runs
+`make test-integration-all` on the scheduled `develop` pipeline, with a manual
+button on a push to `develop`, using the CI account's credentials. It is advisory
+(`allow_failure: true`) and is to be made blocking after a week of green runs. No
+merge-request pipeline runs the tier on either platform, and GitHub never does,
+because it needs AWS credentials and bills Bedrock per run. `make test` does not
+run it either.
+
+That job deploys no stack and creates no AWS resource, so not every test in the
+tier runs there, and which ones do not is fixed:
+
+| Skips in the nightly job | Why |
+|---|---|
+| The SDK's stack-bound tests in `lib/idp_sdk/tests/integration` (all but the two that create and validate a config file) | they drive a deployed stack named by `IDP_STACK_NAME`, which the job does not set; with it unset each one skips and says so. Release validation runs them against its reference stack |
+| `test_remote_arm64_builder_live.py` | it needs Docker with buildx on the host and creates a CodeBuild project, a role and a log group, so it runs only with `IDP_REMOTE_ARM64_LIVE_BUCKET` set |
+
+Everything else runs: the Bedrock service-tier and OpenAI Responses tests, the
+rule-discovery smoke test, the two agentic extraction tests (S3 in moto, Bedrock
+and Textract real), and the ConfBench catalogue check against HuggingFace
+(`CONFBENCH_NETWORK_TESTS=1`). The job sets `IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1`,
+which makes the OpenAI and global-profile tests fail on an access error rather
+than skip, because the CI account has those models enabled. The models, the
+regions and the role's grant are in footnote ⁶ of
+[`CI_TEST_COVERAGE.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md).
 
 ⚠️ **GitLab's `integration_tests` job is a different thing with a similar name.**
 It is the deploy-driven smoke suite in [layer 5](#5-integration-smoke-suite-ci-only)
@@ -199,17 +221,19 @@ failing on tooling faults until a release validation found them
 ([#1307](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1307)):
 the tier was uncovered, and the exemption recording that it was local-only cited
 the stage as the reason it did not need to be. `test_ci_gate_parity.py`'s
-`test_the_integration_pytest_tier_runs_in_no_ci` now measures the absence instead
-of asserting the stage name, so if a CI starts running the tier, the stale
-exemption fails rather than the claim going quietly out of date.
+`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job` measures
+where the tier runs instead of asserting a job name: if any other job or
+workflow starts running it, that test fails, and so does a change that makes the
+nightly job blocking on a merge request.
 
 Two consequences worth keeping in mind when adding one of these tests. The marker,
 not the directory, is what makes a test part of this tier — `make test-integration`
 runs `pytest -m "integration"` over its whole *package* tree, so an
 integration-marked test
-under `tests/unit/` is in it. And because nothing gates them, a broken one stays
-broken: a test whose seams are all mocked needs no credentials and belongs in the
-default gate, where something will notice.
+under `tests/unit/` is in it. And because the nightly job reports rather than
+gates, a broken one is noticed a night later at the earliest, by whoever reads
+that job: a test whose seams are all mocked needs no credentials and belongs in
+the default gate, where a merge request notices it.
 
 ### Making sure a run tests this checkout
 
@@ -284,7 +308,7 @@ hand-written scanners for classes of defect that have each shipped at least once
 | `make check-filtered-scans` | DynamoDB `Scan` with a filter expression that cannot see all matches |
 | `make check-data-plane-tags` | the `idp:plane=data` tag on the Lambdas that must carry it |
 | `make check-markdown-links` | a relative Markdown link that resolves to nothing, an `#anchor` naming a heading that has since been retitled, a **published** `docs/` page linking relatively to one `docs-site/setup.sh` does not symlink (resolves on GitHub, 404s on the site), and a code fence that swallows content, which would otherwise leave this gate blind to the rest of the file. Every tracked `.md` file, from `git ls-files`. Anchors are slugified by `github-slugger`'s rule, which `scripts/tests/test_markdown_links.py` verifies against the real package over every heading in the tree. External `http(s)` URLs are **not** fetched, so a green result says nothing about them ([#1068](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1068)) |
-| `make validate-buildspec` | malformed CodeBuild buildspecs, and a loop in a multi-line command that cannot report its own failure — otherwise a deploy-time failure |
+| `make validate-buildspec` | a malformed CodeBuild buildspec file added to the tree, and a loop in a multi-line command that cannot report its own failure. The solution builds nothing in CodeBuild at deploy time, so the tree tracks no buildspec file and the target reports that there is nothing to validate |
 | `make codegen-check` | generated GraphQL types drifting from the schema |
 | `make typecheck` | `basedpyright` over every tracked `.py` file — this is what both CIs run. `make typecheck-pr` narrows it to the files a branch changes, for local latency, and is a gate in neither |
 | `make api-test-static` | an API operation added without authorization, and drift between the dispatcher's generated required-groups manifest and `scripts/api_rbac_expectations.yaml` — see [layer 6](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) for the live half |
@@ -343,6 +367,13 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
    binary. Provider versions are pinned exactly through an override file: `aws` and
    `time` from the lock file, and `awscc` to the vendored schema's version. Errors
    fail the gate. Warnings are counted and printed but do not fail it.
+   With each pinned **Terraform** release it then plans every variant's module
+   offline. It runs `terraform test` over generated runs that use `command = plan`,
+   with `mock_provider` blocks for `aws` and `time`, under three parameter sets: the
+   defaults, every `"true"`/`"false"` parameter inverted at once (with the companion
+   values the template's rules then need), and, on the standard variant, a probe
+   that sets `DeployInVPC=true` without a VPC and expects the template rule
+   `DeployInVPCRequiresParams` to refuse it. A run that errors fails the gate.
 4. It runs `make terraform-binary-tests`: the translator and SDK tests that run a real
    Terraform binary offline, over the cache the previous steps filled. Elsewhere those
    tests skip when there is no cache; here `IDP_REQUIRE_TERRAFORM_CACHE=1` makes a
@@ -364,9 +395,34 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
 
 The gate proves that the generated HCL parses, that its references resolve, and that
 every resource and attribute type-checks against the pinned provider schemas, on the
-oldest and newest releases the module claims to support. Nothing it runs reaches
-AWS: the generated module is never planned or applied, and its binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS, so a value AWS would reject at apply time, an IAM policy grammar
-error, or an ordering problem between resources is outside what it can see. The
+oldest and newest releases the module claims to support. The mock plan adds what
+`validate` cannot see, because `validate` treats every input variable as unknown: a
+`count` or `for_each` that does not resolve, a mapping lookup whose key a parameter
+selects and the mapping lacks, a failing variable validation, and a template rule.
+It covers two corners of the parameter space rather than every combination, and the
+other enumerated parameters keep their defaults.
+
+A real `terraform plan` is not possible offline. The module reads
+`aws_caller_identity`, which the provider answers by calling AWS even with
+`-refresh=false`, fake credentials and every
+`skip_*` provider setting. The mocks answer every data source without a call and
+leave a resource's computed attributes unknown, as a first plan against empty state
+does, but they skip the real provider's own plan logic. A data source's attributes
+get generated values (random strings, zero, false, empty collections), except for the
+partition, region and account id, which get realistic values per variant: the
+`govcloud` variant is planned in the `aws-us-gov` partition, so its GovCloud-only
+lookups and branches are evaluated. The plan runs with no AWS credentials, no
+`TF_VAR_*` variables, and its proxy pointed at a closed local port. OpenTofu is validated but not planned: its test
+framework fills mocked computed attributes with random strings at plan time, and the
+AWS provider's validators and the module's expressions reject them where an ARN, an
+identifier or a custom resource's JSON result is expected.
+
+Nothing the gate runs reaches AWS: the generated module is never applied, and its
+binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on
+fixtures with local state that hold only `terraform_data` resources and the
+module's own variables and rules. So a value AWS would reject at apply time, an IAM
+policy grammar error, or an ordering problem between resources is outside what it
+can see. The
 release replay shows that the current translator still translates the templates of
 older releases; it does not show that a deployment of one of them upgrades to the
 current module, which is the weekly Terraform-upgrade run's question. The
@@ -375,6 +431,45 @@ repeated here. `scripts/tests/test_terraform_check.py` covers the gate's own che
 offline: refusing an archive that matches neither hash, failing on an error while
 passing on warnings, and keeping the provider pins inside the module's declared
 ranges.
+
+### The image build smoke test
+
+`make images-smoke` runs the publish-time container image build
+(`lib/idp_sdk/idp_sdk/_core/images`) with the real tools: Docker with the
+`idp-publish` BuildKit builder, uv, a CPython 3.12 and the pinned Maven container. It
+builds one image per recipe from directories in today's tree (a Python function with
+the shared `idp_common` layer, one with code only, the chat-stream function on the
+Lambda Web Adapter recipe, and the DMN engine on the java recipe), all for
+`linux/arm64` with no emulation. It builds them twice into different directories, the
+second time with BuildKit's cache and the build's own caches bypassed, and fails
+unless:
+
+- the two `images.json` files are byte-identical, so the digests depend on the
+  build's inputs (the source, the resolved pins, the pinned base images and the
+  tool versions) and not on where or when the build ran;
+- every `.py` under `/var/task` in every Python image has a CPython 3.12 `.pyc` in
+  unchecked-hash mode, which is what spares a cold start from compiling every module
+  it imports;
+- no file under either build directory belongs to another user (the Maven stage runs
+  as the host user);
+- neither `images.json` nor any file of a layer the build added holds a path of the
+  machine that built it (the checkout, the build directory, the interpreter);
+- every hashed row of every `.dist-info/RECORD` in a Python image matches the file it
+  names. The build rewrites each console script's interpreter line to the runtime's
+  after installing it, and a row left as the installer wrote it holds a hash of the
+  build machine's interpreter path, which neither the path check nor a comparison of
+  two builds from the same checkout can see;
+- every pin in every Python image's lock is installed in that image.
+
+It needs network access for the base images and the package index, and no AWS. Each CI
+runs it as its own job, `images_smoke`: on GitHub on the runner's Docker, on GitLab
+with a docker-in-docker service on the `sandbox:amd64` runner, because the service
+must run privileged and the default runners do not allow that. Without a Docker
+daemon it prints `SKIPPED` and exits 0, except where `IMAGES_SMOKE_REQUIRE_DOCKER=1` is set, as both CIs do, so a job that
+cannot reach Docker fails rather than passing having checked nothing. The engine's
+logic beyond these properties (build options, digests by content, cache keys,
+mirror settings reaching `uv` and `npm`) is unit-tested against stand-in tools in
+`lib/idp_sdk/tests/unit/test_images_*.py` and `test_publish_image_stage.py`.
 
 ### Whether any of this actually blocks a merge
 
@@ -401,13 +496,13 @@ workflows are path-filtered, and `Test Results` is a check run an action creates
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
-Three details are worth knowing about what it reads. Eleven of the thirteen shared gates
+Three details are worth knowing about what it reads. Thirteen of the fifteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold six jobs
-and one, the thirteen gates produce seven requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold eight jobs
+and one, the fifteen gates produce nine requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all seven have to be required
+contexts, so all nine have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic
@@ -510,10 +605,16 @@ it. The one GitHub workflow that does run it is the daily dependency steward
 (`.github/workflows/dep-steward.yml`), which acts on these advisories before they
 are mapped; that is one run a day against the same shared budget.
 
-An advisory in that list is not allowlisted: there is no OSV finding for the entry
-to suppress, so it would fail the audit as stale. Once reviewed it needs no
-record; it leaves the list when it is 60 days old or when GitHub maps it to a
-package, at which point OSV reports it normally.
+An advisory in that list is triaged the same way as any other: bump the package
+if a fix can be installed, and otherwise add an allowlist entry, marked
+`"unmapped": true`, whose reason names the vulnerable code and why it is not
+reached here. The marked entry moves the advisory into a separate allowlisted
+list, and it keeps suppressing the advisory once GitHub maps it and OSV reports
+it. The audit reads a marked entry's advisory by id on every run, whatever its
+age, and fails the entry as stale once the advisory no longer names a pinned
+version. On a run that does not read it, such as GitHub's `--no-unmapped` run,
+the entry is listed as not checked rather than stale. An entry without the marker
+does not match an unmapped advisory.
 
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
@@ -529,7 +630,7 @@ pull request, nightly, weekly or at release validation), see
 ## 5. Integration smoke suite (CI only)
 
 The GitLab pipeline's `integration_tests` job deploys a stack and drives fourteen
-numbered steps through it — default config, BDA mode, rule validation, concurrent
+numbered steps through it — default config, Blueprint mode, rule validation, concurrent
 batch processing, Test Studio evaluation, agentic extraction on a large table,
 single- and multi-document discovery, test comparison, API RBAC, IAM permissions
 boundary, and pipeline hooks. It needs AWS credentials, so it is **GitLab-only**: a
@@ -561,7 +662,7 @@ changed addresses. A weekly schedule carrying `IDP_TERRAFORM_VPC=true` as well, 
 it is active, runs the same Terraform run with the stack deployed into the
 pipeline's persistent test VPC (`DeployInVPC=true`), labelled
 `WEEKLY TERRAFORM VPC RUN`. To run that mode by hand, set
-`IDP_IAC=terraform` for the deploy driver, `scripts/sdlc/codebuild_deployment.py`;
+`IDP_IAC=terraform` for the deploy driver, `scripts/sdlc/codebuild_deployment.py`, in an account made for it such as a leased test-pool account (outside CodeBuild it refuses to start without `IDP_SDLC_ALLOW_LOCAL=1`, because its first step deletes the resources it judges leaked by earlier CI runs);
 how it differs from the CloudFormation run, and the CI pipeline-stack update it
 needs before the schedule is turned on, are in the coverage document below.
 
@@ -609,16 +710,19 @@ the rows run only when a person asks.
 | ZAP DAST (also on the weekly probe schedule, while it is active) | that the deployed HTTP surface has no exploitable finding | `make stacktest-zap STACK_NAME=…` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Tenant isolation (also on the weekly probe schedule, while it is active) | that a stack deployed with `TenantIsolationMode=Strict` keeps two tenants apart: each tenant's users read their own document and are refused the other's, strict-mode ingest refuses an upload outside every tenant's prefixes, and the generated per-tenant access points refuse a cross-tenant upload. Creates and removes throwaway profiles, tenants, Cognito users, two IAM roles and an access point stack | `make stacktest-tenancy` (self-deploys a Strict stack) · `make verify-tenant-isolation STACK_NAME=…` (an existing Strict stack) | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Load probe (also on its own weekly schedule, while it is active) | that a few dozen sample packets submitted at once, at the stack's own concurrency and with a fast model prone to throttling, finish without a single document failing for a transient cause, and that every section that extracted a value carries confidence. Covers split-then-classify, holistic packet classification, agentic extraction and, given a decider ARN, decision-model confidence, one new configuration profile per arm. Step-level retries are reported as a trend and not asserted. Refuses before creating anything when its document cap or estimated-cost cap is exceeded; deploys nothing | `make stacktest-load STACK_NAME=…` (`DRY_RUN=1` touches nothing) | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
+| PII tokenize and restore (also on the weekly probe schedule, while it is active) | that the PII Anonymization extension's tokenize-and-restore mode protects a document against **real** Textract and Comprehend, which the offline tokenizer suite replaces with fakes: a generated page of synthetic values, laid out as the tokenizer's hard cases (a name whose given names and surname sit in separate table cells, an address read one line at a time, two unrelated street lines one above the other), goes through a temporary tokenize profile with `detect_on_parsed_text` and `detect_on_confidence_text` on. It fails if any value survives in a text artifact in the Output bucket, if an extracted field holds no token or a token of the wrong address component, or if the restored result puts a value in the wrong field. It refuses to run against an installed extension whose version is not the checkout's; `INSTALL=1` installs it, and `UNINSTALL=1` removes an extension the run installed, with the two buckets its template retains. `match_misread_names` is not covered, because a generated page has no handwriting | `make stacktest-pii-tokenize STACK_NAME=…` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Decision-model window | that the largest request each caller builds (section classification and extraction confidence, in `text`, `both` and `images`, at the largest `max_pages` and the `max_input_tokens` cap) is answered by a **deployed** Strands Decider, that the decider's measured token count never beats the pipeline's estimate plus `PROMPT_RESERVE_TOKENS`, and that its window, prompt and per-image cost still match the constants in `idp_common.decision_model`, probed either side of the window. On demand only; installs and removes the decider extension when asked, and never touches the host | `make stacktest-decision-window STACK_NAME=… [INSTALL=1] [UNINSTALL=1]` · `ENDPOINT=…` · `DRY_RUN=1` touches nothing | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
-| Deploy variants (also on the weekly probe schedule, while it is active) | that each hosting/parameter combination actually creates and serves | `make stacktest-hosting-global` · `make stacktest-waf` · `make stacktest-hosting-private` (VPC) · `make stacktest-jobsapi` (VPC) — list them with `make stacktest-list` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
+| Deploy variants (also on the weekly probe schedule, while it is active) | that each hosting/parameter combination actually creates and serves | `make stacktest-hosting-global` · `make stacktest-waf` · `make stacktest-hosting-private` (VPC) · `make stacktest-jobsapi` (VPC) · `python3 scripts/sdlc/run_stacktest.py ecrrepo --template-url …` (a repository of your own, `ExternalImageRepositoryUri`) — list them with `make stacktest-list` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Template transforms | that a **transformed** template deploys and processes a real document — the only tier that can | `make transform-deploy-test-headless` · `make transform-deploy-test-govcloud` · both: `make transform-deploy-test-all` | [`transform-deploy-test`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/transform-deploy-test/SKILL.md) |
 | Seller Entitlement Service e2e | that the service deploys into a seller account, grants correctly, and **refuses** correctly | `make stacktest-seller` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Analytics interpreter network reach | what a session on the AWS-managed Bedrock AgentCore Code Interpreter the analytics agent runs Python on can reach: public DNS and HTTPS, a raw TCP connection, Amazon S3 in the session's region and in another region, the regional STS endpoint, a PUT to a presigned URL (and whether the object arrives), and whether any AWS credential source is present. Compares each with the posture recorded in `scripts/sdlc/sandbox_network_probe.py` and prints a pass/fail table. Needs no stack; creates and deletes a throwaway bucket | `make stacktest-sandbox-network` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | AWS Continuum penetration test (manual, once per release; no CI schedule runs it) | what an automated attacker finds against a **deployed** stack: AWS's managed penetration-testing service (`aws securityagent`, AWS Continuum) logs in as an Admin, an Author and a Viewer and probes the web UI and REST API through a CloudFront proxy the run deploys, because the service tests only hosts whose ownership it has verified and an API Gateway host cannot serve the verification file. Deploys the proxy and a throwaway stack with `WebUIHosting=APIGateway` (or reuses `STACK_NAME`), creates the three test users, a service role and a context bucket, creates the pentest, and, only with `CONFIRM=1`, starts a FULL job, waits for it, exports the findings with credential-shaped strings masked, and tears everything down. A run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS` (at least 20). Findings are triaged by a person; they are not a pass or fail verdict | `make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=… ADMIN_EMAIL=…` (`DRY_RUN=1` prints the plan and touches nothing; `CONFIRM=1` starts the job; `ACTION=teardown RUN_ID=…` removes what a run left) | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Terraform property parity (also on a Terraform schedule carrying `IDP_TERRAFORM_PARITY=true`, while it is active, against a CloudFormation twin the run deploys) | that a Terraform deployment of the release stores the same configuration as a CloudFormation deployment of it with the same parameters, every resource of the main and nested stacks read back through Cloud Control, beyond the explained differences in `terraform/tools/parity_baseline.json`. Read-only; needs both deployments | `make terraform-parity CFN_STACK=… TF_STACK=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier I) |
 | In-place upgrade (X→Y) | that an existing customer stack survives `update-stack` without rollback **and still works afterwards** | `make stacktest-upgrade` (pointer) | [`test-upgrade`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/test-upgrade/SKILL.md) |
+| In-place upgrade with an extension installed (also on the weekly CloudFormation-upgrade schedule, while it is active, from the newest published release to the build under test) | that a CloudFormation stack of the newest published release, created from its version-pinned `idp-main_<version>.yaml` with that release's published `docs-by-status` extension installed and seeded with one processed document, an Admin user and a profile of the test's own, upgrades in the order the [v0.6.18 to v0.7.0 migration page](./migration-v0618-to-v070.md#upgrade-order) gives: updating the main stack first is refused by `idp-cli upgrade check` and by `ImageBootstrapPreflight`, each naming the extension stack and the export it imports, before any function or custom resource other than the image bootstrap's own is touched, and the stack rolls back with the extension still working; the extension then updates to the build's version and the main stack after it, `idp-cli upgrade check` passes afterwards, the integration suite's Step 3 processes `lending_package.pdf`, the extension is still registered and answering, the seeded document, user and profile are kept, no function carries the upgrade shim, and both stacks' `UpgradeNeutraliser` ran, the main one shimming as many functions as the check said it would. When the build changes no export the extension imports, the refusal is recorded as not applicable. Deploys and deletes one stack and one extension stack, and writes `result.json` and `summary.txt` in its work directory | `make stacktest-cfn-upgrade STACK_NAME=… TO_TEMPLATE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier N) |
 | Migration from `genai-idp-terraform` (also on the weekly Terraform-migration schedule, while it is active) | that a deployment of the separate [`awslabs/genai-idp-terraform`](https://github.com/awslabs/genai-idp-terraform) implementation, at one of the releases the driver pins (the weekly schedule takes a different one each week) and seeded with documents, users, a configuration edit, a baseline and a test set, moves onto this repository's module with every phase of `idp-cli terraform migrate-from-genai-idp-terraform`, keeping every object and item, and that afterwards both users sign in to the new deployment with their old passwords and keep their scope, a new document is processed by the new deployment only, and destroying the old deployment leaves the adopted resources and the Region's API Gateway CloudWatch role setting in place; the teardown sets that setting back to its value at the start before deleting the role upstream pointed it at. `VARIANT=mcp` also deploys upstream's MCP integration and runs the guide's manual procedure for it before `plan`, then checks that the old gateway and resource server are gone and that the new deployment has its own gateway; it has not been run yet. `VARIANT=mcp-datasets` adds both Test Studio datasets and checks that every dataset record and file is kept without being downloaded again, and cannot pass at the pinned upstream releases, whose dataset stacks never complete. Deploys and destroys both deployments: measured end to end at 166 minutes, 76 of them waiting on DynamoDB's two time-to-live intervals and 33 the adoption apply and writes `result.json` and `summary.txt` in its work directory | `make stacktest-terraform-migration OLD_NAME=… NEW_NAME=… TERRAFORM_MODULE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier J) |
 | In-place Terraform upgrade (X→Y) (also on the weekly Terraform-upgrade schedule, while it is active, from the newest published release to the build under test) | that a **Terraform** deployment of release X, seeded with documents, two users, a configuration edit, a baseline and a test set, survives `idp-cli deploy --terraform` against release Y's module: every bucket, table, user pool and key keeps its physical identity (so a `moved` block that is missing shows up as the replacement it would cause), every object and item is still there apart from the rewrites an upgrade makes by design (each named in `UPGRADE_REWRITES` and `upgrade_item_change` in the driver, such as the configuration library copy and the new revision of `default`, while the stored revisions must come through unchanged), both users sign in with their old passwords and keep their scope, the configuration edit, saved in a profile of the test's own because an upgrade re-saves `default` from the release, is still in that profile, the label stack moves to the new version, and a document uploaded afterwards still processes. It never passes `--terraform-allow-replace-stateful`, so a plan the deploy guard refuses fails the run and names the addresses; it records every address the upgrade plan destroys or replaces, and fails when the re-plan straight after the upgrade is not empty, judged by the same check as the nightly Terraform run's re-plan. The Terraform counterpart of the in-place upgrade row above; deploys and destroys one deployment, and writes `result.json` and `summary.txt` in its work directory | `make stacktest-terraform-upgrade STACK_NAME=… ADMIN_EMAIL=… FROM_MODULE_URL=… TO_MODULE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier K) |
+| Terraform with CloudFormation denied (also on the weekly Terraform no-CloudFormation schedule, while it is active, against the module the build publishes) | that the Terraform module deploys and runs where every `cloudformation:` action is denied, which the offline guard in `terraform/translator/tests/test_offline_templates.py` can only check in the module's text. It runs `idp-cli deploy --terraform --terraform-no-label` with credentials from an `sts:AssumeRole` of the deploy role carrying a session policy that denies `cloudformation:*`, after a control call shows the role alone may call CloudFormation and a probe shows the policy refuses `ListStacks` and the Cloud Control `ListResources` and still allows ordinary reads; then the re-plan under the same deny must be empty, no CloudFormation stack named after the deployment may exist, `samples/lending_package.pdf` must be processed to a SUCCEEDED state machine execution. The host has the feature platform and the extension Terraform runner on, and the sample extension is then installed with `idp-feature-cli deploy --terraform` (using the template URL from the command the web UI's Terraform tab shows), re-planned (empty), updated (its `LogLevel` changed, which its functions must then carry) and uninstalled, each under a fresh denied session, and after that installed and uninstalled by the runner, started through the web UI's API (`startExtensionTerraformRun`) and polled until its Fargate task's run SUCCEEDS; after each install `listInstalledFeatures` must list it as installed by Terraform, and after each uninstall nothing of it may remain. CloudTrail must then hold no CloudFormation or Cloud Control event by any of those sessions or by a role named after the deployment, judged only once CloudTrail has delivered the probe's refused calls for both services; the runner's task and execution roles and the roles an install creates are shown to be named after the deployment, and CloudTrail is shown to return events of the task role and of a role the run created. It covers the deploy, the re-plan, one document's processing and the sample extension's lifecycle by both routes, not every function: the agents, the other features and the extension's own page are not driven, and the update changes a parameter rather than the version. Refused calls by the deploy session fail the run too, with no exception, and are counted separately: with the label off, `idp-cli deploy` reads no label and so makes no CloudFormation call. The deny is on the deploying identity only, not a service control policy over the account, so the deployment's own roles are covered by the CloudTrail check alone. A role-chained session lasts one hour, so the apply has to finish inside it. Deploys and destroys one deployment and one extension, creates no IAM role of its own, needs a network the runner's task can leave (a default VPC whose internet gateway traffic VPC Block Public Access does not block, or `DeployInVPC=true` in subnets with a NAT gateway, which is how CI runs it), and writes `result.json`, `summary.txt` and `cloudtrail-events.json` in its work directory | `make stacktest-terraform-no-cloudformation MODULE_URL=…` | [Terraform deployment](./terraform.md#what-still-uses-cloudformation) |
 
 ### The UX review, and recording it
 

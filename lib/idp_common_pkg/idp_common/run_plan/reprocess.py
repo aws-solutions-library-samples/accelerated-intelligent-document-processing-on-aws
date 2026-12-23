@@ -354,7 +354,7 @@ class ReprocessService:
         a restart of a failed run keep the revision the document is pinned to.
 
         A send-back has one start, whatever ``start`` says: classification
-        (``SEND_BACK_START``), which is the beginning in BDA mode. A document
+        (``SEND_BACK_START``), which is the beginning in Blueprint mode. A document
         that lacks what that start reads is sent back to the beginning.
 
         Raises:
@@ -598,9 +598,10 @@ class ReprocessService:
         preprocessing hook it never ran under -- a PII-initiating profile in
         "Redact copy and stop" mode deletes the original. A kept profile that no
         longer exists refuses that document (``_refuse_a_deleted_profile``).
-        One that names a profile, and one of a document with no recorded
-        profile, are assigned a configuration the way a new upload is: see
-        ``_version_for_document``. A later start keeps the
+        One that names a profile that does not exist is refused the same way.
+        One that names an existing profile, and one of a document with no
+        recorded profile, are assigned a configuration the way a new upload is:
+        see ``_version_for_document``. A later start keeps the
         document's own profile, which ``eligibility.check`` has enforced, at the
         revision the caller named or else the profile's published revision.
         Prefix mappings are not consulted for it: they assign a profile, and a
@@ -621,6 +622,13 @@ class ReprocessService:
                 # table that cannot be read is no reason to report a failure.
                 self._refuse_a_deleted_profile(call, object_key, pinned)
                 return _Pins(pinned, requested_revision, SOURCE_DOCUMENT_PIN, None)
+            if requested_version:
+                # A named profile that does not exist would be stamped on the
+                # row and fail the run in the queue processor; refuse it here,
+                # before anything is written.
+                self._refuse_a_deleted_profile(
+                    call, object_key, requested_version, named=True
+                )
             return _Pins(
                 *self._version_for_document(
                     requested_version,
@@ -656,7 +664,7 @@ class ReprocessService:
         )
 
     def _refuse_a_deleted_profile(
-        self, call: _Call, object_key: str, profile: str
+        self, call: _Call, object_key: str, profile: str, *, named: bool = False
     ) -> None:
         """Refuse to keep a document on a profile that no longer exists.
 
@@ -665,6 +673,9 @@ class ReprocessService:
         prevent, so the document is refused and the message says how to choose one.
         A check that cannot be made (no configuration table, a failed read) keeps
         the pin, as every other configuration read here fails open.
+
+        With ``named``, ``profile`` is the one the caller asked for rather than
+        the document's own, and the message says that profile does not exist.
         """
         exists = _memo_exists(call.manager, call.seams)
         if exists is None:
@@ -680,6 +691,11 @@ class ReprocessService:
                 object_key,
             )
             return
+        if not present and named:
+            raise _ProfileGone(
+                f"Cannot reprocess {object_key!r} under Configuration Profile "
+                f"{profile!r}, which does not exist. Name an existing profile."
+            )
         if not present:
             raise _ProfileGone(
                 f"Cannot reprocess {object_key!r} under its Configuration Profile "

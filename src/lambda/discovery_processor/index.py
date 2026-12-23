@@ -12,6 +12,8 @@ from typing import Optional
 import boto3
 import requests
 from aws_requests_auth.aws_auth import AWSRequestsAuth
+from idp_common.config.configuration_manager import ConfigurationValidationError
+from idp_common.config.hook_only import HookOnlyFeatureRefused
 from idp_common.discovery.classes_discovery import ClassesDiscovery
 from idp_common.discovery.rules_discovery import PolicyGroupChangeRefused, RulesDiscovery
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -160,13 +162,21 @@ def _written_refusal(error):
     ``Exception``. The refusal is still the wrapper's ``__cause__`` or
     ``__context__``, so it is found there rather than recognised by its wording.
 
-    Only an exact ``ValueError`` counts. Its subclasses, such as the
-    ``JSONDecodeError`` raised on malformed model output, carry the parser's text,
-    which is not written for anyone, and get the generic hint instead.
+    Only an exact ``ValueError`` counts, and two subclasses written for the person
+    who ran discovery: ``ConfigurationValidationError``, a refused profile save (for
+    example a hook-only profile the discovered class would break, #2611), and
+    ``HookOnlyFeatureRefused``, the model-routing policy refusing a model call under
+    a hook-only profile (#2779). That includes its subclass
+    ``HookOnlyPolicyUnconfirmed``, whose message says the policy could not be
+    confirmed and to retry. Other subclasses, such as the ``JSONDecodeError`` raised
+    on malformed model output, carry the parser's text, which is not written for
+    anyone, and get the generic hint.
     """
     seen = 0
     while error is not None and seen < 8:
-        if type(error) is ValueError:
+        if type(error) is ValueError or isinstance(
+            error, (ConfigurationValidationError, HookOnlyFeatureRefused)
+        ):
             return str(error)
         error = error.__cause__ or error.__context__
         seen += 1
@@ -314,11 +324,17 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
         optimization_triggered = False
 
         # Trigger async blueprint optimization if conditions are met:
-        # 1. use_bda is enabled in config
+        # 1. Blueprint mode is on in config, on Amazon Bedrock Data Automation:
+        #    optimization is a BDA API, so a Textract Insights profile (whose
+        #    blueprints live in Textract) is never sent to it
         # 2. enable_blueprint_optimization is true in config
         # 3. Ground truth file was provided
         # 4. Document is a PDF
-        use_bda = getattr(classes_discovery.config, "use_bda", False)
+        from idp_common.blueprints.backend import BACKEND_BDA, configured_backend
+
+        use_bda = bool(
+            getattr(classes_discovery.config, "use_aws_blueprints", False)
+        ) and configured_backend(classes_discovery.config) == BACKEND_BDA
         optimization_enabled = getattr(
             classes_discovery.config, "enable_blueprint_optimization", False
         )

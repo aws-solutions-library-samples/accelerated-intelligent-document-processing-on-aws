@@ -50,6 +50,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import idp_common_carriers  # noqa: E402
 import test_agent_capabilities as capabilities  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,8 @@ DOCUMENT_BUCKETS = {
     "WorkingBucket",
     "TestSetBucket",
     "DiscoveryBucket",
+    "ReportingBucket",
+    "MCPContentBucket",
 }
 
 #: Per role, the S3 object access its code uses: ``(kind, bucket, key pattern)`` with
@@ -153,11 +156,9 @@ def _agent_functions() -> Set[Tuple[str, str]]:
         for logical_id, resource in resources.items():
             if resource.get("Type") != "AWS::Serverless::Function":
                 continue
-            code_uri = (resource.get("Properties") or {}).get("CodeUri")
-            if not isinstance(code_uri, str):
-                continue
-            code_dir = (REPO_ROOT / template).parent / code_uri
-            if not code_dir.is_dir():
+            # CodeUri, or a container image's Metadata.IdpImage.source.
+            code_dir = idp_common_carriers.function_code_dir(template, resource)
+            if code_dir is None or not code_dir.is_dir():
                 continue
             for source in code_dir.rglob("*.py"):
                 parts = set(source.relative_to(code_dir).parts)

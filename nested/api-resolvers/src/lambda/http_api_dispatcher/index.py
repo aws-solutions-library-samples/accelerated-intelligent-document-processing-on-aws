@@ -165,7 +165,7 @@ def _denial_response(message: str, control: str) -> Dict[str, Any]:
 #
 # 20s, not 26s. API Gateway's 29s clock starts when it dispatches the
 # integration, which is BEFORE this function's init — and init here is not free
-# (the idp_common base layer, plus an SSM get_parameter for FIELD_FUNCTION_MAP at
+# (importing idp_common, plus an SSM get_parameter for FIELD_FUNCTION_MAP at
 # module import). On a cold start, init + the invoke bound + building the response
 # all have to fit in 29s, so a 26s bound leaves ~3s for all of it and the labelled
 # 504 loses the race in exactly the situation it exists for. 20s leaves real
@@ -254,6 +254,12 @@ FIELD_FUNCTION_MAP: Dict[str, str] = _load_field_function_map()
 # regardless of which field name routed to it.
 FIELD_ALIASES: Dict[str, str] = {
     "getFilePresignedUrl": "getFileContents",
+    # The current name of syncBdaIdp (SyncBdaIdpResolverFunction), which syncs a
+    # profile's blueprints on whichever Blueprint service it selects. The resolver
+    # does not branch on the field name: both names run the same checks and work.
+    "syncBlueprints": "syncBdaIdp",
+    # ValueProtectionResolverFunction, which dispatches on fieldName.
+    "protectReviewEdits": "revealProtectedValues",
     # MCP service credentials (McpCredentialManagerFunction). Not routable when MCP
     # is disabled: the map entry is then an empty ARN.
     "createMcpCredential": "listMcpCredentials",
@@ -431,6 +437,57 @@ FIELD_ALIASES: Dict[str, str] = {
     "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
+    # getExtensionTerraformConfiguration (ExtensionTerraformFunction, feature
+    # platform, Terraform host only). The function dispatches on fieldName and
+    # repeats the Admin check; on a CloudFormation stack the map entry is an empty
+    # ARN and the three fields are not routable.
+    "startExtensionTerraformRun": "getExtensionTerraformConfiguration",
+    "getExtensionTerraformRun": "getExtensionTerraformConfiguration",
+    # listWorkflows (WorkflowsApiFunction, nested/workflows). The Workflow API
+    # dispatches on fieldName and repeats each operation's group check itself
+    # (idp_common.workflows.api.build_operations). Not routable when
+    # EnableWorkflows=false: the map entry is then an empty ARN (404 NotFound).
+    "getWorkflow": "listWorkflows",
+    "getWorkflowRevision": "listWorkflows",
+    "putWorkflowDraft": "listWorkflows",
+    "putRuleSetDraft": "listWorkflows",
+    "validateDraft": "listWorkflows",
+    "compileRevision": "listWorkflows",
+    "activateRevision": "listWorkflows",
+    "approveRevision": "listWorkflows",
+    "retireRevision": "listWorkflows",
+    "startCase": "listWorkflows",
+    "getCase": "listWorkflows",
+    "getCaseState": "listWorkflows",
+    "listCases": "listWorkflows",
+    "searchCases": "listWorkflows",
+    "confirmCaseVerdict": "listWorkflows",
+    "reverseCaseVerdict": "listWorkflows",
+    "evaluateDecision": "listWorkflows",
+    "getPolicy": "listWorkflows",
+    "listPolicies": "listWorkflows",
+    "getAccumulators": "listWorkflows",
+    "putPolicy": "listWorkflows",
+    "listTasks": "listWorkflows",
+    "getTask": "listWorkflows",
+    "claimTask": "listWorkflows",
+    "releaseTask": "listWorkflows",
+    "answerTask": "listWorkflows",
+    "startCalibrationRun": "listWorkflows",
+    "getCalibrationRun": "listWorkflows",
+    "listCalibrationRuns": "listWorkflows",
+    "listCalibrationCases": "listWorkflows",
+    "approveFeatureServiceRoles": "listWorkflows",
+    "putServicePrincipal": "listWorkflows",
+    "deleteServicePrincipal": "listWorkflows",
+    "listServicePrincipals": "listWorkflows",
+    "updateCalibrationCase": "listWorkflows",
+    "putCalibrationCase": "listWorkflows",
+    "deleteCalibrationCase": "listWorkflows",
+    "listCalibrationSetVersions": "listWorkflows",
+    "diffCalibrationSet": "listWorkflows",
+    "listRuleSets": "listWorkflows",
+    "getRuleSet": "listWorkflows",
 }
 
 
@@ -551,6 +608,11 @@ def _invoke_resolver(function_arn: str, appsync_event: Dict[str, Any]) -> Any:
         # "NotFound" (that one means "operation not routable here").
         if err_type == "ResourceNotFound":
             raise ResourceNotFound(msg)
+        # Errors a resolver names for the client by class: the status is fixed per
+        # name and the name is reported as errorType, so a client can tell them
+        # apart (the Workflow API, docs/workflows-api.md).
+        if err_type in CLIENT_ERROR_TYPES:
+            raise ClientReportedError(err_type, msg)
         # Client input errors -> 400.
         if err_type in ("ValueError", "KeyError"):
             raise ValueError(msg)
@@ -569,6 +631,29 @@ def _invoke_resolver(function_arn: str, appsync_event: Dict[str, Any]) -> Any:
         )
         raise RuntimeError(msg)
     return data
+
+
+#: Resolver exception class names passed to the client as their own errorType, with the
+#: status each one means. Matched by NAME, like ResourceNotFound above, because only
+#: the class name crosses the invoke boundary.
+CLIENT_ERROR_TYPES: Dict[str, int] = {
+    "Conflict": 409,
+    "ModelRefused": 400,
+    "UnknownOperation": 404,
+    # idp_common.config.hook_only: whether the configuration profile is hook-only
+    # could not be read and is not known, so the feature did not run; a retry can
+    # succeed. Not the hook-only refusal itself, which resolvers raise as a 400.
+    "HookOnlyPolicyUnconfirmed": 503,
+}
+
+
+class ClientReportedError(Exception):
+    """A resolver error in CLIENT_ERROR_TYPES, reported with its own errorType."""
+
+    def __init__(self, error_type: str, message: str) -> None:
+        super().__init__(message)
+        self.error_type = error_type
+        self.status = CLIENT_ERROR_TYPES[error_type]
 
 
 def handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
@@ -708,6 +793,11 @@ def handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
         return _http_response(
             404,
             {"errors": [{"message": str(e), "errorType": "ResourceNotFound"}]},
+        )
+    except ClientReportedError as e:
+        logger.warning("%s for %s: %s", e.error_type, field, e)
+        return _http_response(
+            e.status, {"errors": [{"message": str(e), "errorType": e.error_type}]}
         )
     except (ValueError, KeyError) as e:
         logger.warning("Bad request for %s: %s", field, e)

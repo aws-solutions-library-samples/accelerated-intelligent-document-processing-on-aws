@@ -14,14 +14,15 @@ import hashlib
 import json
 import os
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
 import time
 import traceback
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NoReturn
 from urllib.parse import quote
 
 import boto3
@@ -38,7 +39,10 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from .cfn_yaml import load_cfn_template, make_cfn_loader
+from . import image_bootstrap_inline, image_publish, webui_bundle
+from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
+from .images import engine as image_engine
+from .images import settings as image_settings
 from .s3_security import (
     BucketNotOwnedError,
     apply_enforce_ssl_only,
@@ -46,6 +50,11 @@ from .s3_security import (
     confirm_bucket_owner,
     default_bucket_owner,
     is_forbidden,
+)
+from .template_ascii import (
+    NonAsciiTemplateError,
+    check_template_file,
+    check_template_text,
 )
 
 LIB_DEPENDENCY = "./lib/idp_common_pkg/idp_common"
@@ -74,44 +83,193 @@ def declares_container_image_function(template_path: str) -> bool:
     )
 
 
-# Files the multi-doc discovery CodeBuild project needs from the source zip in
-# order to build its container image. Kept as a constant so the packaging step
-# and its test assert on the same list.
-MULTI_DOC_DISCOVERY_BUILD_INPUTS = (
-    "nested/multi-doc-discovery/Dockerfile",
-    "nested/multi-doc-discovery/requirements.txt",
-)
+#: Nested-template resource types and the property naming their local template.
+_NESTED_TEMPLATE_PROPERTIES = {
+    "AWS::CloudFormation::Stack": "TemplateURL",
+    "AWS::Serverless::Application": "Location",
+}
 
-# Directories never copied from lib/idp_common_pkg into the multi-doc discovery
-# source zip. A developer checkout commonly carries a virtualenv and build
-# leftovers in there: host-architecture wheels the image must not inherit, and
-# the venv alone is ~900 MB. `<dist>.egg-info` is matched by suffix separately.
-MULTI_DOC_DISCOVERY_LIB_EXCLUDED_DIRS = frozenset(
-    {
-        "__pycache__",
-        ".pytest_cache",
-        ".venv",
-        "venv",
-        ".tox",
-        ".mypy_cache",
-        ".ruff_cache",
-        "dist",
-        "build",
-        # Local tool output, never part of the package.
-        ".aws-sam",
-        "node_modules",
-        "test-reports",
-        "htmlcov",
-    }
-)
-MULTI_DOC_DISCOVERY_HANDLER_EXCLUDED_DIRS = frozenset({"__pycache__", ".pytest_cache"})
-MULTI_DOC_DISCOVERY_ZIP_PREFIX = "multi-doc-discovery-source-"
-# The key under which a component checksum records the multi-doc image inputs.
-# The smart-rebuild checksum reads source-extension files only and skips tests,
-# while BuildHash covers every file the image is built from; recording the
-# BuildHash as a dependency makes any change that moves it regenerate the main
-# template, which is where BuildHash and the source zip's key are written.
-MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP = "multi-doc discovery image inputs (BuildHash)"
+
+def nested_build_templates(template_text: str, build_dir: str) -> list[str]:
+    """The local nested templates ``sam package`` would upload for ``template_text``.
+
+    ``sam build`` copies each nested stack's template into ``build_dir`` and points
+    the parent's ``TemplateURL`` (or ``Location``) at the copy by a relative path;
+    ``sam package`` then uploads those copies. A URL or an intrinsic names
+    nothing local and is skipped. A local path with no file behind it raises
+    ``FileNotFoundError``: skipping it would let the check pass having read
+    nothing, for instance when run from another working directory.
+    """
+    resources = load_cfn_yaml(template_text).get("Resources") or {}
+    paths = []
+    for name, body in resources.items():
+        if not isinstance(body, dict):
+            continue
+        prop = _NESTED_TEMPLATE_PROPERTIES.get(body.get("Type", ""))
+        location = (body.get("Properties") or {}).get(prop) if prop else None
+        if not isinstance(location, str) or "://" in location:
+            continue
+        path = os.path.join(build_dir, location)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"{name}: nested template {location!r} is not in {build_dir}, "
+                f"so it cannot be checked for non-ASCII text before sam package "
+                f"uploads it"
+            )
+        paths.append(path)
+    return paths
+
+
+# ---------------------------------------------------------------------------
+# Pinned linters.
+#
+# The publisher's lint steps run the same checks as CI, and both linters' results
+# are a property of their version: a newer ruff formats differently and fails a
+# tree CI passes, and a different cfn-lint reports a different rule set. The
+# versions are pinned once, in the repository Makefile (RUFF_VERSION and
+# CFN_LINT_VERSION), so the publisher reads them from there and runs exactly that
+# version: the one on PATH when it matches, otherwise through `uv tool run`, which
+# is already a publish prerequisite. When neither can provide the pinned version
+# the lint step fails and says why, rather than running a different version or
+# skipping and reporting success.
+# ---------------------------------------------------------------------------
+
+#: (tool, PyPI package, Makefile variable holding its pinned version)
+RUFF_TOOL = ("ruff", "ruff", "RUFF_VERSION")
+CFN_LINT_TOOL = ("cfn-lint", "cfn-lint", "CFN_LINT_VERSION")
+
+_VERSION_RE = r"(\d+\.\d+(?:\.\d+)?[0-9A-Za-z.\-+]*)"
+
+
+class PinnedToolUnavailable(Exception):
+    """The pinned version of a linter cannot be run on this host."""
+
+
+def read_makefile_pin(variable: str, makefile: str = "Makefile"):
+    """The value of ``<variable> := <version>`` in ``makefile``, or None.
+
+    None means there is no pin to honour (no Makefile in the working directory,
+    or one that does not define the variable), not that the tool is optional.
+    """
+    import re
+
+    try:
+        with open(makefile, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(
+        rf"^{re.escape(variable)}\s*:?=\s*([0-9][0-9A-Za-z.\-+]*)\s*$", text, re.M
+    )
+    return m.group(1) if m else None
+
+
+def _tool_version(command):
+    """The version ``<command> --version`` prints, or None if it cannot run."""
+    import re
+
+    try:
+        result = subprocess.run(
+            [*command, "--version"], capture_output=True, text=True, timeout=600
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    m = re.search(_VERSION_RE, result.stdout or "")
+    return m.group(1) if m else None
+
+
+def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefile"):
+    """The command prefix that runs ``tool`` at version ``pin``, and how.
+
+    Returns ``(command, description)``. Raises `PinnedToolUnavailable`, naming
+    the version found and the version pinned, when the pinned version cannot be
+    run. With no pin (``pin is None``) the tool on PATH is used as it is.
+    """
+    on_path = shutil.which(tool)
+    if pin is None:
+        if on_path:
+            return [tool], f"{tool} on PATH (no pinned version found in Makefile)"
+        raise PinnedToolUnavailable(f"{tool} is not installed")
+
+    found = _tool_version([tool]) if on_path else None
+    if found == pin:
+        return [tool], f"{tool} {pin}"
+
+    if shutil.which("uv"):
+        command = ["uv", "tool", "run", "--from", f"{package}=={pin}", tool]
+        if _tool_version(command) == pin:
+            have = f"PATH has {found}" if found else f"{tool} is not on PATH"
+            return command, f"{tool} {pin} through `uv tool run` ({have})"
+
+    have = (
+        f"the {tool} on PATH is {found}"
+        if found
+        else (
+            f"the {tool} on PATH did not report a version"
+            if on_path
+            else f"{tool} is not installed"
+        )
+    )
+    raise PinnedToolUnavailable(
+        f"This repository pins {tool} {pin} ({pin_source}), but "
+        f"{have}, and `uv tool run --from {package}=={pin} {tool}` could not "
+        f"provide it. Install it with `pip install '{package}=={pin}'`, or pass "
+        "`--lint off` (`--no-lint` for idp-cli) to skip validation explicitly."
+    )
+
+
+#: The docker-container builder publishing builds with. The default ``docker`` driver
+#: cannot export an OCI layout, so publishing needs a builder of its own.
+PUBLISH_BUILDER = "idp-publish"
+
+#: The oldest BuildKit with the ``rewrite-timestamp`` exporter option, which makes image
+#: layers reproducible. The check is on the BuildKit inside the builder, not on the
+#: buildx client, because the client passes exporter options through unchanged.
+MIN_BUILDKIT_VERSION = "0.13.0"
+
+# The image build's local OCI layout and its caches (idp_sdk/_core/images).
+IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+IMAGE_WORK_DIR = os.path.join(".aws-sam", "images", "work")
+
+# Publish flags for mirrors and registries -> setting names in
+# idp_sdk/_core/images/settings.py (which also lists their environment variables).
+MIRROR_FLAGS = {
+    "--" + name.replace("_", "-"): name
+    for name in image_settings.ENVIRONMENT_DEFAULTS
+    if name != "registry_mirrors"
+}
+MIRROR_FLAGS["--registry-mirror"] = "registry_mirrors"
+REPEATABLE_MIRROR_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
+#: The web UI source, built into the release's bundle.
+UI_DIR = "src/ui"
+
+#: The Node the web UI declares in ``src/ui/package.json``.
+MIN_NODE_VERSION = "26.0.0"
+
+_LEADING_VERSION = re.compile(r"(\d+(?:\.\d+)*)")
+
+
+def leading_version(text: str) -> str | None:
+    """The first dotted number in ``text``: ``"v0.35.2"`` and ``"0.12.6-m.3"`` alike."""
+    match = _LEADING_VERSION.search(text or "")
+    return match.group(1) if match else None
+
+
+def buildx_inspect_field(output: str, *names: str) -> str | None:
+    """The value of the first ``<name>:`` line in ``docker buildx inspect`` output.
+
+    Clients print the BuildKit version as ``BuildKit version: v0.35.2`` (newer) or
+    ``Buildkit:  v0.12.6`` (older); names are matched case-insensitively for that.
+    """
+    wanted = {name.lower() for name in names}
+    for line in (output or "").splitlines():
+        key, separator, value = line.strip().partition(":")
+        if separator and key.strip().lower() in wanted and value.strip():
+            return value.strip()
+    return None
 
 
 class IDPPublisher:
@@ -126,9 +284,6 @@ class IDPPublisher:
         self.prefix_and_version = None
         self.version = None
         self.build_errors = []  # Track build errors for verbose reporting
-        # Layers whose zip this run WROTE rather than reused. Their upload must
-        # not be skipped on an existing key — see build_lambda_layer.
-        self._freshly_built_layers = set()
         self.public_sample_udop_model = ""
         self.public = False
         self.main_template = "idp-main.yaml"
@@ -150,10 +305,37 @@ class IDPPublisher:
         # Why the run stopped, when it is a reason an SDK caller should see
         # rather than only the console (a bucket-owner refusal).
         self.fatal_error = None
-        self._layer_arns = {}  # Store built layer ARNs for template injection
+        # The mirror and registry publish flags (--python-index-url, ...), by
+        # setting name; see idp_sdk/_core/images/settings.py. Resolved against
+        # their environment variables by apply_mirror_settings().
+        self.mirror_flags = {}
+        self.mirror_settings = None
+        self.image_build_report = None
+        # --remote-arm64-builder (auto, always or never); None reads
+        # IDP_REMOTE_ARM64_BUILDER, then auto. See idp_sdk/_core/images/remote.py.
+        self.remote_arm64_builder = None
+        # --ecr-repository: push the images to a repository the customer owns, and
+        # publish only images.json and the manifests to S3 (publish_image_layout).
+        self.ecr_repository = None
+        # The image keys left out of this publish (IDP_SKIP_DOCKERFILE_IMAGES).
+        self.images_left_out = []
+        # {images.json key: manifest digest} of the images this publish built, and
+        # the keys some uploaded template was stamped with.
+        self.image_digests = {}
+        self.stamped_image_keys = set()
+        # What publish_image_layout did: the S3 upload, and the ECR push if any.
+        self.layout_upload = None
+        self.image_push = None
+        # Extensions left out of the catalog because an image of theirs was.
+        self.extensions_left_out = []
+        # Each bundled extension's template as uploaded, for the Terraform module
+        # `publish --terraform` translates from it (operations/publish.py):
+        # {"featureId", "version", "extensionBase", "templateKey",
+        #  "workflowServiceRoles"}.
+        self.published_extension_templates = []
 
     def clean_checksums(self):
-        """Delete all .checksum files and Lambda layer caches for full rebuild"""
+        """Delete every .checksum file and the image build caches, for a full rebuild"""
         self.console.print(
             "[yellow]🧹 Cleaning build cache for full rebuild...[/yellow]"
         )
@@ -186,15 +368,13 @@ class IDPPublisher:
                 self.console.print(f"[green]  ✓ Deleted {checksum_path}[/green]")
                 deleted_count += 1
 
-        # Delete cached Lambda layer zips to force layer rebuilds
-        layers_dir = ".aws-sam/layers"
-        if os.path.exists(layers_dir):
-            layer_zips = [f for f in os.listdir(layers_dir) if f.endswith(".zip")]
-            for layer_zip in layer_zips:
-                layer_path = os.path.join(layers_dir, layer_zip)
-                os.remove(layer_path)
-                self.console.print(f"[green]  ✓ Deleted {layer_path}[/green]")
-                deleted_count += 1
+        # The image build's caches (locks, installs, code layers, image keys). The
+        # layout itself is kept: its blobs are named by content, and the next build
+        # rewrites images.json and prunes what no image uses.
+        if os.path.isdir(IMAGE_WORK_DIR):
+            shutil.rmtree(IMAGE_WORK_DIR)
+            self.console.print(f"[green]  ✓ Deleted {IMAGE_WORK_DIR}[/green]")
+            deleted_count += 1
 
         if deleted_count == 0:
             self.console.print("[dim]  No cache files found to delete[/dim]")
@@ -477,6 +657,32 @@ STDERR:
         self.console.print(
             "  [yellow][--lint on|off][/yellow]: Optional. Enable/disable UI linting and build validation (default: on)"
         )
+        self.console.print(
+            "  [yellow][--python-index-url URL] [--python-extra-index-url URL] "
+            "[--npm-registry URL] [--node-mirror URL] [--maven-mirror-url URL][/yellow]"
+        )
+        self.console.print(
+            "  [yellow][--lambda-python-base-image REF] [--lambda-java-base-image REF] "
+            "[--maven-image REF] [--lambda-adapter-image REF] [--buildkit-image REF] "
+            "[--registry-mirror PREFIX=REPLACEMENT][/yellow]"
+        )
+        self.console.print(
+            "                     Optional mirrors; each defaults from its environment "
+            "variable (docs/dependency-mirroring.md)"
+        )
+        self.console.print(
+            "  [yellow][--remote-arm64-builder auto|always|never][/yellow]: Optional. "
+            "Where an image whose build steps need native arm64 (the dockerfile-recipe "
+            "images) is built when this host cannot run them: auto (default; AWS "
+            "CodeBuild in this account), always, or never (refuse). Default: "
+            "IDP_REMOTE_ARM64_BUILDER, then auto"
+        )
+        self.console.print(
+            "  [yellow][--ecr-repository URI][/yellow]: Optional. Push every image to "
+            "this Amazon ECR repository you own, in <region>, instead of uploading the "
+            "image layout to S3 (only images.json and the image manifests are "
+            "uploaded); stacks from this publish then need ExternalImageRepositoryUri"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -555,6 +761,44 @@ STDERR:
                 i += 1  # increment arg counter to avoid parsing "on/off" as an arg of its own
             elif arg == "--clean-build":
                 self.clean_checksums()
+            elif arg == "--remote-arm64-builder":
+                if i + 1 >= len(remaining_args):
+                    self.console.print(
+                        "[red]Error: --remote-arm64-builder requires auto, always or "
+                        "never[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                value = remaining_args[i + 1].strip().lower()
+                if value not in ("auto", "always", "never"):
+                    self.console.print(
+                        "[red]Error: --remote-arm64-builder must be auto, always or "
+                        "never[/red]"
+                    )
+                    sys.exit(1)
+                self.remote_arm64_builder = value
+                i += 1
+            elif arg == "--ecr-repository":
+                if i + 1 >= len(remaining_args) or not remaining_args[i + 1].strip():
+                    self.console.print(
+                        "[red]Error: --ecr-repository requires a repository URI[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.ecr_repository = remaining_args[i + 1].strip()
+                i += 1
+            elif arg in MIRROR_FLAGS:
+                if i + 1 >= len(remaining_args):
+                    self.console.print(f"[red]Error: {arg} requires a value[/red]")
+                    self.print_usage()
+                    sys.exit(1)
+                setting = MIRROR_FLAGS[arg]
+                value = remaining_args[i + 1]
+                if setting in REPEATABLE_MIRROR_SETTINGS:
+                    self.mirror_flags.setdefault(setting, []).append(value)
+                else:
+                    self.mirror_flags[setting] = value
+                i += 1
             else:
                 self.console.print(
                     f"[yellow]Warning: Unknown argument '{arg}' ignored[/yellow]"
@@ -565,6 +809,381 @@ STDERR:
         if not self.public:
             self.console.print(
                 "[yellow]Published S3 artifacts will NOT be accessible by public.[/yellow]"
+            )
+
+    def apply_mirror_settings(self):
+        """Resolve the mirror flags against their environment variables, and export them.
+
+        The resolved package-index, npm-registry, Node and Maven settings go into this
+        process's environment, so every tool the publish starts (npm for the UI,
+        pip and uv for the layer and SAM builds, the image build) uses the same
+        mirrors. The BuildKit image the ``idp-publish`` builder is created from is
+        the pinned one in ``images/base-images.lock.json`` unless a flag or
+        ``BUILDKIT_IMAGE`` says otherwise, after any registry mirror.
+        """
+        try:
+            self.mirror_settings = image_settings.MirrorSettings.from_sources(
+                self.mirror_flags
+            )
+            lock = image_settings.load_lock(Path.cwd())
+        except image_settings.SettingsError as e:
+            self.console.print(f"[red]Error: {e}[/red]")
+            sys.exit(1)
+        os.environ.update(self.mirror_settings.tool_environment())
+        os.environ["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
+            self.mirror_settings, lock
+        )
+
+    #: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
+    SKIP_DOCKERFILE_IMAGES_VARIABLE = image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE
+
+    def _buildable_image_specs(self, specs, environ=None):
+        """``specs`` without the dockerfile-recipe images when they are left out.
+
+        Those images (the decision-model decider and the Test Set Generator's
+        AgentCore container) run their Dockerfiles' arm64 steps. The engine decides
+        where those run (``idp_sdk/_core/images/remote.py``): natively on an arm64
+        host, under QEMU for an image declared safe there, or otherwise in the remote
+        arm64 builder in this account; when none of those is allowed it refuses,
+        and the publish fails. They are left out only on request, when
+        ``IDP_SKIP_DOCKERFILE_IMAGES`` is set; the warning names them, and
+        ``self.images_left_out`` records their keys, because the extensions that use
+        them cannot be deployed from this publish.
+        """
+        from .images import recipes
+
+        environ = os.environ if environ is None else environ
+        self.images_left_out = []
+        left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
+        if not left_out:
+            return specs
+        if not image_publish.dockerfile_images_skipped(environ):
+            return specs
+        reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
+        self.images_left_out = [s.key for s in left_out]
+        self.console.print(
+            "[yellow]Warning: not building "
+            + ", ".join(self.images_left_out)
+            + f" ({reason}); the extensions that use them cannot be deployed from "
+            "this publish[/yellow]"
+        )
+        return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
+
+    def main_package_command(self, template: str) -> list:
+        """``sam package`` of the main template, run from ``.aws-sam/build``.
+
+        Like the pattern stacks' (see ``build_and_package_template``), a main template
+        that declares a container-image function gets a placeholder
+        ``--image-repository``: ``sam package`` refuses such a template without one,
+        although it builds and pushes nothing for it (the publish builds the images
+        itself, and the functions name them by the digest token). ``sam package``
+        uploads with its own client, so the bucket's owner is confirmed first.
+        """
+        self.confirm_bucket_owner_before_external_upload("sam package")
+        cmd = [
+            "sam",
+            "package",
+            "--template-file",
+            template,
+            "--output-template-file",
+            "../../.aws-sam/idp-main.yaml",
+            "--s3-bucket",
+            self.bucket,
+            "--s3-prefix",
+            self.prefix_and_version,
+        ]
+        if declares_container_image_function(template):
+            cmd += [
+                "--image-repository",
+                f"{self.account_id}.dkr.ecr.{self.region}.amazonaws.com/placeholder",
+            ]
+        return cmd
+
+    def _remote_arm64_builder(self, mode):
+        """The CodeBuild remote arm64 builder for this account, Region and bucket.
+
+        Constructing it calls no AWS API: its project, role and log group are
+        created (or found and reused) only when an image first needs it. ``None``
+        when the mode forbids it or the publish has no bucket.
+        """
+        from .remote_arm64_builder import publish_remote_builder
+
+        return publish_remote_builder(
+            mode,
+            getattr(self, "region", ""),
+            getattr(self, "bucket", None),
+            getattr(self, "expected_bucket_owner", None),
+        )
+
+    def _print_remote_progress(self, line):
+        """A remote build's progress and log lines, always shown: it can take an hour."""
+        self.console.print(line, markup=False, highlight=False)
+        # A publish whose output goes to a file or a CI log would otherwise hold
+        # these lines in a block buffer for the length of the build.
+        self.console.file.flush()
+
+    def build_container_images(self):
+        """Build every digest-form image the templates name into the local layout.
+
+        The layout is ``.aws-sam/images/oci`` (``oci-layout``, ``index.json``,
+        ``blobs/sha256/`` and ``images.json``). With no digest-form image in the
+        templates it is written with an empty image list and nothing runs Docker.
+        See ``idp_sdk/_core/images/engine.py``.
+        """
+        from .images import (
+            BuildError,
+            BuildOptions,
+            SettingsError,
+            build_images,
+            remote,
+            specs_from_inventory,
+        )
+
+        try:
+            specs = self._without_left_out_extensions(
+                self._buildable_image_specs(
+                    self._published_image_specs(specs_from_inventory(Path.cwd()))
+                )
+            )
+            # The mode and the builder matter only to a dockerfile-recipe image, so
+            # neither a bad setting nor the builder's construction can fail a publish
+            # that builds none (for example one with IDP_SKIP_DOCKERFILE_IMAGES=1).
+            from .images import recipes
+
+            if any(s.recipe in recipes.DOCKERFILE_RECIPES for s in specs):
+                mode = remote.resolve_mode(self.remote_arm64_builder)
+                remote_builder = self._remote_arm64_builder(mode)
+            else:
+                mode, remote_builder = remote.DEFAULT_MODE, None
+            self.console.print(
+                f"[bold cyan]Building {len(specs)} container images (arm64, into "
+                f"{IMAGE_LAYOUT_DIR})[/bold cyan]"
+            )
+            report = build_images(
+                specs,
+                BuildOptions(
+                    source_dir=Path.cwd(),
+                    work_dir=Path(IMAGE_WORK_DIR),
+                    store_dir=Path(IMAGE_LAYOUT_DIR),
+                    settings=self.mirror_settings
+                    or image_settings.MirrorSettings.from_sources(),
+                    builder=PUBLISH_BUILDER,
+                    jobs=getattr(self, "max_workers", None),
+                    # Keep a left-out image's blobs: the next full publish reuses it.
+                    prune=not getattr(self, "images_left_out", []),
+                    log=self.log_verbose,
+                    remote_arm64_builder=mode,
+                    remote_builder=remote_builder,
+                    remote_unavailable=remote.remote_unavailable_reason(mode),
+                    progress=self._print_remote_progress,
+                ),
+            )
+        except (BuildError, SettingsError, ValueError) as e:
+            raise Exception(f"Container image build failed: {e}") from None
+        self.image_build_report = report
+        self.image_digests = image_publish.image_digests(report.records)
+        self.console.print(
+            f"[green]✅ {len(report.records)} images ({len(report.built)} built, "
+            f"{len(report.cached)} from cache), layout "
+            f"{report.store_bytes / 1e6:.1f} MB[/green]"
+        )
+        return report
+
+    def published_template_scopes(self):
+        """The templates this publish uploads, as the inventory names them.
+
+        The root template and every stack it deploys, and the template of every
+        bundled extension in ``config_library/extensions-oss.yaml``. An image whose
+        functions are in none of these (the extension scaffold in
+        ``feature-platform/feature-template``, an extension not in the list) would
+        be built and uploaded for nothing, and no template would name its digest.
+        """
+        from .images.inventory import load_inventory_module
+
+        module = load_inventory_module(Path.cwd())
+        scopes = set(module.root_stack_templates(Path.cwd().resolve()))
+        for feature_dir in self._bundled_feature_dirs():
+            scopes.add(f"{Path(feature_dir).as_posix().rstrip('/')}/template.yaml")
+        return scopes
+
+    def _published_image_specs(self, specs):
+        """``specs`` without the images no published template uses.
+
+        A spec that records no template is kept: nothing says it is unused.
+        """
+        if not any(s.stacks for s in specs):
+            return list(specs)
+        scopes = self.published_template_scopes()
+
+        def used(spec):
+            return not spec.stacks or bool(set(spec.stacks) & scopes)
+
+        kept = [s for s in specs if used(s)]
+        dropped = sorted(s.key for s in specs if not used(s))
+        if dropped:
+            self.log_verbose(
+                "Not building images of templates this publish does not upload: "
+                + ", ".join(dropped)
+            )
+        return kept
+
+    def _without_left_out_extensions(self, specs):
+        """``specs`` without the images of an extension that is left out.
+
+        See ``extensions_missing_images``: an extension one of whose images is left
+        out is not published at all, so its other images are not built either.
+        """
+        feature_dirs = [Path(d) for d in self._bundled_feature_dirs()]
+        missing = self.extensions_missing_images(feature_dirs)
+        self.extensions_left_out = sorted(Path(d).name for d in missing)
+        if not missing:
+            return specs
+        self.console.print(
+            "[yellow]Warning: leaving these extensions out of the catalog, because "
+            "their images were left out of this publish: "
+            + "; ".join(
+                f"{Path(d).name} ({', '.join(keys)})"
+                for d, keys in sorted(missing.items())
+            )
+            + "[/yellow]"
+        )
+        return [
+            s for s in specs if s.key.split("/", 1)[0] not in self.extensions_left_out
+        ]
+
+    def publish_image_layout(self):
+        """Put the images where a stack's image bootstrap reads them.
+
+        The layout goes to ``<prefix>/<version>/images/``: every blob not already
+        there, then the image list under its content-addressed key and as
+        ``images.json`` (see ``image_publish.upload_layout``). With
+        ``--ecr-repository`` the images are pushed to that repository instead, byte
+        for byte (``oci_ecr.copy_layout``), and only ``images.json`` and the image
+        manifests go to S3: a stack deployed with ``ExternalImageRepositoryUri``
+        verifies its images from those and copies nothing. The push runs before
+        any template is uploaded, so a failed push leaves no published template
+        naming images that are not there.
+        """
+        layout = Path(IMAGE_LAYOUT_DIR)
+        records = image_publish.read_records(layout)
+        self.image_digests = image_publish.image_digests(records)
+        if not records:
+            self.console.print(
+                "[yellow]No container images to publish; the stack's image "
+                "bootstrap will copy nothing[/yellow]"
+            )
+            self.layout_upload = None
+            return None
+        if self.ecr_repository:
+            self.image_push = self.push_images_to_ecr(layout)
+        transfer = image_publish.layout_transfer_config()
+        what = (
+            "images.json and the image manifests"
+            if self.ecr_repository
+            else "the image layout"
+        )
+        self.console.print(
+            f"[cyan]Uploading {what} to "
+            f"s3://{self.bucket}/{image_publish.layout_prefix(self.prefix_and_version)}/"
+            "[/cyan]"
+        )
+        try:
+            result = image_publish.upload_layout(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                layout,
+                manifests_only=bool(self.ecr_repository),
+                transfer_config=transfer,
+                log=self.log_verbose,
+            )
+        except (image_publish.ImagePublishError, ClientError, BotoCoreError) as e:
+            raise Exception(f"Uploading the image layout failed: {e}") from None
+        self.layout_upload = result
+        self.console.print(f"[green]✅ Image layout: {result.summary()}[/green]")
+        return result
+
+    def push_images_to_ecr(self, layout):
+        """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
+        from . import oci_ecr
+
+        self.console.print(
+            f"[cyan]Pushing {len(self.image_digests)} images to "
+            f"{self.ecr_repository}[/cyan]"
+        )
+        try:
+            result = oci_ecr.copy_layout(
+                oci_ecr.DirSource(str(layout)),
+                self.ecr_repository,
+                expected_region=self.region,
+                ecr_client=oci_ecr.default_ecr_client(self.region),
+            )
+        except oci_ecr.OciEcrError as e:
+            self.fatal_error = f"Pushing images to {self.ecr_repository} failed: {e}"
+            raise Exception(self.fatal_error) from None
+        self.console.print(
+            f"[green]✅ Pushed to {self.ecr_repository}: {result.blobs_uploaded} of "
+            f"{result.blobs_total} blobs uploaded, {result.images_put} images put, "
+            f"{result.images_present} already present[/green]"
+        )
+        return result
+
+    def stamp_image_digests(self, text, where, scope=None):
+        """``text`` with its image digest tokens resolved; records which it used."""
+        try:
+            stamped, used = image_publish.stamp_image_digests(
+                text, self.image_digests, scope=scope, where=where
+            )
+        except image_publish.ImagePublishError as e:
+            raise Exception(str(e)) from None
+        self.stamped_image_keys.update(used)
+        return stamped
+
+    def refuse_unresolved_tokens(self, text, where):
+        """Fail the publish, naming them, when ``text`` still holds a publish token."""
+        try:
+            image_publish.refuse_unresolved_tokens(text, where)
+        except image_publish.UnresolvedTokenError as e:
+            raise Exception(str(e)) from None
+
+    def extensions_missing_images(self, feature_dirs):
+        """``{feature directory: [image keys]}`` for extensions missing an image.
+
+        An extension's images are keyed ``<directory name>/<key>``. One whose image
+        this publish left out (``IDP_SKIP_DOCKERFILE_IMAGES``) cannot be stamped, so
+        its template could only be published with a digest token in it, and every
+        install from the catalog would fail at the first function CloudFormation
+        creates. Such an extension is left out of the catalog and not uploaded
+        (``build_and_upload_sample_features``). This is the one place that
+        decides; an extension stack that can obtain its images some other way
+        changes the answer here.
+        """
+        missing = {}
+        for feature_dir in feature_dirs:
+            name = Path(feature_dir).name
+            keys = sorted(k for k in self.images_left_out if k.split("/", 1)[0] == name)
+            if keys:
+                missing[str(feature_dir)] = keys
+        return missing
+
+    def check_every_image_is_stamped(self, main_rebuilt):
+        """Fail when an image this publish built is named by no uploaded template.
+
+        The inventory derives the image set from the templates, so an unused image
+        means a template changed between the build and the stamping, or a stamping
+        step was skipped. A main template that was not rebuilt this run was stamped
+        when it was, so its images are not expected here.
+        """
+        expected = set(self.image_digests)
+        if not main_rebuilt:
+            expected = {k for k in expected if "/" in k}
+        unused = image_publish.unused_images(
+            {k: self.image_digests[k] for k in expected}, self.stamped_image_keys
+        )
+        if unused:
+            raise Exception(
+                "These images were built but no uploaded template names them: "
+                + ", ".join(unused)
             )
 
     def setup_environment(self):
@@ -627,6 +1246,172 @@ STDERR:
                 f"[red]Error: Python version >= {min_python_version} is required. (Installed version is {python_version})[/red]"
             )
             sys.exit(1)
+
+        self._check_build_toolchain()
+        self._export_build_python()
+
+    def _toolchain_failure(self, message: str) -> NoReturn:
+        """Stop the publish naming what is missing, and how to see the whole toolchain."""
+        self.console.print(f"[red]Error: {message}[/red]")
+        self.console.print(
+            "[yellow]From a checkout, `make check-build-tools` reports every tool "
+            "publishing needs with the install command for this host, and "
+            "`make setup-build-tools` installs what it can.[/yellow]"
+        )
+        sys.exit(1)
+
+    def _run_tool(self, command, timeout=120):
+        """Run ``command``; ``None`` when it cannot be run at all or times out."""
+        try:
+            return subprocess.run(
+                command, capture_output=True, text=True, timeout=timeout
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _check_build_toolchain(self):
+        """Docker with a reachable daemon, buildx, the publish builder, Node and npm.
+
+        Publishing builds container images with BuildKit through a docker-container
+        builder named ``idp-publish``, created here when it is missing (from
+        ``BUILDKIT_IMAGE`` when that is set, so a registry mirror can supply it), and
+        builds the web UI with Node. Each missing piece stops the publish before any
+        work starts, naming the piece.
+        """
+        for command in ("docker", "node", "npm"):
+            if not shutil.which(command):
+                self._toolchain_failure(f"{command} is required but not installed")
+
+        info = self._run_tool(["docker", "info"])
+        if info is None or info.returncode != 0:
+            detail = (info.stderr or "").strip().splitlines()[-1:] if info else []
+            self._toolchain_failure(
+                "Docker is installed but its daemon is not reachable"
+                + (f": {detail[0]}" if detail else "")
+            )
+
+        buildx = self._run_tool(["docker", "buildx", "version"])
+        if buildx is None or buildx.returncode != 0:
+            self._toolchain_failure("the docker buildx plugin is required")
+
+        exists = self._run_tool(["docker", "buildx", "inspect", PUBLISH_BUILDER])
+        if exists is None or exists.returncode != 0:
+            create = [
+                "docker",
+                "buildx",
+                "create",
+                "--name",
+                PUBLISH_BUILDER,
+                "--driver",
+                "docker-container",
+            ]
+            if os.environ.get("BUILDKIT_IMAGE"):
+                create += ["--driver-opt", f"image={os.environ['BUILDKIT_IMAGE']}"]
+            self.console.print(
+                f"[dim]Creating the docker-container builder {PUBLISH_BUILDER}[/dim]"
+            )
+            created = self._run_tool(create)
+            if created is None or created.returncode != 0:
+                # A concurrent publish may have created it between the two calls.
+                again = self._run_tool(["docker", "buildx", "inspect", PUBLISH_BUILDER])
+                created = again if again is not None and again.returncode == 0 else None
+            if created is None:
+                self._toolchain_failure(
+                    f"could not create the docker-container builder {PUBLISH_BUILDER}"
+                )
+
+        # --bootstrap starts the BuildKit container, which is what reports its version.
+        # It can return before that container's buildkitd answers, with no version
+        # line, so it is asked again for a short while (as the image build does).
+        for attempt in range(image_engine.BUILDER_VERSION_ATTEMPTS):
+            if attempt:
+                time.sleep(image_engine.BUILDER_VERSION_RETRY_SECONDS)
+            inspect = self._run_tool(
+                ["docker", "buildx", "inspect", "--bootstrap", PUBLISH_BUILDER],
+                timeout=image_engine.BUILDER_VERSION_RETRY_TIMEOUT if attempt else 600,
+            )
+            if inspect is None or inspect.returncode != 0:
+                self._toolchain_failure(f"the builder {PUBLISH_BUILDER} did not start")
+            if image_engine.buildkit_version_of(inspect.stdout):
+                break
+        driver = buildx_inspect_field(inspect.stdout, "Driver")
+        if driver != "docker-container":
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} uses the {driver or 'unknown'} driver, "
+                "and publishing needs the docker-container driver; remove it with "
+                f"`docker buildx rm {PUBLISH_BUILDER}` and publish again"
+            )
+        buildkit = leading_version(
+            buildx_inspect_field(inspect.stdout, "BuildKit version", "BuildKit") or ""
+        )
+        if buildkit is None:
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} did not report a BuildKit version"
+            )
+        if self.version_compare(buildkit, MIN_BUILDKIT_VERSION) < 0:
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} runs BuildKit {buildkit}, and "
+                f"BuildKit >= {MIN_BUILDKIT_VERSION} is required; remove it with "
+                f"`docker buildx rm {PUBLISH_BUILDER}` and publish again (set "
+                "BUILDKIT_IMAGE to a newer image if you use a mirror)"
+            )
+
+        node = self._run_tool(["node", "--version"])
+        node_version = leading_version(node.stdout) if node else None
+        if node_version is None:
+            self._toolchain_failure("could not determine the Node version")
+        if self.version_compare(node_version, MIN_NODE_VERSION) < 0:
+            self._toolchain_failure(
+                f"Node >= {MIN_NODE_VERSION} is required. (Installed version is "
+                f"{node_version})"
+            )
+
+        self.console.print(
+            f"[dim]Build toolchain: builder {PUBLISH_BUILDER} (BuildKit {buildkit}), "
+            f"Node {node_version}[/dim]"
+        )
+
+    def _export_build_python(self):
+        """Hand the SAM makefile builds this interpreter, as ``PYTHON``.
+
+        Several components build through ``BuildMethod: makefile``, and their
+        recipes run ``$(PYTHON) -m pip``, defaulting to a bare ``python`` or
+        ``python3``. What those resolve to on PATH is not something publishing
+        has checked: on a stock host ``python3`` can be an older interpreter with
+        no pip, and ``python`` may not exist at all. This interpreter has passed
+        the version check above, so when it also has pip it is exported for
+        ``sam build`` (which passes its environment to ``make``) to use. A
+        ``PYTHON`` already in the environment is respected.
+        """
+        if os.environ.get("PYTHON"):
+            self.console.print(
+                f"[dim]Makefile builds use PYTHON={os.environ['PYTHON']} "
+                "from the environment[/dim]"
+            )
+            return
+        try:
+            has_pip = (
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.SubprocessError):
+            has_pip = False
+        if has_pip:
+            os.environ["PYTHON"] = sys.executable
+            self.console.print(
+                f"[dim]Makefile builds use PYTHON={sys.executable}[/dim]"
+            )
+        else:
+            self.console.print(
+                f"[yellow]⚠️  {sys.executable} has no pip, so Makefile builds use "
+                "`python`/`python3` from PATH; set PYTHON to a Python 3.12+ "
+                "interpreter with pip if they fail.[/yellow]"
+            )
 
     def version_compare(self, version1, version2):
         """Compare two version strings. Returns -1 if v1 < v2, 0 if equal, 1 if v1 > v2"""
@@ -870,7 +1655,7 @@ STDERR:
         build_start = time.time()
 
         try:
-            # Container-image Lambdas are built during stack deployment by CodeBuild
+            # Container-image Lambdas are built by the image build stage
             # SAM build with SkipBuild: True just prepares template
             cmd = ["sam", "build", "--template-file", "template.yaml"]
 
@@ -980,7 +1765,7 @@ STDERR:
     def build_components_with_smart_detection(
         self, components_needing_rebuild, component_type, max_workers=None
     ):
-        """Build patterns or options with smart detection using Lambda Layers."""
+        """Build patterns or options with smart detection."""
         # Filter components by type
         components_to_build = []
         for item in components_needing_rebuild:
@@ -1178,427 +1963,101 @@ STDERR:
             f"Config library synced ({file_count} files in {elapsed:.1f}s)"
         )
 
-    def ui_changed(self):
-        """Check if UI has changed based on zipfile hash, returns (changed, zipfile_path)"""
-        ui_hash = self.compute_ui_hash()
-        zipfile_name = f"src-{ui_hash[:16]}.zip"
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
+    def start_ui_bundle_parallel(self):
+        """Start building the web UI bundle in parallel with the other builds.
 
-        existing_zipfiles = (
-            [
-                f
-                for f in os.listdir(".aws-sam")
-                if f.startswith("src-") and f.endswith(".zip")
-            ]
-            if os.path.exists(".aws-sam")
-            else []
-        )
-
-        if zipfile_name not in existing_zipfiles:
-            # Remove old zipfiles
-            for old_zip in existing_zipfiles:
-                old_path = os.path.join(".aws-sam", old_zip)
-                if os.path.exists(old_path):
-                    os.remove(old_path)
-            return True, zipfile_path
-
-        return not os.path.exists(zipfile_path), zipfile_path
-
-    def start_ui_validation_parallel(self):
-        """Start UI validation in parallel if needed, returns (future, executor)"""
-        if not self.lint_enabled or not os.path.exists("src/ui"):
-            return None, None
-
-        changed, _ = self.ui_changed()
-        if not changed:
-            return None, None
-
+        Returns ``(future, executor)``; the future's result is the built
+        :class:`webui_bundle.Bundle`. The UI is built once per release here and the
+        stack's ``WebUIDeployment`` custom resource copies it into ``WebUIBucket``,
+        so there is no build at deploy time.
+        """
+        if not os.path.exists(UI_DIR):
+            raise Exception(
+                f"{UI_DIR} is missing; the web UI bundle is built from it at publish"
+            )
         ui_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        ui_validation_future = ui_executor.submit(self.validate_ui_build)
+        future = ui_executor.submit(self.build_ui_bundle)
         self.console.print(
-            "[cyan]🔍 Starting UI validation in parallel with builds...[/cyan]"
+            "[cyan]🔨 Building the web UI bundle in parallel with builds...[/cyan]"
         )
-        return ui_validation_future, ui_executor
+        return future, ui_executor
 
-    def compute_ui_hash(self):
-        """Compute hash of UI folder contents"""
-        self.console.print("[cyan]Computing hash of ui folder contents[/cyan]")
-        ui_dir = "src/ui"
-        return self.get_directory_checksum(ui_dir)
+    def _run_ui_step(self, command, cwd, env):
+        """The bundle stage's runner: one npm step, output streamed to the console."""
+        self.console.print(f"[cyan]Running: {' '.join(command)}[/cyan]")
+        process = subprocess.run(  # nosec B603 - fixed npm argument lists, no shell
+            list(command), cwd=cwd, env=dict(env), check=False
+        )
+        return process.returncode
 
-    def validate_ui_build(self):
-        """Validate UI build to catch ESLint/Prettier errors before packaging"""
-        try:
-            self.console.print("[bold cyan]🔍 VALIDATING UI build[/bold cyan]")
-            ui_dir = "src/ui"
-
-            if not os.path.exists(ui_dir):
-                self.console.print(
-                    "[yellow]No UI directory found, skipping UI validation[/yellow]"
-                )
-                return
-
-            # Run npm ci first (clean install from lock file)
-            self.console.print(
-                "[cyan]📦 Installing UI dependencies (this may take a while)...[/cyan]"
-            )
-            success, result = self.run_subprocess_with_logging(
-                ["npm", "ci"], "UI npm ci", ui_dir, realtime=True
-            )
-
-            if not success:
-                raise Exception("npm ci failed")
-
-            # Run npm run build to validate ESLint/Prettier
-            self.console.print(
-                "[cyan]🔨 Building UI (validating ESLint/Prettier)...[/cyan]"
-            )
-            success, result = self.run_subprocess_with_logging(
-                ["npm", "run", "build"], "UI build validation", ui_dir, realtime=True
-            )
-
-            if not success:
-                raise Exception("UI build validation failed")
-
-            self.console.print("[green]✅ UI build validation passed[/green]")
-
-        except Exception as e:
-            self.console.print("[red]❌ UI build validation failed:[/red]")
-            self.console.print(str(e), style="red", markup=False)
-            sys.exit(1)
-
-    def package_ui(self):
-        """Package UI source code"""
-        _, zipfile_path = self.ui_changed()
-
-        # The pseudo-locale marker (src/ui/src/i18n/README.md) travels in this zip on
-        # purpose, so a CodeBuild build of it ships the en-XA pseudo-locale. It is
-        # gitignored and a developer removes it by hand after a test deploy; say so
-        # here, where a forgotten one would otherwise ride into the next stack
-        # unannounced. Said whether or not the zip is rebuilt: its name carries the
-        # marker's hash, so an existing zip for a flagged tree is flagged too.
-        marker = os.path.join("src", "ui", ".pseudo-locale")
+    def build_ui_bundle(self):
+        """Build (or reuse) the web UI bundle for this ``src/ui``."""
+        # The pseudo-locale marker (src/ui/src/i18n/README.md) is read by the UI
+        # build on purpose, so a bundle built with it ships the en-XA pseudo-locale.
+        # It is gitignored and a developer removes it by hand after a test deploy;
+        # say so here, where a forgotten one would otherwise ride into the next
+        # stack unannounced. Said whether or not the bundle is rebuilt: the source
+        # checksum the bundle is cached under (webui_bundle.source_checksum, which
+        # hashes each file's path as well as its content) covers the marker.
+        marker = os.path.join(UI_DIR, ".pseudo-locale")
         if os.path.exists(marker):
             self.console.print(
                 f"[yellow]NOTE: {marker} is present, so this UI build includes the "
                 f"en-XA pseudo-locale (for test stacks). Remove the marker before "
                 f"publishing a production build.[/yellow]"
             )
+        bundle, built = webui_bundle.build_bundle(
+            Path(UI_DIR),
+            Path(".aws-sam") / "webui-bundle",
+            webui_bundle.source_checksum(Path(UI_DIR)),
+            lint=self.lint_enabled,
+            env=os.environ,
+            runner=self._run_ui_step,
+        )
+        verb = "Built" if built else "Reusing"
+        self.console.print(
+            f"[green]✅ {verb} web UI bundle {bundle.bundle_id} "
+            f"({bundle.files} files)[/green]"
+        )
+        return bundle
 
-        if not os.path.exists(zipfile_path):
-            os.makedirs(".aws-sam", exist_ok=True)
-            with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                ui_dir = "src/ui"
-                exclude_dirs = {"node_modules", "build", ".aws-sam"}
-                for root, dirs, files in os.walk(ui_dir):
-                    dirs[:] = [d for d in dirs if d not in exclude_dirs]
-                    for file in files:
-                        if file == ".env" or file.startswith(".env."):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ui_dir)
-                        zipf.write(file_path, arcname)
-
-        # Check if file exists in S3 and upload if needed
-        zipfile_name = os.path.basename(zipfile_path)
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
+    def upload_ui_bundle(self, bundle):
+        """Upload the bundle under the release prefix; returns its key there."""
+        s3_key = f"{self.prefix_and_version}/{bundle.key}"
         try:
             self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
             self.console.print(
-                f"[green]WebUI zipfile already exists in S3: {zipfile_name}[/green]"
+                f"[green]Web UI bundle already exists in S3: {bundle.key}[/green]"
             )
         except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                self.console.print("[cyan]Upload source to S3[/cyan]")
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        f"[green]Uploaded WebUI zipfile to S3: {zipfile_name}[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]Error uploading UI zipfile: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
-                self.console.print("[red]Error checking S3 for UI zipfile:[/red]")
+            if e.response["Error"]["Code"] != "404":
+                self.console.print("[red]Error checking S3 for the UI bundle:[/red]")
                 self.console.print(str(e), style="red", markup=False)
                 sys.exit(1)
-
-        return zipfile_name
-
-    def package_unified_source(self):
-        """Package unified pattern source code for CodeBuild to build all Docker images"""
-        self.console.print(
-            "[bold cyan]📦 Packaging unified pattern source for Docker builds[/bold cyan]"
-        )
-
-        # Calculate content hash for versioning
-        paths_to_hash = [
-            "Dockerfile.optimized",
-            "patterns/unified/buildspec.yml",
-            "lib/idp_common_pkg",
-            "patterns/unified/src",
-        ]
-
-        combined_hash = hashlib.sha256()
-        for path in paths_to_hash:
-            if os.path.isfile(path):
-                file_hash = self.get_file_checksum(path)
-                if file_hash:
-                    combined_hash.update(file_hash.encode())
-            elif os.path.isdir(path):
-                dir_hash = self.get_component_checksum(path)
-                if dir_hash:
-                    combined_hash.update(dir_hash.encode())
-
-        content_hash = combined_hash.hexdigest()[:8]
-        zipfile_name = f"unified-source-{content_hash}.zip"
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
-
-        # Create zip if it doesn't exist
-        if not os.path.exists(zipfile_path):
-            os.makedirs(".aws-sam", exist_ok=True)
-            self.console.print(
-                f"[cyan]Creating unified source zip: {zipfile_name}[/cyan]"
-            )
-
-            with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                # Add Dockerfile
-                zipf.write("Dockerfile.optimized", "Dockerfile.optimized")
-
-                # Add unified buildspec
-                zipf.write(
-                    "patterns/unified/buildspec.yml",
-                    "patterns/unified/buildspec.yml",
-                )
-
-                # Add lib/idp_common_pkg
-                for root, dirs, files in os.walk("lib/idp_common_pkg"):
-                    dirs[:] = [
-                        d
-                        for d in dirs
-                        if d
-                        not in {
-                            "__pycache__",
-                            ".pytest_cache",
-                            "dist",
-                            "build",
-                            "*.egg-info",
-                        }
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ".")
-                        zipf.write(file_path, arcname)
-
-                # Add patterns/unified/src (all 12 function directories)
-                for root, dirs, files in os.walk("patterns/unified/src"):
-                    dirs[:] = [
-                        d
-                        for d in dirs
-                        if d not in {"__pycache__", ".pytest_cache", ".aws-sam"}
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ".")
-                        zipf.write(file_path, arcname)
-
-            self.console.print(
-                f"[green]✅ Created unified source zip ({os.path.getsize(zipfile_path) / 1024 / 1024:.2f} MB)[/green]"
-            )
-
-        # Upload to S3 if needed
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
-        try:
-            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-            self.console.print(
-                f"[green]Unified source already exists in S3: {zipfile_name}[/green]"
-            )
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
+            try:
+                self.s3_client.upload_file(str(bundle.path), self.bucket, s3_key)
                 self.console.print(
-                    f"[cyan]Uploading unified source to S3: {s3_key}[/cyan]"
+                    f"[green]Uploaded web UI bundle to S3: {bundle.key}[/green]"
                 )
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        "[green]✅ Uploaded unified source to S3[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]❌ Error uploading unified source: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
+            except ClientError as upload_error:
                 self.console.print(
-                    f"[red]❌ Error checking S3 for unified source: {e}[/red]"
+                    f"[red]Error uploading the UI bundle: {upload_error}[/red]"
                 )
                 sys.exit(1)
-
-        return zipfile_name
-
-    def multi_doc_discovery_source_members(self, require_build_inputs=True):
-        """Every (path, arcname) pair the multi-doc discovery source zip holds.
-
-        The single definition of the zip's contents: `package_multi_doc_discovery_source`
-        writes exactly these members and `multi_doc_discovery_build_hash` hashes
-        exactly these members, so the image tag cannot describe a different set of
-        files than the one CodeBuild receives. Sorted, so the hash does not depend
-        on directory listing order.
-
-        The image installs lib/idp_common_pkg, so it is a member here and part of
-        the hash: a release that changed only idp_common used to leave BuildHash,
-        and therefore the deployed image, unchanged (#1856).
-        """
-        members = []
-        for top, excluded_dirs in (
-            ("lib/idp_common_pkg", MULTI_DOC_DISCOVERY_LIB_EXCLUDED_DIRS),
-            (
-                "src/lambda/multi_doc_discovery",
-                MULTI_DOC_DISCOVERY_HANDLER_EXCLUDED_DIRS,
-            ),
-        ):
-            for root, dirs, files in os.walk(top):
-                dirs[:] = sorted(
-                    d
-                    for d in dirs
-                    if d not in excluded_dirs and not d.endswith(".egg-info")
-                )
-                for file in sorted(files):
-                    if file.endswith((".pyc", ".pyo")):
-                        continue
-                    file_path = os.path.join(root, file)
-                    members.append(
-                        (
-                            file_path,
-                            os.path.relpath(file_path, ".").replace(os.sep, "/"),
-                        )
-                    )
-
-        # The build inputs themselves. The CodeBuild buildspec builds
-        # `-f nested/multi-doc-discovery/Dockerfile`, which COPYs
-        # nested/multi-doc-discovery/requirements.txt, so both must be present.
-        for build_input in MULTI_DOC_DISCOVERY_BUILD_INPUTS:
-            if not os.path.isfile(build_input):
-                if not require_build_inputs:
-                    # Change detection only: a missing input is itself a change,
-                    # and the packaging step is what refuses it.
-                    continue
-                self.console.print(
-                    f"[red]❌ Missing multi-doc discovery build input: "
-                    f"{build_input}[/red]"
-                )
-                sys.exit(1)
-            members.append((build_input, build_input))
-
-        return sorted(members, key=lambda member: member[1])
-
-    def multi_doc_discovery_build_hash(self, members=None):
-        """Content hash of the multi-doc discovery image's inputs (16 hex chars).
-
-        Covers each member's archive name and bytes, so adding, removing,
-        renaming or editing any file in the zip moves it, and nothing outside the
-        zip does.
-        """
-        if members is None:
-            members = self.multi_doc_discovery_source_members()
-        digest = hashlib.sha256()
-        for file_path, arcname in members:
-            digest.update(arcname.encode("utf-8") + b"\0")
-            digest.update(self.get_file_checksum(file_path).encode("ascii") + b"\0")
-        return digest.hexdigest()[:16]
-
-    def multi_doc_discovery_build_hash_from_zipfile(self, zipfile_name):
-        """The BuildHash a content-addressed source zip name carries."""
-        prefix, suffix = MULTI_DOC_DISCOVERY_ZIP_PREFIX, ".zip"
-        build_hash = zipfile_name[len(prefix) : -len(suffix)]
-        if (
-            not zipfile_name.startswith(prefix)
-            or not zipfile_name.endswith(suffix)
-            or len(build_hash) != 16
-        ):
-            raise ValueError(
-                f"not a content-addressed multi-doc discovery source zip: {zipfile_name}"
-            )
-        return build_hash
-
-    def multi_doc_discovery_source_zipfile_name(self, members=None):
-        """The content-addressed name of the multi-doc discovery source zip."""
-        build_hash = self.multi_doc_discovery_build_hash(members)
-        return f"{MULTI_DOC_DISCOVERY_ZIP_PREFIX}{build_hash}.zip"
-
-    def package_multi_doc_discovery_source(self):
-        """Package multi-doc discovery source code for CodeBuild to build Docker image.
-
-        CodeBuild downloads this zip and uses the inline buildspec to create a Docker
-        image containing lib/idp_common_pkg and src/lambda/multi_doc_discovery/*.py.
-        """
-        self.console.print(
-            "[bold cyan]📦 Packaging multi-doc discovery source for Docker builds[/bold cyan]"
-        )
-
-        # One member list feeds both the zip and BuildHash, and the zip is named
-        # by that hash (#1856). BuildHash is what decides whether the stack
-        # rebuilds the image and is the image's tag, so it has to cover exactly
-        # what the image is built from; and the S3 key has to change whenever
-        # the contents do, or the skip-if-present upload below keeps serving an
-        # older zip to CodeBuild under the new tag.
-        members = self.multi_doc_discovery_source_members()
-        zipfile_name = self.multi_doc_discovery_source_zipfile_name(members)
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
-
-        os.makedirs(".aws-sam", exist_ok=True)
-        self.console.print(
-            f"[cyan]Creating multi-doc discovery source zip: {zipfile_name}[/cyan]"
-        )
-
-        with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for file_path, arcname in members:
-                zipf.write(file_path, arcname)
-
-        self.console.print(
-            f"[green]✅ Created multi-doc discovery source zip ({os.path.getsize(zipfile_path) / 1024 / 1024:.2f} MB)[/green]"
-        )
-
-        # Upload to S3
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
-        try:
-            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-            self.console.print(
-                f"[green]Multi-doc discovery source already in S3: {zipfile_name}[/green]"
-            )
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                self.console.print(
-                    f"[cyan]Uploading multi-doc discovery source to S3: {s3_key}[/cyan]"
-                )
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        "[green]✅ Uploaded multi-doc discovery source to S3[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]❌ Error uploading multi-doc discovery source: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
-                self.console.print(
-                    f"[red]❌ Error checking S3 for multi-doc discovery source: {e}[/red]"
-                )
-                sys.exit(1)
-
-        return zipfile_name
+        return bundle.key
 
     def _upload_template_to_s3(self, template_path, s3_key, description):
-        """Helper method to upload template to S3 with error handling"""
+        """Helper method to upload template to S3 with error handling.
+
+        A template holding a non-ASCII character (see ``template_ascii``) is
+        refused before anything is uploaded, like any other upload failure.
+        """
         self.console.print(f"[cyan]Uploading {description} to S3: {s3_key}[/cyan]")
         try:
+            check_template_file(template_path)
+            image_publish.refuse_unresolved_tokens_in_file(
+                Path(template_path), description
+            )
             self.s3_client.upload_file(template_path, self.bucket, s3_key)
             self.console.print(f"[green]✅ {description} uploaded successfully[/green]")
         except Exception as e:
@@ -1793,6 +2252,15 @@ STDERR:
         feature_dirs = [
             Path(d) for d in self._bundled_feature_dirs() if Path(d).is_dir()
         ]
+        # The image stage decided which extensions cannot be published
+        # (extensions_missing_images); they get no template and no catalog entry.
+        missing = self.extensions_missing_images(feature_dirs)
+        if missing:
+            self.log_verbose(
+                "Not publishing extensions whose images were left out: "
+                + ", ".join(sorted(Path(d).name for d in missing))
+            )
+            feature_dirs = [d for d in feature_dirs if str(d) not in missing]
         if not feature_dirs:
             self.log_verbose(
                 "No bundled feature directories found — skipping sample-feature "
@@ -1876,19 +2344,24 @@ STDERR:
     # anything not listed falls back to a filename-derived name + generic
     # description (and a folder-name-convention config lookup), so newly added
     # samples are still indexed automatically. Each value is
-    # (name, description, configId) where configId is the config_library/unified
-    # preset folder the sample is designed for, or None if unassociated.
+    # (name, description, configId) where configId is the configuration profile
+    # the sample is designed for: a stack-managed profile
+    # (config_library/managed_config/<id>), which every stack already has, or a
+    # config_library/unified preset the UI imports under that name; None if
+    # unassociated. The lending packet names lending-package-pipeline rather than
+    # the lending-package-sample preset it is generated from, so uploading it uses
+    # the managed profile instead of importing a second copy of the same classes.
     _SAMPLE_OVERRIDES = {
         "lending_package.pdf": (
             "Lending Package",
             "Multi-page mortgage loan packet (application, pay stubs, W-2, bank "
             "statements) — a multi-class packet for testing classification + extraction.",
-            "lending-package-sample",
+            "lending-package-pipeline",
         ),
         "lending_package-long.pdf": (
             "Lending Package (long)",
             "Longer multi-page mortgage loan packet variant.",
-            "lending-package-sample",
+            "lending-package-pipeline",
         ),
         "insurance_package.pdf": (
             "Insurance Package",
@@ -1981,7 +2454,7 @@ STDERR:
         (code samples, lambda hooks) are skipped. Called alongside
         write_catalog_file so it rides the same config_library sync to the
         ConfigurationBucket. Each entry's ``s3Key`` matches where
-        upload_samples() / CopySampleFiles land the binary in the stack's
+        upload_samples() / CopySampleFilesG2 land the binary in the stack's
         ConfigurationBucket (``samples/<file>``), and ``configId`` records the
         associated config_library/unified preset (or None), so the UI can offer
         to import + use the matching config when the sample is launched.
@@ -2090,7 +2563,7 @@ STDERR:
     def generate_sample_file_list(self):
         """List of sample document files (relative to samples/) for copying.
 
-        Consumed by the deploy-time CopySampleFiles custom resource
+        Consumed by the deploy-time CopySampleFilesG2 custom resource
         (<SAMPLE_FILES_LIST_TOKEN>) so ConfigurationCopyFunction copies each
         binary from the artifacts bucket into the stack's ConfigurationBucket
         under samples/.
@@ -2103,7 +2576,7 @@ STDERR:
         Mirrors upload_config_library, but uploads only the curated document
         files (see iter_sample_files) to
         s3://{bucket}/{prefix_and_version}/samples/. The deploy-time
-        CopySampleFiles custom resource then copies them into the stack's
+        CopySampleFilesG2 custom resource then copies them into the stack's
         ConfigurationBucket under samples/, where the samples-manifest s3Key
         values point and the upload_resolver reads them.
         """
@@ -2219,6 +2692,63 @@ STDERR:
             sys.exit(1)
         return mode
 
+    # Mirrors SERVICE_ROLES in idp_common.workflows.api and the manifest schema.
+    _WORKFLOW_SERVICE_ROLES = (
+        "case-starter",
+        "designer",
+        "policy-librarian",
+        "verdict-confirmer",
+    )
+
+    def _marketplace_workflow_service_roles(self, item):
+        """``{"workflowServiceRoles": [...]}`` for one marketplace entry, or ``{}``.
+
+        Absent means the extension declares none, so its entry carries no list. An
+        unrecognised or repeated role is a hard error: the list is what the host
+        checks a registration against, and a silently dropped entry would refuse a
+        role the extension needs, while a silently kept one would grant one nobody
+        reviewed.
+        """
+        raw = item.get("workflowServiceRoles")
+        if raw is None or raw == []:
+            return {}
+        if (
+            not isinstance(raw, list)
+            or not all(isinstance(r, str) for r in raw)
+            or len(set(raw)) != len(raw)
+            or not set(raw) <= set(self._WORKFLOW_SERVICE_ROLES)
+        ):
+            self.log_error(
+                f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                f"{item.get('featureId')!r} has workflowServiceRoles={raw!r}; it "
+                f"must be a list of distinct values from "
+                f"{', '.join(self._WORKFLOW_SERVICE_ROLES)}."
+            )
+            sys.exit(1)
+        return {"workflowServiceRoles": sorted(raw)}
+
+    def _marketplace_host_value_sources(self, item):
+        """``{"hostValueSources": ["exports", "ssm"]}`` for one marketplace entry, or
+        ``{}``.
+
+        The seller states it, as for ``workflowServiceRoles``, because this publish
+        never sees a marketplace extension's template. Declare it only for a
+        published release whose template declares ``HostValueSource``: the host
+        passes that parameter at install, and CloudFormation refuses a parameter
+        the template lacks. Anything but exactly the two sources is a hard error.
+        """
+        raw = item.get("hostValueSources")
+        if raw is None or raw == []:
+            return {}
+        if not isinstance(raw, list) or sorted(raw) != ["exports", "ssm"]:
+            self.log_error(
+                f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                f"{item.get('featureId')!r} has hostValueSources={raw!r}; it must "
+                "be [exports, ssm], or absent for a template without HostValueSource."
+            )
+            sys.exit(1)
+        return {"hostValueSources": ["exports", "ssm"]}
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2292,6 +2822,12 @@ STDERR:
                     # authority; the extension degrades to serving so it can't lock
                     # a paying customer out. See docs/feature-platform.md.
                     "licenseMode": self._marketplace_license_mode(item),
+                    # The Workflow API service roles the extension declares; the
+                    # host's registerFeature refuses a request beyond them.
+                    **self._marketplace_workflow_service_roles(item),
+                    # Whether the extension's template accepts HostValueSource=ssm,
+                    # which the host then passes at install.
+                    **self._marketplace_host_value_sources(item),
                     # Schema 1.1: explicit per-region bucket + version-free
                     # template key. Always present (possibly empty) so the host
                     # reads exactly one shape.
@@ -2521,7 +3057,37 @@ STDERR:
             "artifactBucket": self.bucket,
             "artifactPrefix": f"{self.prefix}/extensions/{manifest.featureId}",
         }
+        catalog_entry.update(self._oss_workflow_service_roles(manifest))
+        catalog_entry.update(self._oss_host_value_sources(feature_dir, manifest))
         return file_list, catalog_entry
+
+    @staticmethod
+    def _oss_host_value_sources(feature_dir, manifest):
+        """``{"hostValueSources": ["exports", "ssm"]}`` when the extension's template
+        declares ``HostValueSource``, or ``{}``.
+
+        The host's getFeatureLaunchUrl reads it from the catalog entry and then
+        passes ``HostValueSource=ssm`` at install; without it the template's
+        default, ``exports``, applies (idp_feature_sdk.host_values).
+        """
+        from idp_feature_sdk import host_values
+
+        template = Path(feature_dir) / manifest.template.path
+        if not template.is_file():
+            return {}
+        return host_values.manifest_fields(template)
+
+    @staticmethod
+    def _oss_workflow_service_roles(manifest):
+        """``{"workflowServiceRoles": [...]}`` from a validated manifest, or ``{}``.
+
+        The Workflow API service roles the extension declares, which the host's
+        registerFeature reads as the set it may register. Present only when the
+        manifest declares some, so an entry without it means "declares none". The
+        manifest schema has already refused an unknown or repeated role.
+        """
+        roles = list(manifest.workflowServiceRoles or [])
+        return {"workflowServiceRoles": sorted(roles)} if roles else {}
 
     def _upload_sample_feature_artifacts(
         self, feature_dir, manifest, bundle_path, packaged_template_path=None
@@ -2589,10 +3155,39 @@ STDERR:
         baked_text = template_text.replace("<FEATURE_VERSION_TOKEN>", version).replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_root
         )
+        # The extension's own image bootstrap: the inline code, the release's
+        # images.json and the bucket and prefix holding the layout.
+        baked_text = self.bake_feature_bootstrap(baked_text)
+        # The extension's images are keyed by its directory in images.json.
+        scope = (Path(feature_dir) / manifest.template.path).parent.name
+        # The baked values enter here, so the checks run on the baked text.
+        try:
+            baked_text = self.stamp_image_digests(
+                baked_text, f"{feature_id} template.yaml", scope=scope
+            )
+            self.refuse_unresolved_tokens(baked_text, f"{feature_id} template.yaml")
+            check_template_text(baked_text, f"{feature_id} template.yaml")
+        except NonAsciiTemplateError as e:
+            self.log_error(str(e))
+            sys.exit(1)
+        except Exception as e:  # noqa: BLE001 - a digest or token refusal
+            self.log_error(str(e))
+            sys.exit(1)
         _put(
             baked_text.encode("utf-8"),
             "template.yaml",
             "application/x-yaml",
+        )
+        self.published_extension_templates.append(
+            {
+                "featureId": feature_id,
+                "version": version,
+                "extensionBase": extension_root,
+                "templateKey": f"{extension_root}/template.yaml",
+                "workflowServiceRoles": bool(
+                    getattr(manifest, "workflowServiceRoles", None)
+                ),
+            }
         )
 
         _upload(
@@ -2664,6 +3259,13 @@ STDERR:
                 "listingUrl": manifest.marketplace.listingUrl,
             },
         }
+        # hostValueSources, from the template's HostValueSource parameter: a host
+        # of 0.7.0 or later then passes HostValueSource=ssm at install.
+        from idp_feature_sdk import host_values
+
+        manifest_data.update(
+            host_values.manifest_fields(host_values.load_template_text(baked_text))
+        )
         _put(
             json.dumps(manifest_data, indent=2, sort_keys=True).encode("utf-8"),
             f"{version_root}/manifest.json",
@@ -2696,19 +3298,11 @@ STDERR:
     def build_main_template(
         self,
         webui_zipfile,
-        unified_source_zipfile,
         components_needing_rebuild,
         sample_features_hash="",
         sample_features_list=None,
-        multi_doc_discovery_source_zipfile=None,
     ):
         """Build and package main template with smart detection.
-
-        ``multi_doc_discovery_source_zipfile`` is the name
-        :meth:`package_multi_doc_discovery_source` returned. The template's
-        BuildHash and source-zip key are both taken from it, so the template
-        names the object that was uploaded; it is derived afresh only for a
-        caller that packaged nothing.
 
         ``sample_features_hash`` / ``sample_features_list`` carry the result of
         :meth:`build_and_upload_sample_features` so the main template's
@@ -2727,11 +3321,10 @@ STDERR:
                     raise Exception("Python syntax validation failed")
 
                 # Build main template with progress indicator
-                # Lambda functions now use Lambda Layers instead of bundled dependencies
                 cmd = [
                     "sam",
                     "build",
-                    "--parallel",  # Safe with Lambda Layers
+                    "--parallel",
                     "--template-file",
                     "template.yaml",
                 ]
@@ -2786,7 +3379,7 @@ STDERR:
                 config_files_json = json.dumps(config_files_list)
 
                 # Sample document file list + content hash for the deploy-time
-                # CopySampleFiles custom resource. Hash over the curated files'
+                # CopySampleFilesG2 custom resource. Hash over the curated files'
                 # contents so a changed sample (even without a rename)
                 # re-triggers the copy into the ConfigurationBucket.
                 sample_files_list = self.generate_sample_file_list()
@@ -2798,12 +3391,6 @@ STDERR:
                 samples_hash = hashlib.sha256(
                     sample_hash_material.encode()
                 ).hexdigest()[:16]
-
-                # Extract content-based hash from unified source zipfile name for ImageVersion
-                # Format: unified-source-{hash}.zip -> extract {hash}
-                unified_image_version = unified_source_zipfile.replace(
-                    "unified-source-", ""
-                ).replace(".zip", "")
 
                 # Get various hashes
                 workforce_url_file = "src/lambda/get-workforce-url/index.py"
@@ -2824,16 +3411,6 @@ STDERR:
                     self.get_file_checksum(cognito_client_file)[:16]
                     if os.path.exists(cognito_client_file)
                     else ""
-                )
-
-                # The multi-doc discovery image's BuildHash and its source zip's
-                # key both come from the zip the packager uploaded.
-                if multi_doc_discovery_source_zipfile is None:
-                    multi_doc_discovery_source_zipfile = (
-                        self.multi_doc_discovery_source_zipfile_name()
-                    )
-                multi_doc_build_hash = self.multi_doc_discovery_build_hash_from_zipfile(
-                    multi_doc_discovery_source_zipfile
                 )
 
                 # Replace tokens in template
@@ -2864,22 +3441,6 @@ STDERR:
                     "<PUBLIC_ARTIFACTS_BUCKET_TOKEN>": self.bucket,
                     "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>": self.prefix,
                     "<WEBUI_ZIPFILE_TOKEN>": webui_zipfile,
-                    "<UNIFIED_SOURCE_ZIPFILE_TOKEN>": unified_source_zipfile,
-                    # Unified image version extracted from source zipfile hash
-                    "<UNIFIED_IMAGE_VERSION>": unified_image_version,
-                    # Lambda Layer zip filenames
-                    "<IDP_COMMON_BASE_LAYER_ZIP>": self._layer_arns.get("base", {}).get(
-                        "zip_name", "idp-common-base.zip"
-                    ),
-                    "<IDP_COMMON_REPORTING_LAYER_ZIP>": self._layer_arns.get(
-                        "reporting", {}
-                    ).get("zip_name", "idp-common-reporting.zip"),
-                    "<IDP_COMMON_AGENTS_LAYER_ZIP>": self._layer_arns.get(
-                        "agents", {}
-                    ).get("zip_name", "idp-common-agents.zip"),
-                    "<IDP_COMMON_MULTI_DOC_DISCOVERY_LAYER_ZIP>": self._layer_arns.get(
-                        "multi_document_discovery", {}
-                    ).get("zip_name", "idp-common-multi_document_discovery.zip"),
                     "<HASH_TOKEN>": self.get_directory_checksum("./lib")[:16],
                     "<LAMBDA_HASH_TOKEN>": self.get_directory_checksum(
                         "./src/lambda/agentcore_gateway_manager"
@@ -2899,7 +3460,7 @@ STDERR:
                     ).hexdigest()[:16],
                     "<CONFIG_FILES_LIST_TOKEN>": config_files_json,
                     # Sample document binaries copied into the ConfigurationBucket
-                    # under samples/ at deploy time (CopySampleFiles).
+                    # under samples/ at deploy time (CopySampleFilesG2).
                     "<SAMPLES_HASH_TOKEN>": samples_hash,
                     "<SAMPLE_FILES_LIST_TOKEN>": sample_files_json,
                     "<WORKFORCE_URL_HASH_TOKEN>": workforce_url_hash,
@@ -2917,61 +3478,49 @@ STDERR:
                     "<w2_dataset_deployer_HASH_TOKEN>": self.get_directory_checksum(
                         "src/lambda/w2_dataset_deployer"
                     )[:16],
-                    # BuildHash is the only property of the multi-doc
-                    # DockerBuildRun custom resource that changes between
-                    # publishes, so it alone decides whether a stack update
-                    # rebuilds the image, and it is the image tag. It is the
-                    # content hash of exactly the files the source zip holds,
-                    # and the zip is named by the same hash, so the build always
-                    # receives the inputs its tag describes (#1856). Covering
-                    # only the handler and its build inputs let a change to
-                    # idp_common alone leave the deployed image unchanged on an
-                    # in-place upgrade (a fresh create always builds).
-                    "<MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>": multi_doc_build_hash,
-                    "<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>": (
-                        multi_doc_discovery_source_zipfile
-                    ),
+                    "<extractbenchpro_dataset_deployer_HASH_TOKEN>": self.get_directory_checksum(
+                        "src/lambda/extractbenchpro_dataset_deployer"
+                    )[:16],
                     "<SAMPLE_FEATURES_HASH_TOKEN>": sample_features_hash,
                     "<SAMPLE_FEATURES_LIST_TOKEN>": json.dumps(
                         sample_features_list or []
                     ),
+                    **self.image_bootstrap_replacements(template_content),
                 }
-
-                # Debug: show layer ARNs being used
-                self.console.print(
-                    f"[dim]Layer ARNs for token replacement: {list(self._layer_arns.keys())}[/dim]"
-                )
-                for layer_name, layer_info in self._layer_arns.items():
-                    self.console.print(
-                        f"[dim]  {layer_name}: {layer_info.get('zip_name', 'NOT SET')}[/dim]"
-                    )
 
                 self.log_verbose("Inline edit main template to replace:")
                 for token, value in replacements.items():
                     self.log_verbose(f"   {token} with: {value}")
                     template_content = template_content.replace(token, value)
 
-                # Write the modified template to the build directory
                 build_packaged_template_path = ".aws-sam/build/idp-main.yaml"
+                template_content = self.stamp_image_digests(
+                    template_content, "the main template"
+                )
+                self.refuse_unresolved_tokens(template_content, "the main template")
+
+                # Write the modified template to the build directory
                 with open(build_packaged_template_path, "w") as f:
                     f.write(template_content)
 
+                # `sam package` below uploads the nested templates `sam build`
+                # copied beside this one, so they are stamped and checked here
+                # with it; the substituted tokens enter at this point too.
+                check_template_text(template_content, build_packaged_template_path)
+                for nested_path in nested_build_templates(
+                    template_content, ".aws-sam/build"
+                ):
+                    nested_text = Path(nested_path).read_text(encoding="utf-8")
+                    stamped = self.stamp_image_digests(nested_text, nested_path)
+                    self.refuse_unresolved_tokens(stamped, nested_path)
+                    if stamped != nested_text:
+                        Path(nested_path).write_text(stamped, encoding="utf-8")
+                    check_template_file(nested_path)
+
                 # Package the template from the build directory with progress indicator
-                self.confirm_bucket_owner_before_external_upload("sam package")
                 original_cwd = os.getcwd()
                 os.chdir(".aws-sam/build")
-                cmd = [
-                    "sam",
-                    "package",
-                    "--template-file",
-                    "idp-main.yaml",
-                    "--output-template-file",
-                    "../../.aws-sam/idp-main.yaml",
-                    "--s3-bucket",
-                    self.bucket,
-                    "--s3-prefix",
-                    self.prefix_and_version,
-                ]
+                cmd = self.main_package_command("idp-main.yaml")
                 self.log_verbose(
                     f"Running main template SAM package command: {' '.join(cmd)}"
                 )
@@ -3229,9 +3778,69 @@ STDERR:
         self._component_checksum_cache[cache_key] = result
         return result
 
+    def image_bootstrap_replacements(self, template_content=""):
+        """The tokens of the image bootstrap in a template.
+
+        ``<IMAGE_BOOTSTRAP_CODE_TOKEN>`` becomes the inline code, built from the
+        checkout being published (the working directory), as one double-quoted YAML
+        scalar. The two manifest tokens name the published image list's
+        content-addressed key (``.../images/manifests/sha256-<hex>.json``, which a
+        re-publish of the version cannot replace) and its SHA-256
+        (``publish_image_layout``); a publish with no image leaves both empty, and
+        the bootstrap then copies nothing.
+        """
+        upload = getattr(self, "layout_upload", None)
+        replacements = {
+            "<IMAGES_MANIFEST_KEY_TOKEN>": upload.manifest_key if upload else "",
+            "<IMAGES_MANIFEST_SHA256_TOKEN>": upload.manifest_sha256 if upload else "",
+        }
+        if image_bootstrap_inline.PLACEHOLDER in template_content:
+            code = image_bootstrap_inline.build_inline_code(Path.cwd())
+            replacements[image_bootstrap_inline.PLACEHOLDER] = (
+                image_bootstrap_inline.yaml_scalar(code)
+            )
+        return replacements
+
+    def bake_feature_bootstrap(self, text):
+        """``text`` (an extension template) with its image bootstrap's tokens set.
+
+        An extension stack copies its own images from the release's layout with the
+        main stack's bootstrap: the same inline code, the same ``images.json`` (it
+        lists every image of the release, and the extension's ``Stacks`` property
+        selects its own), and the artifacts bucket and prefix the layout is under,
+        which the bootstrap's role may read. The template has been through
+        ``sam package`` by now, which may quote a value, so the code token is
+        replaced together with any quotes around it: the code is one JSON string,
+        which is a complete YAML double-quoted scalar.
+        """
+        replacements = self.image_bootstrap_replacements(text)
+        return image_publish.bake_bootstrap_tokens(
+            text,
+            code=replacements.get(image_bootstrap_inline.PLACEHOLDER),
+            manifest_key=replacements["<IMAGES_MANIFEST_KEY_TOKEN>"],
+            manifest_sha256=replacements["<IMAGES_MANIFEST_SHA256_TOKEN>"],
+            bucket=self.bucket,
+            prefix=self.prefix,
+        )
+
     def get_component_dependencies(self):
         """Map each component to its dependencies for smart rebuild detection"""
-        main_deps = ["./src", "template.yaml", "./config_library", LIB_DEPENDENCY]
+        # The image bootstrap's inline code is built from these files, so an edit
+        # to any of them must rebuild the main template.
+        bootstrap_sources = [
+            "./" + str(image_bootstrap_inline.SOURCE_DIR_IN_CHECKOUT / name)
+            for name in image_bootstrap_inline.SOURCE_NAMES
+        ]
+        main_deps = [
+            "./src",
+            "template.yaml",
+            "./config_library",
+            LIB_DEPENDENCY,
+            *bootstrap_sources,
+            # The digests stamped into the main template and its nested copies,
+            # and the manifest hash ImageBootstrap checks.
+            os.path.join(IMAGE_LAYOUT_DIR, image_publish.IMAGES_MANIFEST),
+        ]
 
         dependencies = {
             # Main template components
@@ -3248,16 +3857,13 @@ STDERR:
             ],
             "nested/multi-doc-discovery": [
                 LIB_DEPENDENCY,
-                # The build-run custom resource's handler, shared with the
-                # unified pattern (#1824).
-                "src/lambda/start_codebuild",
                 "nested/multi-doc-discovery/template.yaml",
-                # The container image's build inputs. Without these two, a
-                # Dependabot bump to requirements.txt (or a Dockerfile change)
-                # would not invalidate the checksum, so the smart-rebuild logic
-                # would skip the component and keep shipping the old image.
-                *MULTI_DOC_DISCOVERY_BUILD_INPUTS,
                 "src/lambda/multi_doc_discovery",
+            ],
+            # Workflows (EnableWorkflows=true only).
+            "nested/workflows": [
+                "nested/workflows/src/workflows_api",
+                "nested/workflows/template.yaml",
             ],
             # Unified pattern (combines BDA + Pipeline)
             "patterns/unified": [
@@ -3265,11 +3871,6 @@ STDERR:
                 "patterns/unified/src",
                 "patterns/unified/template.yaml",
                 "patterns/unified/statemachine",
-                "patterns/unified/buildspec.yml",
-                "Dockerfile.optimized",
-                # CodeBuildTrigger's handler (DockerBuildRun), shared with the
-                # multi-doc-discovery stack (#1824).
-                "src/lambda/start_codebuild",
             ],
             # Feature Platform plumbing nested stack — InstalledFeatures DDB
             # table + AppSync resolvers/Lambdas. Deployed only when
@@ -3300,12 +3901,6 @@ STDERR:
                 checksums[dep] = self.get_source_files_checksum(dep)
             elif record_missing:
                 checksums[dep] = ""
-        if component == "nested/multi-doc-discovery":
-            checksums[MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP] = (
-                self.multi_doc_discovery_build_hash(
-                    self.multi_doc_discovery_source_members(require_build_inputs=False)
-                )
-            )
         return checksums
 
     def get_components_needing_rebuild(self):
@@ -3397,10 +3992,10 @@ STDERR:
         """Clear build cache for a specific component.
 
         For main component, only clears the 'build' subdirectory to preserve
-        the 'layers' subdirectory which contains Lambda layer zips.
+        the image layout and caches under .aws-sam/images.
         """
         if component == "main":
-            # For main, only clear the build subdirectory, NOT the layers directory
+            # For main, only clear the build subdirectory, NOT .aws-sam/images
             sam_build_dir = ".aws-sam/build"
             if os.path.exists(sam_build_dir):
                 self.log_verbose(
@@ -3445,6 +4040,25 @@ STDERR:
                         return False
         return True
 
+    def _resolve_lint_tool(self, spec):
+        """The command that runs a pinned linter, or None after reporting why not.
+
+        ``spec`` is ``(tool, package, Makefile variable)``; see
+        `resolve_pinned_tool`.
+        """
+        tool, package, variable = spec
+        pin = read_makefile_pin(variable)
+        try:
+            command, how = resolve_pinned_tool(
+                tool, package, pin, pin_source=f"{variable} in the Makefile"
+            )
+        except PinnedToolUnavailable as e:
+            self.console.print(f"[red]❌ Cannot run {tool}:[/red]")
+            self.console.print(str(e), style="red", markup=False)
+            return None
+        self.console.print(f"[dim]Using {how}[/dim]")
+        return command
+
     def _validate_python_linting(self):
         """Validate Python linting"""
         if not self.lint_enabled:
@@ -3452,8 +4066,12 @@ STDERR:
 
         self.console.print("[cyan]🔍 Running Python linting...[/cyan]")
 
+        ruff = self._resolve_lint_tool(RUFF_TOOL)
+        if ruff is None:
+            return False
+
         # Run ruff check (same as GitLab CI lint-cicd)
-        result = subprocess.run(["ruff", "check"], capture_output=True, text=True)
+        result = subprocess.run([*ruff, "check"], capture_output=True, text=True)
         if result.returncode != 0:
             self.console.print("[red]❌ Ruff linting failed![/red]")
             self.console.print(result.stdout, style="red", markup=False)
@@ -3461,7 +4079,7 @@ STDERR:
 
         # Run ruff format check (same as GitLab CI lint-cicd)
         result = subprocess.run(
-            ["ruff", "format", "--check"], capture_output=True, text=True
+            [*ruff, "format", "--check"], capture_output=True, text=True
         )
         if result.returncode != 0:
             self.console.print("[red]❌ Code formatting check failed![/red]")
@@ -3480,13 +4098,12 @@ STDERR:
             "[cyan]🔍 Running CloudFormation linting (cfn-lint) on packaged templates...[/cyan]"
         )
 
-        # Check if cfn-lint is installed
-        if not shutil.which("cfn-lint"):
-            self.console.print(
-                "[yellow]⚠️  cfn-lint not installed, skipping CloudFormation linting[/yellow]"
-            )
-            self.console.print("[dim]Install with: pip install cfn-lint[/dim]")
-            return True
+        # A linter that is not there is a failure, not a skip: reporting success
+        # over a check that never ran is what made a missing cfn-lint invisible
+        # in a publish log. `--lint off` is the explicit way to skip it.
+        cfn_lint = self._resolve_lint_tool(CFN_LINT_TOOL)
+        if cfn_lint is None:
+            return False
 
         all_errors = []
         all_warnings = []
@@ -3555,7 +4172,7 @@ STDERR:
             self.log_verbose(f"Linting {template_name}: {template_path}")
 
             result = subprocess.run(
-                ["cfn-lint", template_path], capture_output=True, text=True
+                [*cfn_lint, template_path], capture_output=True, text=True
             )
 
             if result.returncode != 0:
@@ -3624,371 +4241,6 @@ STDERR:
         combined = "\n".join(checksums)
         return hashlib.sha256(combined.encode()).hexdigest()[:8]
 
-    # Every layer must carry these, or the Lambdas attached to it cannot import.
-    # ``idp_common`` is installed by uv from ``./lib/idp_common_pkg``; ``idp_sdk``
-    # is copied in afterwards. Both are first-party, so neither can arrive as a
-    # transitive dependency of something else.
-    REQUIRED_LAYER_PACKAGES = ("idp_common", "idp_sdk")
-
-    def _layer_payload_findings(self, present):
-        """Which required packages are missing from a set of layer paths.
-
-        ``present`` is an iterable of ``python/...``-relative paths, from either
-        a build directory or a zip's namelist.
-        """
-        present = list(present)
-        return [
-            pkg
-            for pkg in self.REQUIRED_LAYER_PACKAGES
-            if not any(
-                p == f"python/{pkg}/__init__.py" or p.startswith(f"python/{pkg}/")
-                for p in present
-            )
-        ]
-
-    def _s3_object_matches_local(self, s3_key, local_path):
-        """Whether the object at ``s3_key`` is the same artifact as ``local_path``.
-
-        ⚠️ Compared by size, because a shared key is not a shared build. Layer
-        keys carry the source hash, so two machines publishing the same sources
-        to one bucket under one VERSION write the same key — and the second
-        one's upload used to be skipped on mere existence, leaving whatever the
-        first uploaded as the artifact. That is how a payload-less object
-        outlived the local zip that would have replaced it: 50,327,529 bytes
-        against the 66,436,423 the good build produces.
-
-        **Why not a digest.** Comparing a SHA256 the publisher would have to
-        store as object metadata — it stores none today, and the ETag is no
-        substitute because every layer exceeds the multipart threshold — is
-        the stronger check and is the wrong one here, because these archives are
-        not byte-reproducible: ``zipfile`` records each member's mtime, and a
-        fresh ``uv pip install`` into a new staging directory gives every file a
-        new one. Measured — same sources, two builds, identical size, different
-        digest — so a digest comparison would mismatch on every machine and on
-        every rebuild, re-uploading all four layers on each publish. That is
-        precisely the tens-of-megabytes cost the existence check was added to
-        avoid. Size survives that, since the timestamp fields are fixed-width.
-
-        **What this does not cover.** A remote object of identical length whose
-        contents differ is adopted. For an archive this run BUILT that cannot
-        happen — the caller uploads unconditionally on provenance rather than
-        consulting this — so the residual is limited to a REUSED local archive
-        racing a same-sized impostor at its key, which no shape of this incident
-        produces. It fails in the safe direction otherwise: a missing object, or
-        any answer that cannot be read as a size, counts as "does not match" and
-        the caller uploads.
-        """
-        try:
-            response = self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "404":
-                return False
-            raise
-        try:
-            return int(response["ContentLength"]) == os.path.getsize(local_path)
-        except (KeyError, TypeError, ValueError, OSError):
-            return False
-
-    def _layer_zip_payload_missing(self, layer_zip_path):
-        """Which required packages a zip on disk lacks; `[]` if it is complete.
-
-        The non-raising form, for the callers that heal rather than fail: the
-        same-hash reuse branch and the two discovery paths all have a rebuild
-        available, so for them a missing payload is a reason to discard the
-        file, not to end the publish. An unreadable archive counts as missing
-        everything — it cannot ship either way.
-        """
-        try:
-            with zipfile.ZipFile(layer_zip_path) as zf:
-                return self._layer_payload_findings(zf.namelist())
-        except (zipfile.BadZipFile, OSError):
-            return list(self.REQUIRED_LAYER_PACKAGES)
-
-    def _assert_layer_zip_is_complete(self, layer_zip_path, layer_name):
-        """Refuse a layer zip that is missing a first-party package.
-
-        ⚠️ This is the check whose absence froze a deployment's whole reporting
-        plane for five days. The zip name encodes only a source hash, so the
-        paths that decide a layer is usable matched on the filename and never
-        looked inside. One reporting zip was produced without ``idp_common``
-        (its three sibling layers in the same run were fine), and the same-hash
-        reuse branch then returned that cached file on every later publish. The
-        name folds BOTH first-party trees — ``lib/idp_common_pkg`` and
-        ``lib/idp_sdk`` — so an edit to either moves it; what kept the artifact
-        alive was a deployment re-publishing one release, which edits neither.
-
-        The functions attached to it failed at import, so nothing logged a
-        handler error and the Step Functions workflows still reported SUCCEEDED
-        — the reporting save is a side path. Document volume and cost simply
-        stopped being recorded, which presents as an empty dashboard rather than
-        as a broken build.
-
-        Raising is right for the caller that has already written the artifact:
-        the build genuinely produced something unusable and there is nothing
-        left to fall back to. Callers with a rebuild available — same-hash
-        reuse, and both discovery paths — use
-        ``_layer_zip_payload_missing`` and heal instead.
-        """
-        try:
-            with zipfile.ZipFile(layer_zip_path) as zf:
-                missing = self._layer_payload_findings(zf.namelist())
-        except zipfile.BadZipFile as exc:
-            raise Exception(
-                f"Layer '{layer_name}' zip is corrupt ({layer_zip_path}): {exc}. "
-                "Delete it and re-run to force a rebuild."
-            ) from exc
-
-        if missing:
-            raise Exception(
-                f"Layer '{layer_name}' is missing first-party "
-                f"package(s): {', '.join(missing)} ({layer_zip_path}).\n"
-                "Any Lambda attached to it will fail at import with "
-                "ModuleNotFoundError, which does NOT fail the workflow that "
-                "invokes it.\n"
-                f"Remove {layer_zip_path} and re-run to force a clean rebuild."
-            )
-
-    def build_lambda_layer(self, layer_name, layer_extras):
-        """Build a single Lambda layer with specified extras.
-
-        The hash is computed from:
-        1. Source code hash of lib/idp_common_pkg (to detect when source changes)
-        2. Layer content hash AFTER removing boto packages (to verify installed content)
-
-        This dual-hash approach ensures:
-        - When source changes, old layer zips won't be reused (source hash differs)
-        - Layer content is accurately reflected (content hash)
-
-        Layer zip naming: idp-common-{name}-{source_hash[:8]}-{content_hash[:8]}.zip
-
-        Args:
-            layer_name: Name of the layer (e.g., 'base', 'reporting', 'agents')
-            layer_extras: List of extras to install (e.g., ['docs_service', 'image'])
-
-        Returns:
-            Tuple of (layer_zip_path, layer_zip_name)
-        """
-        try:
-            # Create layer directory structure
-            layer_build_dir = os.path.join(".aws-sam", "layers", f"{layer_name}-build")
-            layer_python_dir = os.path.join(layer_build_dir, "python")
-
-            # Clean and recreate directories
-            if os.path.exists(layer_build_dir):
-                shutil.rmtree(layer_build_dir)
-            os.makedirs(layer_python_dir, exist_ok=True)
-
-            # Clean idp_common_pkg build artifacts to prevent stale .dist-info conflicts
-            # (setuptools fails with "File exists" if old build/ dir has stale .dist-info)
-            for clean_dir in [
-                os.path.join("lib", "idp_common_pkg", "build"),
-                os.path.join("lib", "idp_common_pkg", "dist"),
-            ]:
-                if os.path.exists(clean_dir):
-                    shutil.rmtree(clean_dir)
-
-            # Build pip install command with extras
-            if layer_extras:
-                extras_str = ",".join(layer_extras)
-                install_spec = f"./lib/idp_common_pkg[{extras_str}]"
-            else:
-                install_spec = "./lib/idp_common_pkg"
-
-            # Install dependencies into layer python directory using uv
-            # Use platform-specific flags to ensure x86_64 Lambda compatibility
-            # regardless of the local machine's architecture (e.g., ARM64 Mac)
-            # Note: uv is used instead of pip because uv-created venvs don't include pip,
-            # and uv handles package installation directly without needing pip in the venv.
-            cmd = [
-                "uv",
-                "pip",
-                "install",
-                install_spec,
-                "--python-platform",
-                # manylinux_2_28 (glibc 2.28) matches the Lambda python3.12
-                # runtime (Amazon Linux 2023, glibc 2.34). Required because
-                # pyarrow >= 21 no longer ships manylinux2014 wheels, only
-                # manylinux_2_28. This target still accepts older
-                # manylinux2014 wheels for all other dependencies.
-                "x86_64-manylinux_2_28",
-                "--python-version",
-                "3.12",
-                "--only-binary=:all:",
-                "--no-binary",
-                "idp-common",
-                "--target",
-                layer_python_dir,
-                "--upgrade",
-            ]
-
-            # Show what's being installed
-            extras_info = (
-                f" [{', '.join(layer_extras)}]" if layer_extras else " (core only)"
-            )
-            self.console.print(
-                f"[cyan]Building layer '{layer_name}'{extras_info}...[/cyan]"
-            )
-            self.console.print(f"Installing: {install_spec}", style="dim", markup=False)
-
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode != 0:
-                raise Exception(f"Layer build failed: {result.stderr}")
-
-            # Copy idp_sdk to layers
-            self.console.print("[cyan]  Copying idp_sdk package files...[/cyan]")
-            sdk_source = "./lib/idp_sdk/idp_sdk"
-            sdk_dest = os.path.join(layer_python_dir, "idp_sdk")
-            if os.path.exists(sdk_dest):
-                shutil.rmtree(sdk_dest)
-            shutil.copytree(sdk_source, sdk_dest)
-
-            # Remove Lambda runtime packages (already provided by Lambda runtime)
-            # This saves ~100+ MB per layer and prevents size limit issues
-            self.console.print(
-                "[dim]  Removing packages already included in Lambda runtime (boto3, botocore, etc.)...[/dim]"
-            )
-            runtime_packages = [
-                "boto3",
-                "botocore",
-                "s3transfer",
-                "awscli",
-                "urllib3",  # Included with botocore
-                "jmespath",  # Included with botocore
-                "python_dateutil",  # Included with botocore
-                "dateutil",  # Included with botocore
-            ]
-
-            removed_packages = []
-            for pkg in runtime_packages:
-                # Remove package directories and dist-info directories
-                for pattern in [pkg, f"{pkg}-*", f"{pkg.replace('-', '_')}-*"]:
-                    import glob
-
-                    matches = glob.glob(os.path.join(layer_python_dir, pattern))
-                    for match in matches:
-                        if os.path.isdir(match):
-                            shutil.rmtree(match)
-                            removed_packages.append(os.path.basename(match))
-                        elif os.path.isfile(match):
-                            os.remove(match)
-                            removed_packages.append(os.path.basename(match))
-
-            if removed_packages:
-                self.log_verbose(
-                    f"  Removed Lambda runtime packages: {', '.join(set(removed_packages))}"
-                )
-
-            # Compute SOURCE hash from both idp_common_pkg and idp_sdk
-            common_hash = self.get_source_files_checksum("./lib/idp_common_pkg")[:8]
-            sdk_hash = self.get_source_files_checksum("./lib/idp_sdk")[:8]
-            source_hash = hashlib.sha256(
-                f"{common_hash}{sdk_hash}".encode()
-            ).hexdigest()[:8]
-
-            layer_zip_name = f"idp-common-{layer_name}-{source_hash}.zip"
-            layer_zip_path = os.path.join(".aws-sam", "layers", layer_zip_name)
-
-            # Check if layer with this source hash already exists
-            if os.path.exists(layer_zip_path):
-                # ⚠️ Validate the CACHED zip, not the staging tree — the cached
-                # one is what would ship. This is the branch that turned one bad
-                # artifact into a permanent one: the staging directory was
-                # complete on every later run, and the early return shipped the
-                # poisoned cache entry instead of it.
-                #
-                # On a miss, discard and fall through to rebuild rather than
-                # failing: ``zipfile.ZipFile(..., "w")`` truncates, so the write
-                # below replaces it, which costs one compress where aborting
-                # costs a human an `rm` and a re-run — in CI, a red pipeline
-                # needing a cache purge. Mirrors the discovery paths, which heal
-                # for the same reason.
-                if self._layer_zip_payload_missing(layer_zip_path):
-                    self.console.print(
-                        f"[yellow]Layer {layer_name}: cached {layer_zip_name} is "
-                        "missing first-party code — discarding and rebuilding"
-                        "[/yellow]"
-                    )
-                else:
-                    self.console.print(
-                        f"[green]Layer {layer_name} already built with same source: {layer_zip_name}[/green]"
-                    )
-                    shutil.rmtree(layer_build_dir)
-                    return layer_zip_path, layer_zip_name
-
-            # Verify the STAGING DIRECTORY before zipping it. uv exits 0 having
-            # installed only the dependencies if the local package itself does
-            # not get installed, so a successful return code is not evidence
-            # that the payload is there.
-            #
-            # ⚠️ Deliberately AFTER the cache branch, not before it. A verified
-            # cache hit is served without consulting the staging tree at all,
-            # because the two are independent: a run whose installer misbehaved
-            # — the transient, still-unidentified failure this check exists for
-            # — would otherwise fail a publish that a known-good cached archive
-            # could have served, and that is the same re-publish of an unchanged
-            # release that kept the bad artifact alive. The check still guards
-            # both paths that WRITE a zip: a first build, and the heal above.
-            built_paths = []
-            for root, _dirs, files in os.walk(layer_build_dir):
-                for file in files:
-                    built_paths.append(
-                        os.path.relpath(
-                            os.path.join(root, file), layer_build_dir
-                        ).replace(os.sep, "/")
-                    )
-            missing = self._layer_payload_findings(built_paths)
-            if missing:
-                raise Exception(
-                    f"Layer '{layer_name}' build produced no "
-                    f"{', '.join(missing)} under {layer_python_dir}, although "
-                    "the install reported success. Refusing to package a layer "
-                    "whose Lambdas would fail at import."
-                )
-
-            # Create zip file
-            self.console.print(f"[cyan]Creating layer zip: {layer_zip_name}[/cyan]")
-            with zipfile.ZipFile(layer_zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                for root, dirs, files in os.walk(layer_build_dir):
-                    # Exclude unnecessary files
-                    dirs[:] = [
-                        d for d in dirs if d not in {"__pycache__", "*.dist-info"}
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo", ".dist-info")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, layer_build_dir)
-                        zipf.write(file_path, arcname)
-
-            # Clean up build directory
-            shutil.rmtree(layer_build_dir)
-
-            # Validate what will actually be uploaded. The zip walk skips
-            # several patterns, so a complete build directory does not by itself
-            # guarantee a complete zip.
-            self._assert_layer_zip_is_complete(layer_zip_path, layer_name)
-
-            # ⚠️ Record that this zip was WRITTEN, not reused, so the upload
-            # cannot be skipped on a key that already exists. The S3 object is
-            # what the LayerVersion is built from, and the key carries only the
-            # source hash — so for an unchanged VERSION, a rebuild lands on the
-            # same key a payload-less object was already uploaded to. Without
-            # this, rebuilding fixes the local file, the upload is skipped
-            # because the key is present, and the bad object ships again.
-            self._freshly_built_layers.add(layer_name)
-
-            layer_size_mb = os.path.getsize(layer_zip_path) / 1024 / 1024
-            self.console.print(
-                f"[green]✅ Layer '{layer_name}' built: {layer_size_mb:.2f} MB[/green]"
-            )
-
-            return layer_zip_path, layer_zip_name
-
-        except Exception as e:
-            self.console.print(f"[red]❌ Failed to build layer '{layer_name}':[/red]")
-            self.console.print(str(e), style="red", markup=False)
-            sys.exit(1)
-
     def _verify_packaged_templates_exist(self, components_needing_rebuild):
         """Verify that packaged templates exist for components NOT needing rebuild.
 
@@ -4042,313 +4294,6 @@ STDERR:
                     }
                 )
 
-    def _discover_existing_layer_zips(self):
-        """Discover existing layer zips in .aws-sam/layers/ directory.
-
-        Used when lib hasn't changed but we need to populate _layer_arns
-        with the correct layer zip names for template token replacement.
-
-        IMPORTANT: Verifies that the SOURCE HASH in the layer zip filename matches
-        the current source code hash. If it doesn't match (source changed but checksum
-        didn't detect it), this returns empty dict to force a rebuild.
-
-        Also verifies that layers exist in S3 at the current version path.
-        If a layer exists locally but not in S3 (e.g., VERSION changed), it uploads it.
-
-        Returns:
-            Dict mapping layer names to layer info dicts with zip_name, etc.
-            Empty dict if source hash doesn't match (triggers rebuild)
-        """
-        layers_dir = ".aws-sam/layers"
-        layer_info = {}
-
-        self.console.print(
-            f"[cyan]🔍 Discovering existing layer zips in {layers_dir}...[/cyan]"
-        )
-
-        if not os.path.exists(layers_dir):
-            self.console.print(
-                "[yellow]⚠️  Layers directory not found - cannot discover existing layers[/yellow]"
-            )
-            return layer_info
-
-        # Compute current source hash to verify existing layers match current source
-        current_source_hash = self.get_source_files_checksum("./lib/idp_common_pkg")[:8]
-        self.console.print(
-            f"[dim]   Current lib source hash: {current_source_hash}[/dim]"
-        )
-
-        # Find existing layer zips
-        layer_zips = [
-            f
-            for f in os.listdir(layers_dir)
-            if f.startswith("idp-common-") and f.endswith(".zip")
-        ]
-
-        self.console.print(
-            f"[dim]   Found {len(layer_zips)} layer zip files: {layer_zips}[/dim]"
-        )
-
-        # Map each layer name to its zip file
-        # NOTE: Keep in sync with layers_config in build_all_lambda_layers()
-        expected_layers = [
-            "base",
-            # "evaluation" is disabled - not referenced by any Lambda, adds 50MB+ to build
-            "reporting",
-            "agents",
-            "multi_document_discovery",
-        ]
-        for layer_name in expected_layers:
-            # Find the zip for this layer (format: idp-common-{name}-{source_hash}.zip)
-            # Match based on current source hash to ensure we use up-to-date layers
-            expected_zip_name = f"idp-common-{layer_name}-{current_source_hash}.zip"
-
-            if expected_zip_name in layer_zips:
-                zip_name = expected_zip_name
-                zip_path = os.path.join(layers_dir, zip_name)
-
-                # ⚠️ The filename carries only the source hash, so a matching
-                # name says the zip was built from this source — not that the
-                # build succeeded in putting the package in it. Look inside
-                # before adopting, and force a rebuild rather than raising:
-                # this path exists precisely to decide whether a rebuild is
-                # needed, and a poisoned cache entry should heal itself.
-                #
-                # ⚠️ This branch does not currently run on a real tree, and it
-                # is not the hole the incident went through. ``expected_zip_name``
-                # is built from ``get_source_files_checksum("./lib/idp_common_pkg")``
-                # alone, while ``build_lambda_layer`` names the file from
-                # ``sha256(common_hash + sdk_hash)`` — two values that can never
-                # be equal, so the match above always fails and every discovery
-                # reports a stale hash. The check is kept because it is correct
-                # for the name this function means to match, and becomes live as
-                # soon as the two agree; the artifact was actually re-adopted by
-                # the same-hash reuse branch in ``build_lambda_layer``.
-                #
-                # The mismatch is pre-existing and deliberately not fixed here:
-                # making discovery match would start short-circuiting the layer
-                # build, which is a behaviour change with its own risk and
-                # belongs in its own change. No tracker entry is claimed for it
-                # — the record is
-                # ``test_discovery_expects_the_name_the_build_writes``, an
-                # xfail(strict) in ``test_publish_layers_and_validation.py``,
-                # which turns into a failure the moment the two agree. That is
-                # the signal to delete this paragraph and that marker together.
-                incomplete = self._layer_zip_payload_missing(zip_path)
-                if incomplete:
-                    self.console.print(
-                        f"[yellow]   ⚠️  Layer '{layer_name}': {zip_name} is "
-                        f"missing {', '.join(incomplete)} - discarding it and "
-                        "forcing a rebuild[/yellow]"
-                    )
-                    os.remove(zip_path)
-                    return {}
-                layer_hash = current_source_hash
-                s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
-
-                # Verify the object at the current version path IS this zip.
-                # ⚠️ Not merely that something is there: the key is shared by
-                # every build of these sources under one VERSION, so adopting it
-                # unseen is how a payload-less object survives a local zip that
-                # would have replaced it. Same comparison as the build path.
-                if self._s3_object_matches_local(s3_key, zip_path):
-                    self.console.print(
-                        f"[green]   ✓ Layer '{layer_name}': {zip_name} (source hash matches, in S3)[/green]"
-                    )
-                else:
-                    self.console.print(
-                        f"[yellow]   ⚠️  Layer '{layer_name}' is absent from S3 at "
-                        "the current version path, or the object there is a "
-                        "different build - uploading[/yellow]"
-                    )
-                    self.upload_to_s3_with_timer(
-                        zip_path, s3_key, f"layer '{layer_name}'"
-                    )
-
-                layer_info[layer_name] = {
-                    "zip_path": zip_path,
-                    "zip_name": zip_name,
-                    "hash": layer_hash,
-                    "s3_key": s3_key,
-                }
-            else:
-                # Layer with matching source hash not found
-                # Check if there's an OLD layer (different hash) - indicates source changed
-                old_matching = [
-                    z for z in layer_zips if f"idp-common-{layer_name}-" in z
-                ]
-                if old_matching:
-                    old_hash = (
-                        old_matching[0]
-                        .replace(f"idp-common-{layer_name}-", "")
-                        .replace(".zip", "")
-                    )
-                    self.console.print(
-                        f"[yellow]⚠️  Layer '{layer_name}' has stale source hash ({old_hash} != {current_source_hash}) - needs rebuild[/yellow]"
-                    )
-                else:
-                    self.console.print(
-                        f"[yellow]⚠️  No existing layer zip found for '{layer_name}'[/yellow]"
-                    )
-                # Don't add to layer_info - will trigger rebuild
-
-        if len(layer_info) == len(expected_layers):
-            self.console.print(
-                f"[green]✅ Discovered {len(layer_info)} existing layer zips with matching source hash[/green]"
-            )
-        else:
-            self.console.print(
-                f"[yellow]⚠️  Only {len(layer_info)}/{len(expected_layers)} layers have matching source hash - will rebuild[/yellow]"
-            )
-
-        return layer_info
-
-    def _verify_layer_zips_exist(self):
-        """Verify that all layer zip files exist locally.
-
-        Returns True if any layer zips are missing, requiring a rebuild.
-        This prevents the situation where lib/.checksum exists but layer zips were deleted.
-        """
-        layers_dir = ".aws-sam/layers"
-        if not os.path.exists(layers_dir):
-            self.console.print(
-                "[yellow]⚠️  Layers directory missing - forcing layer rebuild[/yellow]"
-            )
-            return True  # Need rebuild
-
-        # Check if any idp-common-*.zip files exist
-        layer_zips = [
-            f
-            for f in os.listdir(layers_dir)
-            if f.startswith("idp-common-") and f.endswith(".zip")
-        ]
-        if not layer_zips:
-            self.console.print(
-                "[yellow]⚠️  No layer zips found in .aws-sam/layers/ - forcing layer rebuild[/yellow]"
-            )
-            return True  # Need rebuild
-
-        # We have at least some layer zips, check we have all expected layers
-        # NOTE: Keep in sync with layers_config in build_all_lambda_layers()
-        expected_layers = [
-            "base",
-            # "evaluation" is disabled - not referenced by any Lambda, adds 50MB+ to build
-            "reporting",
-            "agents",
-            "multi_document_discovery",
-        ]
-        for layer_name in expected_layers:
-            matches = [z for z in layer_zips if f"idp-common-{layer_name}-" in z]
-            if not matches:
-                self.console.print(
-                    f"[yellow]⚠️  Layer zip for '{layer_name}' missing - forcing layer rebuild[/yellow]"
-                )
-                return True  # Need rebuild
-
-            # Present is not the same as usable: a zip can exist and carry none
-            # of the first-party code, which from an importing Lambda's point of
-            # view is the same as its being absent.
-            #
-            # ⚠️ The question is whether ANY match is usable, not whether every
-            # match is. ``matches`` spans every hash, nothing prunes superseded
-            # zips, and a rebuild writes a new name beside the old one — so a
-            # single stale or truncated file (this file's own decoys call a
-            # partial download a shape that really occurs) would otherwise force
-            # all four layers to reinstall on every publish, forever, over a zip
-            # nobody is using. This check is about presence; staleness is
-            # ``_discover_existing_layer_zips``'s job.
-            if all(
-                self._layer_zip_payload_missing(os.path.join(layers_dir, z))
-                for z in matches
-            ):
-                self.console.print(
-                    f"[yellow]⚠️  No usable layer zip for '{layer_name}' "
-                    f"({len(matches)} present, none carrying first-party code) "
-                    "- forcing layer rebuild[/yellow]"
-                )
-                return True  # Need rebuild
-
-        return False  # All layers exist
-
-    def build_all_lambda_layers(self):
-        """Build all 3 Lambda layers for idp_common.
-
-        Returns:
-            Dict mapping layer names to (zip_path, zip_name, hash) tuples
-        """
-        self.log_phase("Building Lambda Layers", "📦")
-
-        # Ensure layers directory exists
-        os.makedirs(".aws-sam/layers", exist_ok=True)
-
-        # Scoped to this run: a layer counts as freshly built only if THIS
-        # invocation wrote its zip. Stale entries would only ever cause an
-        # extra upload, but the lifetime should not be left to be inferred.
-        self._freshly_built_layers = set()
-
-        # Define the 4 layers
-        layers_config = {
-            "base": [
-                "docs_service",
-                "image",
-                # DMN XML import and export of routing tables (defusedxml), for
-                # the configuration resolver.
-                "dmn",
-            ],
-            # "evaluation" layer is disabled:
-            # - Not referenced by any Lambda in template.yaml or nested stacks
-            # - Adds 50MB+ to layer size (stickler + scikit-learn + numpy)
-            # - Lambdas needing evaluation install idp_common[evaluation] directly in function package
-            # "evaluation": ["evaluation"],
-            "reporting": ["reporting"],
-            "agents": ["agents"],
-            "multi_document_discovery": ["multi_document_discovery"],
-        }
-
-        built_layers = {}
-
-        for layer_name, layer_extras in layers_config.items():
-            # Build the layer (hash is computed from actual contents after removing boto packages)
-            self.log_task(f"Building layer '{layer_name}' [{', '.join(layer_extras)}]")
-            zip_path, zip_name = self.build_lambda_layer(layer_name, layer_extras)
-
-            # Extract hash from zip_name (format: idp-common-{name}-{hash}.zip)
-            layer_hash = zip_name.split("-")[-1].replace(".zip", "")
-
-            # Upload to S3.
-            #
-            # ⚠️ The S3 object is the artifact the LayerVersion is created from,
-            # and the key is {prefix}/{version}/layers/{zip_name} — so under an
-            # unchanged VERSION, two builds of the same sources share it. A
-            # payload-less object uploaded once therefore stays what ships until
-            # something replaces it, and nothing downstream notices, because the
-            # Lambdas on it fail at import rather than at deploy.
-            #
-            # "The key exists" is not evidence the object is the local zip, so
-            # the bytes decide: a size mismatch means the object is some other
-            # build and is replaced. A zip this run BUILT is uploaded without
-            # asking at all. Only a byte-for-byte-sized match is skipped, which
-            # keeps the saving the check was added for — these run to tens of
-            # megabytes — without letting it adopt a stranger's object.
-            s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
-            if layer_name in self._freshly_built_layers:
-                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
-            elif self._s3_object_matches_local(s3_key, zip_path):
-                self.log_cached(f"Layer '{layer_name}' already in S3: {zip_name}")
-            else:
-                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
-
-            # Store layer info for template injection
-            built_layers[layer_name] = {
-                "zip_path": zip_path,
-                "zip_name": zip_name,
-                "hash": layer_hash,
-                "s3_key": s3_key,
-            }
-
-        self.log_success("All Lambda layers built and uploaded")
-        return built_layers
-
     def _delete_checksum_file(self, checksum_path):
         """Delete checksum file - handles both component paths and direct file paths"""
         if os.path.isdir(checksum_path):
@@ -4383,11 +4328,6 @@ STDERR:
         self.console.print(
             "[cyan]🔍 Analyzing component dependencies for smart rebuilds...[/cyan]"
         )
-
-        # Safety check: verify layer zips exist even if checksum says they're up to date
-        layers_missing = self._verify_layer_zips_exist()
-        if layers_missing:
-            self._is_lib_changed = True  # Force layer rebuild
 
         components_to_rebuild = self.get_components_needing_rebuild()
 
@@ -4634,6 +4574,7 @@ STDERR:
             # Parse and validate parameters
             step_start = time.time()
             self.check_parameters(args)
+            self.apply_mirror_settings()
             timing_breakdown["Parameter validation"] = time.time() - step_start
 
             # Check for interrupted build state at startup - recover from any previous crash
@@ -4676,15 +4617,28 @@ STDERR:
             self.setup_artifacts_bucket(expected_owner=self.expected_bucket_owner)
             timing_breakdown["S3 bucket setup"] = time.time() - step_start
 
+            # Start the web UI bundle build early, in parallel with the images
+            step_start = time.time()
+            ui_bundle_future, ui_executor = self.start_ui_bundle_parallel()
+            timing_breakdown["Start UI bundle build"] = time.time() - step_start
+
+            # Build every container image into the local OCI layout. It comes
+            # before the rebuild detection because the main template's digests
+            # come from images.json, which is one of its dependencies.
+            step_start = time.time()
+            self.build_container_images()
+            timing_breakdown["Build container images"] = time.time() - step_start
+
+            # Publish the layout (or push it to --ecr-repository) before any
+            # template that names it.
+            step_start = time.time()
+            self.publish_image_layout()
+            timing_breakdown["Publish image layout"] = time.time() - step_start
+
             # Perform smart rebuild detection and cache management
             step_start = time.time()
             components_needing_rebuild = self.smart_rebuild_detection()
             timing_breakdown["Smart rebuild detection"] = time.time() - step_start
-
-            # Start UI validation early in parallel
-            step_start = time.time()
-            ui_validation_future, ui_executor = self.start_ui_validation_parallel()
-            timing_breakdown["Start UI validation"] = time.time() - step_start
 
             # clear component cache
             step_start = time.time()
@@ -4692,24 +4646,6 @@ STDERR:
                 if comp_info["component"] != "lib":  # lib doesnt have sam build
                     self.clear_component_cache(comp_info["component"])
             timing_breakdown["Clear component cache"] = time.time() - step_start
-
-            # Build Lambda layers if lib has changed, otherwise discover existing layers
-            if self._is_lib_changed:
-                step_start = time.time()
-                self._layer_arns = self.build_all_lambda_layers()
-                timing_breakdown["Build & upload Lambda layers"] = (
-                    time.time() - step_start
-                )
-            else:
-                # Discover existing layer zips to get their names for template replacement
-                self._layer_arns = self._discover_existing_layer_zips()
-
-                # If discovery failed to find layers, force rebuild
-                if not self._layer_arns or len(self._layer_arns) < 3:
-                    self.console.print(
-                        "[yellow]⚠️  Layer discovery incomplete - forcing layer rebuild[/yellow]"
-                    )
-                    self._layer_arns = self.build_all_lambda_layers()
 
             # Build patterns and options with smart detection
             self.console.print(
@@ -4725,12 +4661,6 @@ STDERR:
                 self.console.print(
                     f"[green]Auto-detected {self.max_workers} concurrent workers (CPUs: {cpu_count})[/green]"
                 )
-
-            # All container images are built during CloudFormation deployment via CodeBuild
-            # CodeBuild will download source from S3 and build images - no pre-build required
-            self.console.print(
-                "\n[cyan]ℹ️  Container images will be built during stack deployment via CodeBuild[/cyan]"
-            )
 
             # Build nested and patterns concurrently (no dependencies on each other)
             self.console.print(
@@ -4804,43 +4734,19 @@ STDERR:
                 self.upload_config_library()
                 timing_breakdown["Upload config library"] = time.time() - step_start
 
-            # Wait for UI validation to complete if it was started
-            if ui_validation_future:
-                step_start = time.time()
-                try:
-                    self.console.print(
-                        "[cyan]⏳ Waiting for UI validation to complete...[/cyan]"
-                    )
-                    ui_validation_future.result()
-                    self.console.print(
-                        "[green]✅ UI validation completed successfully[/green]"
-                    )
-                except Exception as e:
-                    self.console.print("[red]❌ UI validation failed:[/red]")
-                    self.console.print(str(e), style="red", markup=False)
-                    sys.exit(1)
-                finally:
-                    ui_executor.shutdown(wait=True)
-                timing_breakdown["UI validation (wait)"] = time.time() - step_start
-
-            # Package UI and start validation in parallel if needed
+            # Wait for the web UI bundle and upload it
             step_start = time.time()
-            webui_zipfile = self.package_ui()
-            timing_breakdown["Package UI"] = time.time() - step_start
-
-            # Package unified pattern source for CodeBuild Docker builds
-            step_start = time.time()
-            unified_source_zipfile = self.package_unified_source()
-            timing_breakdown["Package unified source"] = time.time() - step_start
-
-            # Package multi-doc discovery source for CodeBuild Docker builds
-            step_start = time.time()
-            multi_doc_discovery_source_zipfile = (
-                self.package_multi_doc_discovery_source()
-            )
-            timing_breakdown["Package multi-doc discovery source"] = (
-                time.time() - step_start
-            )
+            try:
+                self.console.print("[cyan]⏳ Waiting for the web UI bundle...[/cyan]")
+                ui_bundle = ui_bundle_future.result()
+            except Exception as e:
+                self.console.print("[red]❌ Web UI bundle build failed:[/red]")
+                self.console.print(str(e), style="red", markup=False)
+                sys.exit(1)
+            finally:
+                ui_executor.shutdown(wait=True)
+            webui_zipfile = self.upload_ui_bundle(ui_bundle)
+            timing_breakdown["UI bundle (wait and upload)"] = time.time() - step_start
 
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`
@@ -4890,7 +4796,7 @@ STDERR:
             )
 
             # Upload the curated sample-document binaries to the artifacts
-            # bucket. The deploy-time CopySampleFiles custom resource copies
+            # bucket. The deploy-time CopySampleFilesG2 custom resource copies
             # them into the stack's ConfigurationBucket under samples/, matching
             # the samples-manifest s3Key values so the UI can launch them.
             step_start = time.time()
@@ -4901,13 +4807,12 @@ STDERR:
             step_start = time.time()
             self.build_main_template(
                 webui_zipfile,
-                unified_source_zipfile,
                 components_needing_rebuild,
                 sample_features_hash=sample_features_hash,
                 sample_features_list=sample_features_list,
-                multi_doc_discovery_source_zipfile=multi_doc_discovery_source_zipfile,
             )
             timing_breakdown["Build & upload main template"] = time.time() - step_start
+            self.check_every_image_is_stamped(bool(components_needing_rebuild))
 
             # Validate CloudFormation templates with cfn-lint (after all templates are built/packaged)
             step_start = time.time()

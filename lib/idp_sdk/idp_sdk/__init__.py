@@ -114,6 +114,7 @@ from .models import (
     FailureCause,
     FieldComparison,
     FitCheckResult,
+    ImagePushResult,
     # Manifest models
     LoadTestResult,
     ManifestDocument,
@@ -174,7 +175,7 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.17.dev1"
+__version__ = "0.7.1.dev1"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
@@ -204,6 +205,7 @@ __all__ = [
     # State classification
     "classify_document_state",
     # Publish models
+    "ImagePushResult",
     "PublishResult",
     "TemplateTransformResult",
     # Stack models

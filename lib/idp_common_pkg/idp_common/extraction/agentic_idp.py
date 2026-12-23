@@ -50,9 +50,11 @@ from idp_common.bedrock.client import (
     CACHEPOINT_SUPPORTED_MODELS,
     CLAUDE_EFFORT_LEVELS,
     GROK_EFFORT_LEVELS,
+    LAMBDA_HOOK_MODEL_ID,
     is_astra_model,
     is_claude_effort_model,
     is_grok_model,
+    lambda_hook_metering_name,
     strips_sampling_params,
 )
 from idp_common.bedrock.model_utils import (
@@ -61,6 +63,10 @@ from idp_common.bedrock.model_utils import (
 )
 from idp_common.bedrock.openai_responses import is_openai_responses_model
 from idp_common.config.models import IDPConfig
+from idp_common.extraction.agent_deadline import (
+    deadline_stop_in,
+    install_agent_deadline_guard,
+)
 from idp_common.extraction.topk_resolver import resolve_candidates
 from idp_common.timeout_budget import (
     AGENT_MAX_BACKOFF_SECONDS,
@@ -68,9 +74,13 @@ from idp_common.timeout_budget import (
     AGENT_READ_TIMEOUT_SECONDS,
     BOTOCORE_TOTAL_MAX_ATTEMPTS,
 )
+from idp_common.utils.agent_request_size import (
+    install_agent_request_size_guard,
+)
 from idp_common.utils.bedrock_utils import (
     ModelOutputWithheld,
     async_exponential_backoff_retry,
+    find_request_image_payload_too_large,
     is_max_tokens_agent_error,
     withheld_stop_reason,
 )
@@ -1265,6 +1275,11 @@ def _is_context_overflow_error(exc: Exception) -> bool:
     input/context length. Match on type name and message text rather than
     importing Strands' exception type (keeps this module import-light).
     """
+    # #2601: the request-size guard refusing a request's images is a limit on
+    # BYTES, which a larger window or a summarized conversation does not change;
+    # judged by type, so no wording added to its message can make it an overflow.
+    if find_request_image_payload_too_large(exc) is not None:
+        return False
     name = type(exc).__name__
     msg = str(exc).lower()
     if "contextwindowoverflow" in name.lower():
@@ -1309,6 +1324,19 @@ def _accumulate_token_usage(response: Any, token_usage: dict[str, int]) -> None:
             token_usage[key] += response.metrics.accumulated_usage.get(key, 0)
 
 
+def _agent_metering_key(agent: Any, context: str, model_id: str) -> str:
+    """The metering key of ``agent``'s model calls.
+
+    ``{context}/lambda_hook/{function}`` when the agent's model is a
+    ``LambdaHookModel``, the key every hook call is metered under, and
+    ``{context}/bedrock/{model}`` otherwise.
+    """
+    lambda_arn = getattr(getattr(agent, "model", None), "lambda_arn", None)
+    if model_id == LAMBDA_HOOK_MODEL_ID and isinstance(lambda_arn, str):
+        return f"{context}/lambda_hook/{lambda_hook_metering_name(lambda_arn)}"
+    return f"{context}/bedrock/{metering_model_id(model_id)}"
+
+
 def _agent_run_metering(
     agent: Any, context: str, model_id: str
 ) -> dict[str, "BedrockUsage"]:
@@ -1336,11 +1364,37 @@ def _agent_run_metering(
     token_usage = _initialize_token_usage()
     for key in token_usage:
         token_usage[key] += usage.get(key, 0) or 0
-    if not any(token_usage.values()):
+    hook_units = _with_hook_units(agent, context, model_id, BedrockUsage(**token_usage))
+    # A hook that reports no usage still made requests, and they are metered.
+    if not any(token_usage.values()) and not any(hook_units.values()):
         return {}
     return {
-        f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(**token_usage)
+        _agent_metering_key(agent, context, model_id): _with_hook_units(
+            agent, context, model_id, BedrockUsage(**token_usage)
+        )
     }
+
+
+def _with_hook_units(
+    agent: Any, context: str, model_id: str, usage: "BedrockUsage"
+) -> "BedrockUsage":
+    """``usage`` plus the units a LambdaHook reported beyond tokens.
+
+    Strands accumulates only token counts; the hook ladder also meters
+    ``requests`` (one per turn) and any unit the hook's ``usage`` carries (for
+    example ``pages``), which a version 1 call is metered with and a pricing entry
+    may be keyed on. Token units stay Strands' figures.
+    """
+    client = getattr(getattr(agent, "model", None), "client", None)
+    hook_metering = getattr(client, "metering", None)
+    if model_id != LAMBDA_HOOK_MODEL_ID or not isinstance(hook_metering, dict):
+        return usage
+    units = hook_metering.get(_agent_metering_key(agent, context, model_id)) or {}
+    merged: dict[str, Any] = dict(usage)
+    for unit, value in units.items():
+        if unit not in merged:
+            merged[unit] = value
+    return merged  # type: ignore[return-value]
 
 
 def _build_system_prompt(
@@ -1648,6 +1702,38 @@ def _build_model_config(
         logger.debug("Caching not supported for model", extra={"model_id": model_id})
 
     return model_config
+
+
+def _lambda_hook_agent_model(
+    config: IDPConfig,
+    context: str,
+    max_tokens: int | None,
+    max_retries: int,
+) -> BedrockModel:
+    """The agent's model when the model id is ``LambdaHook`` (#2610).
+
+    Each turn goes to ``config.extraction.model_lambda_hook_arn`` as a protocol
+    version 2 ``converse`` request (``LambdaHookModel``). The hook chooses its
+    model, so no Bedrock limits apply: ``maxTokens`` is sent only when the caller
+    passes ``max_tokens``, and no cache point, reasoning field or guardrail is
+    added. A missing or non-``GENAIIDP-`` ARN is refused here, before
+    any turn.
+    """
+    from idp_common.agents.common.lambda_hook_model import LambdaHookModel
+
+    model_kwargs: dict[str, Any] = {}
+    if max_tokens:
+        model_kwargs["max_tokens"] = int(max_tokens)
+    return LambdaHookModel(
+        lambda_arn=config.extraction.model_lambda_hook_arn,
+        context=context,
+        # No retries on the hook ladder: invoke_agent_with_retry retries a turn
+        # (a throttle, a dropped connection) within its cumulative allowance and
+        # the Lambda deadline, and a second ladder inside it multiplied the
+        # invocations, each re-running whatever the hook charges for (#1759).
+        max_retries=0,
+        **model_kwargs,
+    )
 
 
 def _get_inference_params(
@@ -1960,6 +2046,20 @@ async def _invoke_agent_for_extraction(
         try:
             response = await invoke_agent_with_retry(agent=agent, input=prompt_content)
         except Exception as e:  # noqa: BLE001 - translate two specific failure modes
+            # #2544: the deadline guard stopped the agent inside a model call. The
+            # pinned Strands lets that propagate as it is; should it arrive
+            # wrapped, it is raised under its own name so the Step Functions cause
+            # says what happened.
+            deadline_stop = deadline_stop_in(e)
+            if deadline_stop is not None and deadline_stop is not e:
+                raise deadline_stop from None
+            # #2601: the request-size guard refused a request mid-conversation.
+            # After a tool call Strands wraps a model-call failure in
+            # EventLoopException; raise the refusal under its own name, so the
+            # service explains the byte budget and not a context window.
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None and payload is not e:
+                raise payload from None
             if is_model_tool_use_sequence_error(e):
                 # #895: Bedrock reports this as modelStreamErrorException, a code
                 # that is otherwise transient, so it used to be retried by Step
@@ -2268,8 +2368,12 @@ async def concurrent_structured_output_async(
 
     Returns:
         Merged (data_format instance, metering response). The response metering
-        includes a ``_shard_scalar_conflicts`` marker when shards disagreed on a
-        scalar field, so the service can record it in metadata.
+        carries the merge's markers, including these, which the service pops
+        into section metadata: ``_shard_process_trace`` (shard count and page
+        ranges), ``_shard_scalar_conflicts`` when shards disagreed on a value,
+        and ``_shard_dropped_rows`` when the merge dropped phantom list rows.
+        The collated per-shard assessment rides there too, under the
+        ``_merged_assessment`` keys, and becomes ``explainability_info``.
     """
     from idp_common.extraction.runtime import InProcessRuntime
 
@@ -2576,16 +2680,43 @@ async def structured_output_async(
         },
     )
 
-    # Build model configuration with token limits and caching
-    model_config = _build_model_config(
-        model_id=model_id,
-        max_tokens=max_tokens,
-        max_retries=max_retries,
-        connect_timeout=connect_timeout,
-        read_timeout=read_timeout,
-        reasoning_effort=config.extraction.reasoning_effort,
-        prompt_cache=config.extraction.prompt_cache,
-    )
+    # Build the model. ``LambdaHook`` sends each turn to the hook in
+    # extraction.model_lambda_hook_arn (#2610); every other model id is Bedrock,
+    # with token limits and caching configured for that model.
+    if model_id == LAMBDA_HOOK_MODEL_ID:
+        agent_model: BedrockModel = _lambda_hook_agent_model(
+            config=config,
+            context=context,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+        )
+    else:
+        # A hook-only profile (model_routing.require_lambda_hook) makes no direct
+        # Bedrock call: its model settings are refused on save unless they are
+        # LambdaHook, and a profile stored without that check is refused here,
+        # before the model is built (#2739).
+        from idp_common.config.hook_only import (
+            refuse_direct_agent_model_for_hook_only_profile,
+        )
+
+        refuse_direct_agent_model_for_hook_only_profile(config, model_id)
+        model_config = _build_model_config(
+            model_id=model_id,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+            connect_timeout=connect_timeout,
+            read_timeout=read_timeout,
+            reasoning_effort=config.extraction.reasoning_effort,
+            prompt_cache=config.extraction.prompt_cache,
+        )
+        agent_model = BedrockModel(
+            **model_config,
+            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
+            # This model is built here rather than by create_strands_bedrock_model
+            # because its boto config, session and request fields are its own;
+            # the guardrail must still reach it like every other model call.
+            **strands_guardrail_kwargs(),
+        )  # pyright: ignore[reportArgumentType]
 
     # Prepare prompt content
     prompt_content = _prepare_prompt_content(
@@ -2626,16 +2757,9 @@ async def structured_output_async(
     preserve_recent, summary_ratio = _summarization_params(
         model_id, config.extraction.context_buffer
     )
+    agent_model.update_config(**inference_params)  # pyright: ignore[reportArgumentType]
     agent = Agent(
-        model=BedrockModel(
-            **model_config,
-            **inference_params,
-            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
-            # This model is built here rather than by create_strands_bedrock_model
-            # because its boto config, session and request fields are its own;
-            # the guardrail must still reach it like every other model call.
-            **strands_guardrail_kwargs(),
-        ),  # pyright: ignore[reportArgumentType]
+        model=agent_model,
         tools=tools,
         system_prompt=_build_system_prompt_content(
             final_system_prompt, model_id, config.extraction.prompt_cache
@@ -2672,6 +2796,16 @@ async def structured_output_async(
         # throttle tolerance it has beyond this ladder's 90 s.
         **({} if strands_throttle_retries else {"retry_strategy": None}),
     )
+    # #2544: bound every streamed model call by the Lambda deadline the handler
+    # published, so a runaway generation ends with a retryable error and the usage
+    # of the calls before it, instead of a Lambda killed on the wall clock.
+    install_agent_deadline_guard(agent)
+    # #2601: hold every request the agent sends under Bedrock's request size. The
+    # page images were sized once, at load time, for the pages one request
+    # attaches; the loop re-sends them every turn and adds a copy per view_image
+    # call, so a long conversation outgrows that. Installed after the deadline
+    # guard so it wraps it, and the deadline check stays last before sending.
+    install_agent_request_size_guard(agent)
     if existing_data:
         agent.state.set("current_extraction", existing_data.model_dump(mode="json"))
 
@@ -2748,8 +2882,8 @@ async def structured_output_async(
         # context window it selects carries no price premium, so it names no
         # separate rate. See issue #899.
         metering_dict = {
-            f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(
-                **token_usage
+            _agent_metering_key(agent, context, model_id): _with_hook_units(
+                agent, context, model_id, BedrockUsage(**token_usage)
             )
         }
 

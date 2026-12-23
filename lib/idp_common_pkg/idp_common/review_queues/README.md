@@ -28,16 +28,16 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 | Module | What it owns |
 |---|---|
-| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
-| `models.py` | Pydantic records for the table (`ReviewItemRecord`, `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
+| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the list resolvers whose images do not include `idp_common`, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
+| `models.py` | Pydantic records for the table (`ReviewItemRecord`, its `CaseSubject` for a [case item](#case-items), `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
 | `review_results.py` | Review results, pure functions: `record_result` (appends one `ReviewResultEntry` to an item's `recorded_results`, capped at `MAX_REVIEW_RESULTS`), `results_of` and `latest_and_earlier`, `legacy_result` (an item finished before review results existed), `resolve_reason` (checks a reason against a queue's list for the result) and the carry rules `carried_results` and `carried_for_manual_send`. See [Review results](#review-results) |
 | `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
-| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers |
-| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
+| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers. `user_scope_lookup`: another user's profile scope, which `ReviewQueueService` checks when an item is assigned |
+| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups, stored address and `sub` (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
-| `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in BDA mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
+| `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in Blueprint mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
 | `regrouping.py` | `regroup_refusal`: who may change the page grouping of a document in review (only the holder of its `CLAIMED` item). `discard_drafts`: deletes the drafts of the sections a regroup removed. Both used by `updateDocumentSections` |
 | `routing.py` | `review_mode` (the `hitl.enabled` and Default-queue gate), `default_queue` (the Default queue's definition; `strict=True` raises `TransientError` for a read that failed for a moment), `recognize_finalize` (is this the finalize run of a disposed item), `place_for_review` (writes the `HOLDING` item) and `route_for_review`, which composes the two for a run on a state machine definition with no routing step |
 | `routing_inputs.py` | `build_inputs`: the values a routing table reads from a document, the section results and the policy rule validation summary. `InputReader` holds one evaluation's reads, so the table's inputs, a reason's placeholders (`value`) and the failed policy rules (`failed_policy_rules`) read no object twice |
@@ -52,11 +52,12 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `status_object.py` | Building, writing (`write`, which `publish` calls after it takes the sequence) and deleting `<document>/review/status.json` |
 | `notify.py` | Inbox messages (`review.*` notification types); never raises |
 | `testset_labels.py` | `TestSetLabels`: the one writer of a reviewed Test Studio label (`write_reviewed`: `labelSource = reviewed-human`, the `_editHistory` entry with field diffs, capped at `MAX_EDIT_HISTORY_ENTRIES`, the confidence-curve observations, the section's draft deleted), and section drafts (save, list, delete, move). Used by `test_set_resolver` and `complete_section_review` |
-| `section_writes.py` | `assert_section_result_writable`: refuses (`QUEUE_MANAGED`) a direct write of `<document>/sections/<id>/result.json` to the Output bucket while the document is in review, reading its tracking row. Used by `uploadDocument` (`upload_resolver`) |
+| `section_writes.py` | Which objects of an existing document a direct upload may write. `artifact_shape` names a key relative to its owning document (`PAGE_TEXT`: `pages/<n>/result.json` or `parsedResult.json`; `SECTION_RESULT`: `sections/<id>/result.json`), and `assert_not_in_review` refuses (`QUEUE_MANAGED`) a write to a document in review, given its tracking row. Used by `uploadDocument` (`upload_resolver`), which writes only page text in the Output bucket |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
 | `api_models.py` | The camelCase API views and argument models |
 | `questionnaire.py` | Queue questionnaires: `Question`, `Questionnaire` (one saved version), the definition rules (`spec_from_input`, which also generates missing keys from labels), the checklist migration (`with_checklist`) and the answer checks (`check_answers`, `ANSWERS_INVALID`). See [Questionnaires](#questionnaires) |
 | `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
+| `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
@@ -69,9 +70,9 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 ## Queue item lifecycle
 
-One item per document (`DOC#<docKey>` / `ITEM`), carrying the current review
-**cycle**. A reprocess or a fresh run that needs review starts a new cycle and
-supersedes the old one.
+One item per document (`DOC#<docKey>` / `ITEM`), or per step of a workflow case
+([case items](#case-items)), carrying the current review **cycle**. A reprocess or a
+fresh run that needs review starts a new cycle and supersedes the old one.
 
 ```text
 HOLDING ──phase 1 succeeds──▶ OPEN ──assign──▶ CLAIMED ──complete / reject──▶ FINALIZING ──finalize run──▶ COMPLETE / REJECTED
@@ -91,6 +92,138 @@ FINALIZING (complete) ──a routing rule places the reviewed document again─
 | `FINALIZE_FAILED` | The finalize run failed 3 times; an Admin must reprocess | `HITL_IN_PROGRESS` |
 | `WITHDRAWN` | The review no longer applies; the status object is deleted | whatever the new run sets |
 
+### Case items
+
+An item's subject is a document, or a step of a workflow case. A case item's key,
+`CASE#<caseId>#<stepId>` (`keys.case_item_key`), is its partition and its
+`objectKey`, so the operations that take an item's key address it, and its answers,
+result and history items sit in its partition. `ReviewItemRecord.subject` is read
+from the key. A case item carries `case` (`CaseSubject`): the case, the workflow and
+its revision, the step and the seq of its `task_created` event, a correlation id, a
+title, a reason, due and timeout times, the documents it names, which may be none
+or several, and `test`, set when a test case created it. The API returns them as
+`ReviewItem.subject` and `ReviewItem.case`.
+A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
+see one.
+
+The title is the case's: a workflow's step makes it from the case's identifiers
+(`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
+the item's page and its notices name the item by it. `workflow_name` and `step_title`
+are the workflow's name and the step's title, which the item's page shows. Both are
+optional: an item created without them shows the workflow's and the step's ids on its
+page instead.
+
+A document a workflow's `run_profile` step submits carries the case's id, the step's
+id and the case's identifiers as attributes. When routing or Send to review places
+it, its item keeps the case's title made from them (`case_title`,
+`routing.case_title_of`), which the API returns as `ReviewItem.caseTitle` and the
+listings show under the document's name.
+
+`ReviewQueueService.create_case_item(case, queue=, questionnaire_version=None,
+content=())` creates one, for the workflows stack, from
+`create_case_item_service()`, which wires no document dependency. That stack's
+step function may write only `CASE#*` partitions and read `QDEF` and `QNR#*`
+(`nested/workflows/template.yaml`, `WorkflowStepsReviewItemsPolicy`). The queue
+must exist, be on and ask questions; the item answers the version given, which must
+exist, or the queue's current one. It is written OPEN, kept for the stack's data
+retention, with its content parts (`CONTENT#<cycleId>`) and a `created` history
+entry in the same transaction. While the step's item is live, a create is refused
+(`LIVE_ITEM`), and `live_case_item(case_id, step_id)` finds that item for a
+retried call; once it has ended, a create starts a new cycle.
+
+A case item has no document, tracking row, status object or finalize run:
+
+- Opening it reads no document, so a missing one never withdraws it, and it shows
+  no sections or earlier results. Its detail returns its content parts
+  (`content`) and the drafts saved with its answers (`drafts`).
+- Submit and Reject save its result (`RESULT#<cycleId>`, with its content parts and
+  `drafts`) in the write that makes it FINALIZING, then publish the result for its workflow
+  (`finish_case_item`; the object is shown below) and end it COMPLETE or
+  REJECTED; no document is processed. A put that fails leaves it FINALIZING, and the sweeper publishes it
+  again. Neither is taken once the step's `timeout_at` has passed
+  (`CASE_TIMED_OUT`).
+- Move, a reroute (Submit with a reroute reason, which moves it to the reason's
+  target queue) and deleting its queue put it OPEN in another queue with the
+  questions it was asked (`questionnaire_queue`) and its saved answers.
+- `expire_case_item(key, cycle_id)`, for the workflows stack, withdraws an open or
+  claimed item as `expired` when its step times out, freeing its holder's claim.
+  The workflow is the one told, so nothing is published; an item being finished is
+  left to finish.
+- Skip review, Skip All Reviews, Send back, the completion plan, section drafts
+  and `listDocumentReviewResults` refuse it (`DOCUMENT_ONLY`).
+- Claim, Claim next, Release, assignment, take over, saved answers and
+  `getReviewResult` work as for a document's item, and write no status object or
+  tracking row. The listings, counts and overview show it beside documents.
+- The sweeper sends its reminders, publishes a finalizing one's result again,
+  and skips the tracking-row and phase-1 checks. Its history has no document
+  history twin, and its notices are titled with the case's title.
+- A key is a case item's only when it has the whole shape, `CASE#` + a case id
+  (`c-` and 32 hex digits, `workflows.ids.CASE_ID_PATTERN`) + `#` + a step id
+  (`keys.is_case_key`). A document whose key merely starts with `CASE#`, such as
+  `CASE#1234.pdf`, is reviewed like any other, under `DOC#CASE#1234.pdf`. Neither
+  document writer writes a key of the whole shape (`CASE_KEY`), and `withdraw`
+  and `purge_document` change nothing for one.
+
+A case item's result is published to the Output bucket as
+`cases/<caseId>/<stepId>/review/result-<cycleId>.json`
+(`results.publish_case_result`). The bucket sends its S3 events to EventBridge,
+where the workflows stack resumes the step. The object is the saved result with
+the case and the item, and the reason the reviewer chose, never the review note
+or the content, which the workflow gave the item:
+
+```json
+{
+  "correlation_id": "tk-...",
+  "case": {"case_id": "c-...", "workflow_id": "claim-review",
+           "workflow_revision": 3, "step_id": "adjust", "seq": 7},
+  "item": {"key": "CASE#c-...#adjust", "cycle_id": "..."},
+  "outcome": "complete",
+  "reason": null,
+  "queue": "adjusters",
+  "questionnaire": {"id": "adjusters", "version": 1},
+  "submitted_by": {"user": "...", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-12-08T10:42:08.000Z",
+  "answers": {"covered": true},
+  "labels": {},
+  "drafts": {"letter": "Dear clinic, …"}
+}
+```
+
+`outcome` is `complete` or `rejected`, and `reason` is the chosen reason's `key`
+and `label`, or `null`. A put retried after a failure writes the object again.
+
+#### Content parts
+
+A case item shows content parts beside its questionnaire, in their order (CR-3,
+`parts.py`): what its workflow knew when it created the item, kept with the cycle
+as `CONTENT#<cycleId>`, at most 200 KB as compact UTF-8 JSON (`CONTENT_TOO_LARGE`).
+A part is `{"type", "data"}`, and an item with a type outside this list is refused
+(`BAD_ARGUMENT`). Review Studio shows these fields of `data`, and nothing for a part
+without them:
+
+| Type | `data` | Shown as |
+|---|---|---|
+| `reason` | `{text}`, or the text | Why the item is in review, as a notice |
+| `facts` | `{title?, items: [{label, value}]}` | A table of labelled values |
+| `line_items` | `{title?, items: [{description, amount?, status?, note?, highlight?}]}` | A table of rows; a `highlight` row is bold |
+| `citation` | `{title?, text, source?, section?, page?}` | A quote, with where it is from |
+| `checks` | `{title?, items: [{label, passed, reason?}]}` | A table of checks, passed or not |
+| `prior_results` | `{title?, items: [{title, outcome?, note?}]}` | A table of earlier results |
+| `totals` | `{title?, items: [{label, used, limit}]}` | A table of amounts used and their limits |
+| `draft` | `{name, label, text, editable?}` | The text; the holder may edit it when `editable` is true |
+| `document` | `{key, label?}` | The document's pages, by its key in the Input bucket, read as the person may read that document |
+
+`policy_clause`, `prior_cases` and `accumulators` are accepted for `citation`,
+`prior_results` and `totals`, and `content_parts` turns them into those names.
+
+The holder's edits of the `draft` parts whose `editable` is true are the item's
+`drafts`, the text by the part's `name`, at most 64 KB together
+(`DRAFTS_TOO_LARGE`); a draft naming any other part is refused (`BAD_ARGUMENT`).
+`saveReviewAnswers` saves them with the answers, on the `ANSWERS#<cycleId>` item
+(left out, the saved ones are kept), and `completeReviewItem` and
+`rejectReviewItem` take them, or the saved ones when they are left out, and record
+them in the result and the published object.
+
 ### History items and the document's history
 
 Each event of a cycle is a history item, `DOC#<docKey>` / `H#<cycle>#<ms>#<hex4>`,
@@ -106,8 +239,8 @@ written by `ReviewStore.history_txn_item(s)` inside the action's transaction (or
   using it would expire the cycle's history with the holding item. Activation fills
   `HistoryExpiresAfter` when it is missing.
 - **The twin.** With `DOCUMENT_HISTORY_TABLE` set (`create_review_store` reads it;
-  opt-in, so a function without it writes the queue history only), every history
-  item gets its document history twin (`document_history.keys.queue_twin_put`) in
+  opt-in, so a function without it writes the queue history only), a document's
+  history item gets its twin (`document_history.keys.queue_twin_put`) in
   the same `TransactWriteItems`, appended after the items whose indices the action
   reads, and the queue item is marked `Mirrored` so the history read does not list it
   twice. The twin names its own table, which `transact_write_items` keeps (see the
@@ -160,13 +293,13 @@ names the one that stopped it. Both read the switch through
 per item; `reason_count` keeps the total.
 
 - Each of a section's `confidence_threshold_alerts` (computed by assessment or
-  extraction in Pipeline mode, and by BDA processing in BDA mode, with the field's
+  extraction in Pipeline mode, and by BDA processing in Blueprint mode, with the field's
   `x-aws-idp-confidence-threshold` and otherwise `hitl.confidence_threshold`, and
   never raised for a field with no extracted value, see
   `idp_common.assessment.presence`) is a `low_confidence` reason named by its path
   (`Address.City`, `Rows[0].Amount`), with the alert's confidence and threshold. A
   malformed alert is skipped.
-- In BDA mode a matched blueprint under `hitl.confidence_threshold` is a
+- In Blueprint mode a matched blueprint under `hitl.confidence_threshold` is a
   `blueprint_confidence` reason, and so is a matched blueprint whose confidence is
   unscored: the BDA result processor sets `Section.blueprint_unscored`, and the
   reason carries a score of 0.0. The flag is persisted in the document's own
@@ -291,7 +424,7 @@ log line (`reason=`):
 | `routed_by` | The routed-by record (below) |
 | `reasons`, `sections` | The document's reasons, which can be none when a routing rule placed it. The sections in review are those of the reasons, or every processed section when there are none |
 | `placement_count` | 1, and one more each time a routing rule places a document whose review was just completed |
-| `processing_mode` | `pipeline` or `bda`: the mode of the run that placed the document, which is the mode the run after the review is planned in. The API returns it as `processingMode` on the item, so the edit page knows a BDA-mode item without reading the configuration (Edit Page Grouping is disabled there). `None` on an item placed by Send to review, whose mode is resolved from its profile when the review ends (see [Completing a review](#completing-a-review)) |
+| `processing_mode` | `pipeline` or `bda`: the mode of the run that placed the document, which is the mode the run after the review is planned in. The API returns it as `processingMode` on the item, so the edit page knows a Blueprint-mode item without reading the configuration (Edit Page Grouping is disabled there). `None` on an item placed by Send to review, whose mode is resolved from its profile when the review ends (see [Completing a review](#completing-a-review)) |
 | `placed_layout` | The document's sections when it was placed: section id to a digest of the section's pages (`run_plan.restart.layout_of`). Completing the review compares the document with it. Written by `place_for_review` and by Send to review; empty on a document with more sections than `MAX_LAYOUT_SECTIONS` |
 | `restart_step`, `restart_sections` | Where the run after a completed review starts, and the sections it extracts again. Written by `complete`; `None` and empty until then |
 | `carried_metering_json` | For such a placement, the usage of the runs before it. The tracker adds it to the baseline when the item is activated |
@@ -409,7 +542,7 @@ through `_restart_for`:
 
 | The document, against the layout recorded at placement | Start | Sections |
 |---|---|---|
-| BDA mode, or no document loader | `apply_review_changes` | |
+| Blueprint mode, or no document loader | `apply_review_changes` | |
 | The processing mode is not known | `apply_review_changes` | |
 | No processed section was added, has other pages or lacks a result | `apply_review_changes` | |
 | A processed section was added (`added`), has other pages (`pages_changed`) or has no result (`no_result`) | `extraction` | Those sections, with the cause of each |
@@ -540,7 +673,7 @@ one is a bad request. `ReviewQueueService.authorize_send_back(caller, object_key
 cycle_id)` says who may: the holder of the item, and an Admin for an item that is
 `OPEN` or `CLAIMED`. The caller then asks the reprocess service
 (`idp_common.run_plan.reprocess`) for a `sent_back` run, which starts at
-`SEND_BACK_START` (classification; the beginning in BDA mode, and for a document
+`SEND_BACK_START` (classification; the beginning in Blueprint mode, and for a document
 that lacks the page text classification reads) and withdraws the review with
 `withdraw(..., actor=..., expected_cycle=..., history_event="sent_back",
 details={"start_step": ..., "note": ...})`. `start_step` is the step the run starts
@@ -560,7 +693,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 `process_changes_resolver`); a test-set document is decided by their
 `allowedTestSets`. The legacy HITL flow is unchanged.
 
-- **BDA mode.** A regroup of a document in review that runs in BDA mode is refused
+- **Blueprint mode.** A regroup of a document in review that runs in Blueprint mode is refused
   by the resolver (`_assert_not_a_bda_structural_edit`, a 400 with `BDA_MODE:`): a BDA
   run keeps the sections a document has and cannot extract one again. The edit page
   disables Edit Page Grouping for an item whose `processing_mode` is `bda`.
@@ -648,7 +781,15 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 - Work reaches an Annotator two ways. They **claim** an item from one of their
   queues (`claimReviewItem`, `claimNextReviewItem`), or an Admin assigns it with
   `reassignReviewItem` (and unassigns it with `forceReleaseReviewItem`). Either way
-  the Annotator must be in the `Annotator` group and on the queue's list.
+  the Annotator must be in the `Annotator` group and on the queue's list, and their
+  `allowedConfigVersions` must admit the item's profile. For an assignment the
+  service reads the assignee's scope through `caller_scope.user_scope_lookup`, which
+  ends in the same fail-closed `config_scope.resolve_allowed_config_versions` their
+  own calls do, and refuses with `ASSIGNEE_NOT_ELIGIBLE` when the scope does not
+  admit the item or cannot be read. The check runs when the item is assigned: an
+  item assigned before the assignee's scope was narrowed stays assigned to them,
+  their own calls refuse it, and an Admin unassigns it with
+  `forceReleaseReviewItem`.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
@@ -1153,8 +1294,8 @@ send reason is shown to reviewers as the item's `sentToReview`.
 `SweepIndex` shards and, per due item: sends an assignment's time-limit reminder
 (`review.task_reminder`); replays a lost
 tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
-phase 1 failed; resends, retries or fails a stuck finalize; withdraws an item whose
-tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
+phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
+item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
 metrics. Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
@@ -1175,7 +1316,8 @@ Review Management, whose counts (pending, assigned, in progress, annotators) com
 (`store_assigned_count`) for Test Studio queues. Links point at the document's edit
 page, `/documents/<encoded key>/edit` (`idp_common.notifications.links.document_edit_link`),
 which opens the item while the document is in review. The UI redirects an older
-`/review-queues/items/<encoded key>` link there, keeping its query.
+`/review-queues/items/<encoded key>` link there, keeping its query. A case item's
+links point at `/review-queues/cases/<encoded key>` (`case_item_link`).
 
 ## Review status contract
 
@@ -1288,7 +1430,7 @@ The policies in `template.yaml`, `patterns/unified/template.yaml` and
 
 | Producer | Grants beyond its pre-existing role |
 |---|---|
-| ProcessResults (Pipeline and BDA) | `HITLTable` and its indexes read/write (only when the table exists) |
+| ProcessResults (Pipeline and Blueprint mode) | `HITLTable` and its indexes read/write (only when the table exists) |
 | WorkflowTracker | `HITLTable` read/write, the NotificationsTable, Cognito group reads for announcements, the ConfigurationTable |
 | ReviewQueuesResolverFunction | `HITLTable` read/write, the tracking, configuration, users and notifications tables, the OutputBucket (drafts and status object), DocumentQueue `SendMessage` (finalize) |
 | ReviewQueueSweeperFunction | the resolver's table and bucket grants, `states:DescribeExecution`, `lambda:InvokeFunction` on the WorkflowTracker, DocumentQueue `SendMessage` |

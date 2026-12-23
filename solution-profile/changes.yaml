@@ -17,6 +17,271 @@
 # earlier release left in a bad state). `applies_if` is always, or the condition
 # under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.7.0
+    date: 2026-12-23
+    summary: >-
+      Every Lambda function is an arm64 container image built when the release is
+      published, and a deployed stack builds nothing: each stack copies the release's
+      images into its own ECR repository, or uses one the customer owns. Upgrades from
+      0.6.14 or later take one stack update, with an upgrade neutraliser keeping the
+      previous release's custom resources from deleting state. Extensions read the
+      host's values from Parameter Store, install on a Terraform deployment as
+      Terraform modules (from the web UI, optionally through an in-account runner),
+      and can be published from a repository of their own. Adds Claude Sonnet 5.6 and
+      Opus 5.6, Amazon Textract Insights for Blueprint mode and as an OCR backend,
+      wider LambdaHook coverage with hook-only profiles, egress subnets with every
+      function in the VPC, and a Terraform module that needs no CloudFormation.
+    action_required:
+      - text: With extensions installed, update each extension to this release first and then the main stack; the main stack's update refuses at its first step while an extension is still on its old version. Afterwards, update each extension again so that it reads host values from Parameter Store.
+        kind: action
+        applies_if: "feature-platform extensions are installed"
+        affects: [extension:feature-platform-extension]
+      - text: Give each identity that runs idp-feature-cli deploy ssm:GetParameter, and the role CloudFormation installs an extension as ssm:GetParameters, on parameter/idp/<StackName>/*; give the principal that runs idp-cli deploy on a host with extensions the read and change-set permissions the developer guide lists.
+        kind: action
+        applies_if: "extensions are installed or updated with idp-feature-cli or idp-cli deploy by a non-administrator identity"
+        affects: [extension:feature-platform-extension, capability:idp-cli]
+      - text: After a main-stack update made in the CloudFormation console, run idp-cli upgrade reapply-extensions so that extensions pick up host values the update changed; idp-cli deploy --wait does this itself. Uninstall extensions before deleting the main stack.
+        kind: action
+        applies_if: "feature-platform extensions are installed"
+        affects: [extension:feature-platform-extension, capability:idp-cli]
+      - text: Replace any Fn::ImportValue of the main stack's three feature-platform function exports, or of DmnEngineFunctionArn, in a stack of your own before the main stack's update; those exports change value and the update is refused while they are imported.
+        kind: action
+        applies_if: "a stack of your own imports a feature-platform function export or the DMN engine export"
+        affects: [extension:feature-platform-extension, capability:workflows]
+      - text: Drop LambdaArchitecture and LambdaWebAdapterLayerArn from parameter files, and update automation that names a function, uses the removed IDPCommon layer outputs, or names a custom resource by a logical id that now ends in G2.
+        kind: action
+        applies_if: "parameter files or automation name the stack's functions, layers or custom resources"
+        affects: [deployment:cloudformation, deployment:cli-deploy, extension:downstream-integration]
+      - text: Install Docker with the buildx plugin and Node.js 26 on the publishing host before publishing from source; from an x86_64 host also grant the CodeBuild, CloudWatch Logs, S3 staging and IAM permissions of the remote arm64 builder (or use iam-roles/publisher with IDP_REMOTE_ARM64_ROLE_ARN), or set IDP_SKIP_DOCKERFILE_IMAGES=1.
+        kind: action
+        applies_if: "publishing from source (idp-cli publish or idp-cli deploy --from-code)"
+        affects: [deployment:cli-deploy]
+      - text: Install the accelerator checkout's idp_sdk before running idp-feature-cli publish, publish-pack or deploy --from-code, and for a template with container-image functions have an accelerator checkout and Docker with buildx available.
+        kind: action
+        applies_if: "you publish extensions of your own"
+        affects: [extension:feature-platform-extension]
+      - text: Remove any idp-feature-cli deploy-pack --parameters key the pack's wrapper does not declare, which is now refused instead of dropped; grant cloudformation:GetTemplateSummary on the wrapper stack to the identity that updates a pack with deploy-pack; and pass a parameter with --parameters to take a new default an extension release introduces, because an update now keeps each parameter's current value.
+        kind: action
+        applies_if: "extensions or packs are installed or updated with idp-feature-cli deploy or deploy-pack"
+        affects: [extension:feature-platform-extension]
+      - text: Install the test set generator extension (idp-data-generator) again at 0.1.16 if an install failed with AccessDenied on CreateAgentRuntimeEndpoint, uninstalling first a CloudFormation install left in ROLLBACK_COMPLETE; update an installed copy to 0.1.16 before uninstalling it.
+        kind: recovery
+        applies_if: "the idp-data-generator extension is installed or was installed and failed"
+        affects: [extension:feature-platform-extension]
+      - text: Set SSEEnabled to true on each branch of an extension's DynamoDB SSESpecification that names a KMS key, where it is false, unset or set from a parameter; the Terraform translator now refuses such a table instead of ignoring the key.
+        kind: action
+        applies_if: "an extension of your own is published or installed as a Terraform module and names a DynamoDB key on a branch without SSEEnabled true"
+        affects: [extension:feature-platform-extension, deployment:terraform]
+      - text: Set a Bedrock model in discovery.multi_document.analysis_model_id on a profile that sets it to LambdaHook; such a profile is now refused when multi-document discovery starts, when it is saved, copied or saved as default, and by idp-cli config-validate and config-upload.
+        kind: action
+        applies_if: "a configuration profile sets discovery.multi_document.analysis_model_id to LambdaHook"
+        affects: [capability:discovery, extension:lambda-hook-model]
+      - text: Redeploy the example CloudFormation service role from this release before upgrading a stack with it; it no longer grants codebuild:* and keeps only the project lifecycle the upgrade needs.
+        kind: action
+        applies_if: "the stack is deployed with the example CloudFormation service role"
+        affects: [deployment:cloudformation, deployment:cli-deploy]
+      - text: Run idp-cli deploy --headless and --govcloud with the idp-cli of this release; an older one produces a template CloudFormation refuses.
+        kind: action
+        applies_if: "headless or GovCloud deployments"
+        affects: [deployment:headless, deployment:govcloud]
+      - text: Upgrade a Terraform deployment on 0.6.15 or 0.6.16 through 0.6.18, because a direct upgrade to 0.7.0 cannot be planned (Terraform reports a dependency cycle). First upgrade to 0.6.18 with the 0.6.18 idp-cli and module; then run terraform plan and run the same 0.6.18 deploy again until the plan is empty (from 0.6.15, one extra run restores an inline policy the first apply removes); then upgrade to 0.7.0 with the 0.7.0 idp-cli and module.
+        kind: action
+        applies_if: "a Terraform deployment on 0.6.15 or 0.6.16"
+        affects: [deployment:terraform]
+      - text: Give the credentials that deploy a Terraform deployment with an external OIDC identity provider secretsmanager:GetSecretValue on the client secret, and kms:Decrypt on its customer managed key if it has one; if providers are installed from a mirror, add hashicorp/random 3.9.1 or later to it.
+        kind: action
+        applies_if: "Terraform deployments with an external OIDC identity provider, or that install providers from a mirror"
+        affects: [deployment:terraform]
+      - text: Upgrade a Terraform deployment from 0.6.15 with CustomerManagedKmsKeyArn as it was (empty), a creation-time choice no update can change; if idp-cli deploy --terraform refuses an adopted resource that no longer exists, find out what happened to it before removing it from state.
+        kind: action
+        applies_if: "Terraform deployments upgrading from a module that used awscc"
+        affects: [deployment:terraform]
+      - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
+        kind: action
+        applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"
+        affects: [deployment:terraform]
+      - text: From your own Terraform root configuration, run idp-cli terraform adopt-awscc once before the first plan, read the plan before applying, upgrade while no documents are processed, and drop the awscc provider afterwards. With EnableWorkflows=true, run idp-cli deploy --terraform again with --terraform-allow-replace-stateful once the refusal names only the DMN engine's artifact bucket.
+        kind: action
+        applies_if: "Terraform deployments, from your own root configuration or with EnableWorkflows=true"
+        affects: [deployment:terraform, capability:workflows]
+      - text: After a Terraform deploy that was killed, whose apply failed, or that logged that it could not put the state back, deploy again before deleting.
+        kind: recovery
+        applies_if: "an idp-cli deploy --terraform upgrade stopped before or during its apply"
+        affects: [deployment:terraform]
+      - text: Before updating a stack with DeployInVPC=true and no NAT route, check the endpoint inventory for the endpoints the functions that now move into the VPC need, and set EgressSubnetIds (and preferably EgressSecurityGroupId) for the functions that call Cognito, AWS Marketplace or the knowledge base's OpenSearch Serverless collection.
+        kind: action
+        applies_if: "DeployInVPC=true without a NAT route"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: After upgrading a deployment with ApiGatewayVisibility=PRIVATE, re-run scripts/deploy-vpc-endpoints.py, or add an ingress rule for LambdaSecurityGroupId on port 443 to the endpoints' security group.
+        kind: action
+        applies_if: "ApiGatewayVisibility=PRIVATE"
+        affects: [deployment:private-network]
+      - text: Add LambdaSecurityGroupEgressRule when deploying scripts/vpc-endpoints.yaml with your own command or parameter file; choose https-to-endpoints to keep an existing endpoints stack's rule.
+        kind: action
+        applies_if: "the VPC endpoints template is deployed with your own command or parameter file"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: If a VPC with more than one route table was prepared with scripts/create_vpc_endpoints.sh, run it again to create the S3 and DynamoDB gateway endpoints it skipped.
+        kind: recovery
+        applies_if: "a VPC with several route tables was prepared with create_vpc_endpoints.sh"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: Add the key-policy statement that lets CloudFront call kms:Decrypt before updating a stack created with CustomerManagedKmsKeyArn and WebUIHosting=CloudFront, and update installed bundled extensions when they show Update available.
+        kind: action
+        applies_if: "CustomerManagedKmsKeyArn with WebUIHosting=CloudFront"
+        affects: [deployment:cloudformation, capability:web-ui]
+      - text: Grant kms:Decrypt on the deployment key to your own code that reads the installed-features table directly.
+        kind: action
+        applies_if: "your own code reads the feature platform's installed-features table"
+        affects: [extension:feature-platform-extension]
+      - text: On a stack that ran the multi-document discovery build before 0.6.15, or installed the idp-data-generator extension up to 0.6.18, delete that build project's /aws/codebuild/DockerBuildProject-<random> log group by hand.
+        kind: recovery
+        applies_if: "the stack ran the multi-document discovery build before 0.6.15 or installed idp-data-generator up to 0.6.18"
+        affects: [capability:discovery]
+      - text: Reorder groups of your own that you rank against the solution's Cognito groups by precedence; those groups now start at 1 instead of 0.
+        kind: action
+        applies_if: "custom Cognito groups are ordered against the solution's groups by precedence"
+        affects: [capability:web-ui]
+      - text: Have an Admin choose Sync blueprints on each Blueprint-mode managed lending profile before first using it, and again when an update marks it as needing sync; run Sync blueprints again on a profile whose nullable-field classes failed to sync.
+        kind: action
+        applies_if: "Blueprint mode profiles are used"
+        affects: [capability:bda-mode]
+      - text: Pass includeConfig true to getTestRun from a client that reads the run's captured configuration.
+        kind: action
+        applies_if: "a client calls getTestRun directly and reads config"
+        affects: [capability:test-studio, extension:downstream-integration]
+      - text: Give a LambdaHook that will receive documents s3:GetObject on the working and discovery buckets' temp/lambdahook/ prefix and kms:Decrypt on the stack's key; idp-cli discover and the SDK now stage files in the stack's discovery bucket with the caller's own credentials.
+        kind: action
+        applies_if: "a LambdaHook model receives documents"
+        affects: [extension:lambda-hook-model]
+      - text: Rebuild a pipeline hook built with an idp_common older than v0.6.5 that returns a compressed reference, or have it return the document inline; its update is now refused for a document with test_set_id or submission_source.
+        kind: action
+        applies_if: "a pipeline hook built with idp_common before v0.6.5 returns compressed references"
+        affects: [extension:pipeline-hook-post-extraction]
+      - text: In a fork whose templates hold non-ASCII text (an em dash, an accented letter), replace those characters with ASCII before publishing; the publisher now refuses such a template, naming the line and value.
+        kind: action
+        applies_if: "a fork whose templates contain non-ASCII text"
+        affects: [deployment:cli-deploy]
+      - text: A profile saved after the upgrade records only use_aws_blueprints, which an earlier release does not read, so rolling the stack back runs such a profile in Pipeline mode until it is saved again; a pipeline hook that reads the workflow document's use_bda field keeps working in this release and should move to use_aws_blueprints.
+        kind: expect
+        applies_if: "Blueprint mode profiles, or pipeline hooks that read use_bda"
+        affects: [capability:bda-mode, extension:pipeline-hook-post-extraction]
+    affects: [deployment:cloudformation, deployment:cli-deploy, deployment:terraform, deployment:vpc-secured, deployment:headless, deployment:govcloud, extension:feature-platform-extension, extension:lambda-hook-model, capability:bda-mode, capability:ocr-backends, capability:bedrock-model-choice, capability:idp-cli]
+    evidence: [CHANGELOG.md, docs/migration-v0618-to-v070.md]
+
+  - version: 0.6.18
+    date: 2026-12-13
+    summary: >-
+      A fix release. Narrows several API behaviours to what the documentation
+      describes: uploadDocument writes only page text below an existing document,
+      multi-document discovery jobs need the upload's key and follow profile scope,
+      revision labels follow the profile write rule, Test Studio draft runs check
+      profile scope and zip appends keep existing documents, the PII Anonymizer's
+      stop mode stops documents it cannot redact, and Jobs API server errors carry a
+      generic message. Fixes custom resources changing physical id on update, the
+      Terraform upgrade cycle from 0.6.16 and 0.6.17, a classification timeout on
+      pages with very long runs of spaces, and list rows grounded on the wrong line.
+    action_required:
+      - text: Call saveDocumentSectionEdits instead of uploadDocument to write section results; uploadDocument now writes only page text below an existing document and refuses section results.
+        kind: action
+        applies_if: "an API caller writes section results through uploadDocument"
+        affects: [capability:web-ui, capability:hitl-review-queues, extension:downstream-integration]
+      - text: Pass the objectKey that uploadMultiDocDiscoveryZip returned, as s3Prefix, when starting a multi-document discovery zip job from a script; zipFileName alone is no longer enough.
+        kind: action
+        applies_if: "a script starts multi-document discovery zip jobs"
+        affects: [capability:discovery]
+      - text: Have an Admin remove or change configuration revision labels, and label revisions of default or a stack-managed profile; an Author can still label an unlabelled revision of other profiles.
+        kind: action
+        applies_if: "Authors remove or change revision labels, or label revisions of default or a stack-managed profile"
+        affects: [capability:configuration-versions, extension:config-profiles-and-versions]
+      - text: Name an in-scope profile for Test Studio draft-label and re-extract runs when the user's profile scope excludes the active profile.
+        kind: action
+        applies_if: "users with allowedConfigVersions run draft-label or re-extract runs"
+        affects: [capability:test-studio, capability:multi-tenancy]
+      - text: Remove a document from a test set and add it again to replace it; adding a zip now skips documents the set already holds.
+        kind: action
+        applies_if: "test set documents are replaced by adding a zip that contains them again"
+        affects: [capability:test-studio]
+      - text: In the PII Anonymizer's Redact copy and stop mode, convert documents to a supported format before uploading; a document the hook cannot redact now fails instead of being processed unredacted.
+        kind: action
+        applies_if: "the PII Anonymizer extension runs in Redact copy and stop mode"
+        affects: [extension:feature-platform-extension, extension:pipeline-hook-preprocessing]
+      - text: Look up the cause of a Jobs API 500 in the API handler's CloudWatch log by its request id; the response message no longer includes the underlying error.
+        kind: action
+        applies_if: "a client or runbook reads the cause of a Jobs API server error from its response"
+        affects: [deployment:headless, extension:downstream-integration]
+    affects: [capability:configuration-versions, capability:test-studio, capability:document-attributes, capability:discovery, capability:error-analyzer, deployment:terraform, deployment:headless, extension:feature-platform-extension]
+    evidence: [CHANGELOG.md, docs/migration-v0617-to-v0618.md]
+
+  - version: 0.6.17
+    date: 2026-12-11
+    summary: >-
+      Workflows in preview (off by default), which run policy-derived cases over
+      documents, DMN decisions and people; review results with reroute, queue
+      questionnaires and a durable document History; document attributes from the
+      web UI and upload API, attribute lookup, attribute-to-profile mappings and
+      attributes in prompts; experimental Bedrock structured outputs for simple
+      extraction; extensions as the web UI's home page. Tightens role and scope checks
+      across the API and agents, and fixes lost review history, oversized tracking
+      records, Terraform inline policies on upgrade and several cost-reporting gaps.
+    action_required:
+      - text: Update the stack before using an updated UI, SDK or script, and update scripts and integrations that use the renamed review operations, fields and options (removeReviewItem, skipReasons, the note argument, ReviewItem's disposition fields, the SDK's skip_reasons and the CLI's --skip-reason); the old names have no aliases.
+        kind: action
+        applies_if: "a script, integration, SDK or CLI caller uses the review queue operations or fields"
+        affects: [capability:hitl-review-queues, capability:idp-sdk, capability:idp-cli]
+      - text: To re-run documents under a new profile after moving a mapping or activating a profile, name that profile when you reprocess; a reprocess naming no profile now keeps each document's recorded profile, and the MCP reprocess tool takes no profile.
+        kind: action
+        applies_if: "documents are reprocessed after a prefix or attribute mapping moves or another profile is activated"
+        affects: [capability:configuration-profiles, capability:idp-sdk, capability:idp-cli, capability:mcp-server]
+      - text: Re-baseline Test Studio comparisons for configurations that use SEMANTIC, a method-config threshold, or x-aws-idp-evaluation-clip-under-threshold on a list of objects; ECARB@30 can also differ when confidences tie at the 30% cutoff.
+        kind: action
+        applies_if: "Test Studio comparisons use SEMANTIC, a method-config threshold or clip-under-threshold on a list of objects"
+        affects: [capability:evaluation, capability:test-studio]
+      - text: Enable both GovCloud inference profiles for Claude Sonnet 5.5 and Claude Haiku 5.5 before processing documents with the GovCloud lending preset.
+        kind: action
+        applies_if: "the lending-package-sample-govcloud preset is used"
+        affects: [deployment:govcloud, capability:configuration-presets, capability:bedrock-model-choice]
+      - text: Grant dynamodb:DeleteItem on the configuration table to CLI and SDK callers of class discovery.
+        kind: action
+        applies_if: "the CLI or SDK runs class discovery"
+        affects: [capability:discovery, capability:idp-cli, capability:idp-sdk]
+      - text: Add {DOCUMENT_TEXT} or {DOCUMENT_IMAGE} to any class's x-aws-idp-extraction-task-prompt that lacks both; config-upload now refuses such a configuration, although a stored one still loads.
+        kind: action
+        applies_if: "a class sets x-aws-idp-extraction-task-prompt without a document placeholder"
+        affects: [extension:prompt-customisation, capability:simple-extraction, capability:advanced-extraction]
+      - text: When updating the IDP Data Generator extension with idp-feature-cli deploy, pass a GeneratorModelId you set again; previous parameter values are not kept and the default is now empty.
+        kind: action
+        applies_if: "the IDP Data Generator extension is installed with a GeneratorModelId set"
+        affects: [extension:feature-platform-extension]
+      - text: In an EU stack, edit the model_id hook argument of a PII Anonymizer configuration pair created before this release, which names a us. model, or create the pair again.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was created in an EU stack before this release"
+        affects: [extension:feature-platform-extension, capability:bedrock-model-choice]
+      - text: Run the PII Anonymizer's Config Pairing wizard again on the same base profile to fix a pair made with an earlier version; it rewrites both profiles of the pair.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was made with an earlier version of the extension"
+        affects: [extension:feature-platform-extension]
+      - text: Replace NOT LIKE '%/lambda/%' with NOT LIKE 'lambda/%' in a dashboard, saved query or notebook that copied it from the documentation; the old predicate counts pipeline Lambda compute twice.
+        kind: action
+        applies_if: "a dashboard, saved query or notebook copied the documentation's lambda exclusion predicate"
+        affects: [capability:cost-reporting, capability:reporting-database]
+      - text: If a producer sends attribute values with leading, trailing or repeated whitespace and both older and newer documents must be found by one attribute lookup, re-upload the documents ingested before the upgrade; they are indexed under the trimmed value and idp-cli attributes backfill-index does not reconcile them.
+        kind: action
+        applies_if: "attribute values with surrounding or repeated whitespace are indexed for lookup"
+        affects: [capability:document-attributes]
+      - text: Apply this release's Terraform module; a deployment still on 0.6.15 may need a second apply to restore every inline IAM policy.
+        kind: recovery
+        applies_if: "a Terraform deployment upgrades from 0.6.15"
+        affects: [deployment:terraform]
+      - text: Grant s3:ListBucket on the account's artifacts bucket to the identity that runs idp-cli deploy --headless or --govcloud without --from-code, and on the first such deploy in an account, permission to create the bucket and set its versioning and policy.
+        kind: action
+        applies_if: "idp-cli deploy --headless or --govcloud runs without --from-code under a restricted identity"
+        affects: [deployment:headless, deployment:govcloud, capability:idp-cli]
+      - text: Submit again any bulk Skip All Reviews job a non-Admin requested that was queued or running at the upgrade; such jobs stop with resubmit_required.
+        kind: action
+        applies_if: "a non-Admin's bulk Skip All Reviews job was queued or running during the upgrade"
+        affects: [capability:hitl-review-queues]
+    affects: [capability:workflows, capability:hitl-review-queues, capability:document-attributes, capability:simple-extraction, capability:ocr-backends, capability:web-ui, capability:configuration-profiles, capability:cost-reporting, extension:feature-platform-extension, deployment:terraform]
+    evidence: [CHANGELOG.md]
+
   - version: 0.6.16
     date: 2026-11-25
     summary: >-

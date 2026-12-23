@@ -104,6 +104,8 @@ MUST_BE_REQUIRED = {
     "UI Unit Tests": "npx vitest run",
     "SRT Security Review": "make srt-scan",
     "Terraform Checks (offline translate + validate)": "make terraform-check",
+    "DMN Engine Build and Tests": "make dmn-engine-test",
+    "Image Build Smoke": "make images-smoke",
 }
 
 # The mirror image: contexts this repo does produce, but not on every pull

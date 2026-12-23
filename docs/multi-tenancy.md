@@ -90,6 +90,7 @@ behaviour.
 | Document chat | Streams through the chat Function URL | The web UI is not given the Function URL and uses the REST path. Both paths scope the turn from the caller's verified identity: the Function URL verifies the Cognito ID token the browser presents and refuses a request without one |
 | Agent Chat, agent queries and Knowledge Base queries, which read across documents | Available to their usual groups | **Admin only** |
 | MCP tools | Available to the caller's role, within their configuration scope | Scoped like the UI: a signed-in user sees only their tenant's documents; `search` is **Admin only**; the stack-created client-credentials client is created **disabled** until an Admin gives it one tenant's profiles |
+| [Workflows and cases](workflows-api.md#who-the-caller-is) | Authorized by Cognito group or registered service role only, with no tenant or configuration-version scope | **Unchanged**: Strict mode does not partition workflows or cases. On a shared stack, enable workflows only if every holder of a workflow group may see every case |
 
 The ingest rule is a single comparison: **the tenant that owns the object key must
 be the tenant that owns the profile the document resolves to.** It does not depend
@@ -473,7 +474,7 @@ cannot verify. Check, in order:
 - **A service credential.** It must be active and unexpired, its role must admit
   the tool, and it sees only its own configuration profiles. Under `Strict`, an
   Admin credential is refused and an unscoped one sees nothing.
-- **The function's `idp_common` layer.** Without it the handler cannot verify the
+- **The `idp_common` package in the function's image.** Without it the handler cannot verify the
   caller and refuses every tool, saying the caller could not be verified.
 
 ## Hardening in your own environment

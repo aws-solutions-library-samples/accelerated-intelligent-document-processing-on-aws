@@ -195,6 +195,11 @@ class EmbeddingSectionLabeler:
         self.model_id = (self.cfg.model or "").strip() or default_embedding_model_id(
             service.region
         )
+        # Read only when the model is ``LambdaHook``; generate_embedding refuses a
+        # hook model without one.
+        self.model_lambda_hook_arn = (
+            getattr(self.cfg, "model_lambda_hook_arn", None) or None
+        )
         self._references: Optional[Dict[str, List[List[float]]]] = None
         self._references_metering: Dict[str, Any] = {}
         self._metering_lock = threading.Lock()
@@ -221,9 +226,12 @@ class EmbeddingSectionLabeler:
         if input_tokens is not None:
             units["inputTokens"] = input_tokens
             units["totalTokens"] = input_tokens
-        from idp_common.bedrock.model_utils import metering_model_id
+        from idp_common.bedrock.client import embedding_metering_key
 
-        return {f"{METERING_CONTEXT}/bedrock/{metering_model_id(self.model_id)}": units}
+        key = embedding_metering_key(
+            METERING_CONTEXT, self.model_id, self.model_lambda_hook_arn
+        )
+        return {key: units}
 
     def _embed(
         self,
@@ -244,6 +252,8 @@ class EmbeddingSectionLabeler:
             model_id=self.model_id,
             input_type=input_type,
             usage=usage,
+            model_lambda_hook_arn=self.model_lambda_hook_arn,
+            context=METERING_CONTEXT,
         )
         if not vector:
             raise ValueError(f"the embeddings model returned no vector for {where}")
@@ -256,7 +266,14 @@ class EmbeddingSectionLabeler:
         digest = hashlib.sha256(
             image_bytes if image_bytes is not None else (text or "").encode("utf-8")
         ).hexdigest()
-        key = (self.model_id, REFERENCE_INPUT_TYPE, digest)
+        # Two hooks may embed differently, so on the hook route the hook is part
+        # of the model's identity.
+        model_key = (
+            f"{self.model_id}:{self.model_lambda_hook_arn}"
+            if self.model_lambda_hook_arn and self.model_id == "LambdaHook"
+            else self.model_id
+        )
+        key = (model_key, REFERENCE_INPUT_TYPE, digest)
         with _cache_lock:
             if key in _reference_cache:
                 _reference_cache.move_to_end(key)

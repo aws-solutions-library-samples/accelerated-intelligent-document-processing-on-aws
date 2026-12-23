@@ -1016,9 +1016,69 @@ def test_validate_jobs_api_pass(cbd, monkeypatch):
             "apigateway": _FakeApiGw(rest_api={"id": "abc123"}),
         },
     )
+    called = []
+    monkeypatch.setattr(
+        cbd.jobs_api_probe,
+        "run",
+        lambda stack: (
+            called.append(stack)
+            or {"success": True, "jobs_api_checks": "6/6 PASS", "checks": []}
+        ),
+    )
     res = cbd.validate_jobs_api("idp-s")
     assert res["success"] is True
     assert "execute-api" in res["jobs_url"]
+    # The structural checks alone are not a pass: the API must have been called.
+    assert called == ["idp-s"]
+    assert res["jobs_api_checks"] == "6/6 PASS"
+
+
+def test_validate_jobs_api_fails_when_the_in_vpc_calls_fail(cbd, monkeypatch):
+    outputs = {
+        "ApiGatewayEndpoint": "https://abc123.execute-api.us-east-1.amazonaws.com/beta"
+    }
+    _fake_boto3(
+        cbd,
+        monkeypatch,
+        {
+            "cloudformation": _FakeCfn(outputs),
+            "apigateway": _FakeApiGw(rest_api={"id": "abc123"}),
+        },
+    )
+    monkeypatch.setattr(
+        cbd.jobs_api_probe,
+        "run",
+        lambda stack: {
+            "success": False,
+            "jobs_api_checks": "5/6 PASS",
+            "error": "server error: message is not the fixed text",
+        },
+    )
+    res = cbd.validate_jobs_api("idp-s")
+    assert res["success"] is False
+    assert "server error" in res["error"]
+
+
+def test_validate_jobs_api_fails_when_the_probe_raises(cbd, monkeypatch):
+    outputs = {
+        "ApiGatewayEndpoint": "https://abc123.execute-api.us-east-1.amazonaws.com/beta"
+    }
+    _fake_boto3(
+        cbd,
+        monkeypatch,
+        {
+            "cloudformation": _FakeCfn(outputs),
+            "apigateway": _FakeApiGw(rest_api={"id": "abc123"}),
+        },
+    )
+
+    def boom(stack):
+        raise RuntimeError("stack idp-s lacks the Jobs API wiring")
+
+    monkeypatch.setattr(cbd.jobs_api_probe, "run", boom)
+    res = cbd.validate_jobs_api("idp-s")
+    assert res["success"] is False
+    assert "could not run" in res["error"]
 
 
 def test_validate_jobs_api_fails_without_output(cbd, monkeypatch):
@@ -1077,7 +1137,7 @@ def test_consolidated_summary_pass(cbd):
         "success": True,
         "step_results": {
             "Step 3: Default config": {"status": "passed", "error": ""},
-            "Step 4: BDA mode": {"status": "passed", "error": ""},
+            "Step 4: Blueprint mode": {"status": "passed", "error": ""},
         },
     }
     probes = [

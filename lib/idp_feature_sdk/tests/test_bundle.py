@@ -72,6 +72,12 @@ def test_bundled_react_detected(tmp_path: Path) -> None:
 def test_oversized_bundle_fails(tmp_path: Path) -> None:
     p = tmp_path / "ui-bundle.js"
     # Put the required markers at the start, then pad with filler.
-    _make_bundle(p, VALID + "\n" + ("x" * (600 * 1024)))
+    _make_bundle(p, VALID + "\n" + ("x" * (1024 * 1024)))
     with pytest.raises(BundleValidationError, match="suspiciously large"):
         validate_bundle(p, "foo-bar", "1.0.0")
+
+
+def test_a_bundle_up_to_one_mib_passes(tmp_path: Path) -> None:
+    p = tmp_path / "ui-bundle.js"
+    _make_bundle(p, VALID + "\n" + ("x" * (1024 * 1024 - len(VALID) - 1)))
+    assert validate_bundle(p, "foo-bar", "1.0.0").size_bytes == 1024 * 1024

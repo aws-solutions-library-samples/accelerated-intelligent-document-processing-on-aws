@@ -11,6 +11,7 @@ lower-cases user-metadata names the way S3 does, which is the behaviour the
 inline route's name mapping depends on.
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -901,3 +902,53 @@ def test_the_documents_own_sidecar_is_read():
     )
     assert intake.attributes == {"account_id": "mine"}
     assert da.sidecar_key_for("in/doc.pdf") == "in/doc.pdf" + da.SIDECAR_SUFFIX
+
+
+_OWN_SIDECAR_URI = f"s3://{BUCKET}/in/doc.pdf" + da.SIDECAR_SUFFIX
+_SIGNED_BODY = b'{"account_id": "mine"}'
+
+
+def _read_signed(body, digest):
+    metadata = {da.SIDECAR_URI_METADATA_KEY: _OWN_SIDECAR_URI}
+    if digest is not None:
+        metadata[da.SIDECAR_SHA256_METADATA_KEY] = digest
+    return da.read_object_attributes(
+        metadata, BUCKET, _RecordingS3(body), document_key="in/doc.pdf"
+    )
+
+
+@pytest.mark.unit
+def test_a_sidecar_that_no_longer_matches_its_upload_is_dropped():
+    """The upload was signed with one sidecar's hash and the object at that key
+    now holds another (a later mint for the same key wrote it): the sidecar is
+    dropped, with one drop entry, rather than taken as this upload's."""
+    intake = _read_signed(
+        b'{"account_id": "someone-else"}', da.sidecar_sha256(_SIGNED_BODY)
+    )
+    assert intake.attributes == {}
+    ((what, reason),) = intake.dropped
+    assert what == "(sidecar)"
+    assert "does not match" in reason
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "digest",
+    [
+        hashlib.sha256(_SIGNED_BODY).hexdigest(),
+        hashlib.sha256(_SIGNED_BODY).hexdigest().upper(),
+    ],
+    ids=["lower", "upper"],
+)
+def test_a_sidecar_matching_its_upload_is_read(digest):
+    intake = _read_signed(_SIGNED_BODY, digest)
+    assert intake.attributes == {"account_id": "mine"}
+    assert intake.dropped == []
+
+
+@pytest.mark.unit
+def test_a_sidecar_with_no_signed_hash_is_read_as_before():
+    """The SDK and the PII anonymizer write sidecars without the hash."""
+    intake = _read_signed(_SIGNED_BODY, None)
+    assert intake.attributes == {"account_id": "mine"}
+    assert intake.dropped == []

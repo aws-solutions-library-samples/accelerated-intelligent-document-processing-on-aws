@@ -167,6 +167,10 @@ class FeatureManifest:
     configPreset: Optional[ConfigPresetSpec] = None  # noqa: N815
     pipelineHooks: Dict[str, str] = field(default_factory=dict)  # noqa: N815
     pack: Optional[PackSpec] = None
+    # Workflow API service roles the extension's IAM roles may be registered with
+    # (docs/workflows-api.md). Published into the catalog entry, where the host's
+    # registerFeature reads it as the declared set.
+    workflowServiceRoles: List[str] = field(default_factory=list)  # noqa: N815
 
     # Original unparsed dict — handy for debugging and for re-serialising into
     # the published manifest.json artifact.
@@ -252,6 +256,7 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         else None,
         pipelineHooks=dict(raw.get("pipelineHooks") or {}),
         pack=_parse_pack(pack_raw) if pack_raw else None,
+        workflowServiceRoles=list(raw.get("workflowServiceRoles") or []),
         raw=raw,
     )
 

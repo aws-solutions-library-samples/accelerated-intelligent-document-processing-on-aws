@@ -34,7 +34,7 @@ export const DOCUMENT_CLASS_TYPE_OPTIONS: SelectProps.Option[] = [
 ];
 
 /** Mirrors the resolver's validate_test_set_name. */
-export const validateTestSetName = (name: string): boolean => /^[a-zA-Z0-9\s_-]+$/.test(name) && name.length <= 50;
+export const validateTestSetName = (name: string): boolean => /^[a-zA-Z0-9 _-]+$/.test(name) && name.length <= 50;
 
 /** Mirrors the resolver's validate_description. */
 export const validateDescription = (desc: string): boolean => desc.length <= 500;

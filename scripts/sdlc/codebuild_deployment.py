@@ -54,6 +54,8 @@ sys.path.insert(
         "idp_common_pkg",
     ),
 )
+import jobs_api_probe  # noqa: E402
+import teardown_sweeps  # noqa: E402
 from failure_agent import (  # noqa: E402
     _update_configuration_module,
     build_evidence_brief,
@@ -272,7 +274,7 @@ def install_suite_transcript(path=SUITE_TRANSCRIPT_PATH):
     return path
 
 
-def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
+def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT, env=None):
     """Run shell command and return result
 
     Args:
@@ -281,6 +283,9 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         timeout: Timeout in seconds (default: DEFAULT_COMMAND_TIMEOUT).
             With check=False a timeout returns a failed result instead of
             raising, so cleanup paths always continue.
+        env: The command's whole environment, or None to inherit this
+            process's. Credentials go here rather than into ``cmd``, which is
+            printed.
 
     Commands run from test-pool threads (anything off the main thread) are
     abortable: when the parallel pool passes its deadline, in-flight ones are
@@ -307,6 +312,7 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env=env,
     )  # nosec B602 nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true - hardcoded commands, no user input
     if abortable:
         with _RUNNING_PROCS_LOCK:
@@ -892,8 +898,16 @@ _TERRAFORM_MAIN_MODULE_HEADING = "🧱 Terraform module source:"
 
 def build_publish_command(bucket_basename, prefix, region, iac=None):
     """`idp-cli publish`, with `--terraform` on a Terraform run so the same build
-    also translates and uploads the module the deploy will use."""
+    also translates and uploads the module the deploy will use.
+
+    The dockerfile-recipe images (the decision-model decider and the Test Set
+    Generator's container) are left out: no CI suite deploys the extensions that use
+    them, and from this x86_64 runner the publish would otherwise build the decider
+    in an AWS CodeBuild arm64 build in the CI account on every pipeline (about 8
+    minutes and 2.7 GB). The project's release does build them
+    (scripts/aws-release.sh); only CI leaves them out."""
     cmd = (
+        "IDP_SKIP_DOCKERFILE_IMAGES=1 "
         f"idp-cli publish --source-dir . --bucket-basename {bucket_basename} "
         f"--prefix {prefix} --region {region}"
     )
@@ -1370,6 +1384,7 @@ def create_iam_resources(
     shared_boundary=False,
     terraform_deployer_arn=None,
     terraform_migration=False,
+    extension_runner=False,
 ):
     """Create the permissions boundary, then the CFN service role that requires it.
 
@@ -1399,6 +1414,10 @@ def create_iam_resources(
     sibling role trusting that principal, and the role returned is that sibling,
     which Terraform's providers assume. The customer template is read, never
     changed.
+
+    extension_runner (with terraform_deployer_arn): the Terraform deploy role also
+    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, for a host deployed with
+    EnableExtensionTerraformRunner=true.
 
     Returns (role_arn, boundary_arn), or (None, None) on failure.
     """
@@ -1445,7 +1464,9 @@ def create_iam_resources(
         if terraform_deployer_arn:
             template_body = json.dumps(
                 terraform_deploy_role_template(
-                    template_body, terraform_migration=terraform_migration
+                    template_body,
+                    terraform_migration=terraform_migration,
+                    extension_runner=extension_runner,
                 )
             )
             parameters.append(
@@ -1697,7 +1718,12 @@ def _iam_stack_presence(cf_client, iam_stack_name):
     status = stacks[0].get("StackStatus", "UNKNOWN")
     if status == "DELETE_COMPLETE":
         return False, ""
-    return True, f"stack {iam_stack_name} still present ({status})"
+    reason = stacks[0].get("StackStatusReason")
+    return True, (
+        f"stack {iam_stack_name} still present ({status}"
+        + (f": {reason}" if reason else "")
+        + ")"
+    )
 
 
 def verify_iam_resources_gone(stack_name):
@@ -1865,6 +1891,64 @@ def cleanup_iam_resources(stack_name):
     return verify_iam_resources_gone(stack_name)
 
 
+def skipped_step(reason: str) -> dict:
+    """The result a test step returns when it did not run, and why.
+
+    `success` is True so a skip does not fail the run, and `skipped` with its
+    `reason` is what keeps it from being read as a pass: step_result_row turns it
+    into a `skipped` row, which every summary renders as skipped with the reason.
+    Every step that declines to run returns this rather than a bare
+    `{"success": True}`, which renders as a pass.
+    """
+    print(f"  ⏭️  SKIPPED: {reason}")
+    return {"success": True, "skipped": True, "reason": reason}
+
+
+def warned_step(warning: str) -> dict:
+    """The result of a step that ran but could not verify all it checks.
+
+    Like a skip it keeps `success` True, so it does not fail the run, and its
+    `warning` makes step_result_row record a `warning` row rather than a pass.
+    """
+    print(f"  ⚠️  WARNING: {warning}")
+    return {"success": True, "warning": warning}
+
+
+def step_result_row(result: dict) -> dict:
+    """The step_results row for one step's returned result.
+
+    A row is ``{"status": "passed" | "skipped" | "warning" | "failed", "error":
+    str}``; a skipped row also carries ``skip_reason`` and a warning row
+    ``warning``. A skip or a warning keeps ``success`` True on the result, so it
+    never fails the verdict; it is told apart here, and only here, so the summary
+    does not render a step that did not run, or did not verify what it checks,
+    as passed. A skip that gives no reason still renders as a skip, saying so.
+
+    The reason and the warning are passed through `redact_report`: they can hold
+    a raw SDK exception (an AccessDenied names the caller's role ARN), and they
+    reach the PASS summary's deterministic block, which nothing else redacts.
+    """
+    if result.get("success"):
+        if result.get("skipped"):
+            reason = result.get("reason") or result.get("detail") or ""
+            return {
+                "status": "skipped",
+                "error": "",
+                "skip_reason": redact_report(reason) if reason else "no reason given",
+            }
+        if "warning" in result:
+            warning = result["warning"]
+            return {
+                "status": "warning",
+                "error": "",
+                "warning": redact_report(warning)
+                if warning
+                else "no warning text given",
+            }
+        return {"status": "passed", "error": ""}
+    return {"status": "failed", "error": result.get("error", "Unknown error")}
+
+
 def test_step3_default_config(stack_name):
     """Step 3: Test with default config (Pipeline mode)"""
     print("Step 3: Testing with default config (Pipeline mode)...")
@@ -1933,26 +2017,37 @@ def test_step3_default_config(stack_name):
 
 def test_step4_bda_mode(stack_name):
     """Step 4: Upload and test BDA config (sync without activation for parallel execution)"""
-    print("Step 4: Testing with BDA mode...")
+    print("Step 4: Testing with Blueprint mode...")
     config_version = "test-bda"
     config_path = "config_library/unified/lending-package-sample/config.yaml"
 
     with open(config_path, "r") as f:
         config_content = f.read()
 
-    bda_config_content = config_content.replace("use_bda: false", "use_bda: true")
+    # Blueprint mode on the default service (Bedrock Data Automation). The flag
+    # is `use_aws_blueprints`, formerly `use_bda`; either spelling is flipped, and
+    # a preset carrying neither fails here rather than letting this step run
+    # Pipeline mode under a BDA label.
+    bda_config_content = config_content.replace(
+        "use_aws_blueprints: false", "use_aws_blueprints: true"
+    ).replace("use_bda: false", "use_aws_blueprints: true")
+    if "use_aws_blueprints: true" not in bda_config_content:
+        raise RuntimeError(
+            f"{config_path} sets neither use_aws_blueprints nor use_bda to false, "
+            "so the BDA step cannot switch it to Blueprint mode"
+        )
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
         tmp.write(bda_config_content)
         bda_config_path = tmp.name
 
     try:
-        print("Uploading BDA config (use_bda: true)")
+        print("Uploading BDA config (use_aws_blueprints: true)")
         cmd = f"idp-cli config-upload --stack-name {stack_name} --config-file {regional_config_file(bda_config_path)} --config-version {config_version}"
         run_command(cmd)
 
         print("Syncing BDA config to create blueprints (without activation)")
-        cmd = f"idp-cli config-sync-bda --stack-name {stack_name} --config-version {config_version}"
+        cmd = f"idp-cli config-sync-blueprints --stack-name {stack_name} --config-version {config_version}"
         run_command(cmd)
         print("✅ BDA config synced (will use --config-version for inference)")
 
@@ -2008,6 +2103,283 @@ def test_step4_bda_mode(stack_name):
         return {"success": True}
     finally:
         os.unlink(bda_config_path)
+
+
+#: The answer Amazon Textract Insights gives an account outside its access list.
+_TEXTRACT_INSIGHTS_NOT_ALLOWLISTED = "allow listed"
+
+#: The prefix of every IAM denial: the request was refused before the service
+#: was reached, which hides the service's own answer, so the probe cannot tell
+#: whether the service is available here.
+_IAM_REFUSAL = "is not authorized to perform"
+
+#: The one IAM denial a missing grant on the role produces. Only this one is
+#: fixed by redeploying the role's stack; an explicit deny, a service or resource
+#: control policy, a permissions boundary or a session policy is not.
+_IAM_NO_GRANT = "because no identity-based policy allows"
+
+
+class TextractInsightsRefusedByIam(RuntimeError):
+    """IAM refused the CI role's Textract Insights probe in this Region."""
+
+
+def _textract_insights_iam_refusal(message: str, region: str) -> str:
+    """The error for an IAM refusal of the probe, naming the remedy it points to.
+
+    scripts/sdlc/cfn/codepipeline-s3.yml grants the CodeBuild role the Textract
+    Insights operations in every Region, so a refusal for want of any allowing
+    identity policy means the ``genaiic-sdlc-codepipeline`` stack in this Region
+    was last deployed from a revision before that grant, and redeploying it is the
+    fix. Any other IAM refusal is a deny somewhere else, which a redeploy does not
+    change. Either way the step fails: skipping would hide every Textract Insights
+    regression wherever the refusal applies.
+    """
+    unknown = (
+        f"IAM refused the CI CodeBuild role's textract:ListBlueprints in {region}, "
+        "so whether Amazon Textract Insights is available here is unknown. "
+    )
+    if _IAM_NO_GRANT in message:
+        remedy = (
+            "No identity policy on the role allows it, yet "
+            "scripts/sdlc/cfn/codepipeline-s3.yml grants it, so the "
+            f"genaiic-sdlc-codepipeline stack in {region} predates that grant: "
+            "redeploy it from the current template (scripts/sdlc/cfn/README.md, "
+            "'A second CI region'). "
+        )
+    else:
+        remedy = (
+            "This is a deny from an explicit policy statement, a service or "
+            "resource control policy, a permissions boundary or a session "
+            "policy, which redeploying the pipeline stack does not change: find "
+            "the policy IAM names below. "
+        )
+    return f"{unknown}{remedy}IAM said: {message}"
+
+
+def textract_insights_unavailable(client=None):
+    """Why Amazon Textract Insights cannot be used here, or None when it can.
+
+    Textract Insights is available in fewer Regions than the stack, and an account
+    can need access before it answers. The weekly regional runs deploy where it
+    does not answer, so the steps that need it skip there instead of failing for a
+    reason that is not a defect. Only the service's own refusals count: any other
+    error is raised, so a real failure is not reported as a skip.
+    """
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    client = client or boto3.client("textract")
+    if not hasattr(client, "list_blueprints"):
+        return "this botocore has no Amazon Textract Insights operations"
+    try:
+        client.list_blueprints(ResourceOwner="SERVICE", MaxResults=1)
+    except EndpointConnectionError as e:
+        return f"no Amazon Textract Insights endpoint here ({e})"
+    except ClientError as e:
+        err = e.response.get("Error", {})
+        if err.get("Code") == "AccessDeniedException" and (
+            _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED in (err.get("Message") or "")
+        ):
+            return f"this account has no Amazon Textract Insights access here: {err.get('Message')}"
+        message = err.get("Message") or ""
+        if err.get("Code") == "AccessDeniedException" and _IAM_REFUSAL in message:
+            region = getattr(getattr(client, "meta", None), "region_name", None)
+            raise TextractInsightsRefusedByIam(
+                _textract_insights_iam_refusal(message, region or "this Region")
+            ) from e
+        raise
+    return None
+
+
+def _textract_insights_preset(blueprint_mode: bool) -> str:
+    """The lending preset as a Textract Insights profile, written to a temp file.
+
+    ``blueprint_mode`` True gives Blueprint mode on Textract Insights; False gives
+    Pipeline mode with the Textract Insights OCR backend. Set through the parsed
+    YAML rather than a string replacement, so a preset that spells the flag either
+    way, or not at all, still gets the setting under test.
+    """
+    path = "config_library/unified/lending-package-sample/config.yaml"
+    with open(path, "r") as f:
+        config = yaml.safe_load(f)
+    config.pop("use_bda", None)
+    config["use_aws_blueprints"] = blueprint_mode
+    if blueprint_mode:
+        config["blueprint_service"] = "textract-insights"
+    else:
+        config.setdefault("ocr", {})["backend"] = "textract-insights"
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
+        yaml.safe_dump(config, tmp, sort_keys=False)
+        return tmp.name
+
+
+def _document_metering(stack_name: str, document_key: str) -> dict:
+    """The metering the tracking table records for ``document_key``."""
+    cf = boto3.client("cloudformation")
+    table = cf.describe_stack_resource(
+        StackName=stack_name, LogicalResourceId="TrackingTable"
+    )["StackResourceDetail"]["PhysicalResourceId"]
+    item = (
+        boto3.client("dynamodb")
+        .get_item(
+            TableName=table,
+            Key={"PK": {"S": f"doc#{document_key}"}, "SK": {"S": "none"}},
+        )
+        .get("Item")
+        or {}
+    )
+    raw = (item.get("Metering") or {}).get("S") or "{}"
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {}
+
+
+def _metering_check(stack_name, document_key, prefix, what):
+    """An error naming what ran instead, or None when ``prefix`` keys are metered."""
+    metering = _document_metering(stack_name, document_key)
+    if any(key.startswith(prefix) for key in metering):
+        return None
+    return (
+        f"the document was not metered as {what} (no {prefix}* key); metering "
+        f"keys were {sorted(metering)}"
+    )
+
+
+def test_step18_textract_insights_blueprint_mode(stack_name):
+    """Step 18: Blueprint mode on Amazon Textract Insights.
+
+    Syncs the lending preset to a Textract Insights project, processes the lending
+    package on it, and checks both the extraction and that the document really ran
+    on Textract Insights: a profile whose project is not on Textract Insights would
+    still extract, on Bedrock Data Automation or in Pipeline mode.
+    """
+    print("Step 18: Testing Blueprint mode on Amazon Textract Insights...")
+    reason = textract_insights_unavailable()
+    if reason:
+        return skipped_step(reason)
+
+    config_version = "test-textract-insights"
+    config_path = _textract_insights_preset(blueprint_mode=True)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        run_command(
+            f"idp-cli config-sync-blueprints --stack-name {stack_name} "
+            f"--config-version {config_version} --direction idp-to-bda"
+        )
+        batch_id = "test-textract-insights"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if len(inference_result) < 3 or populated == 0:
+                return False, (
+                    f"{populated}/{len(inference_result)} fields populated; expected "
+                    "at least 3 fields with data"
+                )
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/parsedResult.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights Blueprint mode test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "TextractInsights/",
+            "Amazon Textract Insights Blueprint mode",
+        )
+        if error:
+            return {
+                "success": False,
+                "error": f"Textract Insights Blueprint mode: {error}",
+            }
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
+
+
+def test_step19_textract_insights_ocr(stack_name):
+    """Step 19: Pipeline mode with the Amazon Textract Insights OCR backend.
+
+    Processes the lending package with ``ocr.backend: textract-insights`` and checks
+    the page text, the extraction, and that the pages were metered as Textract
+    Insights OCR rather than by another backend.
+    """
+    print("Step 19: Testing the Amazon Textract Insights OCR backend...")
+    reason = textract_insights_unavailable()
+    if reason:
+        return skipped_step(reason)
+
+    config_version = "test-textract-insights-ocr"
+    config_path = _textract_insights_preset(blueprint_mode=False)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        batch_id = "test-textract-insights-ocr"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if populated == 0:
+                return False, "No fields contain extracted data"
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/result.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights OCR test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "OCR/textract-insights/",
+            "Amazon Textract Insights OCR",
+        )
+        if error:
+            return {"success": False, "error": f"Textract Insights OCR: {error}"}
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
 
 
 def test_step5_rule_validation(stack_name):
@@ -2137,26 +2509,25 @@ def test_step7_test_studio(stack_name):
                 break
 
         if not test_set_bucket:
-            print(
-                "⚠️  S3TestSetBucketName not found in stack outputs, skipping Test Studio test"
-            )
-            return {"success": True}
+            return skipped_step("S3TestSetBucketName not found in stack outputs")
 
         s3_client = boto3.client("s3")
         try:
-            response = s3_client.list_objects_v2(
-                Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
-            )
+            try:
+                response = s3_client.list_objects_v2(
+                    Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
+                )
+            except Exception as e:  # noqa: BLE001 - kept green, as before
+                # Not a skip: the stack published this bucket, so a refused
+                # listing may be a deployment defect rather than nothing to run.
+                return warned_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])
             ]
 
             if not test_sets:
-                print(
-                    f"⚠️  No test sets found in {test_set_bucket}, skipping Test Studio test"
-                )
-                return {"success": True}
+                return skipped_step(f"no test sets found in {test_set_bucket}")
 
             print(f"Found test sets: {', '.join(test_sets)}")
 
@@ -2192,10 +2563,11 @@ def test_step7_test_studio(stack_name):
                     break
 
             if not test_run_id:
-                print(
-                    "⚠️  Could not extract test run ID from output, skipping result verification"
+                # The inference ran; only its verification did not.
+                return warned_step(
+                    "the test run started but its run ID could not be read from "
+                    "the run-inference output, so the result was not verified"
                 )
-                return {"success": True}
 
             print(f"Test run ID: {test_run_id}")
             print("Retrieving test results using idp-cli test-result...")
@@ -2225,24 +2597,25 @@ def test_step7_test_studio(stack_name):
                             pass
                     break
 
-            if overall_accuracy is not None:
-                if overall_accuracy > 0.30:
-                    print(
-                        f"✅ Test Studio test completed: {test_set_name} with {overall_accuracy:.2%} accuracy"
-                    )
-                else:
-                    print(
-                        f"⚠️  Low accuracy detected: {overall_accuracy:.2%} (threshold: 30%)"
-                    )
-                return {"success": True}
-            else:
-                print("⚠️  Could not parse accuracy from output, but test completed")
-                return {"success": True}
+            if overall_accuracy is None:
+                return warned_step(
+                    "the test run completed, but its accuracy could not be read "
+                    "from the test-result output"
+                )
+            if overall_accuracy <= 0.30:
+                return warned_step(
+                    f"low accuracy on {test_set_name}: {overall_accuracy:.2%} "
+                    "(threshold: 30%)"
+                )
+            print(
+                f"✅ Test Studio test completed: {test_set_name} with {overall_accuracy:.2%} accuracy"
+            )
+            return {"success": True}
 
-        except Exception as e:
-            print(f"⚠️  Could not access test set bucket: {e}")
-
-        return {"success": True}
+        except Exception as e:  # noqa: BLE001 - kept green, as before
+            # The step started (the bucket was listed above), so a crash
+            # here is a step that ran and did not finish: a warning.
+            return warned_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ Test Studio test failed: {e}")
@@ -2682,8 +3055,13 @@ def test_step12_api_rbac(stack_name):
     # enforcement into a regression gate (was WARN-only / GAP-SEC-INPUT before
     # this feature existed). An env override is honored if already set.
     strict = os.environ.get("IDP_SECTEST_STRICT_INPUT", "true")
+    # The matrix's createUser[Admin] cell makes a real create (and so an emailed
+    # Cognito invitation) only on the run the nightly primary schedule asked for;
+    # every other run makes the validation-only call. See
+    # integration_test_deployment.rbac_real_create_requested for the quota.
+    real_create = "1" if rbac_real_create_option(read_ci_run_options()) else "0"
     cmd = (
-        f"IDP_SECTEST_STRICT_INPUT={strict} "
+        f"IDP_SECTEST_STRICT_INPUT={strict} {RBAC_REAL_CREATE_ENV}={real_create} "
         f"make api-test STACK_NAME={stack_name} REGION={region} REPORT_DIR={report_dir}"
     )
     result = run_command(cmd, check=False, timeout=1800)
@@ -2715,26 +3093,25 @@ def test_step11_test_compare(stack_name):
                 break
 
         if not test_set_bucket:
-            print(
-                "⚠️  S3TestSetBucketName not found in stack outputs, skipping test-compare test"
-            )
-            return {"success": True}
+            return skipped_step("S3TestSetBucketName not found in stack outputs")
 
         s3_client = boto3.client("s3")
         try:
-            response = s3_client.list_objects_v2(
-                Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
-            )
+            try:
+                response = s3_client.list_objects_v2(
+                    Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
+                )
+            except Exception as e:  # noqa: BLE001 - kept green, as before
+                # Not a skip: the stack published this bucket, so a refused
+                # listing may be a deployment defect rather than nothing to run.
+                return warned_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])
             ]
 
             if not test_sets:
-                print(
-                    f"⚠️  No test sets found in {test_set_bucket}, skipping test-compare test"
-                )
-                return {"success": True}
+                return skipped_step(f"no test sets found in {test_set_bucket}")
 
             print(f"Found test sets: {', '.join(test_sets)}")
 
@@ -2877,9 +3254,10 @@ def test_step11_test_compare(stack_name):
                 print("✅ test-compare test completed successfully")
                 return {"success": True}
 
-        except Exception as e:
-            print(f"⚠️  Could not access test set bucket: {e}")
-            return {"success": True}
+        except Exception as e:  # noqa: BLE001 - kept green, as before
+            # The step started (the bucket was listed above), so a crash
+            # here is a step that ran and did not finish: a warning.
+            return warned_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ test-compare test failed: {e}")
@@ -3452,7 +3830,7 @@ def test_step15_config_prefix_mappings(stack_name):
 # exist on a real stack:
 #
 #   * the real dispatcher Lambda reading a hook out of a real config version,
-#   * `UpdateSchemaConfig` actually publishing the hook config sections, so the
+#   * `UpdateSchemaConfigG2` actually publishing the hook config sections, so the
 #     fields an admin edits exist in the deployed schema,
 #   * a hook Lambda cleared by the dispatcher's tag/name IAM condition,
 #   * a hook's `updatedDocument` surviving into the PERSISTED document (the
@@ -3499,8 +3877,10 @@ _HOOK_MARKER_KEY = "ci_hook_marker"
 _HOOK_FATAL_ERROR = "HookFatalError"
 
 # Config version + hook point for the onError:fail phase. postOcr is deliberate:
-# it is one of the six post-step points whose States.ALL catcher routes FORWARD,
-# and aborting there costs only OCR (no Bedrock classification/extraction spend).
+# it is one of the six post-step points whose States.ALL catcher routes to the
+# point's policy step, which continues forward only when no hook there gates, so
+# the fail policy is tested where it used to be swallowed; and aborting there costs
+# only OCR (no Bedrock classification/extraction spend).
 _HOOK_FAIL_CONFIG_VERSION = "test-pipeline-hooks-fail"
 
 # Inline source for the test hook. Uses `idp_common.hooks` — the documented
@@ -3540,8 +3920,8 @@ def lambda_handler(event, context):
     # Deliberate failure path, used by the onError:fail phase (#919). Raised
     # BEFORE anything else so the failure is unambiguously this and not an S3 or
     # import problem: the dispatcher must turn it into HookFatalError, and the
-    # hook state's FIRST catcher must abort the document instead of routing
-    # forward like States.ALL does.
+    # hook state's FIRST catcher must abort the document rather than leave it to
+    # the States.ALL route through the policy step.
     if str(args.get("fail", "")).lower() == "true":
         raise RuntimeError(f"ci-hook deliberate failure at {point} (onError:fail test)")
 
@@ -4000,9 +4380,10 @@ def _judge_onerror_fail_no_failed_execution(succeeded_arn):
         return (
             f"onError:fail was IGNORED: the execution pinned to "
             f"{_HOOK_FAIL_CONFIG_VERSION!r} SUCCEEDED even though its postOcr "
-            f"hook failed ({succeeded_arn.rsplit(':', 1)[-1]}). The hook state's "
-            f"States.ALL catcher swallowed the fail policy and routed the "
-            f"document forward — this is issue #919, fail-open."
+            f"hook failed ({succeeded_arn.rsplit(':', 1)[-1]}). Neither route "
+            f"stopped it: the hook state's HookFatalError catcher did not match, "
+            f"and the PostOcrHookPolicyStep it fell through to reported no gate "
+            f"(failClosed absent or false) — fail-open, the class of issue #919."
         )
     return (
         f"No FAILED execution pinned to config_version="
@@ -4666,15 +5047,10 @@ def test_step17_malware_gate(stack_name):
     # would fail for a reason that is not a defect.
     malware_mode = os.environ.get("IDP_INTEGRATION_MALWARE_MODE", "CREATE_PLAN")
     if malware_mode == "DISABLED":
-        print(
-            "  ⏭️  SKIPPED: the stack was deployed with MalwareScanning=DISABLED, "
-            "so there is no gate to exercise."
+        return skipped_step(
+            "the stack was deployed with MalwareScanning=DISABLED, so there is no "
+            "gate to exercise"
         )
-        return {
-            "success": True,
-            "skipped": True,
-            "reason": "MalwareScanning=DISABLED for this deploy",
-        }
 
     outputs = _stack_outputs(stack_name)
     input_bucket = outputs.get("S3InputBucketName") or outputs.get("InputBucketName")
@@ -4827,7 +5203,24 @@ PARALLEL_TEST_STEPS = [
         "Default config",
         "Default config inference (Pipeline mode)",
     ),
-    (test_step4_bda_mode, "Step 4", "BDA mode", "BDA mode config and inference"),
+    (
+        test_step4_bda_mode,
+        "Step 4",
+        "Blueprint mode",
+        "Blueprint mode config and inference",
+    ),
+    (
+        test_step18_textract_insights_blueprint_mode,
+        "Step 18",
+        "Textract Insights Blueprint mode",
+        "Blueprint mode on Amazon Textract Insights: sync and inference",
+    ),
+    (
+        test_step19_textract_insights_ocr,
+        "Step 19",
+        "Textract Insights OCR",
+        "Pipeline mode with the Amazon Textract Insights OCR backend",
+    ),
     (
         test_step5_rule_validation,
         "Step 5",
@@ -5407,8 +5800,80 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 )
 
 
+#: What a Terraform host with EnableExtensionTerraformRunner=true needs beyond
+#: the service role, which grants nothing in ECS: the runner's resources exist only
+#: on a Terraform host, so no stack deployed through the service role creates them
+#: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
+#: never created). The weekly no-CloudFormation run deploys such a host
+#: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
+#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call: CreateCluster,
+#: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition on
+#: "*", because they take no resource ARN, and every other call on the clusters and
+#: task definitions whose names start with the managed prefix, which the runner's
+#: cluster (``<stack>-FeaturePlatformStack-ExtensionTerraformRunnerCluster-<hash>``)
+#: and task family (``<stack>-extension-terraform-runner``) do; and iam:PassRole to
+#: ecs-tasks only, which registering a task
+#: definition with a task and an execution role requires, on the same role-name
+#: prefix the service role's own PassRole grant already covers (``role/idp*``).
+TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
+    {
+        "Sid": "TerraformExtensionRunnerClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
+            "ecs:CreateCluster",
+            "ecs:RegisterTaskDefinition",
+            "ecs:DeregisterTaskDefinition",
+            "ecs:DescribeTaskDefinition",
+        ],
+        "Resource": "*",
+    },
+    {
+        "Sid": "TerraformExtensionRunnerOwnClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
+            "ecs:DeleteCluster",
+            "ecs:DescribeClusters",
+            "ecs:UpdateCluster",
+            "ecs:UpdateClusterSettings",
+            "ecs:PutClusterCapacityProviders",
+            "ecs:TagResource",
+            "ecs:UntagResource",
+            "ecs:ListTagsForResource",
+        ],
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "cluster/${ManagedStackNamePrefix}*"
+            },
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "task-definition/${ManagedStackNamePrefix}*"
+            },
+        ],
+    },
+    {
+        "Sid": "TerraformExtensionRunnerPassRoleToEcsTasks",
+        "Effect": "Allow",
+        "Action": ["iam:PassRole"],
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
+                "role/${ManagedStackNamePrefix}*"
+            },
+        ],
+        "Condition": {
+            "StringEquals": {
+                "iam:PassedToService": {"Fn::Sub": "ecs-tasks.${AWS::URLSuffix}"}
+            }
+        },
+    },
+)
+
+
 def terraform_deploy_role_template(
-    service_role_template_text: str, terraform_migration: bool = False
+    service_role_template_text: str,
+    terraform_migration: bool = False,
+    extension_runner: bool = False,
 ) -> dict:
     """The CI pre-stack for a Terraform run: the customer service-role template
     plus a sibling role Terraform assumes.
@@ -5493,6 +5958,11 @@ def terraform_deploy_role_template(
                     *(
                         copy.deepcopy(list(TERRAFORM_MIGRATION_ROLE_ADDITIONS))
                         if terraform_migration
+                        else []
+                    ),
+                    *(
+                        copy.deepcopy(list(TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS))
+                        if extension_runner
                         else []
                     ),
                     deny_self,
@@ -6183,7 +6653,9 @@ def judge_terraform_parity(report):
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
         f"{len(report.policy_unread)} queue(s) compared without their policy, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
-        "their targets"
+        "their targets, "
+        f"{len(getattr(report, 'by_translation', []))} resource(s) on one side "
+        "because the translation drops or adds them"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}
@@ -6558,9 +7030,60 @@ def _terraform_retained_resources(terraform):
     manifest = tf.read_manifest_from_dir(Path(terraform.directory))
     state = runner.show_state()
     remove, _absent = tf.retained_state_addresses(
-        manifest.get("retainedAddresses") or [], runner.state_list()
+        tf.retained_with_adopted_sources(
+            manifest.get("retainedAddresses") or [], manifest
+        ),
+        runner.state_list(),
     )
     return tf.retained_report(state, remove)
+
+
+def _terraform_lambda_functions(terraform):
+    """The names of the Lambda functions in this deployment's Terraform state."""
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    runner = tf.TerraformRunner(terraform.binary, Path(terraform.directory))
+    return sorted(
+        str((res.get("values") or {}).get("function_name"))
+        for res in tf._state_resources(runner.show_state())
+        if res.get("type") in TERRAFORM_LAMBDA_FUNCTION_TYPES
+        and (res.get("values") or {}).get("function_name")
+    )
+
+
+#: The Terraform resource types the translator emits for a Lambda function.
+TERRAFORM_LAMBDA_FUNCTION_TYPES = ("aws_lambda_function", "awscc_lambda_function")
+
+#: The Terraform resource types the translator emits for a Glue crawler.
+TERRAFORM_GLUE_CRAWLER_TYPES = ("aws_glue_crawler", "awscc_glue_crawler")
+
+
+def _terraform_glue_crawlers(terraform):
+    """The names of the Glue crawlers in this deployment's Terraform state."""
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    runner = tf.TerraformRunner(terraform.binary, Path(terraform.directory))
+    return sorted(
+        str((res.get("values") or {}).get("name"))
+        for res in tf._state_resources(runner.show_state())
+        if res.get("type") in TERRAFORM_GLUE_CRAWLER_TYPES
+        and (res.get("values") or {}).get("name")
+    )
+
+
+def _sweep_lambda_enis_of(stack_name, functions):
+    """`teardown_sweeps.sweep_lambda_enis` for named functions. Never raises."""
+    if not functions:
+        return []
+    record = teardown_sweeps.StackRecord(
+        stack_name=stack_name, functions=list(functions)
+    )
+    try:
+        return teardown_sweeps.sweep_lambda_enis(
+            record, boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG)
+        )
+    except Exception as e:  # noqa: BLE001
+        return [f"Lambda ENI sweep of {stack_name} did not run: {e}"]
 
 
 def _sweep_terraform_retained(stack_name, retained, deployer=None):
@@ -6718,6 +7241,29 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
         retained = _terraform_retained_resources(terraform)
     except Exception as e:  # noqa: BLE001
         print(f"[{stack_name}] ⚠️ Could not read what the delete will retain: {e}")
+    # The deployment's Lambda functions, read from the state before the destroy
+    # empties it: Lambda names each one in the description of the VPC network
+    # interfaces it made for it, which can outlive the function.
+    functions = None
+    try:
+        functions = _terraform_lambda_functions(terraform)
+    except Exception as e:  # noqa: BLE001
+        findings.append(
+            "the Terraform state's Lambda functions could not be read before the "
+            f"delete, so their detached VPC network interfaces were not swept: {e}"
+        )
+    # A running Glue crawler cannot be destroyed (issue #2742): stop it first.
+    # Logged, not a finding: the destroy's own result says whether it mattered.
+    try:
+        crawlers = _terraform_glue_crawlers(terraform)
+    except Exception as e:  # noqa: BLE001
+        crawlers = []
+        print(
+            f"[{stack_name}] ⚠️ the Terraform state's Glue crawlers could not be "
+            f"read, so none was stopped before the delete: {e}"
+        )
+    if crawlers:
+        _stop_crawlers_before_delete(stack_name, crawlers=crawlers)
 
     delete = run_command(
         build_terraform_delete_command(stack_name, terraform),
@@ -6767,6 +7313,9 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
                 f"retained resource of a kind the sweep does not delete: "
                 f"{other.get('type')} {other.get('physical_id') or other.get('logical_id')}"
             )
+
+    if destroyed and functions:
+        findings += _sweep_lambda_enis_of(stack_name, functions)
 
     state_removed = destroyed
     if destroyed and terraform.state_bucket:
@@ -7237,8 +7786,13 @@ def deploy_and_test_stack(
                 # teardown findings are printed but deliberately not carried:
                 # the next attempt recreates both resources under the same
                 # names, so the verdict belongs to the teardown that follows
-                # the LAST attempt, which main() reads.
-                cleanup_stack({"stack_name": stack_name})
+                # the LAST attempt, which main() reads. A stack that did not
+                # delete cannot be redeployed under its name, so that ends the
+                # retry and is surfaced with the deploy failure (issue #2753).
+                teardown = cleanup_stack({"stack_name": stack_name})
+                if not getattr(teardown, "stack_deleted", True):
+                    _fold_stack_delete_failure(deploy_result, teardown)
+                    return deploy_result
                 deploy_result["retried_transient_logs_race"] = True
                 continue
             # Not the transient race (or out of attempts) — surface it.
@@ -7361,18 +7915,23 @@ def deploy_and_test_stack(
         )
 
         def _record(test_name, result=None, exc=None):
-            if exc is None and result.get("success"):
-                print(f"✅ {test_name} passed")
-                step_results[test_name] = {"status": "passed", "error": ""}
-                return
             if exc is not None:
                 err = str(exc)
                 print(f"❌ {test_name} exception: {err}")
+                step_results[test_name] = {"status": "failed", "error": err}
+                failures.append((test_name, err))
+                return
+            row = step_result_row(result)
+            step_results[test_name] = row
+            if row["status"] == "passed":
+                print(f"✅ {test_name} passed")
+            elif row["status"] == "skipped":
+                print(f"⏭️  {test_name} skipped: {row['skip_reason']}")
+            elif row["status"] == "warning":
+                print(f"⚠️  {test_name} passed with a warning: {row['warning']}")
             else:
-                err = result.get("error", "Unknown error")
-                print(f"❌ {test_name} failed: {err}")
-            step_results[test_name] = {"status": "failed", "error": err}
-            failures.append((test_name, err))
+                print(f"❌ {test_name} failed: {row['error']}")
+                failures.append((test_name, row["error"]))
 
         # No `with` block: its shutdown(wait=True) would join a wedged step on
         # the deadline path below, which is the wait the deadline exists to end.
@@ -7403,7 +7962,9 @@ def deploy_and_test_stack(
                 "its reserve of the build's remaining time"
             )
             recorded = {name for name, _ in failures} | {
-                name for name, row in step_results.items() if row["status"] == "passed"
+                name
+                for name, row in step_results.items()
+                if row["status"] in ("passed", "skipped", "warning")
             }
             for future, test_name in futures.items():
                 if test_name in recorded:
@@ -7508,7 +8069,15 @@ def deploy_and_test_stack(
                 "step_results": step_results,
             }
 
-        print("✅ All tests passed")
+        not_plain = [
+            f"{name} ({row['status']})"
+            for name, row in step_results.items()
+            if row["status"] in ("skipped", "warning")
+        ]
+        if not_plain:
+            print(f"✅ No step failed; not plain passes: {', '.join(not_plain)}")
+        else:
+            print("✅ All tests passed")
         return {
             "stack_name": stack_name,
             "success": True,
@@ -8466,8 +9035,11 @@ def _invoke_bedrock(prompt):
     """
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)
-    # Opus 4.8 rejects sampling params (temperature/top_p/top_k) with a 400 —
-    # do not add them back.
+    # No sampling params (temperature/top_p/top_k) are sent. idp_common's
+    # bedrock client strips all three for Opus 4.8 (_CLAUDE_4_7_BASE_NAMES).
+    # Live rejections are recorded for other models in that set (its comments,
+    # and docs/benchmarking/studies/greedy-decoding-tool-use.md), but none for
+    # Opus 4.8 itself, so measure before adding any of them back.
     response = bedrock.invoke_model(
         modelId=regional_model_id("us.anthropic.claude-opus-4-8", region),
         body=json.dumps(
@@ -8558,6 +9130,47 @@ def terraform_failure_prompt(result, stack_name):
     """)
 
 
+def pass_summary_test_lines(step_results):
+    """The per-test list of a PASS summary, and its pass/skip/warning count.
+
+    Read from the run's step_results rows, so a step that was skipped is listed
+    as skipped with its reason, and one that passed with a warning as such,
+    rather than ticked: neither fails the run, and a list that ticks every step
+    says each ran and verified what it checks. A step with no row (a result
+    built without step_results) is listed as passed, which is all a successful
+    result without rows can say. Returns ``(lines, counts)``, ``counts`` being
+    e.g. ``"16 passed, 2 skipped"``.
+    """
+    rows = step_results or {}
+    lines = []
+    tally = {"passed": 0, "skipped": 0, "with a warning": 0, "other": 0}
+    for i, (_, step, name, desc) in enumerate(ALL_TEST_STEPS, 1):
+        row = rows.get(f"{step}: {name}")
+        status = "passed" if row is None else row.get("status")
+        head = f"• Test {i} ({step}): {desc}"
+        # Trimmed like the consolidated table's detail: a reason can be a raw
+        # SDK exception string.
+        if status == "passed":
+            tally["passed"] += 1
+            lines.append(f"{head} ✓")
+        elif status == "skipped":
+            tally["skipped"] += 1
+            reason = (row.get("skip_reason") or "no reason given")[:120]
+            lines.append(f"{head} ⏭️ SKIPPED — {reason}")
+        elif status == "warning":
+            tally["with a warning"] += 1
+            warning = (row.get("warning") or "no warning text given")[:120]
+            lines.append(f"{head} ⚠️ WARNING — {warning}")
+        else:
+            # Unreachable on a successful result today; never ticked if it is.
+            tally["other"] += 1
+            lines.append(f"{head} ❓ {status}")
+    counts = ", ".join(
+        f"{n} {label}" for label, n in tally.items() if n or label == "passed"
+    )
+    return "\n".join(lines), counts
+
+
 def generate_deployment_summary(result, stack_name, template_url):
     """Generate deployment summary using Bedrock API.
 
@@ -8574,33 +9187,36 @@ def generate_deployment_summary(result, stack_name, template_url):
         # test list is always included below the narrative, and if Bedrock is
         # unavailable the except-clause fallback still yields a usable summary.
         if result.get("success"):
-            test_lines = "\n".join(
-                f"• Test {i} ({step}): {desc} ✓"
-                for i, (_, step, _, desc) in enumerate(ALL_TEST_STEPS, 1)
-            )
+            test_lines, counts = pass_summary_test_lines(result.get("step_results"))
             deterministic = dedent(f"""
             🚀 DEPLOYMENT RESULTS
 
             📋 Stack Status: {stack_name} deployed successfully
             📦 Template: {template_url}
 
-            ✅ All Tests Passed ({len(ALL_TEST_STEPS)} tests):
+            ✅ No Test Failed ({counts}):
             {{test_lines}}
             """).format(test_lines=test_lines)
 
             success_prompt = dedent(f"""
-            An IDP CloudFormation deployment succeeded and ALL post-deployment
-            smoke tests passed. Write a brief, upbeat PASS report.
+            An IDP CloudFormation deployment succeeded and no post-deployment
+            smoke test failed. Write a brief, upbeat PASS report.
 
             Stack Name: {stack_name}
             Template: {template_url}
-            Tests that passed:
+            Tests ({counts}; a line marked SKIPPED did not run, and one marked
+            WARNING ran but did not verify everything it checks, for the reason
+            given):
             {test_lines}
 
             GROUNDING RULES — follow strictly:
-            • State only what the evidence supports: the deploy succeeded and
-              every listed test passed. Do NOT invent metrics, timings, or
-              coverage claims not present above.
+            • State only what the evidence supports: the deploy succeeded, the
+              tests marked ✓ passed, the tests marked SKIPPED did not run, and
+              the tests marked WARNING ran with the warning given. Never
+              describe a skipped or warned test as a plain pass. Do NOT invent
+              metrics, timings, or coverage claims not present above.
+            • If any test was skipped or warned, name it and its reason in one
+              bullet.
             • Remind the reader (one bullet) that these are deploy + smoke
               checks, not exhaustive functional coverage.
 
@@ -8608,10 +9224,11 @@ def generate_deployment_summary(result, stack_name, template_url):
 
             🚀 DEPLOYMENT RESULTS — ✅ PASS
 
-            📋 Status: {stack_name} deployed; all {len(ALL_TEST_STEPS)} tests passed
+            📋 Status: {stack_name} deployed; {counts}
 
             ✅ What passed:
             • One concise bullet naming the test areas covered
+            • Only if a test was skipped or warned: one bullet naming it and why
             • One bullet noting these are deploy + smoke checks, not full coverage
 
             Keep each bullet under 75 characters.
@@ -9023,24 +9640,111 @@ def _schedule_stack_kms_key(stack_name, key_id):
         return [finding]
 
 
-def cleanup_stack(result):
+#: How long cleanup_stack waits, after `idp-cli delete --wait` returns, for the
+#: stack to reach DELETE_COMPLETE. The command has normally waited already; this
+#: bounds the case where it gave up (a timeout, an error) while the delete went on.
+STACK_DELETE_CONFIRM_SECONDS = 30 * 60
+STACK_DELETE_POLL_SECONDS = teardown_sweeps.STACK_DELETE_POLL_SECONDS
+
+
+class TeardownFindings(list):
+    """cleanup_stack's findings, plus whether the stack itself was deleted.
+
+    A list, so every caller that reads the findings as one keeps working.
+    ``stack_finding`` is the stack delete's own finding, empty when the stack
+    reached DELETE_COMPLETE, for a caller whose verdict does not take the IAM
+    findings (the deploy-variant probes).
+    """
+
+    def __init__(self, findings=(), stack_deleted=True, stack_finding=""):
+        super().__init__(findings)
+        self.stack_deleted = stack_deleted
+        self.stack_finding = stack_finding
+
+
+def _confirm_stack_deleted(stack_name):
+    """`teardown_sweeps.wait_for_stack_delete` with this run's client.
+
+    Never raises: a client that cannot be built is an UNKNOWN outcome, which
+    keeps the IAM pre-stack like any other delete not confirmed complete.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.wait_for_stack_delete(
+            cf,
+            stack_name,
+            wait_seconds=STACK_DELETE_CONFIRM_SECONDS,
+            poll_seconds=STACK_DELETE_POLL_SECONDS,
+        )
+    except Exception as e:  # noqa: BLE001
+        return teardown_sweeps.StackDeleteOutcome(
+            stack_name, "UNKNOWN", f"status not readable: {e}"
+        )
+
+
+def _deleted_roles_behind_delete_failure(stack_name):
+    """`teardown_sweeps.deleted_roles_behind_delete_failure` with this run's clients.
+
+    Never raises: anything it cannot read means "do not retry", and the stack's
+    DELETE_FAILED stays a finding.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        iam = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.deleted_roles_behind_delete_failure(cf, iam, stack_name)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{stack_name}] could not read why the delete failed: {e}")
+        return None
+
+
+def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
 
-    Returns cleanup_iam_resources' findings, then the KMS key's: an EMPTY list
-    means the teardown was verified, anything else names what is still standing.
+    ``cleanup_iam=False`` leaves the IAM pre-stack and boundary to the caller that
+    created them: the CloudFormation-upgrade driver deletes its stack here, but
+    the pre-stack belongs to run_cfn_upgrade, which deletes it after the driver.
 
-    The IAM cleanup runs whatever happened to the IDP stack above. It used to
-    sit inside the same `try`, so an exception from the stack delete — or from
-    the ingestion-job cancel before it — returned through `⚠️ Cleanup task
-    failed` with the pre-stack and the boundary policy untouched and nothing
-    downstream ever looking again.
+    ``before_iam_cleanup``, when given, is called once the stack is confirmed
+    deleted and before the IAM pre-stack goes, and returns findings (empty when
+    it removed everything). A stack left standing does not call it and is a
+    finding instead.
+
+    Every driver that deploys a CloudFormation stack tears it down here (the
+    integration run and its parity twin, the deploy-variant stack tests and the
+    transform tests), so this is also where `teardown_sweeps` removes the two
+    Knowledge Base roles the stack keeps and its Lambda functions' detached VPC
+    network interfaces, both selected by the stack's own resource list read
+    before the delete.
+
+    Returns TeardownFindings: the stack delete's own finding (when it did not
+    complete), then cleanup_iam_resources', then the KMS key's, then the
+    sweep's. An EMPTY list means the teardown was verified; anything else names
+    what is still standing. ``stack_deleted`` and ``stack_finding`` say the
+    same about the stack alone.
+
+    The IAM pre-stack is deleted only once the stack is confirmed
+    DELETE_COMPLETE (or absent), read back from CloudFormation rather than from
+    the delete command's exit code (issue #2753). The stack is deleted through
+    the CloudFormation service role that pre-stack holds, so deleting the
+    pre-stack while the stack is still deleting, or after its delete failed,
+    leaves it DELETE_FAILED with no role any retry can use. A stack that ends
+    DELETE_FAILED, any other final status, or still in progress at the deadline
+    keeps the pre-stack and its boundary policy, and is a finding naming the
+    stack, its status and CloudFormation's reason; cleanup_stale_idp_stacks
+    deletes the pre-stack on a later run once the stack is gone.
+
+    An exception from the delete command, or from the ingestion-job cancel
+    before it, cannot skip that check: it sits outside the `try`.
     """
     stack_name = result.get("stack_name")
     print(f"🧹 Starting cleanup for stack: {stack_name}")
     # Read before the delete: afterwards the stack, and with it the only record
     # of which key it created, is gone.
     kms_key_id, kms_findings = _read_stack_kms_key(stack_name)
+    # Likewise the retained Knowledge Base roles and the Lambda functions whose
+    # VPC network interfaces outlive the delete (teardown_sweeps).
+    sweep_record, sweep_findings = _record_stack_for_sweep(stack_name)
     try:
         # Check stack status first
         cmd_result = run_command(
@@ -9055,27 +9759,169 @@ def cleanup_stack(result):
 
         # Cancel any running Bedrock ingestion jobs before stack deletion
         cancel_bedrock_ingestion_jobs(stack_name)
+        # ...and stop a running Glue crawler, which the delete cannot remove.
+        _stop_crawlers_before_delete(stack_name, sweep_record)
 
         # Delete the stack and wait for completion (includes all cleanup via
         # --force-delete-all). Bucket emptying + CloudFront/KB teardown can
         # run long; with check=False a timeout returns a failed result rather
-        # than raising, so cleanup_iam_resources below always still runs.
+        # than raising. Its exit code is printed, not trusted: the stack's
+        # status is read back below either way.
         print(f"[{stack_name}] attempting stack deletion...")
-        run_command(
+        delete = run_command(
             f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
             check=False,
             timeout=3 * 3600,
         )
-
-        print(f"[{stack_name}] ✅ Cleanup completed")
+        if delete.returncode != 0:
+            print(f"[{stack_name}] ⚠️ idp-cli delete exited {delete.returncode}")
     except Exception as e:  # noqa: BLE001
-        print(f"⚠️ Cleanup task failed: {e}")
+        print(f"⚠️ [{stack_name}] stack delete did not run to the end: {e}")
+
+    # Outside the block above on purpose, so nothing in it can skip the check.
+    deletion = _confirm_stack_deleted(stack_name)
+    retried = False
+    if deletion.status == "DELETE_FAILED":
+        gone = _deleted_roles_behind_delete_failure(stack_name)
+        if gone:
+            # Once, straight away: the failure was on roles already deleted, so a
+            # second delete reads them as gone and completes.
+            print(
+                f"[{stack_name}] ↻ delete failed only on role(s) already deleted "
+                f"({', '.join(gone)}); deleting the stack once more"
+            )
+            retried = True
+            try:
+                retry = run_command(
+                    f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
+                    check=False,
+                    timeout=3 * 3600,
+                )
+                if retry.returncode != 0:
+                    print(f"[{stack_name}] ⚠️ idp-cli delete exited {retry.returncode}")
+            except Exception as e:  # noqa: BLE001 - the check below still runs
+                print(f"⚠️ [{stack_name}] the second delete did not run to the end: {e}")
+            deletion = _confirm_stack_deleted(stack_name)
+    stack_finding = ""
+    if deletion.deleted:
+        print(f"[{stack_name}] ✅ stack deleted (DELETE_COMPLETE)")
+    else:
+        stack_finding = (
+            f"{deletion.finding()}"
+            + (" after a second delete" if retried else "")
+            + f"; {stack_name}-iam and its boundary policy were "
+            "kept, because the stack deletes through the service role they hold "
+            "and a retry needs it"
+        )
+        print(f"[{stack_name}] ❌ {stack_finding}")
 
     kms_findings += _schedule_stack_kms_key(stack_name, kms_key_id)
+    # Before the IAM cleanup: a retained role names this run's boundary policy,
+    # and IAM refuses to delete a policy a role still names.
+    sweep_findings += _sweep_stack_after_delete(sweep_record)
 
-    # Clean up CodeBuild-specific IAM resources -- outside the block above on
-    # purpose, so a failure there cannot skip it.
-    return cleanup_iam_resources(stack_name) + kms_findings
+    # Resources a caller created beside the stack with a role the IAM pre-stack
+    # holds (the ECR repository probe's repository), removed while that role
+    # still exists. Only once the stack is gone: its functions name them.
+    extra_findings = []
+    if before_iam_cleanup is not None:
+        if deletion.deleted:
+            try:
+                extra_findings = list(before_iam_cleanup() or [])
+            except Exception as e:  # noqa: BLE001 - reported, never skips IAM cleanup
+                extra_findings = [f"the probe's own resources were not removed: {e}"]
+        else:
+            extra_findings = [
+                "the probe's own resources were kept with the stack it left standing"
+            ]
+        for finding in extra_findings:
+            print(f"[{stack_name}] ❌ {finding}")
+    iam_findings = (
+        cleanup_iam_resources(stack_name) if deletion.deleted and cleanup_iam else []
+    )
+    return TeardownFindings(
+        ([stack_finding] if stack_finding else [])
+        + extra_findings
+        + iam_findings
+        + kms_findings
+        + sweep_findings,
+        stack_deleted=deletion.deleted,
+        stack_finding=stack_finding,
+    )
+
+
+def _record_stack_for_sweep(stack_name):
+    """`teardown_sweeps.record_stack` for this run's stack, read BEFORE its delete.
+
+    Returns `(record, findings)`. An unreadable record is a finding and no
+    record, because the sweep then cannot know which roles and interfaces were
+    this stack's, and selecting them any other way could reach another run's.
+    Never raises.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.record_stack(cf, stack_name), []
+    except Exception as e:  # noqa: BLE001
+        return None, [
+            f"could not record {stack_name}'s retained roles and Lambda functions "
+            f"before the delete, so neither was swept: {e}"
+        ]
+
+
+def _stop_crawlers_before_delete(stack_name, record=None, crawlers=None):
+    """`teardown_sweeps.stop_crawlers` for a stack about to be deleted.
+
+    The crawlers are ``crawlers`` when given (the Terraform teardown reads them
+    from its state), else ``record``'s, else read from the stack now. A crawler
+    that will not stop is logged and returned, never raised, so the delete is
+    still attempted (issue #2742). Never raises.
+    """
+    try:
+        glue = boto3.client("glue", config=_THROTTLE_RETRY_CONFIG)
+        if crawlers is not None:
+            return teardown_sweeps.stop_crawlers(glue, crawlers, stack_name)
+        if record is not None:
+            return teardown_sweeps.stop_crawlers(glue, record.crawlers, stack_name)
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.stop_stack_crawlers(cf, glue, stack_name)
+    except Exception as e:  # noqa: BLE001 - logged; the delete goes ahead
+        print(f"[{stack_name}] ⚠️ Glue crawlers not stopped before the delete: {e}")
+        return [f"Glue crawlers not stopped: {e}"]
+
+
+def _stop_stale_stacks_crawlers(cf, stack_names):
+    """Stop the crawlers of every stack the stale-stack reaper is about to delete.
+
+    Each stack's crawlers are read from its own resource list; a stack whose list
+    cannot be read is logged and skipped. All crawlers are then stopped and waited
+    on together. Never raises.
+    """
+    crawlers = []
+    for name in stack_names:
+        try:
+            record = teardown_sweeps.record_stack(cf, name)
+        except Exception as e:  # noqa: BLE001 - logged; the delete goes ahead
+            print(f"[{name}] ⚠️ Glue crawlers not read, so none was stopped: {e}")
+            continue
+        crawlers += record.crawlers
+    if not crawlers:
+        return []
+    return _stop_crawlers_before_delete("stale idp- stacks", crawlers=crawlers)
+
+
+def _sweep_stack_after_delete(record):
+    """`teardown_sweeps.sweep_after_delete` with this run's clients. Never raises."""
+    if record is None or record.absent:
+        return []
+    try:
+        return teardown_sweeps.sweep_after_delete(
+            record,
+            boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("iam", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG),
+        )
+    except Exception as e:  # noqa: BLE001
+        return [f"teardown sweep of {record.stack_name} did not run: {e}"]
 
 
 def teardown_primary_stack(result, stack_name, terraform=None):
@@ -10226,6 +11072,9 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
                 left = [f"resource directory not read: {e}"]
             if left:
                 left_behind.append(f"{name}: {len(left)} left ({'; '.join(left[:5])})")
+        # A running Glue crawler cannot be deleted (issue #2742): stop every
+        # stale stack's crawlers first, all of them before one shared wait.
+        _stop_stale_stacks_crawlers(cf, non_iam)
         issued = set()
         for name in non_iam:
             try:
@@ -11132,7 +11981,8 @@ def validate_apigw_global_hosting(stack_name):
             "success": False,
             "error": (
                 f"GET {web_url} returned no Content-Security-Policy header; "
-                "the WebUIRootMethod integration response should set one"
+                "the WebUIProxyMethod integration response that serves index.html "
+                "should set one"
             ),
         }
     if csp.startswith("'"):
@@ -11262,14 +12112,18 @@ def validate_apigw_private_hosting(stack_name):
 
 
 def validate_jobs_api(stack_name):
-    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC).
+    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC) and answers.
 
-    The Jobs API is a PRIVATE API Gateway reachable only inside the test VPC,
-    so — like the PRIVATE hosting probe — CodeBuild can't call it. Validate
-    structurally that the Jobs API deployment stood up:
+    Structurally first:
       * the stack exposes the ApiGatewayEndpoint output (only present when
         EnableJobsApi=true / the Jobs API + Cognito M2M client deployed), and
       * that output is an execute-api URL for a real REST API.
+    Then by calling it. The Jobs API is a PRIVATE API Gateway reachable only
+    through the stack's VPC endpoint, so CodeBuild cannot call it directly;
+    jobs_api_probe.run deploys a throwaway Lambda into the stack's private
+    subnets, calls the API from there with a client-credentials token, asserts
+    the create, get, not-found, bad-request, server-error and no-token answers,
+    and deletes the Lambda and its role. See jobs_api_probe.py for each check.
     """
     outputs = _stack_outputs(stack_name)
     jobs_url = outputs.get("ApiGatewayEndpoint", "")
@@ -11298,7 +12152,89 @@ def validate_jobs_api(stack_name):
             "error": f"Jobs API {api_id} from ApiGatewayEndpoint not found: {e}",
         }
     print(f"✅ Jobs API deployed: {jobs_url} (restApiId={api.get('id')})")
-    return {"success": True, "jobs_url": jobs_url}
+    print("🔎 Calling the Jobs API from inside the VPC...")
+    try:
+        called = jobs_api_probe.run(stack_name)
+    except Exception as e:  # noqa: BLE001
+        return {
+            "success": False,
+            "jobs_url": jobs_url,
+            "error": f"Jobs API probe could not run: {type(e).__name__}: {e}",
+        }
+    if not called.get("success"):
+        return {"success": False, "jobs_url": jobs_url, **called}
+    print(f"✅ Jobs API answered from the VPC: {called['jobs_api_checks']}")
+    return {"success": True, "jobs_url": jobs_url, **called}
+
+
+def _stack_resource_id(cfn, stack_name, logical_id):
+    """The physical id of one resource of a stack, or None when it has none.
+
+    Looked up by name: ``describe_stack_resources`` returns at most 100
+    resources, and both the main and the pattern stack hold more.
+    """
+    from botocore.exceptions import ClientError
+
+    try:
+        return cfn.describe_stack_resource(
+            StackName=stack_name, LogicalResourceId=logical_id
+        )["StackResourceDetail"]["PhysicalResourceId"]
+    except ClientError as e:
+        if "does not exist" in str(e):
+            return None
+        raise
+
+
+def validate_ocr_projects_disabled(stack_name):
+    """Assert a stack deployed with both OCR project switches off works.
+
+    EnableBDAOCRProject=false and EnableTextractInsightsOCRProject=false leave out
+    the two stack-scoped OCR projects (issue #2575). Validate:
+      * neither project custom resource is in the pattern stack,
+      * the OCR function's two project ARN variables are empty, and
+      * the lending package processes end to end in Pipeline mode (Step 3), which
+        uses Textract OCR and so needs neither project.
+    """
+    cfn = boto3.client("cloudformation")
+    pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
+    if not pattern:
+        return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
+    present = [n for n in OCR_PROJECT_RESOURCES if _stack_resource_id(cfn, pattern, n)]
+    if present:
+        return {
+            "success": False,
+            "error": f"switched-off OCR project resources were created: {present}",
+        }
+    ocr_function = _stack_resource_id(cfn, pattern, "OCRFunction")
+    if not ocr_function:
+        return {"success": False, "error": "no OCRFunction in the pattern stack"}
+    env = (
+        boto3.client("lambda")
+        .get_function_configuration(FunctionName=ocr_function)
+        .get("Environment", {})
+        .get("Variables", {})
+    )
+    set_arns = {k: env.get(k) for k in OCR_PROJECT_ARN_VARIABLES if env.get(k)}
+    if set_arns:
+        return {"success": False, "error": f"OCR project ARNs are set: {set_arns}"}
+    print("✅ Neither OCR project was created, and the OCR function names none")
+    processed = test_step3_default_config(stack_name)
+    if not processed.get("success"):
+        return {
+            "success": False,
+            "error": f"Pipeline mode without the OCR projects: {processed.get('error')}",
+        }
+    return {"success": True}
+
+
+#: The pattern-stack resources the two OCR project switches leave out.
+OCR_PROJECT_RESOURCES = (
+    "BDAOCRProjectG2",
+    "BDAOCRProjectFunction",
+    "TextractInsightsOCRProjectG2",
+    "TextractInsightsOCRProjectFunction",
+)
+OCR_PROJECT_ARN_VARIABLES = ("BDA_OCR_PROJECT_ARN", "TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")
 
 
 def validate_waf_enabled(stack_name):
@@ -11949,6 +12885,469 @@ def validate_tenant_isolation(stack_name):
     return result
 
 
+# The live tokenize-and-restore check the `piitok` probe runs: the same script as
+# `make stacktest-pii-tokenize`, so the probe and the manual check cannot drift.
+PII_TOKENIZE_HARNESS = os.path.join(_REPO_ROOT, "scripts", "pii_tokenize_live_check.py")
+# Installing the extension, processing one page and uninstalling. The harness
+# bounds its own document wait at 30 minutes; this is the outer backstop.
+PII_TOKENIZE_TIMEOUT_SECONDS = 75 * 60
+_PII_TOKENIZE_TALLY_RE = re.compile(r"^(\d+)/(\d+) PASS\s*$", re.MULTILINE)
+_PII_TOKENIZE_ROW_RE = re.compile(
+    r"^\s*\[(PASS|FAIL|ERROR|SKIP) *\] ([^:]+): (.*)$", re.MULTILINE
+)
+#: The checks a passing run must have reported. An exit 0 needs every reported
+#: check to pass, but not that these ran, so each is required by name.
+PII_TOKENIZE_REQUIRED_CHECKS = (
+    "document-completes",
+    "no-value-in-output-artifacts",
+    "tokenized-fields",
+    "restored-fields",
+)
+
+
+def validate_pii_tokenize(stack_name):
+    """Run the PII tokenize-and-restore live check against a throwaway host stack.
+
+    scripts/pii_tokenize_live_check.py, run as a subprocess with --install and
+    --uninstall: it installs the PII Anonymization extension from this checkout,
+    pushes one generated document through a temporary tokenize profile, checks no
+    synthetic value survives in the Output bucket and that the extracted and
+    restored fields are right, then removes the profile, the document, the
+    extension stack and the two buckets that stack retains. The host stack is the
+    probe's own and is torn down by the probe runner.
+
+    Passes only when the harness exited 0, printed a complete "<n>/<n> PASS" tally
+    with n > 0, and reported every check in PII_TOKENIZE_REQUIRED_CHECKS.
+    """
+    region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+    cmd = " ".join(
+        shlex.quote(part)
+        for part in (
+            sys.executable,
+            PII_TOKENIZE_HARNESS,
+            "--stack-name",
+            stack_name,
+            "--region",
+            region,
+            "--install",
+            "--uninstall",
+        )
+    )
+    run = run_command(cmd, check=False, timeout=PII_TOKENIZE_TIMEOUT_SECONDS)
+    stdout = getattr(run, "stdout", "") or ""
+    tally = _PII_TOKENIZE_TALLY_RE.findall(stdout)
+    rows = _PII_TOKENIZE_ROW_RE.findall(stdout)
+    reported = {name for _, name, _ in rows}
+    not_passed = [
+        f"{outcome} {name}: {detail}"
+        for outcome, name, detail in rows
+        if outcome != "PASS"
+    ]
+    result = {
+        "pii_tokenize_checks": f"{tally[-1][0]}/{tally[-1][1]}"
+        if tally
+        else "no tally",
+        "pii_tokenize_failed_checks": not_passed,
+    }
+    if run.returncode != 0:
+        detail = "; ".join(not_passed[:5]) or (run.stderr or "").strip()[-300:]
+        result.update(
+            success=False,
+            error=(
+                f"PII tokenize check exited {run.returncode} "
+                f"({result['pii_tokenize_checks']}): {detail or 'no output'}"
+            ),
+        )
+        return result
+    missing = [name for name in PII_TOKENIZE_REQUIRED_CHECKS if name not in reported]
+    if not tally or tally[-1][1] == "0" or tally[-1][0] != tally[-1][1] or missing:
+        result.update(
+            success=False,
+            error=(
+                "PII tokenize check exited 0 without a complete run "
+                f"({result['pii_tokenize_checks']}; missing {', '.join(missing) or 'none'})"
+            ),
+        )
+        return result
+    print(
+        f"✅ PII tokenize and restore holds on {stack_name}: {result['pii_tokenize_checks']} PASS"
+    )
+    result["success"] = True
+    return result
+
+
+# ---------------------------------------------------------------------------
+# The ECR repository probe: `idp-cli publish --ecr-repository` into a repository
+# the run owns, then a stack deployed from that publish with
+# `idp-cli deploy --ecr-repository` (ExternalImageRepositoryUri).
+#
+# The CI build role holds no ECR grant, so every ECR and S3 call of this probe
+# runs as the run's own deploy role: the probe's `-iam` pre-stack is created
+# with the sibling role a Terraform run uses (terraform_deploy_role_template),
+# which carries the service role's own grants (`ecr:*`, `s3:*`) and trusts only
+# this build's principal. The stack itself is still deployed through the
+# CloudFormation service role of the same pre-stack, as every probe's is.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ProbePreparation:
+    """What a probe's ``prepare_fn`` set up before the deploy.
+
+    ``template_url`` replaces the build's template, ``deploy_params`` and
+    ``deploy_args`` are added to the deploy command, ``cleanup`` is called by
+    cleanup_stack once the stack is deleted and returns findings, and
+    ``details`` is merged into the probe's result. ``prepare_fn`` sets
+    ``cleanup`` as soon as it has created anything, so a failure part-way still
+    removes it.
+    """
+
+    template_url: str | None = None
+    deploy_params: dict | None = None
+    deploy_args: list | None = None
+    cleanup: Callable[[], list] | None = None
+    details: dict | None = None
+
+
+#: How long the probe's own publish may run. It runs on the build's warm image
+#: cache, so it builds nothing new; what it does is push every image to the
+#: repository and package the templates under its own prefix.
+ECR_PROBE_PUBLISH_TIMEOUT_SECONDS = 50 * 60
+#: Seconds of the deploy role's session. Assuming a role from a role session is
+#: role chaining, which AWS caps at one hour, so each step assumes it afresh.
+ECR_PROBE_SESSION_SECONDS = 3600
+
+
+def ecr_probe_repository_name(stack_name: str) -> str:
+    """The probe's repository: named after its stack, so it is this run's alone."""
+    return f"{stack_name}-images"
+
+
+def ecr_probe_publish_prefix(stack_name: str) -> str:
+    """The artifacts-bucket prefix of the probe's own publish, which nothing
+    else in the build writes, so the teardown may delete everything under it."""
+    return f"{stack_name}-ecr"
+
+
+def ecr_probe_bucket_basename(account: str) -> str:
+    """The artifacts bucket basename the probe publishes into: the build's own
+    (publish_artifacts), named after the account the probe's role is in rather
+    than after ci_account_id(), so a run in another account never reads or
+    creates a bucket named after the CI account."""
+    return f"genaiic-sdlc-sourcecode-{account}"
+
+
+def ecr_repository_policy(account: str, region: str, partition: str = "aws") -> dict:
+    """The pull grant the stack's functions need on a repository it does not own:
+    the statement the template gives its own ImageRepository
+    (`LambdaPullForThisAccountsFunctions`), for this account's functions only."""
+    suffix = "amazonaws.com.cn" if partition == "aws-cn" else "amazonaws.com"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "LambdaPullForThisAccountsFunctions",
+                "Effect": "Allow",
+                "Principal": {"Service": f"lambda.{suffix}"},
+                "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                "Condition": {
+                    "StringLike": {
+                        "aws:sourceArn": f"arn:{partition}:lambda:{region}:{account}:function:*"
+                    }
+                },
+            }
+        ],
+    }
+
+
+def build_ecr_publish_command(bucket_basename, prefix, region, repository_uri):
+    """CI's publish (build_publish_command) with ``--ecr-repository``."""
+    return (
+        build_publish_command(bucket_basename, prefix, region)
+        + f" --ecr-repository {shlex.quote(repository_uri)}"
+    )
+
+
+def _role_credentials_env(role_arn, session_name, sts=None) -> dict:
+    """This process's environment with the credentials of ``role_arn`` in place
+    of any profile or ambient credentials, for one subprocess."""
+    creds = (sts or boto3.client("sts")).assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=session_name[:64],
+        DurationSeconds=ECR_PROBE_SESSION_SECONDS,
+    )["Credentials"]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE")
+        and not k.startswith("AWS_CONTAINER_")
+    }
+    env.update(
+        AWS_ACCESS_KEY_ID=creds["AccessKeyId"],
+        AWS_SECRET_ACCESS_KEY=creds["SecretAccessKey"],
+        AWS_SESSION_TOKEN=creds["SessionToken"],
+    )
+    return env
+
+
+def _role_boto_session(role_arn, session_name, sts=None):
+    env = _role_credentials_env(role_arn, session_name, sts=sts)
+    return boto3.Session(
+        aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
+        aws_session_token=env["AWS_SESSION_TOKEN"],
+        region_name=ci_region(),
+    )
+
+
+def _delete_s3_prefix_versions(s3, bucket, prefix) -> int:
+    """Delete every version and delete marker under ``prefix``; the count."""
+    deleted = 0
+    paginator = s3.get_paginator("list_object_versions")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        keys = [
+            {"Key": v["Key"], "VersionId": v["VersionId"]}
+            for v in page.get("Versions", []) + page.get("DeleteMarkers", [])
+        ]
+        for start in range(0, len(keys), 1000):
+            batch = keys[start : start + 1000]
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+            deleted += len(batch)
+    return deleted
+
+
+def remove_ecr_probe_resources(session, repository_name, bucket, prefix) -> list:
+    """Delete the probe's repository with its images and its publish's objects,
+    then read both back. Returns findings; empty when both are gone."""
+    findings = []
+    ecr = session.client("ecr")
+    try:
+        ecr.delete_repository(repositoryName=repository_name, force=True)
+        print(f"🧹 deleted ECR repository {repository_name} and its images")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001 - read back below
+        findings.append(f"ECR repository {repository_name} delete failed: {e}")
+    try:
+        ecr.describe_repositories(repositoryNames=[repository_name])
+        findings.append(f"ECR repository {repository_name} still exists")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"ECR repository {repository_name} could not be read back: {e}")
+    s3 = session.client("s3")
+    try:
+        count = _delete_s3_prefix_versions(s3, bucket, prefix + "/")
+        print(f"🧹 deleted {count} object version(s) under s3://{bucket}/{prefix}/")
+        left = s3.list_object_versions(Bucket=bucket, Prefix=prefix + "/", MaxKeys=1)
+        if left.get("Versions") or left.get("DeleteMarkers"):
+            findings.append(f"s3://{bucket}/{prefix}/ still holds objects")
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"s3://{bucket}/{prefix}/ was not emptied: {e}")
+    return findings
+
+
+def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
+    """Create the probe's repository, fill it with `idp-cli publish
+    --ecr-repository`, and point the deploy at that publish's template with
+    `idp-cli deploy --ecr-repository`. Raises on any failure; ``prep.cleanup``
+    is set before the first resource is created."""
+    region = ci_region()
+    session = _role_boto_session(deploy_role_arn, f"{stack_name}-ecr")
+    account = session.client("sts").get_caller_identity()["Account"]
+    name = ecr_probe_repository_name(stack_name)
+    bucket_basename = ecr_probe_bucket_basename(account)
+    bucket = f"{bucket_basename}-{region}"
+    prefix = ecr_probe_publish_prefix(stack_name)
+
+    def cleanup():
+        # A fresh session: the one above may have expired by the teardown.
+        return remove_ecr_probe_resources(
+            _role_boto_session(deploy_role_arn, f"{stack_name}-ecrclean"),
+            name,
+            bucket,
+            prefix,
+        )
+
+    ecr = session.client("ecr")
+    # Raises RepositoryAlreadyExistsException for a name this probe did not
+    # create, before the cleanup is armed, so that repository and its prefix are
+    # left alone.
+    repo = ecr.create_repository(
+        repositoryName=name,
+        imageTagMutability="IMMUTABLE",
+        encryptionConfiguration={"encryptionType": "AES256"},
+        tags=[{"Key": "idp:probe", "Value": stack_name}],
+    )["repository"]
+    prep.cleanup = cleanup
+    uri = repo["repositoryUri"]
+    partition = repo["repositoryArn"].split(":")[1]
+    ecr.set_repository_policy(
+        repositoryName=name,
+        policyText=json.dumps(ecr_repository_policy(account, region, partition)),
+    )
+    print(f"📦 created ECR repository {uri}")
+
+    started = time.monotonic()
+    publish = run_command(
+        build_ecr_publish_command(bucket_basename, prefix, region, uri),
+        check=False,
+        timeout=ECR_PROBE_PUBLISH_TIMEOUT_SECONDS,
+        env=_role_credentials_env(deploy_role_arn, f"{stack_name}-ecrpub"),
+    )
+    if publish.returncode != 0:
+        raise RuntimeError(
+            f"idp-cli publish --ecr-repository exited {publish.returncode}: "
+            + ((publish.stderr or "").strip()[-400:] or "no output")
+        )
+    template_url = parse_publish_output(publish.stdout)["template_url"]
+    if f"/{prefix}/" not in template_url:
+        raise RuntimeError(
+            f"the publish printed {template_url}, which is not under its prefix {prefix}"
+        )
+    images = ecr.describe_images(repositoryName=name).get("imageDetails", [])
+    if not images:
+        raise RuntimeError(f"the publish pushed no image to {uri}")
+    prep.template_url = template_url
+    prep.deploy_args = ["--ecr-repository", uri]
+    prep.details = {
+        "ecr_repository_uri": uri,
+        "ecr_publish_minutes": round((time.monotonic() - started) / 60, 1),
+        "ecr_images_pushed_at_least": len(images),
+    }
+    _ECR_PROBE_REPOSITORIES[stack_name] = uri
+    _ECR_PROBE_DEPLOY_ROLES[stack_name] = deploy_role_arn
+    print(
+        f"📦 published {template_url} with its images in {uri} "
+        f"({prep.details['ecr_publish_minutes']} min)"
+    )
+
+
+#: The repository URI each ECR probe stack was deployed with, for its validator,
+#: which is called with the stack name only.
+_ECR_PROBE_REPOSITORIES: dict[str, str] = {}
+#: The deploy role each ECR probe stack was prepared with. The validator reads
+#: the stack's functions as that role: the build role's Lambda grant covers only
+#: functions named ``idp-*``, and the stack also has functions named
+#: ``GENAIIDP-<stack>-*`` (MultiDocPrepare), so ``lambda:GetFunction`` on those is
+#: denied to it.
+_ECR_PROBE_DEPLOY_ROLES: dict[str, str] = {}
+
+
+def image_uri_repository(image_uri: str) -> str:
+    """``<registry>/<name>`` of an image URI, without its tag or digest."""
+    base = image_uri.split("@", 1)[0]
+    head, _, tail = base.rpartition("/")
+    if ":" in tail:
+        tail = tail.split(":", 1)[0]
+    return f"{head}/{tail}" if head else tail
+
+
+def judge_external_repository_functions(functions: dict, repository_uri: str) -> list:
+    """Problems with ``functions`` ({name: ImageUri or None}) for a stack that
+    must pull every image from ``repository_uri``: none found, a zip function
+    among the image ones is not counted, and any image from elsewhere is one."""
+    problems = []
+    images = {n: u for n, u in functions.items() if u}
+    if not images:
+        problems.append("no container-image function was found to check")
+    for name, uri in sorted(images.items()):
+        if image_uri_repository(uri) != repository_uri:
+            problems.append(f"{name} pulls {uri}, not from {repository_uri}")
+        elif "@sha256:" not in uri:
+            problems.append(f"{name} names its image by tag, not by digest: {uri}")
+    return problems
+
+
+def _stack_image_functions(cfn, lam, stack_name) -> dict:
+    """{function name: ImageUri or None} for the Lambda functions of a stack."""
+    found = {}
+    paginator = cfn.get_paginator("list_stack_resources")
+    for page in paginator.paginate(StackName=stack_name):
+        for res in page.get("StackResourceSummaries", []):
+            if res.get("ResourceType") != "AWS::Lambda::Function":
+                continue
+            name = res.get("PhysicalResourceId")
+            if not name:
+                continue
+            code = lam.get_function(FunctionName=name).get("Code", {})
+            found[name] = (
+                code.get("ImageUri") if code.get("RepositoryType") == "ECR" else None
+            )
+    return found
+
+
+def validate_external_image_repository(stack_name):
+    """Assert a stack deployed with ExternalImageRepositoryUri uses it and works.
+
+    * the stack created no ImageRepository of its own, and its
+      ExternalImageRepositoryUri is the probe's repository (the deploy got as
+      far as this only because its ImageBootstrap found every image there);
+    * every container-image function of the root and pattern stacks pulls from
+      the probe's repository, by digest;
+    * the lending package processes end to end (Step 3).
+    """
+    uri = _ECR_PROBE_REPOSITORIES.get(stack_name)
+    if not uri:
+        return {
+            "success": False,
+            "error": "no ECR repository was prepared for this stack",
+        }
+    role = _ECR_PROBE_DEPLOY_ROLES.get(stack_name)
+    if not role:
+        return {
+            "success": False,
+            "error": "no deploy role was recorded for this stack's ECR probe",
+        }
+    cfn = boto3.client("cloudformation")
+    # As the deploy role, like the probe's preparation and cleanup: see
+    # _ECR_PROBE_DEPLOY_ROLES for why the build role cannot read these functions.
+    try:
+        lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
+    except Exception as e:  # noqa: BLE001 - the stack deployed; validation failed
+        return {
+            "success": False,
+            "error": f"could not assume the deploy role to read the functions: {e}",
+        }
+    if _stack_resource_id(cfn, stack_name, "ImageRepository"):
+        return {
+            "success": False,
+            "error": "the stack created ImageRepository although ExternalImageRepositoryUri is set",
+        }
+    params = {
+        p["ParameterKey"]: p.get("ParameterValue", "")
+        for p in cfn.describe_stacks(StackName=stack_name)["Stacks"][0].get(
+            "Parameters", []
+        )
+    }
+    if params.get("ExternalImageRepositoryUri") != uri:
+        return {
+            "success": False,
+            "error": (
+                f"ExternalImageRepositoryUri is {params.get('ExternalImageRepositoryUri')!r}, "
+                f"not {uri}"
+            ),
+        }
+    functions = _stack_image_functions(cfn, lam, stack_name)
+    pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
+    if pattern:
+        functions.update(_stack_image_functions(cfn, lam, pattern))
+    else:
+        return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
+    problems = judge_external_repository_functions(functions, uri)
+    if problems:
+        return {"success": False, "error": "; ".join(problems[:5])}
+    checked = sum(1 for u in functions.values() if u)
+    print(f"✅ {checked} image functions pull from {uri}, by digest")
+    processed = test_step3_default_config(stack_name)
+    if not processed.get("success"):
+        return {
+            "success": False,
+            "error": f"processing with an external repository: {processed.get('error')}",
+        }
+    return {"success": True, "ecr_functions_checked": checked}
+
+
 def _capture_cf_events(result, *stack_names):
     """Snapshot CF failure events from candidate stacks before teardown.
 
@@ -12038,10 +13437,23 @@ def _capture_cf_events(result, *stack_names):
 #               LambdaSecurityGroupId/ApiGatewayVpcEndpointId params are injected
 #               from env at runtime; the probe skips (not fails) if the VPC env
 #               vars are absent.
+# prepare_fn:   optional callable(stack_name, deploy_role_arn, ProbePreparation),
+#               run after the probe's IAM pre-stack and before its deploy, for a
+#               probe that must create something of its own first (the ECR
+#               repository probe). Such a probe's pre-stack also holds a deploy
+#               role this build may assume, and what it creates is removed by
+#               ProbePreparation.cleanup once the stack is deleted.
 Probe = namedtuple(
     "Probe",
-    ["name", "stack_suffix", "deploy_params", "validate_fn", "requires_vpc"],
-    defaults=[False],
+    [
+        "name",
+        "stack_suffix",
+        "deploy_params",
+        "validate_fn",
+        "requires_vpc",
+        "prepare_fn",
+    ],
+    defaults=[False, None],
 )
 
 # Max concurrent probes. Each probe deploys a FULL IDP stack concurrently with
@@ -12050,7 +13462,7 @@ Probe = namedtuple(
 # see the framework header), so the cap only guards bounded stack/IAM quota. Set
 # high enough to run every default probe in parallel; override with
 # IDP_PROBE_MAX_CONCURRENCY.
-DEFAULT_PROBE_MAX_CONCURRENCY = 8
+DEFAULT_PROBE_MAX_CONCURRENCY = 9
 
 # Seconds of launch stagger PER probe index (probe i waits i * this before its
 # deploy). Spreads the concurrent CreateLogGroup/CreateProject/CreatePolicy burst
@@ -12087,6 +13499,23 @@ def _resolve_probe_launch_stagger():
 # default-hosting (CloudFront) stack; these are ADDITIONAL deploy+smoke probes
 # of alternative deployment permutations, each on its own throwaway stack.
 PROBE_VARIANTS = [
+    # An image repository the customer owns (ExternalImageRepositoryUri). The
+    # probe creates an ECR repository of its own, publishes this checkout into it
+    # with `idp-cli publish --ecr-repository` under a prefix of its own, deploys
+    # that publish's template with `idp-cli deploy --ecr-repository`, checks every
+    # image function pulls from the repository by digest and processes the
+    # lending package, and deletes the repository with its images and the
+    # publish's objects once the stack is gone. First in the table, so it starts
+    # with no launch stagger: it is the longest probe, and its first part is a
+    # publish rather than the stack-create burst the stagger spreads.
+    Probe(
+        name="Own ECR repository (ExternalImageRepositoryUri)",
+        stack_suffix="ecrrepo",
+        deploy_params={},
+        validate_fn=validate_external_image_repository,
+        requires_vpc=False,
+        prepare_fn=prepare_ecr_repository_probe,
+    ),
     # No VPC. GLOBAL visibility = regional internet-facing REST API serving the
     # SPA as an S3 proxy. Asserts REGIONAL endpoint, ApplicationWebURL is the
     # execute-api /api URL, and a real HTTP GET returns 200.
@@ -12168,6 +13597,32 @@ PROBE_VARIANTS = [
         validate_fn=validate_tenant_isolation,
         requires_vpc=False,
     ),
+    # Both deploy-time OCR projects switched off (issue #2575): the stack an
+    # account that denies Bedrock Data Automation or Textract Insights deploys.
+    # Asserts neither project exists, the OCR function names no project, and a
+    # Pipeline mode document processes end to end.
+    Probe(
+        name="OCR projects off (no BDA or Textract Insights project)",
+        stack_suffix="noocrproj",
+        deploy_params={
+            "EnableBDAOCRProject": "false",
+            "EnableTextractInsightsOCRProject": "false",
+        },
+        validate_fn=validate_ocr_projects_disabled,
+        requires_vpc=False,
+    ),
+    # PII Anonymization tokenize-and-restore (no stack parameter of its own). The
+    # check installs the extension from the checkout on the probe's host, pushes
+    # one generated document with synthetic values through a temporary tokenize
+    # profile against real Textract and Comprehend, and removes everything it
+    # created, including the two buckets the extension's template retains.
+    Probe(
+        name="PII tokenize and restore",
+        stack_suffix="piitok",
+        deploy_params={},
+        validate_fn=validate_pii_tokenize,
+        requires_vpc=False,
+    ),
     # --- Adding a future variant: one row + a validator ----------------------
     # deploy_params are extra CFN params; validate_fn is a new
     # callable(stack_name) -> {"success": bool, ...}. Set requires_vpc=True to
@@ -12183,8 +13638,10 @@ def _test_vpc_params(environ: dict | None = None):
     Returns the dict of VPC params a requires_vpc probe must pass, populated
     from the pipeline-stack env vars (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS
     / IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID). Returns None when the
-    core ids are absent (CreateTestVpc=false), signalling the caller to SKIP the
-    probe rather than fail it. Subnet lists are passed verbatim as comma-joined
+    core ids are absent (CreateTestVpc=false). A requires_vpc probe then SKIPS
+    itself; the weekly Terraform VPC and no-CloudFormation runs, which exist to
+    deploy into it, refuse instead.
+    Subnet lists are passed verbatim as comma-joined
     values — idp-cli's --parameters parser splits only on commas followed by a
     `key=`, so an embedded subnet list survives.
     """
@@ -12289,29 +13746,46 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
     """
     stack_name = f"{generate_stack_name()}-{probe.stack_suffix}"
     result = {"stack_name": stack_name, "success": False, "probe": probe.name}
+    prepare_fn = getattr(probe, "prepare_fn", None)
+    prep = ProbePreparation() if prepare_fn else None
+    deploy_role_arn = None
     try:
         # Probes share ONE account-wide boundary policy rather than creating one
         # each, which keeps iam:CreatePolicy out of a concurrent sweep's burst.
         # They cannot skip the boundary: the service role only permits
         # iam:CreateRole for roles carrying exactly this ARN, so a deploy through
         # it with an empty PermissionsBoundaryArn is denied on its first role.
-        role_arn, boundary_arn = create_iam_resources(stack_name, shared_boundary=True)
+        if prep is None:
+            role_arn, boundary_arn = create_iam_resources(
+                stack_name, shared_boundary=True
+            )
+        else:
+            role_arn, boundary_arn, deploy_role_arn = (
+                _create_probe_iam_with_deploy_role(stack_name)
+            )
         if not role_arn or not boundary_arn:
             raise Exception(f"Failed to create IAM resources for probe {probe.name!r}")
+        if prep is not None:
+            print(f"Probe [{probe.name}]: preparing...")
+            prepare_fn(stack_name, deploy_role_arn, prep)
+            result.update(prep.details or {})
 
         # idp-cli --parameters takes ONE comma-separated key=value string. The
         # probe's extra params, then any injected VPC params. idp-cli's parser
         # splits only on commas preceding a `key=`, so the comma-joined subnet
         # list is safe.
-        merged = {**probe.deploy_params, **vpc_params}
+        merged = {**probe.deploy_params, **((prep and prep.deploy_params) or {})}
+        merged.update(vpc_params)
         # Must equal the service role's CreatedRolePermissionsBoundaryArn.
         param_pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
         param_pairs += [f"{k}={v}" for k, v in merged.items()]
         params = ",".join(param_pairs)
+        url = (prep and prep.template_url) or template_url
+        extra = " ".join(shlex.quote(a) for a in ((prep and prep.deploy_args) or []))
         cmd = (
-            f"idp-cli deploy --stack-name {stack_name} --template-url {template_url} "
+            f"idp-cli deploy --stack-name {stack_name} --template-url {url} "
             f"--admin-email {admin_email} --wait --role-arn {role_arn} "
-            f'--parameters "{params}"'
+            f'--parameters "{params}"' + (f" {extra}" if extra else "")
         )
         print(f"Probe [{probe.name}]: deploying stack {stack_name}...")
         run_command(cmd, timeout=3 * 3600)
@@ -12338,11 +13812,99 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
         _capture_cf_events(result, stack_name)
         return result
     finally:
-        # A probe's teardown findings are printed by the verification but do NOT
-        # change its verdict: a probe uses the shared boundary policy, so it
+        # A probe's IAM teardown findings are printed by the verification but do
+        # NOT change its verdict: a probe uses the shared boundary policy, so it
         # creates no per-run policy of its own, and in CI probes run only on the
-        # weekly variant-probe schedule. Folding them into the probe result is a separate change.
-        cleanup_stack({"stack_name": stack_name})
+        # weekly variant-probe schedule. A stack delete that did not complete
+        # does (issue #2753): the stack, and the -iam stack kept for it, stand.
+        # So does a resource the probe created beside its stack and could not
+        # remove (prep.cleanup): nothing else in the build would ever remove it.
+        if prep is None:
+            _fold_stack_delete_failure(
+                result, cleanup_stack({"stack_name": stack_name})
+            )
+        else:
+            before = _probe_cleanup_recorder(prep)
+            teardown = cleanup_stack(
+                {"stack_name": stack_name}, before_iam_cleanup=before
+            )
+            _fold_stack_delete_failure(result, teardown)
+            _fold_probe_resource_findings(result, before.findings)
+
+
+class _probe_cleanup_recorder:
+    """``prep.cleanup`` as cleanup_stack's ``before_iam_cleanup``, keeping what it
+    returned so the probe's verdict can take it. ``findings`` is None when it was
+    never called (the stack was left standing, which is reported on its own)."""
+
+    def __init__(self, prep):
+        self.prep = prep
+        self.findings = None
+
+    def __call__(self):
+        try:
+            self.findings = list(self.prep.cleanup() or []) if self.prep.cleanup else []
+        except Exception as e:  # noqa: BLE001 - a finding, like the others
+            self.findings = [f"the probe's own resources were not removed: {e}"]
+        return self.findings
+
+
+def _fold_probe_resource_findings(result, findings):
+    """Fail ``result`` when the probe's own resources were not removed."""
+    if not findings:
+        return
+    result["success"] = False
+    detail = "; ".join(findings)
+    earlier = result.get("error")
+    result["error"] = f"{earlier}; teardown: {detail}" if earlier else detail
+    result.setdefault("failure_type", "teardown")
+
+
+def _create_probe_iam_with_deploy_role(stack_name):
+    """A probe's `-iam` pre-stack that also holds a deploy role this build may
+    assume: (service role ARN, boundary ARN, deploy role ARN), or Nones.
+
+    The pre-stack is the one a Terraform run creates (create_iam_resources with
+    terraform_deployer_arn): the customer service-role template unchanged, plus
+    a sibling carrying the same grants and trusting only this build. The stack
+    is deployed through the service role, as every probe's is; the sibling is
+    for what the probe does itself."""
+    deploy_role_arn, boundary_arn = create_iam_resources(
+        stack_name,
+        shared_boundary=True,
+        terraform_deployer_arn=_caller_principal_arn(),
+    )
+    if not deploy_role_arn or not boundary_arn:
+        return None, None, None
+    outputs = (
+        boto3.client("cloudformation")
+        .describe_stacks(StackName=f"{stack_name}-iam")["Stacks"][0]
+        .get("Outputs", [])
+    )
+    service_role_arn = next(
+        (o["OutputValue"] for o in outputs if o["OutputKey"] == "ServiceRoleArn"), None
+    )
+    if not service_role_arn or not _wait_until_assumable(deploy_role_arn):
+        return None, None, None
+    return service_role_arn, boundary_arn, deploy_role_arn
+
+
+def _fold_stack_delete_failure(result, teardown):
+    """Fail ``result`` when its stack's delete did not complete.
+
+    ``teardown`` is cleanup_stack's TeardownFindings. The stack's finding is
+    appended to any error the result already carries, and an earlier
+    failure_type is kept, since the deploy or test failure came first.
+    ``stack_left_standing`` is set so that no retry replaces this result.
+    """
+    finding = getattr(teardown, "stack_finding", "")
+    if getattr(teardown, "stack_deleted", True) or not finding:
+        return
+    result["success"] = False
+    result["stack_left_standing"] = True
+    earlier = result.get("error")
+    result["error"] = f"{earlier}; teardown: {finding}" if earlier else finding
+    result.setdefault("failure_type", "teardown")
 
 
 def deploy_and_test_probe(probe, admin_email, template_url):
@@ -12396,7 +13958,13 @@ def deploy_and_test_probe(probe, admin_email, template_url):
         # Retry ONLY the tightly-scoped CWL create race, and only if attempts
         # remain. The prior attempt's stack + IAM are already torn down (its
         # finally), so the retry is a clean, independent redeploy.
-        if attempt < PROBE_TRANSIENT_MAX_ATTEMPTS and _is_transient_logs_race(result):
+        # Never when that stack's delete did not complete: a retry's result would
+        # replace this one, and the stack left standing would go unreported.
+        if (
+            attempt < PROBE_TRANSIENT_MAX_ATTEMPTS
+            and _is_transient_logs_race(result)
+            and not result.get("stack_left_standing")
+        ):
             print(
                 f"♻️ Probe [{probe.name}] hit the transient CloudWatch Logs "
                 f"create-consistency race (attempt {attempt}/"
@@ -12591,6 +14159,24 @@ def read_ci_run_options(path: str = CI_RUN_OPTIONS_FILE) -> dict:
     return options if isinstance(options, dict) else {}
 
 
+#: What Step 12 tells scripts/test_api_rbac.py: ``1`` for the real createUser[Admin]
+#: create, ``0`` for the validation-only call. Unset (a run by hand), the harness
+#: keeps making the real create.
+RBAC_REAL_CREATE_ENV = "IDP_RBAC_REAL_CREATE"
+
+
+def rbac_real_create_option(options: dict) -> bool:
+    """Whether the run options ask for the RBAC matrix's real createUser create.
+
+    Only an explicit ``True`` counts, which integration_test_deployment writes only
+    on a scheduled pipeline carrying ``IDP_RBAC_REAL_CREATE=true`` (the nightly
+    primary schedule). A missing file, a missing key or any other value is the
+    validation-only call, so a run that cannot say it is the nightly does not send
+    an invitation email.
+    """
+    return isinstance(options, dict) and options.get("rbac_real_create") is True
+
+
 def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> bool:
     """Whether this run updates UX_NIGHTLY_STACK_NAME in place.
 
@@ -12634,6 +14220,10 @@ def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> b
         and not terraform_migration_mode(env)
         and options.get("terraform_upgrade") is not True
         and not terraform_upgrade_mode(env)
+        and options.get("terraform_no_cloudformation") is not True
+        and not terraform_no_cloudformation_mode(env)
+        and options.get("cfn_upgrade") is not True
+        and not cfn_upgrade_mode(env)
         and not load_probe_options(options)
     )
 
@@ -13258,12 +14848,19 @@ def label_terraform_run(summary_text: str, environ: dict | None = None) -> str:
 
 def label_ci_run(summary_text: str, environ: dict | None = None) -> str:
     """The summary with every label that applies: probe run, region run,
-    Terraform run, migration run, upgrade run."""
-    return label_terraform_upgrade_run(
-        label_terraform_migration_run(
-            label_terraform_run(
-                label_region_run(
-                    label_variant_probe_run(summary_text, environ), environ
+    Terraform run, migration run, upgrade run, no-CloudFormation run,
+    CloudFormation-upgrade run."""
+    return label_cfn_upgrade_run(
+        label_terraform_no_cloudformation_run(
+            label_terraform_upgrade_run(
+                label_terraform_migration_run(
+                    label_terraform_run(
+                        label_region_run(
+                            label_variant_probe_run(summary_text, environ), environ
+                        ),
+                        environ,
+                    ),
+                    environ,
                 ),
                 environ,
             ),
@@ -13294,6 +14891,10 @@ def failure_subject(stack_name: str, environ: dict | None = None) -> str:
         labels.append(TERRAFORM_MIGRATION_RUN_LABEL.lower())
     if str(env.get(TERRAFORM_UPGRADE_VARIABLE, "")).strip().lower() == "true":
         labels.append(TERRAFORM_UPGRADE_RUN_LABEL.lower())
+    if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() == "true":
+        labels.append(TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL.lower())
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        labels.append(CFN_UPGRADE_RUN_LABEL.lower())
     if not labels:
         return f"IDP CI failure: {stack_name}"
     return f"IDP CI failure ({'; '.join(labels)}): {stack_name}"
@@ -13401,7 +15002,14 @@ def build_consolidated_summary(
         step_results = (primary_result or {}).get("step_results")
         if step_results:
             for label, info in step_results.items():
-                lines.append(row(info["status"], label, info.get("error", "")))
+                # A skipped or warning row shows why; neither fails
+                # the verdict, which only a failed row does.
+                detail = (
+                    info.get("skip_reason")
+                    or info.get("warning")
+                    or info.get("error", "")
+                )
+                lines.append(row(info["status"], label, detail))
                 if info["status"] == "failed":
                     overall_ok = False
         else:
@@ -13584,6 +15192,11 @@ def terraform_migration_unsupported_reason(environ: dict | None = None) -> str |
         return (
             f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
             f"{IAC_VARIABLE}=terraform: the migration run replaces the primary suite"
+        )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
         )
     if variant_probe_run(env):
         return (
@@ -14014,6 +15627,11 @@ def terraform_upgrade_unsupported_reason(environ: dict | None = None) -> str | N
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
             f"{TERRAFORM_MIGRATION_VARIABLE}=true; give each its own schedule"
         )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
+        )
     if variant_probe_run(env):
         return (
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
@@ -14261,6 +15879,687 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Weekly Terraform no-CloudFormation run (IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true)
+#
+# Instead of the primary suite, the build runs
+# scripts/sdlc/terraform_no_cloudformation_test.py against the module this build
+# published: `idp-cli deploy --terraform --terraform-no-label` with credentials
+# that deny every `cloudformation:` action (an sts:AssumeRole of this run's
+# TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
+# under the same deny, no label stack, a processed document, the sample
+# extension installed, re-planned, updated and uninstalled with `idp-feature-cli
+# deploy --terraform` and installed and uninstalled by the extension Terraform
+# runner through the web UI's API, and no CloudFormation or Cloud Control call in
+# CloudTrail by those sessions, the runner's roles or the deployment's roles; then
+# it tears the deployment down. The TFDeployRole comes from the same `-iam`
+# pre-stack a Terraform nightly uses, with the ECS grants a runner host needs
+# (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS); the driver's own reads, upload and
+# CloudTrail lookup run as the build, and its destroy's providers assume the
+# TFDeployRole without the deny.
+# ---------------------------------------------------------------------------
+
+TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
+#: Heads the summary and marks the failure email on a no-CloudFormation run, so
+#: its result is never read as a nightly's.
+TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
+#: The CodeBuild project timeout the run needs. The driver budgets about two
+#: hours end to end (its own docstring: the apply, one document, the extension's
+#: install, re-plan, update and uninstall, the runner's install and uninstall, up
+#: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
+#: pre-stack come in front of it. A shorter build is refused before publish
+#: (terraform_no_cloudformation_timeout_shortfall).
+TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's (a runner uninstall
+#: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
+#: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
+#: runs of the same module size) and the sweep, and the `-iam` cleanup after it.
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 80 * 60
+
+
+def terraform_no_cloudformation_mode(
+    environ: dict | None = None, options: dict | None = None
+) -> bool:
+    """Whether this build runs the no-CloudFormation test:
+    IDP_RUN_TERRAFORM_NO_CLOUDFORMATION in the environment (a run started by
+    hand), else the schedule's choice in ci_run_options.json. main() writes the
+    answer back to the environment."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower()
+    if not value and isinstance(options, dict):
+        value = "true" if options.get("terraform_no_cloudformation") is True else ""
+    return value == "true"
+
+
+def terraform_no_cloudformation_unsupported_reason(
+    environ: dict | None = None,
+) -> str | None:
+    """Why this build cannot be a no-CloudFormation run, or None. The run replaces
+    the primary suite, so it combines with nothing that changes the primary suite,
+    nor with the other weekly Terraform runs that replace it too."""
+    env = os.environ if environ is None else environ
+    name = TERRAFORM_NO_CLOUDFORMATION_VARIABLE
+    if terraform_run(env):
+        return (
+            f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
+            "no-CloudFormation run replaces the primary suite"
+        )
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        CFN_UPGRADE_VARIABLE,
+    ):
+        if str(env.get(other, "")).strip().lower() == "true":
+            return (
+                f"{name}=true cannot be combined with {other}=true; give each its "
+                "own schedule"
+            )
+    if variant_probe_run(env):
+        return (
+            f"{name}=true cannot be combined with IDP_RUN_PROBES=true; give each "
+            "its own schedule"
+        )
+    region = region_run(env)
+    if region is not None:
+        return (
+            f"{name}=true runs in {PRIMARY_CI_REGION} only; this build is in {region}"
+        )
+    return None
+
+
+def label_terraform_no_cloudformation_run(
+    summary_text: str, environ: dict | None = None
+) -> str:
+    env = os.environ if environ is None else environ
+    if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() != "true":
+        return summary_text
+    return (
+        f"🚫 {TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL} — this build's Terraform module "
+        "was deployed with every cloudformation: action denied, and CloudTrail was "
+        "checked for CloudFormation calls. This is not the nightly result.\n\n"
+        + summary_text
+    )
+
+
+def terraform_no_cloudformation_timeout_shortfall(codebuild=None) -> str | None:
+    """Why this build is too short for a no-CloudFormation run, or None; checked
+    before publish, as terraform_upgrade_timeout_shortfall is."""
+    minutes = build_timeout_minutes(codebuild)
+    if minutes is None or minutes >= TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES:
+        return None
+    return (
+        f"this build's timeout is {minutes} min, and a Terraform no-CloudFormation "
+        f"run needs at least {TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES}; "
+        "update the CI account's codepipeline stack "
+        "(scripts/sdlc/cfn/codepipeline-s3.yml) first"
+    )
+
+
+#: Why a no-CloudFormation run cannot start without the persistent test VPC.
+TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT = (
+    "the no-CloudFormation run deploys its host into the persistent test VPC, "
+    "which is not configured (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS / "
+    "IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID); deploy the CI account's "
+    "codepipeline stack with CreateTestVpc=true (scripts/sdlc/cfn/codepipeline-s3.yml)"
+)
+
+
+def terraform_no_cloudformation_vpc_shortfall(
+    environ: dict | None = None,
+) -> str | None:
+    """Why this build has no test VPC for a no-CloudFormation run, or None;
+    checked before publish, as the timeout is, so a build without one stops in
+    seconds. run_terraform_no_cloudformation checks again before it creates
+    anything."""
+    if _test_vpc_params(environ) is None:
+        return TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT
+    return None
+
+
+def terraform_no_cloudformation_driver_command(
+    stack_name,
+    admin_email,
+    module_url,
+    terraform_bin,
+    work_dir,
+    region,
+    account,
+    role_arn,
+    boundary_arn,
+    vpc_params=None,
+):
+    """The no-CloudFormation driver's argv. The denied sessions are assumed from
+    the run's TFDeployRole (``--deploy-role-arn``), so the deny applies on top of
+    exactly the identity a Terraform nightly deploys with; the destroy's providers
+    assume the same role without it. The boundary is a deploy parameter, as on the
+    upgrade run, followed by ``vpc_params`` (:func:`_test_vpc_params`) when given."""
+    pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
+    pairs += [f"{key}={value}" for key, value in (vpc_params or {}).items()]
+    return [
+        sys.executable,
+        "scripts/sdlc/terraform_no_cloudformation_test.py",
+        "--stack-name",
+        stack_name,
+        "--admin-email",
+        admin_email,
+        "--region",
+        region,
+        "--module-url",
+        module_url,
+        "--work-dir",
+        work_dir,
+        "--terraform-bin",
+        terraform_bin,
+        "--deploy-role-arn",
+        role_arn,
+        "--terraform-assume-role-arn",
+        role_arn,
+        "--expected-account",
+        account,
+        "--parameters",
+        ",".join(pairs),
+    ]
+
+
+def run_terraform_no_cloudformation(
+    stack_name, module_url, terraform_bin, started=None
+):
+    """Run the no-CloudFormation driver against ``module_url`` (this build's).
+    Returns ``(success, summary_text)``; never raises. ``started`` is the build's
+    ``time.monotonic()`` at start, for the time budget."""
+    region = ci_region()
+    work_dir = terraform_work_directory(f"nocfn-{stack_name}")
+    os.makedirs(work_dir, exist_ok=True)
+    summary = f"MODULE: this build ({module_url})\n\n"
+    success = False
+    iam_created = False
+    try:
+        print("🚫 Terraform no-CloudFormation run: this build's module")
+        # The host goes into the persistent test VPC, so the extension Terraform
+        # runner's Fargate task runs in its private subnets and reaches ECR and the
+        # other AWS APIs through the VPC's NAT gateway. Outside a VPC the runner
+        # uses the account's default VPC with a public IP, and the CI account's
+        # VPC Block Public Access (block-ingress) drops the replies to traffic
+        # through an internet gateway, so the task cannot pull its image; NAT
+        # traffic is what that mode allows. Refused before anything is created
+        # when the test VPC is not configured, rather than deployed where the
+        # runner phases cannot pass.
+        vpc_params = _test_vpc_params()
+        if vpc_params is None:
+            return False, summary + f"❌ {TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT}"
+        # The driver deploys the host with the extension Terraform runner on.
+        role_arn, boundary_arn = create_iam_resources(
+            stack_name,
+            terraform_deployer_arn=_caller_principal_arn(),
+            extension_runner=True,
+        )
+        iam_created = True
+        if not role_arn or not boundary_arn or not _wait_until_assumable(role_arn):
+            return False, summary + (
+                f"❌ the run's TFDeployRole for {stack_name} was not usable"
+            )
+        account = boto3.client("sts").get_caller_identity()["Account"]
+        cmd = terraform_no_cloudformation_driver_command(
+            stack_name,
+            SUPPRESS_INVITE_ADMIN_EMAIL,
+            module_url,
+            terraform_bin,
+            work_dir,
+            region,
+            account,
+            role_arn,
+            boundary_arn,
+            vpc_params=vpc_params,
+        )
+        deadline, timeout = terraform_migration_budget(
+            time.monotonic() - started if started is not None else 0,
+            build_timeout_minutes(),
+            reserve_seconds=TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS,
+            fallback_minutes=TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES,
+        )
+        cmd += ["--deadline-seconds", str(deadline)]
+        print(f"🚫 deadline {deadline // 60} min, hard stop {timeout // 60} min")
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, check=False)  # nosec B603
+            success = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            summary += (
+                f"❌ the no-CloudFormation driver ran past {timeout // 60} minutes "
+                "and was stopped; its teardown may not have finished\n\n"
+            )
+        summary_path = os.path.join(work_dir, "summary.txt")
+        if os.path.isfile(summary_path):
+            with open(summary_path) as f:
+                summary += f.read()
+        else:
+            summary += "❌ the no-CloudFormation driver wrote no summary"
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        summary += (
+            f"❌ the no-CloudFormation run failed before the driver finished: {e}"
+        )
+    finally:
+        if iam_created:
+            for finding in cleanup_iam_resources(stack_name):
+                summary += f"\n⚠️ IAM cleanup: {finding}"
+    if not success:
+        analysis = generate_migration_failure_summary(
+            summary,
+            migration_failure_evidence(work_dir),
+            description=TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION,
+        )
+        summary = f"{analysis}\n\n{summary}"
+    return success, summary
+
+
+TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
+    "The weekly Terraform no-CloudFormation integration test of the IDP "
+    "accelerator failed. It deploys the Terraform module built from the commit "
+    "under test with `idp-cli deploy --terraform --terraform-no-label`, using "
+    "credentials whose session policy denies every cloudformation: action, then "
+    "checks an empty re-plan under the same deny, that no label stack exists, that "
+    "a document is processed, installs, re-plans, updates and uninstalls the sample "
+    "extension with `idp-feature-cli deploy --terraform` under the same deny, "
+    "installs and uninstalls it with the extension Terraform runner (an ECS "
+    "Fargate task started through the web UI's API), checks that CloudTrail "
+    "recorded no CloudFormation or Cloud Control call by any of those sessions, "
+    "the runner's roles or the deployment's roles, and destroys the deployment."
+)
+
+
+# ---------------------------------------------------------------------------
+# Weekly CloudFormation-upgrade run (IDP_RUN_CFN_UPGRADE=true)
+#
+# Instead of the primary suite, the build runs scripts/sdlc/cfn_upgrade_test.py: it
+# deploys the newest published release's CloudFormation template (FROM, resolved
+# from the public release bucket's idp-main-latest.json pointer, then taken from
+# that release's own idp-main_<version>.yaml), installs that release's published
+# docs-by-status extension, seeds a document, an Admin and a profile, proves that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension, then updates the extension and the
+# main stack to what this build published, runs Step 3, checks the extension,
+# the seed and the neutraliser, and deletes both stacks. Every stack goes through
+# this run's `-iam` CloudFormation service role, as a nightly's does.
+# ---------------------------------------------------------------------------
+
+CFN_UPGRADE_VARIABLE = "IDP_RUN_CFN_UPGRADE"
+#: Heads the summary and marks the failure email on a CloudFormation-upgrade run,
+#: so its result is never read as a nightly's.
+CFN_UPGRADE_RUN_LABEL = "WEEKLY CLOUDFORMATION UPGRADE RUN"
+#: The CodeBuild project timeout the run needs. The driver took 78 minutes end to
+#: end in one run from 0.6.18 (its own docstring has the phases), and publish and
+#: the `-iam` pre-stack come in front of it: the publish took 24 minutes on a warm
+#: host, and a cold CI cache takes longer. 180 leaves an hour for a slow update or
+#: a slow publish; the project's 240 covers it, and a shorter build is refused
+#: before publish (cfn_upgrade_timeout_shortfall).
+CFN_UPGRADE_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's delete, the main
+#: stack's delete with its retained buckets (14 minutes for both in the measured
+#: run, so this allows for a slow one), and the `-iam` cleanup after it.
+CFN_UPGRADE_RESERVE_SECONDS = 40 * 60
+#: The extension the run installs (cfn_upgrade_test.DEFAULT_EXTENSION_ID).
+CFN_UPGRADE_EXTENSION_ID = "docs-by-status"
+
+
+def cfn_upgrade_mode(environ: dict | None = None, options: dict | None = None) -> bool:
+    """Whether this build runs the CloudFormation-upgrade test: IDP_RUN_CFN_UPGRADE
+    in the environment (a run started by hand), else the schedule's choice in
+    ci_run_options.json. main() writes the answer back to the environment."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower()
+    if not value and isinstance(options, dict):
+        value = "true" if options.get("cfn_upgrade") is True else ""
+    return value == "true"
+
+
+def cfn_upgrade_unsupported_reason(environ: dict | None = None) -> str | None:
+    """Why this build cannot be a CloudFormation-upgrade run, or None. The run
+    replaces the primary suite, so it combines with nothing that changes the
+    primary suite, nor with the weekly Terraform runs that replace it too."""
+    env = os.environ if environ is None else environ
+    name = CFN_UPGRADE_VARIABLE
+    if terraform_run(env):
+        return (
+            f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
+            "CloudFormation-upgrade run replaces the primary suite"
+        )
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        TERRAFORM_NO_CLOUDFORMATION_VARIABLE,
+    ):
+        if str(env.get(other, "")).strip().lower() == "true":
+            return (
+                f"{name}=true cannot be combined with {other}=true; give each its "
+                "own schedule"
+            )
+    if variant_probe_run(env):
+        return (
+            f"{name}=true cannot be combined with IDP_RUN_PROBES=true; give each "
+            "its own schedule"
+        )
+    region = region_run(env)
+    if region is not None:
+        return (
+            f"{name}=true runs in {PRIMARY_CI_REGION} only; this build is in {region}"
+        )
+    return None
+
+
+def label_cfn_upgrade_run(summary_text: str, environ: dict | None = None) -> str:
+    env = os.environ if environ is None else environ
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() != "true":
+        return summary_text
+    return (
+        f"⏫ {CFN_UPGRADE_RUN_LABEL} — a CloudFormation stack of the newest "
+        "published release, with an extension installed, was upgraded in place to "
+        "this build's. This is not the nightly result.\n\n" + summary_text
+    )
+
+
+def cfn_upgrade_timeout_shortfall(codebuild=None) -> str | None:
+    """Why this build is too short for a CloudFormation-upgrade run, or None;
+    checked before publish, as terraform_upgrade_timeout_shortfall is."""
+    minutes = build_timeout_minutes(codebuild)
+    if minutes is None or minutes >= CFN_UPGRADE_MIN_TIMEOUT_MINUTES:
+        return None
+    return (
+        f"this build's timeout is {minutes} min, and a CloudFormation-upgrade run "
+        f"needs at least {CFN_UPGRADE_MIN_TIMEOUT_MINUTES}; update the CI account's "
+        "codepipeline stack (scripts/sdlc/cfn/codepipeline-s3.yml) first"
+    )
+
+
+def resolve_cfn_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_cfn_upgrade_from`, or
+    ``(None, reason)``; resolved before publish, as resolve_upgrade_source is."""
+    try:
+        return resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
+def _template_description_version(text: str) -> str | None:
+    match = re.search(r"^Description:.*\(v(\d+\.\d+\.\d+)\)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def resolve_cfn_upgrade_from(
+    region: str,
+    extension_id: str,
+    version: str | None = None,
+    fetch: Callable[[str], bytes] | None = None,
+) -> dict:
+    """The release a CloudFormation-upgrade run deploys first, and its extension.
+
+    Reads the release bucket's ``idp-main-latest.json`` for ``region`` once (the
+    pointer the web UI's update indicator reads, beside TEMPLATE_URLS's
+    ``idp-main.yaml``, imported rather than restated) unless ``version`` names the
+    release. Only its ``version`` is taken from it: the template is that version's
+    own ``idp-main_<version>.yaml``, which no publish overwrites, and the pointer's
+    ``templateUrl`` must be that key or it is refused, since it would mean the
+    release layout changed. The template's Description must name the version.
+
+    The extension comes from that release's own catalog,
+    ``<version>/config_library/catalog.json``: its ``artifactBucket`` and
+    ``artifactPrefix`` locate the version-free ``template.yaml``, which every
+    publish overwrites, so the template read there must report the catalog's
+    ``latestVersion`` as its ``InstalledVersion`` and reference this release's
+    artifacts (``<prefix>/<version>/``), or it is refused as another release's.
+
+    Returns ``{"version", "template_url", "template_sha256", "pointer_url",
+    "catalog_url", "extension": {"feature_id", "version", "template_url",
+    "template_sha256", "template_text", "artifact_bucket"}}``; raises ValueError
+    naming what is wrong.
+    """
+    from idp_cli.cli import TEMPLATE_URLS
+    from idp_feature_sdk.host_values import load_template_text
+
+    read = fetch or _fetch_public_https
+    latest_url = TEMPLATE_URLS.get(region)
+    if not latest_url:
+        raise ValueError(f"no published release bucket is known for {region}")
+    base = latest_url.rpartition("/")[0]
+    pointer_url = f"{base}/idp-main-latest.json"
+    if version is None:
+        try:
+            pointer = json.loads(read(pointer_url))
+        except ValueError as e:
+            raise ValueError(f"{pointer_url} is not JSON: {e}") from e
+        if not isinstance(pointer, dict):
+            raise ValueError(f"{pointer_url} is not a JSON object")
+        version = pointer.get("version")
+        if not isinstance(version, str) or not _RELEASE_VERSION_RE.match(version):
+            raise ValueError(f"{pointer_url} names no release version: {version!r}")
+        expected = f"{base}/idp-main_{version}.yaml"
+        if pointer.get("templateUrl") != expected:
+            raise ValueError(
+                f"{pointer_url} names templateUrl {pointer.get('templateUrl')!r}, "
+                f"not the release's own key {expected}"
+            )
+    elif not _RELEASE_VERSION_RE.match(version):
+        raise ValueError(f"{version!r} is not a release version")
+    template_url = f"{base}/idp-main_{version}.yaml"
+    template = read(template_url)
+    named = _template_description_version(template.decode("utf-8", "replace"))
+    if named != version:
+        raise ValueError(
+            f"{template_url}'s Description names release {named!r}, not {version}"
+        )
+
+    catalog_url = f"{base}/{version}/config_library/catalog.json"
+    try:
+        catalog = json.loads(read(catalog_url))
+    except ValueError as e:
+        raise ValueError(f"{catalog_url} is not JSON: {e}") from e
+    entry = next(
+        (
+            f
+            for f in (catalog.get("features") if isinstance(catalog, dict) else None)
+            or []
+            if isinstance(f, dict) and f.get("featureId") == extension_id
+        ),
+        None,
+    )
+    if not entry or not entry.get("artifactBucket") or not entry.get("artifactPrefix"):
+        raise ValueError(
+            f"{catalog_url} lists no published {extension_id} with an artifact "
+            "bucket and prefix"
+        )
+    ext_version = entry.get("latestVersion")
+    ext_url = (
+        f"https://s3.{region}.amazonaws.com/{entry['artifactBucket']}/"
+        f"{entry['artifactPrefix']}/template.yaml"
+    )
+    ext_bytes = read(ext_url)
+    ext_text = ext_bytes.decode("utf-8")
+    installed = (
+        (load_template_text(ext_text).get("Outputs") or {}).get("InstalledVersion")
+        or {}
+    ).get("Value")
+    if installed != ext_version:
+        raise ValueError(
+            f"{ext_url} reports InstalledVersion {installed!r}, but release "
+            f"{version}'s catalog lists {extension_id} {ext_version}: the "
+            "version-free template is another release's"
+        )
+    release_prefix = entry["artifactPrefix"].partition("/extensions/")[0]
+    if f"{release_prefix}/{version}/" not in ext_text:
+        raise ValueError(
+            f"{ext_url} references no artifact of release {version} "
+            f"({release_prefix}/{version}/): it is another release's"
+        )
+    return {
+        "version": version,
+        "template_url": template_url,
+        "template_sha256": hashlib.sha256(template).hexdigest(),
+        "pointer_url": pointer_url,
+        "catalog_url": catalog_url,
+        "extension": {
+            "feature_id": extension_id,
+            "version": ext_version,
+            "template_url": ext_url,
+            "template_sha256": hashlib.sha256(ext_bytes).hexdigest(),
+            "template_text": ext_text,
+            "artifact_bucket": entry["artifactBucket"],
+        },
+    }
+
+
+def cfn_upgrade_driver_command(
+    stack_name,
+    admin_email,
+    template_url,
+    work_dir,
+    region,
+    account,
+    role_arn,
+    boundary_arn,
+    from_version,
+):
+    """The CloudFormation-upgrade driver's argv. Every stack it creates or updates
+    goes through the run's service role, and the boundary that role requires is
+    both stacks' PermissionsBoundaryArn. ``from_version`` is the release main()
+    resolved before publishing, so the driver deploys exactly that one."""
+    return [
+        sys.executable,
+        "scripts/sdlc/cfn_upgrade_test.py",
+        "--stack-name",
+        stack_name,
+        "--admin-email",
+        admin_email,
+        "--region",
+        region,
+        "--to-template-url",
+        template_url,
+        "--from-version",
+        from_version,
+        "--work-dir",
+        work_dir,
+        "--role-arn",
+        role_arn,
+        "--permissions-boundary-arn",
+        boundary_arn,
+        "--expected-account",
+        account,
+    ]
+
+
+def cfn_upgrade_extension_stack_name(stack_name, source=None):
+    """The extension stack the upgrade driver installs (``<stack>-feature-<id>``,
+    cfn_upgrade_test.Run.extension_stack), for the resolved release's extension
+    or the driver's default one."""
+    feature_id = ((source or {}).get("extension") or {}).get("feature_id")
+    return f"{stack_name}-feature-{feature_id or CFN_UPGRADE_EXTENSION_ID}"
+
+
+def run_cfn_upgrade(stack_name, template_url, started=None, source=None):
+    """Run the CloudFormation-upgrade driver from the newest published release to
+    ``template_url`` (this build's). Returns ``(success, summary_text)``; never
+    raises. ``started`` is the build's ``time.monotonic()`` at start. ``source`` is
+    the release main() resolved before publishing; without it it is resolved here.
+    The `-iam` pre-stack is deleted afterwards only once the driver's stack is
+    confirmed gone, for the reason cleanup_stack keeps it otherwise."""
+    region = ci_region()
+    work_dir = terraform_work_directory(f"cfnup-{stack_name}")
+    os.makedirs(work_dir, exist_ok=True)
+    summary = ""
+    success = False
+    iam_created = False
+    try:
+        source = source or resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID)
+        summary += (
+            f"FROM: release {source['version']} ({source['template_url']}, named by "
+            f"{source['pointer_url']}), with {CFN_UPGRADE_EXTENSION_ID} "
+            f"{source['extension']['version']}\n"
+            f"TO: this build ({template_url})\n\n"
+        )
+        print(f"⏫ CloudFormation upgrade run: {source['version']} -> this build")
+        role_arn, boundary_arn = create_iam_resources(stack_name)
+        iam_created = True
+        if not role_arn or not boundary_arn:
+            return False, summary + (
+                f"❌ the run's CloudFormation service role for {stack_name} was not "
+                "created"
+            )
+        account = boto3.client("sts").get_caller_identity()["Account"]
+        cmd = cfn_upgrade_driver_command(
+            stack_name,
+            SUPPRESS_INVITE_ADMIN_EMAIL,
+            template_url,
+            work_dir,
+            region,
+            account,
+            role_arn,
+            boundary_arn,
+            source["version"],
+        )
+        deadline, timeout = terraform_migration_budget(
+            time.monotonic() - started if started is not None else 0,
+            build_timeout_minutes(),
+            reserve_seconds=CFN_UPGRADE_RESERVE_SECONDS,
+            fallback_minutes=CFN_UPGRADE_MIN_TIMEOUT_MINUTES,
+        )
+        cmd += ["--deadline-seconds", str(deadline)]
+        print(f"⏫ deadline {deadline // 60} min, hard stop {timeout // 60} min")
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, check=False)  # nosec B603
+            success = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            summary += (
+                f"❌ the CloudFormation-upgrade driver ran past {timeout // 60} "
+                "minutes and was stopped; its teardown may not have finished\n\n"
+            )
+        summary_path = os.path.join(work_dir, "summary.txt")
+        if os.path.isfile(summary_path):
+            with open(summary_path) as f:
+                summary += f.read()
+        else:
+            summary += "❌ the CloudFormation-upgrade driver wrote no summary"
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        summary += (
+            f"❌ the CloudFormation-upgrade run failed before the driver finished: {e}"
+        )
+    finally:
+        if iam_created:
+            deletion = _confirm_stack_deleted(stack_name)
+            if deletion.deleted:
+                # The extension stack deletes through the same service role, so
+                # the pre-stack is kept while it stands as well.
+                deletion = _confirm_stack_deleted(
+                    cfn_upgrade_extension_stack_name(stack_name, source)
+                )
+            if deletion.deleted:
+                for finding in cleanup_iam_resources(stack_name):
+                    summary += f"\n⚠️ IAM cleanup: {finding}"
+            else:
+                summary += (
+                    f"\n⚠️ IAM cleanup skipped: {deletion.finding()}; {stack_name}-iam "
+                    "and its boundary policy were kept, because the stack deletes "
+                    "through the service role they hold and a retry needs it"
+                )
+    if not success:
+        analysis = generate_migration_failure_summary(
+            summary,
+            migration_failure_evidence(work_dir),
+            description=CFN_UPGRADE_ANALYSIS_DESCRIPTION,
+        )
+        summary = f"{analysis}\n\n{summary}"
+    return success, summary
+
+
+CFN_UPGRADE_ANALYSIS_DESCRIPTION = (
+    "The weekly CloudFormation-upgrade integration test of the IDP accelerator "
+    "failed. It deploys the newest published release's CloudFormation template "
+    "and that release's docs-by-status extension, seeds a document, a user and a "
+    "configuration profile, checks that updating the main stack before the "
+    "extension is refused by `idp-cli upgrade check` and by ImageBootstrapPreflight, "
+    "updates the extension and then the main stack to the templates built from "
+    "the commit under test, runs the integration suite's Step 3, verifies the "
+    "extension, the seeded data, the upgrade shim and the neutraliser, and deletes "
+    "both stacks."
+)
+
+
 #: The driver's context beside run.json in a migration run's mirror
 #: (MIRROR_CONTEXT in terraform_migration_test.py).
 TERRAFORM_MIGRATION_CONTEXT_KEY = "context.json"
@@ -14489,12 +16788,71 @@ def cleanup_stale_terraform_migrations(
     return [_sweep_finding(f)[0] for f in findings] if findings else []
 
 
+#: Set to an affirmative value to run this script outside CodeBuild on purpose.
+LOCAL_RUN_OVERRIDE_VARIABLE = "IDP_SDLC_ALLOW_LOCAL"
+#: The CodeBuild variable that marks a run as the CI build itself.
+CODEBUILD_BUILD_ID_VARIABLE = "CODEBUILD_BUILD_ID"
+_AFFIRMATIVE = ("1", "true", "yes", "y", "on")
+USAGE = f"""usage: python3 scripts/sdlc/codebuild_deployment.py
+
+The CI integration-test build, run by the pipeline's CodeBuild project. It takes no
+arguments; what it runs is chosen by environment variables and ci_run_options.json.
+
+Its first step sweeps the account for resources it judges leaked by earlier CI
+runs, and deletes them: stacks, buckets (emptied first), IAM roles and policies,
+KMS keys and log groups. Run anywhere but the CI build, that deletes resources
+in whatever account the current credentials reach.
+
+It therefore refuses to start unless {CODEBUILD_BUILD_ID_VARIABLE} is set (CodeBuild
+sets it) or {LOCAL_RUN_OVERRIDE_VARIABLE}=1 is given for a deliberate run in an
+account made for it, such as a leased test-pool account.
+To run one stack test against a live stack, use scripts/sdlc/run_stacktest.py.
+"""
+
+
+def local_run_refusal(argv=None, environ=None):
+    """``(exit code, text)`` when this run must stop before it touches AWS, or
+    None to go ahead. Any argument stops it, ``-h``/``--help`` with exit 0 and
+    anything else with exit 2, because the script takes none; with no argument,
+    a run outside CodeBuild without the override stops with exit 2."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    env = os.environ if environ is None else environ
+    if args:
+        if args[0] in ("-h", "--help"):
+            return 0, USAGE
+        return 2, f"unknown argument {args[0]!r}\n\n{USAGE}"
+    if str(env.get(CODEBUILD_BUILD_ID_VARIABLE, "")).strip():
+        return None
+    if str(env.get(LOCAL_RUN_OVERRIDE_VARIABLE, "")).strip().lower() in _AFFIRMATIVE:
+        print(
+            f"⚠️ {LOCAL_RUN_OVERRIDE_VARIABLE} is set: running outside CodeBuild, "
+            "and the startup sweeps will delete resources in this account",
+            file=sys.stderr,
+        )
+        return None
+    return 2, (
+        f"refusing to run outside CodeBuild ({CODEBUILD_BUILD_ID_VARIABLE} is not "
+        f"set)\n\n{USAGE}"
+    )
+
+
 def main():
     """Main execution function"""
+    # Before anything else, and before any AWS client exists: the startup sweeps
+    # delete resources in whatever account the credentials reach.
+    refusal = local_run_refusal()
+    if refusal is not None:
+        code, text = refusal
+        print(text, file=sys.stdout if code == 0 else sys.stderr)
+        sys.exit(code)
     # Before anything else prints: everything after this line is also written to
     # a local transcript, which is what the end-of-build failure analysis reads
     # instead of racing CloudWatch for its own output.
     transcript_path = install_suite_transcript()
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
     main_started = time.monotonic()
 
     print("Starting CodeBuild deployment process...")
@@ -14534,6 +16892,9 @@ def main():
     migration = False
     upgrade = False
     upgrade_from = None
+    no_cloudformation = False
+    cfn_upgrade = False
+    cfn_upgrade_from = None
     parity = False
     parity_twin = None
     try:
@@ -14564,6 +16925,34 @@ def main():
                 raise ValueError(refusal)
             print("⏫ Weekly Terraform-upgrade run: the primary suite does not run")
             terraform_bin = ensure_terraform_binary()
+        no_cloudformation = terraform_no_cloudformation_mode(options=run_options)
+        os.environ[TERRAFORM_NO_CLOUDFORMATION_VARIABLE] = (
+            "true" if no_cloudformation else ""
+        )
+        if no_cloudformation:
+            refusal = (
+                terraform_no_cloudformation_unsupported_reason()
+                or terraform_no_cloudformation_timeout_shortfall()
+                or terraform_no_cloudformation_vpc_shortfall()
+            )
+            if refusal:
+                raise ValueError(refusal)
+            print(
+                "🚫 Weekly Terraform no-CloudFormation run: the primary suite does "
+                "not run"
+            )
+            terraform_bin = ensure_terraform_binary()
+        cfn_upgrade = cfn_upgrade_mode(options=run_options)
+        os.environ[CFN_UPGRADE_VARIABLE] = "true" if cfn_upgrade else ""
+        if cfn_upgrade:
+            refusal = (
+                cfn_upgrade_unsupported_reason() or cfn_upgrade_timeout_shortfall()
+            )
+            if refusal:
+                raise ValueError(refusal)
+            print(
+                "⏫ Weekly CloudFormation-upgrade run: the primary suite does not run"
+            )
         if iac == IAC_TERRAFORM:
             refusal = terraform_unsupported_reason()
             if refusal:
@@ -14691,13 +17080,17 @@ def main():
     upgrade_refusal = None
     if upgrade:
         upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    # The CloudFormation-upgrade run's release, likewise before publish, so that a
+    # release that cannot be resolved is reported as itself.
+    if cfn_upgrade:
+        cfn_upgrade_from, upgrade_refusal = resolve_cfn_upgrade_source(ci_region())
     if upgrade_refusal:
         print(f"❌ {upgrade_refusal}")
         failure_reason = upgrade_refusal
     else:
         try:
             artifacts = publish_artifacts(
-                IAC_TERRAFORM if migration or upgrade else iac,
+                IAC_TERRAFORM if migration or upgrade or no_cloudformation else iac,
                 previous_terraform=upgrade_from,
             )
             template_url = artifacts["template_url"]
@@ -14715,12 +17108,27 @@ def main():
             failure_reason = f"publish/build failed: {e}"
             ai_summary = generate_publish_failure_summary(str(e))
 
-    # A weekly Terraform-migration run ends here, and so does a weekly
-    # Terraform-upgrade run: the driver replaces the primary suite, the headless
-    # check and the probes, and its own summary is the result.
-    if migration or upgrade:
-        if publish_success and migration:
+    # A weekly Terraform-migration run ends here, and so do a weekly
+    # Terraform-upgrade run, a weekly Terraform no-CloudFormation run and a weekly
+    # CloudFormation-upgrade run: the driver replaces the primary suite, the
+    # headless check and the probes, and its own summary is the result.
+    if migration or upgrade or no_cloudformation or cfn_upgrade:
+        if publish_success and cfn_upgrade:
+            ok, migration_summary = run_cfn_upgrade(
+                stack_name,
+                template_url,
+                started=main_started,
+                source=cfn_upgrade_from,
+            )
+        elif publish_success and migration:
             ok, migration_summary = run_terraform_migration(
+                stack_name,
+                artifacts["terraform_module_url"],
+                terraform_bin,
+                started=main_started,
+            )
+        elif publish_success and no_cloudformation:
+            ok, migration_summary = run_terraform_no_cloudformation(
                 stack_name,
                 artifacts["terraform_module_url"],
                 terraform_bin,
@@ -15036,7 +17444,7 @@ def main():
                 if not failure_reason:
                     failure_reason = f"Probe [{probe_name}] failed: {probe_error}"
                 # The primary summary was generated before this join and may say
-                # "All Tests Passed" — analyze each probe failure too (its CF
+                # that no test failed — analyze each probe failure too (its CF
                 # events were captured before the throwaway stack teardown).
                 try:
                     probe_summary = generate_deployment_summary(

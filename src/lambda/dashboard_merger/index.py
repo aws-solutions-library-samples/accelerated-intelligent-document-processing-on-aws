@@ -1,14 +1,30 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
+"""DashboardMergerFunction: merges two CloudWatch dashboards into the fixed-name one (MergedDashboardG2).
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* Create is adopt-or-create: the merged dashboard's name is fixed per stack, so a
+  dashboard already there (written by the resource this one replaces) is adopted and
+  re-merged in place.
+* ``destroy`` deletes the dashboard on a stack delete, a failed first create, or a
+  Terraform destroy. ``remove_created`` is the same: a rollback Delete of a Create that
+  made the dashboard removes it, and an adopted one is kept, because the resource the
+  rollback returns to still owns it (the old code destroyed it there). ``update_cleanup``
+  is the contract's default, destroy unless renamed: a later release that drops the
+  dashboard removes it, and a rename leaves it to the successor that adopted it.
+"""
 
 import json
-import boto3
-import cfnresponse
-import os
 import logging
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+import boto3
 from botocore.exceptions import ClientError
-from log_sanitizer import sanitize_event_for_logging
-from typing import Dict, Any, Optional, List, Tuple
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -153,56 +169,68 @@ def delete_dashboard(dashboard_name: str) -> None:
         logger.error(f"Error deleting dashboard: {e}")
         # Don't raise - best effort deletion
 
-def handler(event: Dict[str, Any], context: Any) -> None:
-    """Custom resource handler that merges and creates/updates dashboard"""
-    logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+def merge_into_place(request: custom_resource.Request) -> Dict[str, Any]:
+    """Merge the two source dashboards and write the merged one; return its name."""
+    props = request.properties
+    merged_dashboard_name = props.get('MergedDashboardName')
+    if not merged_dashboard_name:
+        raise ValueError("MergedDashboardName is required")
+    dashboard_1_name = props.get('Dashboard1Name')
+    dashboard_2_name = props.get('Dashboard2Name')
+    if not dashboard_1_name or not dashboard_2_name:
+        raise ValueError("Dashboard1Name and Dashboard2Name are required")
 
-    try:
-        request_type = event['RequestType']
-        props = event.get('ResourceProperties', {})
-            
-        merged_dashboard_name = props.get('MergedDashboardName')
-        if not merged_dashboard_name:
-            raise ValueError("MergedDashboardName is required")
-        
-        # On delete, clean up the dashboard
-        if request_type == 'Delete':
-            delete_dashboard(merged_dashboard_name)
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=merged_dashboard_name)
-            return
-            
-        dashboard_1_name = props.get('Dashboard1Name')
-        dashboard_2_name = props.get('Dashboard2Name')
-        
-        if not dashboard_1_name or not dashboard_2_name:
-            raise ValueError("Dashboard1Name and Dashboard2Name are required")
-            
-        # Get dashboard bodies
-        dashboard_1_body = get_dashboard_body(dashboard_1_name)
-        if not dashboard_1_body:
-            raise ValueError(f"Dashboard 1 {dashboard_1_name} not found")
-            
-        dashboard_2_body = get_dashboard_body(dashboard_2_name)
-        if not dashboard_2_body:
-            raise ValueError(f"Dashboard 2 {dashboard_2_name} not found")
-        
-        # Merge dashboards
-        merged_dash = merge_dashboard_bodies(dashboard_1_body, dashboard_2_body)
-        
-        # Log the merged dashboard JSON
-        logger.info(f"Merged dashboard JSON: {json.dumps(merged_dash, indent=2)}")
-        
-        # Create or update the merged dashboard
-        create_or_update_dashboard(merged_dashboard_name, merged_dash)
-        
-        # Return success with the dashboard name and set the physical resource ID
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, {
-            'DashboardName': merged_dashboard_name
-        }, physicalResourceId=merged_dashboard_name)
-        
-    except Exception as e:
-        logger.error(f"Error: {str(e)}", exc_info=True)
-        # Pass the physical resource ID even in case of failure
-        cfnresponse.send(event, context, cfnresponse.FAILED, {
-            'Error': str(e)
-        }, physicalResourceId=props.get('MergedDashboardName', 'INVALID'), reason=str(e))
+    dashboard_1_body = get_dashboard_body(dashboard_1_name)
+    if not dashboard_1_body:
+        raise ValueError(f"Dashboard 1 {dashboard_1_name} not found")
+    dashboard_2_body = get_dashboard_body(dashboard_2_name)
+    if not dashboard_2_body:
+        raise ValueError(f"Dashboard 2 {dashboard_2_name} not found")
+
+    merged_dash = merge_dashboard_bodies(dashboard_1_body, dashboard_2_body)
+    logger.info(f"Merged dashboard JSON: {json.dumps(merged_dash, indent=2)}")
+    create_or_update_dashboard(merged_dashboard_name, merged_dash)
+    return {'DashboardName': merged_dashboard_name}
+
+
+def dashboard_exists(dashboard_name: str) -> bool:
+    """Whether a dashboard of exactly this name exists (ListDashboards by prefix)."""
+    paginator = cloudwatch.get_paginator('list_dashboards')
+    for page in paginator.paginate(DashboardNamePrefix=dashboard_name):
+        for entry in page.get('DashboardEntries', []):
+            if entry.get('DashboardName') == dashboard_name:
+                return True
+    return False
+
+
+def create(request: custom_resource.Request) -> custom_resource.Created:
+    """Adopt-or-create: the merged dashboard has a fixed name, so one that already
+    exists (written by the resource this one replaces) is adopted and re-merged."""
+    name = request.properties.get('MergedDashboardName')
+    existed = bool(name) and dashboard_exists(name)
+    data = merge_into_place(request)
+    return custom_resource.Created(physical_id=name, data=data, adopted=existed)
+
+
+def update(request: custom_resource.Request) -> custom_resource.Updated:
+    return custom_resource.Updated(data=merge_into_place(request))
+
+
+def remove_dashboard(request: custom_resource.Request) -> str:
+    name = request.properties.get('MergedDashboardName')
+    if not name:
+        return "no MergedDashboardName; nothing to remove"
+    delete_dashboard(name)
+    return f"deleted dashboard {name}"
+
+
+def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
+    """Custom resource handler that merges and creates/updates the dashboard."""
+    logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+    return custom_resource.run(
+        event,
+        context,
+        create=create,
+        update=update,
+        destroy=remove_dashboard,
+    )

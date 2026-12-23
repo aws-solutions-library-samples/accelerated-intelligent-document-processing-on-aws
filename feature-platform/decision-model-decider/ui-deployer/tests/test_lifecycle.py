@@ -22,8 +22,9 @@ import pytest
 _HANDLER_DIR = Path(__file__).resolve().parents[1]
 _PRESET = _HANDLER_DIR.parent / "config-preset" / "section-classification.yaml"
 ALIAS_ARN = "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-decider:live"
-REGISTER_ARN = "arn:aws:lambda:us-east-1:123456789012:function:Register"
-PRESET_ARN = "arn:aws:lambda:us-east-1:123456789012:function:ApplyPreset"
+# The host functions are resolved at run time by their fixed names.
+REGISTER_ARN = "host-fp-register-feature"
+PRESET_ARN = "host-fp-apply-feature-config-preset"
 
 
 class _S3:
@@ -67,8 +68,7 @@ def handler(monkeypatch):
         "WEBUI_BUCKET": "webui",
         "FEATURE_BUCKET": "artifacts",
         "FEATURE_ARTIFACT_PREFIX": "idp/extensions/decision-model-decider",
-        "REGISTER_FEATURE_FUNCTION_ARN": REGISTER_ARN,
-        "APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN": PRESET_ARN,
+        "MAIN_STACK_NAME": "host",
         "DECIDER_ENDPOINT": ALIAS_ARN,
         "AWS_DEFAULT_REGION": "us-east-1",
     }.items():
@@ -82,6 +82,8 @@ def handler(monkeypatch):
     responses: list = []
 
     class _Response:
+        status = 200
+
         def __enter__(self):
             return self
 
@@ -101,6 +103,12 @@ def handler(monkeypatch):
 
     monkeypatch.setattr(module.urllib.request, "urlopen", _urlopen)
     monkeypatch.setattr(module.boto3, "client", lambda name, **_kw: _Sts())
+    # The contract reads the stack status on a Delete: a Delete here is a stack delete.
+    from idp_common.cfn import custom_resource
+
+    monkeypatch.setattr(
+        custom_resource, "stack_status", lambda _event: "DELETE_IN_PROGRESS"
+    )
     module.responses = responses
     yield module
     sys.modules.pop("handler", None)

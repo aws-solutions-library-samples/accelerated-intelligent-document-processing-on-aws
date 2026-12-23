@@ -186,7 +186,7 @@ def test_both_slack_posts_name_the_upgrade_run_and_not_the_nightly():
     CloudFormation-nightly label, as each does for the migration run."""
     text = CI_CONFIG.read_text(encoding="utf-8")
     assert text.count('"⏫ WEEKLY TERRAFORM UPGRADE RUN · "') == 2
-    assert text.count("migration_run or upgrade_run)") == 2
+    assert text.count("migration_run or upgrade_run\n") == 2
     assert text.count("migration_run)") == 0
 
 
@@ -274,10 +274,10 @@ def test_main_refuses_before_publish_and_dispatches_the_upgrade_driver():
     check = main.index("terraform_upgrade_timeout_shortfall()")
     assert check < main.index("publish_success = True")
     assert main.index("terraform_upgrade_unsupported_reason()") < check
-    assert "IAC_TERRAFORM if migration or upgrade else iac" in main
+    assert "IAC_TERRAFORM if migration or upgrade or no_cloudformation else iac" in main
     branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
     branch = branch.split("os._exit(", 1)[0]
-    assert "if migration or upgrade:" in branch
+    assert "if migration or upgrade or no_cloudformation or cfn_upgrade:" in branch
     assert "ok, migration_summary = run_terraform_upgrade(" in branch
     assert branch.index("print(DEPLOYMENT_SUMMARY_LOG_MARKER)") < branch.index(
         "print(text)"

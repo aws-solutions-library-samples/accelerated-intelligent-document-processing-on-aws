@@ -89,6 +89,11 @@ CACHE_MINIMUMS = {
     # (us.anthropic.claude-sonnet-5-5, us-east-1, 2026-10-14), against Sonnet 5
     # writing nothing at 825 tokens and 1,223 at 1,223 on the same calls.
     "claude-sonnet-5-5": 512,
+    # Sonnet 5.6 MUST precede "claude-sonnet-5" for the substring reason above.
+    # Measured live: a 513-514 token prefix caches and a 509-511 token one does not
+    # (us.anthropic.claude-sonnet-5-6, us-east-1, 2026-12-21). Opus 5.6 resolves to
+    # 512 through "claude-opus-5" above, measured the same way on the same day.
+    "claude-sonnet-5-6": 512,
     "claude-opus-4-8": 1024,
     "claude-sonnet-5": 1024,
     "claude-sonnet-4-6": 1024,

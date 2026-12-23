@@ -1,0 +1,158 @@
+{
+  "description" : "No service date: the decisions that need it are skipped, beside the received date and the allowance that are null by design",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "optional-inputs.dmn" ],
+    "decisions" : [ "Outcome" ],
+    "context" : {
+      "Received date" : null,
+      "Filing window" : 90,
+      "Start date" : "2026-01-01",
+      "End date" : "2026-12-31",
+      "Amount" : 120,
+      "Allowance remaining" : null,
+      "Status" : "active"
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "optional-inputs",
+      "namespace" : "urn:idp:workflows:test:optional-inputs"
+    },
+    "decisions" : [ {
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Service date' not found on node 'Days to receipt' (DMN id: days_to_receipt, The referenced node was not found) ",
+        "sourceId" : "days_to_receipt"
+      } ]
+    }, {
+      "id" : "in_term",
+      "name" : "In term",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Service date' not found on node 'In term' (DMN id: in_term, The referenced node was not found) ",
+        "sourceId" : "in_term"
+      } ]
+    }, {
+      "id" : "late",
+      "name" : "Late",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Late' as it depends on decision 'Days to receipt' (DMN id: late, The referenced node was not found) ",
+        "sourceId" : "late"
+      } ]
+    }, {
+      "id" : "covered",
+      "name" : "Covered amount",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Covered amount' as it depends on decision 'In term' (DMN id: covered, The referenced node was not found) ",
+        "sourceId" : "covered"
+      } ]
+    }, {
+      "id" : "outcome",
+      "name" : "Outcome",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Late' (DMN id: outcome, The referenced node was not found) ",
+        "sourceId" : "outcome"
+      }, {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Covered amount' (DMN id: outcome, The referenced node was not found) ",
+        "sourceId" : "outcome"
+      } ]
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "inputs" : {
+        "Service date" : null,
+        "Received date" : null
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "late",
+      "name" : "Late",
+      "inputs" : {
+        "Days to receipt" : null,
+        "Filing window" : 90
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "in_term",
+      "name" : "In term",
+      "inputs" : {
+        "Service date" : null,
+        "Start date" : "2026-01-01",
+        "End date" : "2026-12-31"
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "covered",
+      "name" : "Covered amount",
+      "inputs" : {
+        "In term" : null,
+        "Amount" : 120,
+        "Allowance remaining" : null
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "outcome",
+      "name" : "Outcome",
+      "inputs" : {
+        "Status" : "active",
+        "Late" : null,
+        "Covered amount" : null
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    } ],
+    "messages" : [ {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Service date' not found on node 'Days to receipt' (DMN id: days_to_receipt, The referenced node was not found) ",
+      "sourceId" : "days_to_receipt"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Late' as it depends on decision 'Days to receipt' (DMN id: late, The referenced node was not found) ",
+      "sourceId" : "late"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Late' (DMN id: outcome, The referenced node was not found) ",
+      "sourceId" : "outcome"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Service date' not found on node 'In term' (DMN id: in_term, The referenced node was not found) ",
+      "sourceId" : "in_term"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Covered amount' as it depends on decision 'In term' (DMN id: covered, The referenced node was not found) ",
+      "sourceId" : "covered"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Covered amount' (DMN id: outcome, The referenced node was not found) ",
+      "sourceId" : "outcome"
+    } ]
+  }
+}

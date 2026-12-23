@@ -32,8 +32,10 @@ import useAgentChat from '../../hooks/use-agent-chat';
 import useAppContext from '../../contexts/app';
 import { useAgentChatContext } from '../../contexts/agentChat';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 import useQuickStartUpload from './useQuickStartUpload';
-import type { QuickStartUploadResult } from './useQuickStartUpload';
+import type { QuickStartUploadOutcome, QuickStartUploadResult } from './useQuickStartUpload';
 import PlotDisplay from '../document-agents-layout/PlotDisplay';
 import TableDisplay from '../document-agents-layout/TableDisplay';
 import AgentChatHistoryDropdown from './AgentChatHistoryDropdown';
@@ -425,8 +427,15 @@ const AgentChatLayout = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const { setActiveVersion, fetchVersions } = useConfigurationVersions();
   const navigate = useNavigate();
+  // While the active profile is hook-only the chat routes refuse both Quick Start and
+  // the agent chat, whose agents have no hook path, so nothing is offered for sending.
+  const hookOnly = useActiveProfileHookOnly();
+  const refusedFeature = hookOnly ? (mode === 'quick_start' ? 'quick_start' : 'agent_companion_chat') : null;
 
   const discoveryTargetRef = useRef<string | null>(null);
+  // Set while a submit is composing its message, which for attached documents waits
+  // for the upload to start, so a second Enter in that window sends nothing.
+  const submittingRef = useRef(false);
 
   const handleUploadComplete = useCallback(
     (result: QuickStartUploadResult) => {
@@ -535,40 +544,55 @@ const AgentChatLayout = ({
   }, [messages, lastMessageCount, updateAgentChatState]);
 
   const handlePromptSubmit = async () => {
+    if (refusedFeature || submittingRef.current) return;
     const prompt = inputValue;
     const hasFiles = mode === 'quick_start' && attachedFiles.length > 0;
     if (!prompt.trim() && !hasFiles) return;
 
     const filesAttachedCount = attachedFiles.length;
 
-    if (hasFiles) {
-      const filesToProcess = attachedFiles;
-      if (!discoveryTargetRef.current) discoveryTargetRef.current = newQuickStartProfileName(new Date());
-      const version = discoveryTargetRef.current;
-      setCompletedJobId(null);
-      setUploadError(null);
-      setAttachedFiles([]);
-      startUpload(filesToProcess, version);
-    }
-
+    let outcome: QuickStartUploadOutcome | null = null;
     let messageToSend: string;
-    if (hasFiles) {
-      // The Quick Start agent reads this note, so it stays English.
-      const isSingle = filesAttachedCount === 1 && !attachedFiles[0]?.name.toLowerCase().endsWith('.zip');
-      const discoveryKind = isSingle ? 'single-document' : 'multi-document';
-      const note =
-        `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
-        `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
-        `arrive; do not ask me to upload again.]`;
-      messageToSend = withPanelContext(
-        prompt.trim() || intl.formatMessage(uiMessages.attachedDocuments, { count: filesAttachedCount }),
-        note,
-      );
-    } else {
-      messageToSend = typedText(prompt);
+    submittingRef.current = true;
+    updateAgentChatState({ inputValue: '' });
+    try {
+      if (hasFiles) {
+        const filesToProcess = attachedFiles;
+        if (!discoveryTargetRef.current) discoveryTargetRef.current = newQuickStartProfileName(new Date());
+        const version = discoveryTargetRef.current;
+        setCompletedJobId(null);
+        setUploadError(null);
+        setAttachedFiles([]);
+        // Awaited so the note below says what happened: discovery can be refused at
+        // its start, and the agent must not be told it is running.
+        outcome = await startUpload(filesToProcess, version);
+        // Kept attached when it can be sent again unchanged.
+        if (!outcome.started && outcome.retryable) setAttachedFiles(filesToProcess);
+      }
+
+      if (hasFiles && outcome) {
+        // The Quick Start agent reads this note, so it stays English.
+        const isSingle = filesAttachedCount === 1 && !attachedFiles[0]?.name.toLowerCase().endsWith('.zip');
+        const discoveryKind = isSingle ? 'single-document' : 'multi-document';
+        const note = outcome.started
+          ? `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
+            `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
+            `arrive; do not ask me to upload again.]`
+          : `[${filesAttachedCount} document(s) attached, but ${discoveryKind} Discovery did not start on them: ` +
+            `"${(outcome.reason || 'the upload failed').slice(0, 300)}". Tell me plainly that it did not start and why` +
+            (outcome.retryable ? ', and that sending the documents again in a moment can succeed' : '') +
+            `; do not say it is running or that results will arrive.]`;
+        messageToSend = withPanelContext(
+          prompt.trim() || intl.formatMessage(uiMessages.attachedDocuments, { count: filesAttachedCount }),
+          note,
+        );
+      } else {
+        messageToSend = typedText(prompt);
+      }
+    } finally {
+      submittingRef.current = false;
     }
 
-    updateAgentChatState({ inputValue: '' });
     try {
       await sendMessage(messageToSend, { enableCodeIntelligence, enableExternalMcpAgents });
       // Scroll to the latest user message after sending
@@ -851,6 +875,7 @@ const AgentChatLayout = ({
   const chatContent = (
     <div className="chat-container">
       <div className="chat-content">
+        {refusedFeature && <HookOnlyFeatureAlert feature={refusedFeature} />}
         {error && (
           <Alert type="error" dismissible onDismiss={clearError}>
             {error}
@@ -939,7 +964,7 @@ const AgentChatLayout = ({
 
       <div className="prompt-input-container">
         <SpaceBetween direction="vertical" size="m">
-          {messages.length === 0 && (
+          {messages.length === 0 && !refusedFeature && (
             <SpaceBetween direction="horizontal" size="s" alignItems="center">
               <Box {...({ flex: '1' } as Record<string, unknown>)}>
                 <SupportPromptGroup
@@ -967,7 +992,7 @@ const AgentChatLayout = ({
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
                 placeholder={effectivePlaceholder}
-                disabled={isLoading || isLoadingSession || waitingForResponse}
+                disabled={isLoading || isLoadingSession || waitingForResponse || !!refusedFeature}
                 actionButtonIconName="send"
                 onAction={handlePromptSubmit}
                 minRows={3}

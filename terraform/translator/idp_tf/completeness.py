@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterator
 
 from . import hcl
+from .aws_mappers_apigw import EXECUTE_API_SHORTHAND
 
 if TYPE_CHECKING:
     from .translate import Translator
@@ -64,6 +65,27 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
 }
 
 _SUB_REF = re.compile(r"\$\{([^}]*)\}")
+
+STATE_MACHINE = "AWS::StepFunctions::StateMachine"
+DEFINITION_PATHS = {("DefinitionString",), ("Definition",)}
+
+
+def _placeholders_as_sub(v: Any) -> Any:
+    """A state machine definition's literal strings holding ``${Name}``
+    placeholders, which the translator replaces with the DefinitionSubstitutions'
+    references, read as an ``Fn::Sub``: the text around them must appear."""
+    from .translate import is_intrinsic
+
+    if isinstance(v, str) and _SUB_REF.search(v):
+        return {"Fn::Sub": v}
+    if isinstance(v, list):
+        return [_placeholders_as_sub(x) for x in v]
+    if isinstance(v, dict) and not is_intrinsic(v):
+        return {k: _placeholders_as_sub(x) for k, x in v.items()}
+    if isinstance(v, dict) and set(v) == {"Fn::Join"}:
+        delim, items = v["Fn::Join"]
+        return {"Fn::Join": [delim, _placeholders_as_sub(items)]}
+    return v
 
 
 @dataclass(frozen=True)
@@ -103,6 +125,13 @@ def _literal_forms(v: Any) -> list[str]:
     forms.append(hcl.escape_template(json.dumps(text)[1:-1]))
     if text.lower() in ("true", "false"):
         forms.append(text.lower())
+    if text.startswith(EXECUTE_API_SHORTHAND):
+        # A REST API's policy names its API by the full ARN instead
+        # (aws_mappers_apigw.expand_execute_api_shorthand); what follows the
+        # shorthand appears after the account and the wildcard API id.
+        forms.append(
+            "${local.pseudo.account_id}:*/" + text[len(EXECUTE_API_SHORTHAND) :]
+        )
     return [f for f in forms if f]
 
 
@@ -124,6 +153,10 @@ def _needles(tr: Translator, v: Any) -> Iterator[tuple[str, list[str]]]:
             if isinstance(k, str) and not k[:1].isupper():
                 yield (repr(k), _literal_forms(k))
             yield from _needles(tr, x)
+        return
+    ssm = _ssm_needle(tr, v)
+    if ssm is not None:
+        yield ssm
         return
     if not isinstance(v, dict):
         yield (repr(v)[:80], _literal_forms(v))
@@ -173,6 +206,29 @@ def _needles(tr: Translator, v: Any) -> Iterator[tuple[str, list[str]]]:
     else:
         for x in arg if isinstance(arg, list) else [arg]:
             yield from _needles(tr, x)
+
+
+def _ssm_needle(tr: Translator, v: Any) -> tuple[str, list[str]] | None:
+    """A Parameter Store reference (a string, or an ``Fn::Sub`` of one) is visible
+    as the data source the translator read it with (``Translator.ssm_parameter``),
+    whose block in ``ssm_parameters.tf`` carries the parameter's name."""
+    from .translate import SSM_REFERENCE
+
+    text = v
+    if isinstance(v, dict) and set(v) == {"Fn::Sub"}:
+        arg = v["Fn::Sub"]
+        text = arg[0] if isinstance(arg, list) else arg
+    if not isinstance(text, str):
+        return None
+    m = SSM_REFERENCE.match(text)
+    if m is None:
+        return None
+    labels = sorted(getattr(tr, "ssm_labels", {}).get(m.group("name"), ()))
+    return (
+        f"Parameter Store reference {m.group('name')}",
+        [f"data.aws_ssm_parameter.{label}." for label in labels]
+        or ["data.aws_ssm_parameter."],
+    )
 
 
 def _ref_needle(tr: Translator, name: str) -> Iterator[tuple[str, list[str]]]:
@@ -231,6 +287,8 @@ def check(
         if plan.kind == "module":
             props.pop("TemplateURL", None)
         for path, value in _walk(props, ()):
+            if plan.cfn_type == STATE_MACHINE and path[:1] in DEFINITION_PATHS:
+                value = _placeholders_as_sub(value)
             for desc, forms in _needles(tr, value):
                 if any(f in text for f in forms):
                     continue

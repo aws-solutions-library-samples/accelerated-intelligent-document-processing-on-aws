@@ -61,7 +61,8 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 
 ## Processing Modes
 
-- [BDA Mode Reference](./pattern-1.md) - Bedrock Data Automation (BDA) concepts and behavior
+- [Blueprint Mode Reference](./pattern-1.md) - Bedrock Data Automation (BDA), the default Blueprint mode service: concepts and behavior
+- [Amazon Textract Insights](./textract-insights.md) - the other Blueprint mode service, chosen with `blueprint_service: textract-insights`
 - [Pipeline Mode Reference](./pattern-2.md) - Textract + Bedrock classification and extraction
 - [Discovery](./discovery.md) - Pattern-neutral discovery process and BDA blueprint automation
 
@@ -92,11 +93,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Test Studio](./test-studio.md) - Interactive testing with curated datasets
 - [Creating Custom Test Sets](./creating-custom-test-sets.md) - End-to-end workflow for building a test set with ground truth from scratch
 - [MLflow Experiment Tracking](./mlflow-integration.md) - Optional logging of test-run metrics and configuration to Amazon SageMaker with MLflow
-- [Benchmarking Guide](./benchmarking/index.md) - The repeatable benchmark harness across document sizes and configuration options, and how to read its results
 - [Configuration Guidance](./benchmarking/config-guidance.md) - Measured guidance for choosing configuration options, from the benchmark suite
-- [Benchmark Studies](./benchmarking/studies/README.md) - Single-question measurements made during development (confidence calibration, prompt caching and others)
-- [Release Benchmark Audit Trail](./benchmarking/releases/README.md) - One benchmark comparison per release against the previous published release
-- [Release Validation Records](./release-validation/README.md) - One record per release of the tests that need a real deployed stack
 
 ## AI Agents & Analytics
 
@@ -176,9 +173,21 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Setup: Windows](./setup-development-env-windows.md) - Native Windows development environment setup
 - [Using Notebooks](./using-notebooks-with-idp-common.md) - Guide for using Jupyter notebooks with the IDP Common Library
 
+## Release Quality
+
+Maintainer records of how each release is measured and validated. For help choosing a configuration, see [Benchmarks by Problem Set](#benchmarks-by-problem-set) and [Configuration Guidance](./benchmarking/config-guidance.md) instead.
+
+- [Benchmarking Guide](./benchmarking/index.md) - The repeatable benchmark harness across document sizes and configuration options, and how to read its results
+- [Release Benchmark Audit Trail](./benchmarking/releases/README.md) - One benchmark comparison per release against the previous published release
+- [Release Validation Records](./release-validation/README.md) - One record per release of the tests that need a real deployed stack
+- [Benchmark Studies](./benchmarking/studies/README.md) - Single-question measurements made during development (confidence calibration, prompt caching and others)
+
 ## Migration
 
 - [Migration v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) - Classification settings nested by model call (config format 0.9)
+- [Migration v0.6.18 to v0.7.0](./migration-v0618-to-v070.md) - Every function a container image built at publish: the upgrade order with extensions, the pre-flight refusals and their remedies, publishing from source, the deployment service role, and Terraform
+- [Migration v0.6.17 to v0.6.18](./migration-v0617-to-v0618.md) - The narrowed upload, discovery, revision label, Test Studio, PII Anonymizer and Jobs API behaviour, and what to do about each
+- [Migration v0.6.16 to v0.6.17](./migration-v0616-to-v0617.md) - The renamed review operations, fields and actions, and the conditional action items of the release
 - [Migration v0.6.15 to v0.6.16](./migration-v0615-to-v0616.md) - Review routing and run plans (workflow state names, hooks, the review status object, API and SDK changes, rollback), and the other behaviour changes an upgrade brings
 - [Migration v0.5 to v0.6](./migration-v05-to-v06.md) - The standalone `assessment:` block folded into `extraction.confidence`, `extraction.geometry` and `hitl`
 - [Granular Assessment Retirement](./migration-granular-retirement.md) - What the retirement of granular assessment means for your configuration

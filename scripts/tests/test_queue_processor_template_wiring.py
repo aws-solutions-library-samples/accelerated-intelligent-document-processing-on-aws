@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import re
 from pathlib import Path
 from typing import Any
 
@@ -184,7 +185,19 @@ def test_the_reader_holds_no_whole_bucket_template_on_the_configuration_bucket(
 def test_the_readers_list_grant_is_limited_to_the_revision_prefix(
     template, name, bucket
 ):
-    grants = _granting(_resources_of(template)[name], "s3:ListBucket")
+    # A list grant on one other named bucket says nothing about this one (the
+    # Process Changes resolver also lists the Input bucket); anything else, a
+    # wildcard resource included, is still compared.
+    other_bucket = re.compile(r"arn:\$\{AWS::Partition\}:s3:::\$\{(\w+)\}")
+    grants = [
+        s
+        for s in _granting(_resources_of(template)[name], "s3:ListBucket")
+        if not (
+            isinstance(_sub(s.get("Resource")), str)
+            and (match := other_bucket.fullmatch(_sub(s.get("Resource"))))
+            and match.group(1) != bucket
+        )
+    ]
     assert [(_sub(s.get("Resource")), s.get("Condition")) for s in grants] == [
         (
             f"arn:${{AWS::Partition}}:s3:::${{{bucket}}}",

@@ -41,7 +41,7 @@ export const combineReprocessOptions = (
 ): CombinedStartOptions => {
   const byKey = new Map(answers.map((answer) => [answer.objectKey, answer]));
   const perDocument = objectKeys.map((objectKey) => byKey.get(objectKey) ?? null);
-  // BDA mode's steps are a subset of Pipeline mode's, so the Pipeline list shows every
+  // Blueprint mode's steps are a subset of Pipeline mode's, so the Pipeline list shows every
   // step any document has; a document that lacks one is counted against it below.
   const mode: ProcessingMode = perDocument.every((answer) => answer !== null && isBda(answer.mode)) ? 'bda' : 'pipeline';
 

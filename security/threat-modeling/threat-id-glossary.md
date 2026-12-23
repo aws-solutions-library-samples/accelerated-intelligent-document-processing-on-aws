@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.8 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
-| **Total Threat IDs** | 124 |
+| **Total Threat IDs** | 141 |
 
 ## 1. Threat ID Naming Convention
 
@@ -17,7 +17,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | Prefix | Category | Scope | Document |
 |--------|----------|-------|----------|
 | **PM** | Pipeline Mode | Textract + Bedrock processing threats | [pipeline-mode.md](architecture/pipeline-mode.md) |
-| **BDA** | BDA Mode | Bedrock Data Automation processing threats | [architecture/bda-mode.md](architecture/bda-mode.md) |
+| **BDA** | BDA Mode | Blueprint mode processing threats (Bedrock Data Automation or Amazon Textract Insights) | [architecture/bda-mode.md](architecture/bda-mode.md) |
 | **AGT** | Agent Analysis | Multi-agent AI system threats | [feature-threats/agent-analysis.md](feature-threats/agent-analysis.md) |
 | **CHAT** | Companion Chat | Conversational AI and streaming threats | [feature-threats/companion-chat.md](feature-threats/companion-chat.md) |
 | **MCP** | MCP Integration | Model Context Protocol / external tool threats | [feature-threats/mcp-integration.md](feature-threats/mcp-integration.md) |
@@ -33,10 +33,11 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | **SELL** | Seller Entitlement Service | Seller-account activation endpoint for paid extensions (only doc whose assets belong to the SELLER, not the customer) | [feature-threats/seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
 | **HITL** | Review Queues | HITL review queues, the per-user Inbox, the review finalize execution | [feature-threats/review-queues.md](feature-threats/review-queues.md) |
 | **TEN** | Tenant Isolation | Tenants sharing one stack: declarations, `TenantIsolationMode`, `TenantGrantSource`, per-tenant access points | [feature-threats/tenant-isolation.md](feature-threats/tenant-isolation.md) |
+| **WF** | Workflows | Workflows preview: the Workflow API's two routes and service roles, workflow definitions and their steps, DMN decisions, triggers, case data | [feature-threats/workflows.md](feature-threats/workflows.md) |
 
 ## 2. Complete Threat ID Reference
 
-### PM — Pipeline Mode (10 threats)
+### PM — Pipeline Mode (11 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -50,6 +51,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | PM.T08 | Document content sent to a non-Anthropic model family (OpenAI via `bedrock-mantle`) | ID | 4 (Medium) |
 | PM.T09 | Weaponized document exploits a file parser on the processing path | EoP, DoS | 3 (Medium) |
 | PM.T10 | Caller-supplied document attributes are untrusted metadata carried to results | Tampering, ID | 2 (Low) |
+| PM.T11 | The selected model ID decides where inference runs and under which account data terms | ID | 4 (Medium) |
 
 ### BDA — BDA Mode (5 threats)
 
@@ -135,7 +137,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 > the threat above. A threat identifier is this model's primary key; two threats
 > sharing one is worse than a renumbering.
 
-### SDK — SDK/CLI (9 threats)
+### SDK — SDK/CLI (12 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -148,8 +150,11 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | SDK.T07 | Terraform module integrity | Tampering, EoP | 4 (Medium) |
 | SDK.T08 | Destructive Terraform plan or migration | DoS, Tampering | 4 (Medium) |
 | SDK.T09 | MCP credentials managed with AWS credentials | EoP, R | 3 (Medium) |
+| SDK.T10 | The default artifacts bucket name is held by another account | Tampering, ID | 3 (Medium) |
+| SDK.T11 | A writer of the artifacts bucket or an image repository changes the code a stack runs | Tampering, EoP, DoS | 3 (Medium) |
+| SDK.T12 | The upgrade neutraliser rewrites the previous release's functions | EoP, Tampering, DoS | 3 (Medium) |
 
-### HOOK — Lambda Hooks (10 threats)
+### HOOK — Lambda Hooks (11 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -163,6 +168,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | HOOK.T08 | Decision model answers set classification and confidence without an independent check | Tampering | 3 (Medium) |
 | HOOK.T09 | `GENAIIDP-*` grant lets configuration send document content to any function so named | ID, EoP | 3 (Medium) |
 | HOOK.T10 | Decision model failure or cost amplification stops or inflates processing | DoS | 4 (Medium) |
+| HOOK.T11 | A hook-only profile's content reaches a model outside the hook | ID | 2 (Low) |
 
 ### UI — Web UI (7 threats)
 
@@ -176,7 +182,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | UI.T06 | Object reads carry no document **ownership** axis (both per-user axes are enforced on the key, and the owning document's configuration profile on the document buckets) | ID, EoP | 6 (High) |
 | UI.T07 | Security-header / CSP divergence between hosting modes | Tampering, ID | 3 (Medium) |
 
-### RPT — Reporting & Analytics (8 threats)
+### RPT — Reporting & Analytics (9 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -188,8 +194,9 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | RPT.T06 | Test Studio uncontrolled processing costs | DoS | 4 (Medium) |
 | RPT.T07 | Ground-truth tampering via the Test Set visual editor | Tampering, Repudiation | 6 (High) |
 | RPT.T08 | Extended data retention via document version history | ID | 3 (Medium) |
+| RPT.T09 | Pre-deployed test sets are downloaded from public dataset repositories | Tampering | 2 (Low) |
 
-### FEAT — Feature Platform (6 threats)
+### FEAT — Feature Platform (8 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -199,16 +206,18 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | FEAT.T04 | Stale or downgraded feature bundle served to users | Tampering, DoS | 3 (Medium) |
 | FEAT.T05 | Test Set Generator's model-written HTML reaches the network while rendering | ID, Tampering | 2 (Low) |
 | FEAT.T06 | An extension builds third-party code and model weights into an in-account image | Tampering, ID | 3 (Medium) |
+| FEAT.T07 | The extension Terraform runner is a standing high-privilege principal that applies published modules | EoP, Tampering, ID | 3 (Medium) |
+| FEAT.T08 | Host values in Parameter Store can change under an installed extension | Tampering, EoP, DoS | 3 (Medium) |
 
 ### JOB — Jobs API (3 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
 | JOB.T01 | Jobs API clients bypass the Cognito group RBAC model | EoP | 6 (High) |
-| JOB.T02 | Jobs API is outside the automated authorization test harness | EoP (detection gap) | 3 (Medium) |
-| JOB.T03 | Static client secret with no rotation mechanism | Spoofing | 3 (Medium) |
+| JOB.T02 | Jobs API is outside the automated authorization test harness | EoP (detection gap) | 2 (Low) |
+| JOB.T03 | Static client secret with no rotation mechanism | Spoofing | 2 (Low) |
 
-### PII — PII Anonymization & Preprocessing (5 threats)
+### PII — PII Anonymization & Preprocessing (7 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -217,6 +226,8 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | PII.T03 | Redaction bypass — un-redacted document processed on hook failure | ID, Tampering | 6 (High) |
 | PII.T04 | Redaction mapping table as a re-identification oracle | ID, EoP | 6 (High) |
 | PII.T05 | Companion config-version pairing misconfiguration | ID | 3 (Medium) |
+| PII.T06 | Token vault as a re-identification oracle (tokenize-and-restore mode) | ID | 3 (Medium) |
+| PII.T07 | Original content survives tokenization (tokenize-and-restore mode) | ID | 6 (High) |
 
 ### SELL — Seller Entitlement Service (10 threats)
 
@@ -236,7 +247,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | SELL.T09 | Customer roster disclosure | ID | 4 (Medium) |
 | SELL.T10 | Allow-list bypass left enabled in production | EoP | 4 (Medium) |
 
-### HITL — Review Queues (6 threats)
+### HITL — Review Queues (7 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -246,6 +257,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | HITL.T04 | Resolvers serving Annotator operations hold write grants on authorization and workflow state | EoP | 3 (Medium) |
 | HITL.T05 | Bulk Skip All Reviews releases unreviewed output at scale | Tampering, R, DoS | 3 (Medium) |
 | HITL.T06 | Routing rules and run options decide which documents a person reviews | Tampering, EoP | 3 (Medium) |
+| HITL.T07 | Document history keeps review notes and edited values for the document's retention | ID, Tampering, R | 2 (Low) |
 
 ### TEN — Tenant Isolation (5 threats)
 
@@ -256,6 +268,18 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | TEN.T03 | An external grant source decides tenancy | Spoofing, EoP | 3 (Medium) |
 | TEN.T04 | The sign-in trigger holds UsersTable write under `IdpClaim` | EoP, Tampering | 3 (Medium) |
 | TEN.T05 | Tenant declarations are an authorization input and a single point of failure | Tampering, DoS | 2 (Low) |
+
+### WF — Workflows (7 threats)
+
+| ID | Short Name | STRIDE | Risk |
+|----|-----------|--------|------|
+| WF.T01 | A service principal is admitted to the Workflow IAM API | Spoofing, EoP | 3 (Medium) |
+| WF.T02 | A workflow definition directs model calls, queue messages and document processing | Tampering, ID, EoP | 3 (Medium) |
+| WF.T03 | Workflows and cases are not narrowed by configuration-profile or tenant scope | ID | 4 (Medium) |
+| WF.T04 | A DMN model carries code or exhausts the engine | EoP, DoS | 3 (Medium) |
+| WF.T05 | Untrusted document content and model output decide a case's verdict | Tampering | 6 (High) |
+| WF.T06 | Intake objects, source queues and records start cases and feed them data | Spoofing, Tampering | 3 (Medium) |
+| WF.T07 | Case data and workflow resources outlive their use | ID, R | 2 (Low) |
 
 ## 3. STRIDE Abbreviations
 

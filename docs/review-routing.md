@@ -51,7 +51,7 @@ the built-in routing rules unless an Admin changed `default`'s.
 
 The table is evaluated once per run, by the **Review Routing** step, which comes
 after policy rule validation and before summarization, in both Pipeline mode and
-BDA mode:
+Blueprint mode:
 
 ```
 … → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -68,6 +68,11 @@ A profile that has never been edited routes as the
 [built-in routing rules](#the-built-in-routing-rules) say: a document with a
 section whose extraction failed, with confidence alerts or with missing required
 fields goes to the Default queue.
+
+Routing rules that send a packet with a bank check to a Fraud check queue and a low
+gross pay to an Underwriting queue, and the review that follows (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
 ## When a document is held
 
@@ -316,8 +321,10 @@ A test is written in the cell syntax of DMN decision tables (S-FEEL unary tests)
 How values are compared:
 
 - **Numbers** are compared exactly. An extracted value that is text holding a
-  number (`"1250.00"`) is read as that number. A value that is not a number does
-  not satisfy a numeric test, and is not an error.
+  number (`"1250.00"`) is read as that number. A decimal value is read as it is
+  written, so an extracted `field_value` of `0.8` does not satisfy `> 0.8` and does satisfy
+  `>= 0.8`. A value that is not a number does not satisfy a numeric test, and is
+  not an error.
 - **Text** is compared as it is: `"invoice"` does not match `Invoice`.
 - **Dates** are written `date("YYYY-MM-DD")` and compare with a value in ISO form
   (`2026-03-31`, or the date part of `2026-03-31T10:15:00Z`).
@@ -527,7 +534,7 @@ document continue without being held again. A **rerouted** review is evaluated l
 a completed one: when no routing rule holds it, the document ends `COMPLETED`
 with `review_result: rerouted` and the reroute's `review_target` published, so a
 downstream team can act on it. A document that is **sent back** is processed
-again from classification (from the beginning in BDA mode) and is routed as an
+again from classification (from the beginning in Blueprint mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
 false, and its placements are counted from one again.
 

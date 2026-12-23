@@ -85,6 +85,7 @@ def _clear_alerts(section: Any) -> None:
     section.confidence_threshold_alerts = []
     section.confidence_alert_total = None
     section.missing_required_fields = []
+    section.missing_required_total = None
 
 
 def recount(document: Any) -> None:
@@ -97,7 +98,10 @@ def recount(document: Any) -> None:
         for section in document.sections or []
     )
     document.missing_required_field_count = sum(
-        len(section.missing_required_fields or [])
+        max(
+            len(section.missing_required_fields or []),
+            section.missing_required_total or 0,
+        )
         for section in document.sections or []
     )
 
@@ -107,15 +111,28 @@ def clear_policy_rule_validation(
 ) -> None:
     """Clear a document's policy rule validation result, and its files in S3.
 
-    Removes every object under ``<input key>/rule_validation/`` in the output
-    bucket and resets ``rule_validation_result``. A failed delete is logged and
-    not raised: the stage reads the section outputs of its own run, so a file
-    left behind is not consolidated.
+    Removes the document's own objects under ``<input key>/rule_validation/`` in
+    the output bucket and resets ``rule_validation_result``. Another document can
+    be stored beneath that folder, and its outputs then sit under it too, so the
+    input bucket (``document.input_bucket``) is consulted and every object of a
+    document stored beneath the key is kept. With no input bucket known, nothing
+    is deleted.
+
+    Neither a skipped delete nor a failed one is raised: the stage reads the
+    section outputs of its own run, so a file left behind is not consolidated.
     """
     document.rule_validation_result = None
     bucket = output_bucket or getattr(document, "output_bucket", None)
     input_key = getattr(document, "input_key", None)
     if not bucket or not input_key:
+        return
+    input_bucket = getattr(document, "input_bucket", None)
+    if not input_bucket:
+        logger.warning(
+            "Kept the policy rule validation files of %s: no input bucket is "
+            "known, so documents stored beneath its key cannot be told apart",
+            input_key,
+        )
         return
     from idp_common.document_versions import delete_current_output_objects
 
@@ -125,6 +142,7 @@ def clear_policy_rule_validation(
             bucket,
             input_key,
             subprefixes=(POLICY_RULE_VALIDATION_PREFIX,),
+            input_bucket=input_bucket,
         )
         logger.info(
             "Cleared %d policy rule validation files for %s", deleted, input_key
@@ -178,7 +196,7 @@ def clear_for_start(
     | ``classification`` | page classes, their confidence, reasons, candidates and boundaries; sections and their results in S3 |
     | ``extraction`` | per target section: the result (and its object in S3), attributes, alerts, the alert total, missing fields |
     | ``assessment`` | per target section: alerts, the alert total, missing fields |
-    | ``policy_rule_validation`` | the result, and its files in S3 |
+    | ``policy_rule_validation`` | the result, and its own files in S3 (see :func:`clear_policy_rule_validation`) |
     | ``summarization`` | the summary |
     | ``evaluation`` | the evaluation |
 

@@ -42,7 +42,10 @@ SAFETY
   creates a Cognito user. It targets test_email(CREATED), which is deleted
   before the matrix runs and again in teardown, so the cell asserts "an allowed
   role creates" on every run rather than "created" once and "already exists"
-  thereafter.
+  thereafter. That create sends the user a Cognito invitation email, so with
+  IDP_RBAC_REAL_CREATE=0 (every CI run but the nightly primary) the cell instead
+  sends an address the resolver rejects before any write: the dispatcher's
+  authorization is still exercised, and the allowed role reads 400 BadRequest.
 * Ops flagged skip_allowed in the YAML (live-agent / KB / chat starts) are
   exercised ONLY for their denied cells; the allowed-role call is skipped.
 * Test users (test-rbac-<role>@example.invalid) are created in setup with a
@@ -154,6 +157,23 @@ SCOPED_REVIEWER = "ScopedReviewer"
 #: apply_dynamic_args for why a fixed address that is always removed is what
 #: keeps that cell asserting one property instead of two.
 CREATED = "CreateUserTarget"
+#: Set to 0 (CI does this on every run but the nightly primary) for the
+#: validation-only createUser call; unset or 1 for the real create. The real create
+#: sends a Cognito invitation email, and the CI account's daily quota for those is
+#: about a dozen (see integration_test_deployment.rbac_real_create_requested).
+REAL_CREATE_ENV = "IDP_RBAC_REAL_CREATE"
+#: An address createUser's own format check rejects (no "@"), so the call stops in
+#: the resolver before any write. It is not a user anyone can hold.
+VALIDATION_ONLY_CREATE_EMAIL = "rbac-createuser-validation-only"
+
+
+def real_create_requested(environ=None):
+    """False only when REAL_CREATE_ENV says so; a run by hand keeps the real create."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(REAL_CREATE_ENV, "1")).strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
 # Random per-run password (one test user is an Admin — a static password in a
 # public repo would be a standing credential if teardown is ever skipped/killed).
 # The "Aa1!" prefix guarantees the Cognito policy classes regardless of what
@@ -172,16 +192,23 @@ SCOPED_DISCOVERY_CELLS = (
     ),
     (
         "uploadMultiDocDiscoveryZip",
-        {"fileName": "rbac-scope-probe.zip", "fileSize": 1,
-         "configVersion": OUT_OF_SCOPE_VERSION},
+        {
+            "fileName": "rbac-scope-probe.zip",
+            "fileSize": 1,
+            "configVersion": OUT_OF_SCOPE_VERSION,
+        },
     ),
     (
         "uploadDiscoveryDocument",
         # No bucket: the scope check runs before the bucket is read, and a bucket
         # outside the allow-list would be refused by THAT check in either build,
         # which would make the cell pass for the wrong reason.
-        {"fileName": "rbac-scope-probe.pdf", "contentType": "application/pdf",
-         "version": OUT_OF_SCOPE_VERSION, "skipJobCreation": True},
+        {
+            "fileName": "rbac-scope-probe.pdf",
+            "contentType": "application/pdf",
+            "version": OUT_OF_SCOPE_VERSION,
+            "skipJobCreation": True,
+        },
     ),
 )
 
@@ -344,7 +371,9 @@ def _resolve_any_group(ops):
         repo / "scripts" / "sdlc" / "generate_api_rbac_manifest.py",
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        print(f"ERROR: could not load the manifest generator from {repo}", file=sys.stderr)
+        print(
+            f"ERROR: could not load the manifest generator from {repo}", file=sys.stderr
+        )
         sys.exit(2)
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
@@ -497,6 +526,9 @@ def _seed_annotator_scope(ctx, ops):
         "email": {"S": email},
         "persona": {"S": ANNOTATOR_ROLE},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedTestSets": {"L": [{"S": i} for i in ids]},
     }
     sub = _cognito_sub(ctx, email)
@@ -587,6 +619,9 @@ def _seed_scoped_user(ctx):
         "email": {"S": email},
         "persona": {"S": "Author"},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedConfigVersions": {"L": [{"S": SCOPE_VERSION}]},
     }
     if sub:
@@ -714,9 +749,7 @@ def teardown_users(ctx):
         # only if something wrote one, and deleting a key that does not exist is a
         # DynamoDB no-op. Asking for it conditionally would mean knowing which
         # writer produced each row, which teardown cannot know.
-        keys += _recover_seeded_user_keys(
-            ctx, test_email(role), with_pointer=True
-        )
+        keys += _recover_seeded_user_keys(ctx, test_email(role), with_pointer=True)
     for address in _HARNESS_LITERAL_ADDRESSES:
         keys += _recover_seeded_user_keys(ctx, address, with_pointer=True)
     unique = []
@@ -1257,9 +1290,9 @@ def stream_post(ctx, path, body, id_token, signer_token):
     identity_id = cognito.get_id(IdentityPoolId=identity_pool, Logins=logins)[
         "IdentityId"
     ]
-    creds = cognito.get_credentials_for_identity(
-        IdentityId=identity_id, Logins=logins
-    )["Credentials"]
+    creds = cognito.get_credentials_for_identity(IdentityId=identity_id, Logins=logins)[
+        "Credentials"
+    ]
     payload = json.dumps(body).encode()
     headers = {"content-type": "application/json"}
     if id_token:
@@ -1335,9 +1368,7 @@ def seed_inbox_message(ctx, notification_id, marker):
         "Body": {"S": ""},
         "Severity": {"S": "info"},
         "Source": {"S": "rbac-harness"},
-        "CreatedAt": {
-            "S": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-        },
+        "CreatedAt": {"S": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())},
         "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
     }
     aws(
@@ -1448,7 +1479,15 @@ def _seed_review_item(ctx, table):
         "Enabled": {"BOOL": False},
         "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
     }
-    aws("dynamodb", "put-item", "--table-name", table, "--item", json.dumps(qdef), region=ctx["region"])
+    aws(
+        "dynamodb",
+        "put-item",
+        "--table-name",
+        table,
+        "--item",
+        json.dumps(qdef),
+        region=ctx["region"],
+    )
     t0 = _monotonic()
 
     profile = f"rbac-review-idor-{secrets.token_hex(4)}"
@@ -1502,7 +1541,15 @@ def _seed_review_item(ctx, table):
         "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
     }
     ctx["_review_idor_key"] = object_key
-    aws("dynamodb", "put-item", "--table-name", table, "--item", json.dumps(item), region=ctx["region"])
+    aws(
+        "dynamodb",
+        "put-item",
+        "--table-name",
+        table,
+        "--item",
+        json.dumps(item),
+        region=ctx["region"],
+    )
     tracking = _tracking_table_name(ctx)
     if tracking:
         row = {
@@ -1514,7 +1561,15 @@ def _seed_review_item(ctx, table):
             "ConfigVersion": {"S": profile},
             "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
         }
-        aws("dynamodb", "put-item", "--table-name", tracking, "--item", json.dumps(row), region=ctx["region"])
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            tracking,
+            "--item",
+            json.dumps(row),
+            region=ctx["region"],
+        )
     tokens = {
         "A": get_id_token(ctx, emails["ReviewIdorA"], TEST_PW),
         "B": get_id_token(ctx, emails["ReviewIdorB"], TEST_PW),
@@ -1566,7 +1621,11 @@ def cleanup_review_item(ctx, seeded=None):
         for sk in ("ITEM",):
             try:
                 aws(
-                    "dynamodb", "delete-item", "--table-name", table, "--key",
+                    "dynamodb",
+                    "delete-item",
+                    "--table-name",
+                    table,
+                    "--key",
                     json.dumps({"PK": {"S": f"DOC#{key}"}, "SK": {"S": sk}}),
                     region=ctx["region"],
                 )
@@ -1576,7 +1635,11 @@ def cleanup_review_item(ctx, seeded=None):
     if tracking and key:
         try:
             aws(
-                "dynamodb", "delete-item", "--table-name", tracking, "--key",
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                tracking,
+                "--key",
                 json.dumps({"PK": {"S": f"doc#{key}"}, "SK": {"S": "none"}}),
                 region=ctx["region"],
             )
@@ -1587,8 +1650,13 @@ def cleanup_review_item(ctx, seeded=None):
         qkey = {k: {"S": v} for k, v in sec.review_queue_keys().qdef_key(qid).items()}
         try:
             aws(
-                "dynamodb", "delete-item", "--table-name", table, "--key",
-                json.dumps(qkey), region=ctx["region"],
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                table,
+                "--key",
+                json.dumps(qkey),
+                region=ctx["region"],
             )
         except Exception as e:  # noqa: BLE001
             print(f"  (review queue definition cleanup error: {e})")
@@ -1659,10 +1727,20 @@ def _seed_scoped_reviewer(ctx, table):
         "email": {"S": SCOPED_REVIEWER_EMAIL},
         "persona": {"S": "Reviewer"},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedConfigVersions": {"L": [{"S": in_profile}]},
     }
-    aws("dynamodb", "put-item", "--table-name", ctx["users_table"], "--item",
-        json.dumps(row), region=region)
+    aws(
+        "dynamodb",
+        "put-item",
+        "--table-name",
+        ctx["users_table"],
+        "--item",
+        json.dumps(row),
+        region=region,
+    )
 
     ctx["_scoped_reviewer_profiles"] = [in_profile, out_profile]
     client = IDPClient(stack_name=ctx["stack"], region=region)
@@ -1686,8 +1764,15 @@ def _seed_scoped_reviewer(ctx, table):
         "Enabled": {"BOOL": False},
         "ExpiresAfter": {"N": expires},
     }
-    aws("dynamodb", "put-item", "--table-name", table, "--item", json.dumps(qdef),
-        region=region)
+    aws(
+        "dynamodb",
+        "put-item",
+        "--table-name",
+        table,
+        "--item",
+        json.dumps(qdef),
+        region=region,
+    )
     t0 = _monotonic()
 
     tracking = _tracking_table_name(ctx)
@@ -1719,8 +1804,15 @@ def _seed_scoped_reviewer(ctx, table):
             "OpenPK": {"S": keys.queue_partition(qid)},
             "ExpiresAfter": {"N": expires},
         }
-        aws("dynamodb", "put-item", "--table-name", table, "--item",
-            json.dumps(item), region=region)
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            table,
+            "--item",
+            json.dumps(item),
+            region=region,
+        )
         if tracking:
             tracking_row = {
                 "PK": {"S": f"doc#{object_key}"},
@@ -1731,8 +1823,15 @@ def _seed_scoped_reviewer(ctx, table):
                 "ConfigVersion": {"S": profile},
                 "ExpiresAfter": {"N": expires},
             }
-            aws("dynamodb", "put-item", "--table-name", tracking, "--item",
-                json.dumps(tracking_row), region=region)
+            aws(
+                "dynamodb",
+                "put-item",
+                "--table-name",
+                tracking,
+                "--item",
+                json.dumps(tracking_row),
+                region=region,
+            )
 
     token = get_id_token(ctx, SCOPED_REVIEWER_EMAIL, TEST_PW)
     _wait_for_queue_definition(ctx, in_keys[0], token, t0)
@@ -1750,7 +1849,11 @@ def _seed_scoped_reviewer(ctx, table):
 def scoped_reviewer_pointer_exists(ctx, sub):
     """Whether a `SUB#<sub>` pointer exists on the users table (a GetItem)."""
     resp = aws(
-        "dynamodb", "get-item", "--table-name", ctx["users_table"], "--key",
+        "dynamodb",
+        "get-item",
+        "--table-name",
+        ctx["users_table"],
+        "--key",
         json.dumps({"PK": {"S": f"SUB#{sub}"}, "SK": {"S": f"SUB#{sub}"}}),
         region=ctx["region"],
     )
@@ -1770,22 +1873,38 @@ def cleanup_scoped_reviewer(ctx, seeded=None):
 
     def delete(table_name, key, what):
         try:
-            aws("dynamodb", "delete-item", "--table-name", table_name, "--key",
-                json.dumps(key), region=region)
+            aws(
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                table_name,
+                "--key",
+                json.dumps(key),
+                region=region,
+            )
         except Exception as e:  # noqa: BLE001
             print(f"  ({what} cleanup error: {e})")
 
     for object_key in ctx.get("_scoped_reviewer_items") or []:
         if table:
-            delete(table, {"PK": {"S": keys.doc_pk(object_key)},
-                           "SK": {"S": keys.ITEM_SK}}, "scoped reviewer item")
+            delete(
+                table,
+                {"PK": {"S": keys.doc_pk(object_key)}, "SK": {"S": keys.ITEM_SK}},
+                "scoped reviewer item",
+            )
         if tracking:
-            delete(tracking, {"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}},
-                   "scoped reviewer tracking row")
+            delete(
+                tracking,
+                {"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}},
+                "scoped reviewer tracking row",
+            )
     qid = ctx.get("_scoped_reviewer_queue")
     if table and qid:
-        delete(table, {k: {"S": v} for k, v in keys.qdef_key(qid).items()},
-               "scoped reviewer queue definition")
+        delete(
+            table,
+            {k: {"S": v} for k, v in keys.qdef_key(qid).items()},
+            "scoped reviewer queue definition",
+        )
     profiles = ctx.get("_scoped_reviewer_profiles") or []
     if profiles:
         try:
@@ -1798,8 +1917,14 @@ def cleanup_scoped_reviewer(ctx, seeded=None):
             print(f"  (scoped reviewer profile cleanup error: {e})")
     if ctx.get("users_table"):
         row_keys = list(ctx.get("_scoped_reviewer_keys") or [])
-        row_keys += _recover_seeded_user_keys(ctx, SCOPED_REVIEWER_EMAIL, with_pointer=True)
-        sub = _cognito_sub(ctx, SCOPED_REVIEWER_EMAIL) if ctx.get("_scoped_reviewer_user") else ""
+        row_keys += _recover_seeded_user_keys(
+            ctx, SCOPED_REVIEWER_EMAIL, with_pointer=True
+        )
+        sub = (
+            _cognito_sub(ctx, SCOPED_REVIEWER_EMAIL)
+            if ctx.get("_scoped_reviewer_user")
+            else ""
+        )
         if sub:
             row_keys.append({"PK": {"S": f"SUB#{sub}"}, "SK": {"S": f"SUB#{sub}"}})
         done = []
@@ -1827,9 +1952,7 @@ def cleanup_inbox_message(ctx, notification_id):
                 "--table-name",
                 table,
                 "--key",
-                json.dumps(
-                    {"PK": {"S": pk}, "SK": {"S": keys.message_sk(seeded_id)}}
-                ),
+                json.dumps({"PK": {"S": pk}, "SK": {"S": keys.message_sk(seeded_id)}}),
                 region=ctx["region"],
             )
         except Exception as e:  # noqa: BLE001
@@ -2308,7 +2431,9 @@ RESOLVED_AT_RUNTIME = "__resolved-at-runtime__"
 AUTHOR_PROFILE_ARGS = {
     "updateConfiguration": "versionName",
     "restoreConfigProfileRevision": "profileName",
+    "labelConfigProfileRevision": "profileName",
     "syncBdaIdp": "versionName",
+    "syncBlueprints": "versionName",
     "uploadMultiDocDiscoveryZip": "configVersion",
 }
 
@@ -2429,14 +2554,24 @@ def apply_dynamic_args(ops, ctx, tokens):
     #
     # A per-run address makes the assertion the same one every time: an allowed
     # role creates, a disallowed role gets the dispatcher's 403. The user is then
-    # torn down with the harness's own, because it now carries its prefix.
+    # torn down with the harness's own, because it now carries its prefix. That
+    # holds for the real create; with REAL_CREATE_ENV=0 (every CI run but the
+    # nightly primary) the allowed role is refused by the resolver's own format
+    # check instead, with 400, and nothing is created.
     if "createUser" in ops:
         args = dict(ops["createUser"].get("args") or {})
-        args["email"] = test_email(CREATED)
+        if real_create_requested():
+            args["email"] = test_email(CREATED)
+            # Delete it first, so a run that crashed before teardown cannot make
+            # the NEXT run pass on "already exists" instead of on "created".
+            delete_cognito_user(ctx, test_email(CREATED))
+        else:
+            # The validation-only call: the dispatcher authorizes the operation as
+            # usual, and the resolver rejects the address before it writes a row
+            # or calls Cognito, so an allowed role gets 400 BadRequest (a PASS, as
+            # for the other mutation ops) and no invitation email is sent.
+            args["email"] = VALIDATION_ONLY_CREATE_EMAIL
         ops["createUser"]["args"] = args
-        # Delete it first, so a run that crashed before teardown cannot make the
-        # NEXT run pass on "already exists" instead of on "created".
-        delete_cognito_user(ctx, test_email(CREATED))
 
     # getFileContents / getFilePresignedUrl: the bucket allow-list is a DIFFERENT
     # control from the group floor, and the matrix can only exercise one at a time.
@@ -2562,10 +2697,12 @@ def run_group_matrix(ops, ctx, tokens, results, skip_fields=frozenset()):
                 )
                 print(f"  {field:28s} SKIP (circuit breaker disabled)")
                 continue
-        if cond in ("feature_platform", "mcp"):
+        if cond in ("feature_platform", "mcp", "workflows"):
             st, et, *_ = call(ctx["api_base"], field, o["args"], tokens["Admin"])
             if _is_feature_absent_404(st, et):
-                what = "feature platform" if cond == "feature_platform" else "MCP"
+                what = {"feature_platform": "feature platform", "mcp": "MCP"}.get(
+                    cond, "workflows"
+                )
                 _record(
                     results,
                     field,
@@ -2683,9 +2820,7 @@ def run_scope_suite(ctx, tokens, results):
     # denial, and reading "no Unauthorized marker" out of a body we could not read
     # is not evidence either way.
     why = inconclusive(st, et)
-    denied = (not why) and (
-        et == "Unauthorized" or ib == "Unauthorized" or st == 403
-    )
+    denied = (not why) and (et == "Unauthorized" or ib == "Unauthorized" or st == 403)
     _record(
         results,
         "getConfigVersion",
@@ -2750,9 +2885,7 @@ def run_scope_suite(ctx, tokens, results):
     # malformed one all passed it — the weakest shape in the file, because it is the
     # arm that is supposed to prove the control does not over-deny.
     why = inconclusive(st, et)
-    ok = (not why) and not (
-        et == "Unauthorized" or ib == "Unauthorized" or st == 403
-    )
+    ok = (not why) and not (et == "Unauthorized" or ib == "Unauthorized" or st == 403)
     _record(
         results,
         "getConfigVersion",
@@ -3163,6 +3296,12 @@ def write_report(report_dir, ctx, results, known_gaps, stamp, account):
                 "timestamp": stamp,
                 "git_sha": _git_sha(),
                 "circuit_breaker_enabled": ctx.get("circuit_breaker", False),
+                # Which createUser[Admin] call ran: "real" (a user was created,
+                # 200) or "validation-only" (refused by the resolver's format
+                # check, 400), so a snapshot built from this report says why.
+                "create_user_mode": (
+                    "real" if real_create_requested() else "validation-only"
+                ),
                 "totals": {
                     "checks": len(results),
                     "passed": len(parts["pass"]),
@@ -3242,7 +3381,7 @@ def _render_md(ctx, results, hard_fails, gap_fails, known_gaps, stamp, account):
         "and is read strictly. An empty column means the response carried no "
         "label — a stack deployed before the label existed, the route's Cognito "
         "authorizer answering 401 ahead of the dispatcher, or an in-band 200 "
-        "denial. Every 403 here was `errorType: \"Unauthorized\"` whichever "
+        'denial. Every 403 here was `errorType: "Unauthorized"` whichever '
         "control produced it, so this column is the only thing that tells a "
         "correct group refusal apart from a correct per-object one.",
         "",

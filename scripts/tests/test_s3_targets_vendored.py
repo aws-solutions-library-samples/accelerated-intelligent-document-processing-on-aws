@@ -15,12 +15,15 @@ the layer and imports the module directly, so it has nothing to copy.
 
 This test is the guard, and it derives the expected split from the templates rather
 than from a list of names in a comment: a function that gains or loses the layer
-changes which side of the split it belongs on, and that has to be noticed.
+changes which side of the split it belongs on, and that has to be noticed. For a
+function that is a container image, "carries the layer" means its requirements.txt
+names lib/idp_common_pkg, which installs the library into the image.
 """
 
 import re
 from pathlib import Path
 
+import idp_common_carriers
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -133,6 +136,13 @@ def test_the_split_matches_which_functions_carry_the_layer():
     resources = _template_resources()
     vendored, imported = _consumers()
 
+    def _code_location(resource: dict) -> str:
+        # A zip function's CodeUri, or a container image's Metadata.IdpImage.source.
+        if resource.get("Properties", {}).get("PackageType") == "Image":
+            idp_image = (resource.get("Metadata") or {}).get("IdpImage") or {}
+            return str(idp_image.get("source", ""))
+        return str(resource.get("Properties", {}).get("CodeUri", ""))
+
     def _has_layer(directory: str) -> bool:
         # Parsed, not sliced. A text window around a matched CodeUri line picks up
         # whichever resource header happens to precede it, which is how this check
@@ -140,14 +150,19 @@ def test_the_split_matches_which_functions_carry_the_layer():
         matches = [
             r
             for r in resources.values()
-            if str(r.get("Properties", {}).get("CodeUri", ""))
-            .rstrip("/")
-            .endswith(f"src/lambda/{directory}")
+            if _code_location(r).rstrip("/").endswith(f"src/lambda/{directory}")
         ]
         assert matches, (
-            f"no resource in the template has CodeUri src/lambda/{directory}"
+            "no resource in the template has its code (CodeUri, or an image's "
+            f"Metadata.IdpImage.source) at src/lambda/{directory}"
         )
-        layers = matches[0].get("Properties", {}).get("Layers") or []
+        properties = matches[0].get("Properties", {})
+        if properties.get("PackageType") == "Image":
+            # An image has no layers: it carries idp_common when its requirements.txt
+            # names lib/idp_common_pkg, read with the image build's own parser.
+            source = _code_location(matches[0])
+            return idp_common_carriers.idp_common_extras(source) is not None
+        layers = properties.get("Layers") or []
         return any("IDPCommon" in str(layer) for layer in layers)
 
     for name in sorted(vendored):

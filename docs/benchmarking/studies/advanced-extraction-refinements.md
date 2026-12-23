@@ -319,7 +319,7 @@ cache-read share of all Extraction input tokens:
 | `sonnet5-adv-sep` | Sonnet 5 | 0.70 |
 | `core-tt-adv-int` | Sonnet 5 (integrated confidence) | 0.70 |
 | `core-tl-adv-sep` | Sonnet 5 (Textract layout) | 0.71 |
-| `core-bda-adv-sep` | Sonnet 5 (BDA branch) | 0.72 |
+| `core-bda-adv-sep` | Sonnet 5 (labelled BDA; the run took the pipeline, see [BDA cells](../index.md#bda-cells)) | 0.72 |
 | `astra-adv-sep` | Astra | **0.97** |
 
 Roughly 70% of every input token billed in an advanced Claude run is a cache read at

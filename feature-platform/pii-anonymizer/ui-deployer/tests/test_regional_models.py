@@ -39,9 +39,6 @@ def mod(monkeypatch):
         "WEBUI_BUCKET": "webui",
         "FEATURE_BUCKET": "artifacts",
         "FEATURE_ARTIFACT_PREFIX": "idp-cli/extensions/f",
-        "REGISTER_FEATURE_FUNCTION_ARN": "arn:aws:lambda:x:1:function:R",
-        "REGISTER_FEATURE_HOOKS_FUNCTION_ARN": "arn:aws:lambda:x:1:function:RH",
-        "APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN": "arn:aws:lambda:x:1:function:A",
         "HOOK_FUNCTION_ARN": "arn:aws:lambda:x:1:function:H",
         "AWS_DEFAULT_REGION": "us-west-2",
     }.items():

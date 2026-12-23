@@ -578,6 +578,7 @@ class TestQueueDefinitions:
             "reason": "fraud_team",
             "review_note": "forged",
             "answers": None,
+            "drafts": None,
             "channel": None,
         }
 

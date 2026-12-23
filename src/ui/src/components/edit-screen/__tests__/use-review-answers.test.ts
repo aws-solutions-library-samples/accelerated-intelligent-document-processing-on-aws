@@ -56,10 +56,11 @@ const ensureAssigned = vi.fn();
 const reload = vi.fn();
 
 beforeEach(() => {
-  saveAnswers.mockReset().mockImplementation(async (_item, answers, base) => ({
+  saveAnswers.mockReset().mockImplementation(async (_item, answers, base, drafts) => ({
     revision: (base ?? 0) + 1,
     updatedAt: 'now',
     answers: JSON.stringify(answers),
+    drafts: JSON.stringify(drafts),
   }));
   ensureAssigned.mockReset().mockResolvedValue(true);
   reload.mockReset();
@@ -78,13 +79,30 @@ describe('answering', () => {
 
     await waitFor(() => expect(saveAnswers).toHaveBeenCalledTimes(1));
     expect(saveAnswers.mock.calls[0][0]).toMatchObject({ objectKey: 'in/w2.pdf', cycleId: 'c1' });
-    expect(saveAnswers.mock.calls[0].slice(1)).toEqual([{ approve_change: true, decline_reason: null }, 4]);
+    expect(saveAnswers.mock.calls[0].slice(1)).toEqual([{ approve_change: true, decline_reason: null }, 4, {}]);
     await waitFor(() => expect(result.current.saveState).toBe('saved'));
 
     // The next save names the revision the last one made.
     act(() => result.current.setAnswer('approve_change', false));
     await waitFor(() => expect(saveAnswers).toHaveBeenCalledTimes(2));
     expect(saveAnswers.mock.calls[1][2]).toBe(5);
+  });
+
+  it("autosaves an edit of a draft with the answers, beside the item's saved drafts", async () => {
+    const { result } = mount({
+      ...detailWith({ approve_change: true }, 2),
+      drafts: JSON.stringify({ letter: 'Dear clinic', memo: 'Kept' }),
+    });
+    expect(result.current.drafts).toEqual({ letter: 'Dear clinic', memo: 'Kept' });
+
+    act(() => result.current.setDraft('letter', 'Dear Dr Lee'));
+    expect(result.current.saveState).toBe('pending');
+    expect(result.current.currentDrafts()).toEqual({ letter: 'Dear Dr Lee', memo: 'Kept' });
+
+    await waitFor(() => expect(saveAnswers).toHaveBeenCalledTimes(1));
+    expect(saveAnswers.mock.calls[0].slice(1)).toEqual([{ approve_change: true }, 2, { letter: 'Dear Dr Lee', memo: 'Kept' }]);
+    await waitFor(() => expect(result.current.saveState).toBe('saved'));
+    expect(result.current.drafts).toEqual({ letter: 'Dear Dr Lee', memo: 'Kept' });
   });
 
   it('reloads and takes the saved answers when newer ones were saved elsewhere', async () => {

@@ -1,0 +1,26 @@
+mutation SyncBlueprints(
+  $direction: String,
+  $versionName: String,
+  $bdaProjectArn: String,
+  $saveArn: Boolean,
+  $syncMode: String
+) {
+  syncBlueprints(
+    direction: $direction,
+    versionName: $versionName,
+    bdaProjectArn: $bdaProjectArn,
+    saveArn: $saveArn,
+    syncMode: $syncMode
+  ) {
+    success
+    message
+    processedClasses
+    direction
+    bdaProjectArn
+    bdaSyncStatus
+    error {
+      type
+      message
+    }
+  }
+}

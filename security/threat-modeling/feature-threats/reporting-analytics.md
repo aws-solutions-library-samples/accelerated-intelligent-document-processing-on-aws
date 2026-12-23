@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.1 |
-| **Last Updated** | 2026-11-17 |
-| **Applies to release** | v0.6.3 |
+| **Document Version** | 3.4 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | Reporting Database, Analytics, Evaluation |
 | **Classification** | Internal |
 
@@ -17,8 +17,10 @@ The reporting and analytics subsystem provides:
 - **Evaluation Framework**: Automated accuracy comparison against ground truth documents, with enhanced reporting and metrics
 - **Cost Calculator**: Token-based cost estimation for processing operations
 - **Dashboard Metrics**: Processing volume, success rates, costs, and performance metrics displayed in the Web UI
-- **Test Studio**: Interactive document testing with real-time feedback
+- **Test Studio**: Interactive document testing with real-time feedback, over test sets that include pre-deployed public benchmark datasets. Each dataset has its own stack parameter: `EnableTestSetRealKieFccVerified`, `EnableTestSetOcrBenchmark`, `EnableTestSetDocSplit` and `EnableTestSetFakeW2` default to `true`, and `EnableTestSetExtractBenchPro` (two ExtractBench Pro test sets and the stack-managed `extractbenchpro` profile) defaults to `false`. A deploy-time function downloads each enabled dataset from Hugging Face into the Test Set bucket (RPT.T09)
 - **Discovery**: AI-assisted configuration generation from sample document analysis
+
+Evaluation's LLM method, SEMANTIC evaluation's embeddings, class discovery, auto-split and policy discovery can each be sent to a LambdaHook named in the profile instead of Bedrock (see [Lambda Hooks](lambda-hooks.md)), and a hook-only profile (`model_routing.require_lambda_hook`) refuses multi-document discovery.
 
 ## 2. Architecture
 
@@ -80,8 +82,8 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | High |
 | **Affected Components** | Amazon Athena, S3 query results, Glue Data Catalog |
-| **Mitigations** | Athena workgroup with restricted query result location, S3 lifecycle policies on query results (auto-delete), IAM restrictions on Athena access (Admin/Author only), Athena query logging |
-| **Evidence** | `scripts/tests/test_athena_result_lifecycle.py`; UNVERIFIED: the workgroup result location, Athena IAM scoping and query logging are not covered by a test |
+| **Mitigations** | Web users hold no Athena or reporting-bucket permission; Athena is reached only by the stack's own functions (the agent processors, the MCP handler, the data-mart rollup and the test-results resolver) on the account's `primary` workgroup, and the Analytics agent's queries are limited to the caller's rows (AGT.T05). Query output under `athena-results/` and `athena_query_results/` expires after 30 days, in the KMS-encrypted, public-access-blocked reporting bucket. The analytics agent logs each statement it runs. **Residual:** the stack does not create or configure an Athena workgroup, so no result location or encryption is enforced by the workgroup |
+| **Evidence** | `scripts/tests/test_athena_result_lifecycle.py`; UNVERIFIED: Athena IAM scoping and query logging are not covered by a test |
 
 ### RPT.T03: Glue Catalog Manipulation
 
@@ -95,7 +97,7 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | Medium |
 | **Affected Components** | AWS Glue Data Catalog, Glue Crawler |
-| **Mitigations** | IAM restrictions on Glue API operations, Glue Catalog resource policies, CloudTrail logging of Glue operations, periodic catalog validation |
+| **Mitigations** | Table writes (`glue:CreateTable`, `glue:UpdateTable`) are held only by the reporting writer function, on the reporting database's tables; the agent and rollup roles hold read and partition actions only. The document-sections crawler merges new columns and logs deletions rather than applying them. Table and column descriptions from the configuration (0.6.17) are written as Glue metadata through the API, collapsed to one line and truncated to Glue's limit, and a comment already in the catalog is not overwritten; CloudTrail logs Glue operations. **Residual:** the stack sets no Glue resource policy and no catalog validation, and configuration descriptions are readable by any principal that can read the catalog |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T04: Evaluation Data Manipulation
@@ -110,7 +112,8 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | S3 (ground truth and evaluation data), Evaluation Lambda |
-| **Mitigations** | RBAC on ground-truth writes: copying a document to the evaluation baseline is Admin/Author, refuses a key with no tracked document, a document still processing and a Test Studio run's document, and changes only that document's evaluation status; test-set label writes are covered under RPT.T07. S3 versioning on ground truth data, evaluation result integrity checks, separate evaluation metrics storage |
+| **Mitigations** | RBAC on ground-truth writes: copying a document to the evaluation baseline is Admin/Author, refuses a key with no tracked document, a document still processing and a Test Studio run's document, and changes only that document's evaluation status; test-set label writes are covered under RPT.T07. S3 versioning on ground truth data, evaluation result integrity checks, separate evaluation metrics storage. When a Test Studio run's per-field metrics are too large for one DynamoDB item they are stored compressed, and any part still too large is dropped while the headline figures are kept; the results page names each panel and metric left out, and `getTestRun` and `compareTestRuns` return their names (`omittedDetail`, `comparisonOmittedDetail`), so a shortened result is not presented as complete. |
+| **Residual risk** | With the evaluation LLM method or a SEMANTIC field's embedding model set to `LambdaHook`, the match verdicts and similarity scores come from the function the profile names, so that function is as much a part of the measuring instrument as the baselines; it is chosen by whoever may edit the profile (PM.T06). |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T05: Discovery Feature — Prompt Injection via Sample Documents
@@ -125,8 +128,8 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | High |
 | **Affected Components** | Discovery Lambda, Amazon Bedrock, Configuration S3 |
-| **Mitigations** | Discovery generates draft configs that require human review before activation, configuration schema validation, RBAC (Admin/Author required; an Author discovers only into an existing profile that is neither `default` nor stack-managed), evaluation testing before production use |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Mitigations** | RBAC (Admin/Author required; an Author discovers only into an existing profile that is neither `default` nor stack-managed; a multi-document discovery zip is stored under a key of its own and its job starts only on a key the upload returned to the same user; `listDiscoveryJobs` and `deleteDiscoveryJob` follow the caller's configuration-profile scope); generated class schemas are validated and saved into the profile the caller names, and discovery does not change which profile is active; section auto-detection returns only a page map (`normalize_detected_sections`: page ranges within the document, each with a label reduced to class-name characters and cut to 64 of them, a bounded number of entries, and every other key the model wrote dropped); evaluation testing before production use. Multi-document discovery holds every request its agent sends under a 25,000,000-byte budget of base64-encoded images, re-encoding the images it carries and refusing, before anything is sent, a request that still does not fit, so a long conversation over many large images fails the cluster with a named limit rather than at Bedrock. While the active profile, or the job's own profile, is hook-only, `startMultiDocDiscovery` and cluster analysis refuse without calling Bedrock, and agentic policy discovery refuses a model other than `LambdaHook`; when the setting cannot be read and no earlier reading is known, the start answers 503 and cluster analysis is retried. **Residual:** a saved result applies to documents processed under that profile from then on, with no separate approval step. Class discovery, auto-split and policy discovery may send sample documents to the LambdaHook a profile names, staged as S3 references the hook reads (see [Lambda Hooks](lambda-hooks.md)) |
+| **Evidence** | `nested/api-resolvers/src/lambda/discovery_upload_resolver/test_hook_only.py::test_a_hook_only_active_profile_refuses_the_start_as_a_400`; `lib/idp_common_pkg/tests/unit/test_multi_doc_discovery_analyze_handler_hook_only.py::test_a_hook_only_profile_is_refused_before_the_agent_is_built`; `lib/idp_common_pkg/tests/unit/test_multi_doc_discovery_analyze_handler_hook_only.py::test_an_unreadable_profile_known_hook_only_is_refused`; `lib/idp_common_pkg/tests/unit/image/test_request_image_payload.py::TestFitRequestImagePayload::test_an_unfittable_request_is_refused_naming_bytes_and_left_unchanged`; UNVERIFIED: the citations cover the hook-only refusals and the shared request-size fit; the RBAC, scope and section-map checks listed above are not matched to a test here |
 
 ### RPT.T06: Test Studio — Uncontrolled Processing Costs
 
@@ -140,8 +143,8 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | Medium |
 | **Affected Components** | Test Studio, processing pipeline, Bedrock, Textract |
-| **Mitigations** | RBAC (Admin/Author required for Test Studio), rate limiting on test submissions, separate test processing tracking, CloudWatch alarms on processing costs |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Mitigations** | RBAC (`startTestRun` and `abortTestRuns` require Admin or Author; draft-label and re-extract runs hold the profile they run under to the caller's `allowedConfigVersions` as `startTestRun` does); a run's documents enter the same queue as every upload and start only within `MaxConcurrentWorkflows`; each run is tracked as its own record, and its metrics and cost come only from its own documents. The workflow concurrency counter that enforces `MaxConcurrentWorkflows` is kept across stack updates: its custom resource's Create adopts an existing count instead of resetting it, and its Delete acts only on a stack delete. Each pre-deployed dataset can be left out with its own stack parameter, and the largest, ExtractBench Pro, is off by default. **Residual:** there is no per-user rate limit on test runs and no cost alarm. A run over the full ExtractBench Pro set processes every page of its documents with the profile's extraction model, so one run is a large Bedrock spend |
+| **Evidence** | `src/lambda/initialize_counter/test_index.py::test_create_adopts_an_existing_counter_without_resetting_it`; `src/lambda/initialize_counter/test_index.py::test_the_cleanup_delete_of_a_renamed_resource_keeps_the_live_counter`; UNVERIFIED: RBAC on test runs and admission through the queue are not matched to a test here |
 
 ### RPT.T07: Ground-Truth Tampering via the Test Set Visual Editor
 
@@ -155,9 +158,9 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | `test_set_resolver` (`getTestSetDocuments`), test-set baseline objects in TestSetBucket, evaluation framework |
-| **Mitigations** | Label writes are authorized server-side in `test_set_resolver`. On authored ground truth an Admin, Author or Annotator may write; on a document with a review copy the resolver refuses an Author every write to the labels (section save, draft, page grouping and re-extract), leaving Admin and the assigned Annotator, and an Annotator is limited to documents assigned to them. Every save, regroup and re-extract writes an **`_editHistory` provenance entry** to the baseline, built by the server from the stored label, and a trail sent by the client is discarded, so a modification is attributable and reviewable rather than anonymous — the key anti-repudiation control here. TestSetBucket CORS permits only GET/HEAD + ranged reads for the browser's presigned fetches, so the browser cannot write objects directly; writes go through the resolver. S3 versioning on the bucket retains prior baseline bytes for recovery. |
-| **Residual risk** | `_editHistory` records that a change happened but nothing *alerts* on baseline mutation, and an Author is legitimately allowed to edit authored ground truth, and an Annotator the labels of the documents assigned to them (that is the feature's purpose), so policy cannot distinguish correction from sabotage. If the stored label cannot be read on a write that does not require one, the trail restarts from that write, with a warning logged. Recommend (1) alerting/reporting on baseline edits for high-value test sets, and (2) treating unexplained accuracy improvements as a signal to diff `_editHistory`. |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Mitigations** | Label writes are authorized server-side in `test_set_resolver`. On authored ground truth an Admin, Author or Annotator may write; on a document with a review copy the resolver refuses an Author every write to the labels (section save, draft, page grouping and re-extract), leaving Admin and the assigned Annotator, and an Annotator is limited to documents assigned to them. Every save, regroup and re-extract writes an **`_editHistory` provenance entry** to the baseline, built by the server from the stored label, and a trail sent by the client is discarded, so a modification is attributable and reviewable rather than anonymous — the key anti-repudiation control here. The browser holds no write permission on TestSetBucket; it writes only to the exact key of a presigned POST the resolver issues for a test-set zip upload (Admin and Author), limited to `application/zip` and a size range; label writes go through the resolver. Adding a zip to a test set skips documents already in the set instead of writing over them, and labels in a zip upload are recorded as uploaded, with any `labelSource` or `_editHistory` they carry removed. A section save writes the section's stored `review` record rather than one sent with the save, and its edit history names every key the save changed. S3 versioning on the bucket retains prior baseline bytes for recovery. The handler that empties the Test Set bucket acts only when the stack itself is deleted, so a stack update that replaces or renames that resource no longer removes test sets and their baselines, and the bucket's zip-extraction trigger is kept the same way. `getTestRun` returns a run's captured configuration only with `includeConfig: true`. |
+| **Residual risk** | `_editHistory` records that a change happened but nothing *alerts* on baseline mutation, and an Author is legitimately allowed to edit authored ground truth, and an Annotator the labels of the documents assigned to them (that is the feature's purpose), so policy cannot distinguish correction from sabotage. If the stored label cannot be read on a write that does not require one, the trail restarts from that write, with a warning logged. Recommend (1) alerting/reporting on baseline edits for high-value test sets, and (2) treating unexplained accuracy improvements as a signal to diff `_editHistory`. Baselines of the pre-deployed datasets come from their public source rather than from an editor (RPT.T09). |
+| **Evidence** | `src/lambda/test_set_bucket_auto_delete/test_index.py::test_the_cleanup_delete_of_a_renamed_resource_keeps_every_test_set`; `src/lambda/test_set_bucket_auto_delete/test_index.py::test_delete_on_a_stack_delete_empties_every_version`; UNVERIFIED: the label-write authorization and `_editHistory` controls are not matched to a test here |
 
 ### RPT.T08: Extended Data Retention via Document Version History
 
@@ -172,8 +175,24 @@ flowchart TD
 | **Severity** | Medium |
 | **Affected Components** | `document_versions_resolver`, versioned S3 output objects, run manifests, `getFilePresignedUrl` |
 | **Mitigations** | Snapshots are bounded by **`DataRetentionInDays`**, so retention is finite and operator-configurable rather than indefinite. `deleteDocumentVersion` is **Admin-only** (server-side enforced), giving an explicit purge path for a specific run. The feature is documented, and the UI surfaces a Version History panel so retained versions are **visible** rather than hidden state. |
-| **Residual risk** | `listDocumentVersions` requires an **assigned group** (`ANY_GROUP`), so the enumerable index of object keys *and* version ids is not reachable by a caller in no group — but every group reaches all of it, which is the axis that still matters here. Reading the bytes now requires an API operation: `CognitoAuthorizedRole` grants **nothing** on the Output bucket, and **no** `s3:GetObjectVersion` on any bucket, so a `?versionId=` fetch goes through `getFilePresignedUrl` or `getFilePresignedUrls`, where the group floor, the bucket allow-list and `document_scope` apply. `document_scope` matches the owning document's `ConfigVersion` against the caller's `allowedConfigVersions`, which refuses a **scoped** caller another profile's version history — a narrowing this entry did not previously have. It refuses an **unscoped** caller nothing, scoping being opt-in per user, so for the default user row version history still widens the practical impact of UI.T06 and the group floor does not narrow that. Recommend scoping `listDocumentVersions` per document rather than per group, which needs the same document-ownership attribute UI.T06's residual asks for — the group floor is the wrong axis for "may this caller see this document's history", and no setting of it supplies one. For redaction workflows, prefer the PII feature's *redact copy and stop* mode (which deletes the original) over manual replace-and-reupload. Deleting a document, whether from the UI, `idp-cli`, the SDK or *redact copy and stop*, purges every version and delete marker of the exact input key as well as the output version history, so a deleted or superseded upload is not left in the versioned Input bucket as a noncurrent version for `DataRetentionInDays`. Re-uploading a file over the same key without deleting the document is different: the earlier upload stays as a noncurrent Input-bucket version until the lifecycle rule expires it. |
+| **Residual risk** | `listDocumentVersions` requires an **assigned group** (`ANY_GROUP`), so the enumerable index of object keys *and* version ids is not reachable by a caller in no group — and an unscoped caller in any group reaches all of it, which is the axis that still matters here. Reading the bytes now requires an API operation: `CognitoAuthorizedRole` grants **nothing** on the Output bucket, and **no** `s3:GetObjectVersion` on any bucket, so a `?versionId=` fetch goes through `getFilePresignedUrl` or `getFilePresignedUrls`, where the group floor, the bucket allow-list and `document_scope` apply. `document_scope` matches the owning document's `ConfigVersion` against the caller's `allowedConfigVersions`, which refuses a **scoped** caller another profile's version history — a narrowing this entry did not previously have. It refuses an **unscoped** caller nothing, scoping being opt-in per user, so for the default user row version history still widens the practical impact of UI.T06 and the group floor does not narrow that. `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions` and `listDocumentHistory` apply the caller's profile scope to the document and refuse a Test Studio run document to a role without Test Studio; what they do not apply is a per-document ownership axis, which needs the same document-ownership attribute UI.T06's residual asks for. The document History keeps upload, run, review and field-edit records, including field values before and after an edit and review notes, for the tracking row's retention across reprocessing and re-uploads; deleting the document deletes them (HITL.T07). For redaction workflows, prefer the PII feature's *redact copy and stop* mode (which deletes the original) over manual replace-and-reupload. Deleting a document, whether from the UI, `idp-cli`, the SDK or *redact copy and stop*, purges every version and delete marker of the exact input key as well as the output version history, so a deleted or superseded upload is not left in the versioned Input bucket as a noncurrent version for `DataRetentionInDays`. Re-uploading a file over the same key without deleting the document is different: the earlier upload stays as a noncurrent Input-bucket version until the lifecycle rule expires it. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+
+### RPT.T09: Pre-Deployed Test Sets Are Downloaded from Public Dataset Repositories
+
+| Attribute | Value |
+|-----------|-------|
+| **Threat ID** | RPT.T09 |
+| **Category** | STRIDE: Tampering |
+| **Description** | Test Studio's pre-deployed test sets are fetched at deployment by deploy-time functions (`FccDatasetDeployerFunction`, `OcrBenchmarkDeployerFunction`, `RvlCdipNmpDeployerFunction` (DocSplit), `W2DatasetDeployerFunction`, and with `EnableTestSetExtractBenchPro=true` `ExtractBenchProDeployerFunction`) from public Hugging Face dataset repositories. What they write — the documents and their expected values, stored as ground-truth baselines — is content chosen by the dataset's publisher and by whoever controls that repository. The documents are later decoded by the processing Lambdas when a test run is started, and the baselines decide the accuracy a run reports. |
+| **Attack Vector** | A dataset repository the stack downloads from is changed, by its owner or by someone who has taken it over, so that a deployment or a later stack update fetches different files: crafted documents, or expected values altered so that a weakened configuration still scores well. |
+| **Impact** | Test sets whose documents or baselines are not the published benchmark, so Test Studio's accuracy figures mislead; files that exercise a parser on the processing path when a run is started (PM.T09). Production documents are not affected. |
+| **Likelihood** | Low |
+| **Severity** | Medium |
+| **Affected Components** | `src/lambda/fcc_dataset_deployer`, `src/lambda/ocr_benchmark_deployer`, `src/lambda/docsplit_testset_deployer`, `src/lambda/w2_dataset_deployer`, `src/lambda/extractbenchpro_dataset_deployer`, Test Set bucket, tracking table test-set rows |
+| **Mitigations** | Downloads are over HTTPS from fixed repository names in the function code; no request or configuration value names the source. The ExtractBench Pro deployer reads every file at one pinned dataset commit (`REVISION` in its `index.py`), so the files cannot change under a fixed release; the `extractbenchpro` profile's classes are committed in this repository, generated from that commit, and are not downloaded. Each deployer's role writes only the Test Set bucket and the tracking table, with the stack's key, and holds no grant on the document buckets. The DocSplit deployer extracts only archive members that stay inside its working directory. A test set's rows record the dataset as their source. Every dataset can be left out with its own stack parameter, and ExtractBench Pro is off by default; turning one off on an existing stack leaves what was deployed in place. |
+| **Residual risk / recommendation** | The other four deployers name no revision, so a deployment that downloads one of them takes the repository's current files; a change upstream reaches the stack without a change to this solution. None of the deployers checks a file against a recorded digest. Treat the pre-deployed sets as third-party content: pin a revision for each before relying on their scores, or turn them off on a stack that must not fetch external content at deployment. |
+| **Evidence** | `src/lambda/extractbenchpro_dataset_deployer/test_index.py::test_deploy_writes_both_sets_and_copies_the_sample`; `src/lambda/extractbenchpro_dataset_deployer/test_index.py::test_an_id_held_by_another_set_is_left_alone_and_nothing_is_claimed`; UNVERIFIED: the pinned commit and the absence of a revision in the other deployers are read from their code, not asserted by a test; whether a test run's documents pass the optional malware gate (PM.T09) is not checked here |
 
 ## 4. Security Controls Summary
 
@@ -181,15 +200,19 @@ flowchart TD
 |---------|---------------|-------------------|
 | **S3 versioning** | Versioning on reporting and ground truth buckets | RPT.T01, RPT.T04, RPT.T07 |
 | **Append-only rollups, prefix-scoped deletes** | Scheduled rollups write each partition once; `s3:DeleteObject` limited to the rollup prefixes (migration purge) and `metering/*` (partition move) | RPT.T01 |
-| **Athena workgroup** | Restricted query result location, IAM scoping | RPT.T02 |
+| **Athena access through stack functions only** | Only the stack's own functions query Athena, on the account's `primary` workgroup; query output expires after 30 days; the stack configures no workgroup, so no result location or encryption is enforced by one | RPT.T02 |
 | **IAM restrictions** | Glue API access restricted to platform roles | RPT.T03 |
 | **RBAC** | Role-based access to evaluation, discovery, test studio, ground-truth editing | RPT.T04, RPT.T05, RPT.T06, RPT.T07 |
 | **Edit provenance** | `_editHistory` entry written on every ground-truth save | RPT.T07 |
-| **Read-only CORS on TestSetBucket** | GET/HEAD + ranged reads only; writes must go through the resolver | RPT.T07 |
+| **No browser write grant on TestSetBucket** | Label writes through the resolver; presigned zip uploads only | RPT.T07 |
 | **Admin-only version delete** | `deleteDocumentVersion` restricted to Admin | RPT.T08 |
 | **Bounded retention** | Document versions retained for `DataRetentionInDays` | RPT.T08 |
 | **Config validation** | Schema validation of discovery-generated configs | RPT.T05 |
-| **Rate limiting** | Test Studio submission limits | RPT.T06 |
+| **Admission control** | Test runs start only within `MaxConcurrentWorkflows`, whose counter is kept across stack updates; no per-user rate limit | RPT.T06 |
+| **Named omissions** | Per-field metrics too large to store are compressed, then dropped by name, with headline figures kept and the omissions returned (`omittedDetail`) | RPT.T04 |
+| **State kept across updates** | Custom-resource Deletes act only on a stack delete or a failed create: the Test Set bucket's contents and trigger and the concurrency counter survive updates | RPT.T06, RPT.T07 |
+| **Per-dataset switches and a pinned revision** | One stack parameter per pre-deployed dataset, ExtractBench Pro off by default and pinned to one dataset commit | RPT.T06, RPT.T09 |
+| **Discovery request bounds** | Discovery agent requests held under the 25,000,000-byte image budget; multi-document discovery refused under a hook-only profile | RPT.T05 |
 | **Audit logging** | CloudTrail for S3, Glue, Athena operations | All |
 
 ## 5. Open Items
@@ -197,5 +220,6 @@ flowchart TD
 | Item | Threat | Status |
 |------|--------|--------|
 | No alerting on ground-truth baseline mutation | RPT.T07 | **Open** — `_editHistory` is recorded but not surfaced/alerted |
-| `listDocumentVersions` has no per-document scope | RPT.T08 | **Open** — an assigned group is required, so a caller in no group is refused; every group still enumerates every document's keys and version ids. Fetching the bytes those ids name is no longer a no-API path (UI.T06's browser grant is gone) and is refused to a caller whose profile scope excludes the document, but the listing itself applies no document scope at all |
+| `listDocumentVersions` applies profile scope but no per-document ownership | RPT.T08 | **Open** — an assigned group is required and the document's profile is checked against the caller's scope; an unscoped caller in any group still enumerates every document's keys and version ids |
 | Version history retains superseded content until retention expiry | RPT.T08 | **Accepted, documented** — use *redact copy and stop* for erasure workflows |
+| Four pre-deployed datasets are downloaded at their repository's current revision, with no digest check | RPT.T09 | **Open** — ExtractBench Pro is pinned to one commit; each dataset can be turned off |

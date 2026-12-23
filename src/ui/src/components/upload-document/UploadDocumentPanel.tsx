@@ -94,6 +94,7 @@ const messages = defineMessages<{
   autoImportLabel: { readonly configId: string };
   autoImportHint: { readonly configId: string };
   autoImportAlreadyImported: { readonly configId: string };
+  autoImportUnavailable: { readonly configId: string };
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
@@ -291,9 +292,16 @@ const messages = defineMessages<{
   autoImportAlreadyImported: {
     id: 'documents.upload.autoImport.alreadyImported',
     defaultMessage:
-      'This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
+      'This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
     description:
-      'Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile.',
+      'Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile.',
+  },
+  autoImportUnavailable: {
+    id: 'documents.upload.autoImport.unavailable',
+    defaultMessage:
+      'The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.',
+    description:
+      "Error when the configuration a sample is tuned for could not be read from the configuration library. The commonest cause is a stack-managed profile outside the user's configuration scope, which has no library copy. {configId} is the profile name; the quoted phrase is the checkbox label above it.",
   },
   resultsTitle: {
     id: 'documents.upload.results.title',
@@ -548,7 +556,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       isJson = true;
     }
     if (!file) {
-      throw new Error(`Could not load configuration '${configId}' from the library`);
+      // Most often a stack-managed profile outside the user's scope, which has no
+      // library copy; getFile also returns null on a failed request.
+      throw new Error(intl.formatMessage(messages.autoImportUnavailable, { configId }));
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);
     if (!parsed || typeof parsed !== 'object') {

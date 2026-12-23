@@ -1266,3 +1266,89 @@ class TestUploadVariantTemplate:
                 IDPClient(region=region).publish.upload_variant_template(
                     str(tmp_path / "does-not-exist.yaml"), "govcloud", region=region
                 )
+
+    def test_a_released_template_with_a_non_ascii_value_is_still_uploaded(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        """This re-uploads a template somebody already published.
+
+        Every release before the ASCII check (template_ascii) carries non-ASCII
+        text, so refusing here would stop ``idp-cli deploy --headless`` and
+        ``--govcloud`` from deploying any of them. The publisher checks what it
+        publishes; this path is deliberately left alone.
+        """
+        region = "us-west-2"
+        bucket = self._bucket(region)
+        path = tmp_path / "idp-govcloud.yaml"
+        # The escape a transformed released template carries.
+        body = 'Description: "a \\u2014 b"\nResources: {}\n'
+        path.write_text(body, encoding="utf-8")
+        with mock_aws():
+            IDPClient(region=region).publish.upload_variant_template(
+                str(path), "govcloud", region=region
+            )
+            s3 = boto3.client("s3", region_name=region)
+            stored = s3.get_object(Bucket=bucket, Key="idp-cli/idp-govcloud.yaml")
+            assert stored["Body"].read() == body.encode("utf-8")
+
+
+def test_a_transformed_template_with_a_non_ascii_value_is_refused(tmp_path):
+    """The headless and GovCloud uploads in ``publish`` check the transform output."""
+    from idp_sdk._core.template_ascii import NonAsciiTemplateError
+    from idp_sdk.operations.publish import _refuse_a_non_ascii_template
+
+    path = tmp_path / "idp-headless.yaml"
+    path.write_text("Description: a → b\nResources: {}\n", encoding="utf-8")
+    with pytest.raises(NonAsciiTemplateError, match="RIGHTWARDS ARROW"):
+        _refuse_a_non_ascii_template(str(path))
+
+    path.write_text("Description: a -> b\nResources: {}\n", encoding="utf-8")
+    _refuse_a_non_ascii_template(str(path))
+    # A missing file is the upload's failure to report, not this check's.
+    _refuse_a_non_ascii_template(str(tmp_path / "absent.yaml"))
+
+
+@pytest.mark.parametrize("variant", ["headless", "govcloud"])
+def test_publish_refuses_a_non_ascii_transformed_template_before_uploading_it(
+    variant, monkeypatch, tmp_path
+):
+    """The call sites in ``build``, not only the helper.
+
+    The transform output is written with the escape ``sam package`` emits, so
+    the raw text is ASCII and only the parsed check sees the em dash.
+    """
+    from unittest.mock import MagicMock
+
+    def transformed(self, source_template, output_path=None, **kw):
+        assert output_path is not None, "publish always names the transform output"
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        with open(output_path, "w", encoding="utf-8") as handle:
+            handle.write('Description: "a \\u2014 b"\nResources: {}\n')
+        return TemplateTransformResult(
+            success=True, input_path=source_template, output_path=output_path
+        )
+
+    s3 = MagicMock()
+    monkeypatch.setattr(
+        pub.PublishOperation, "transform_template_headless", transformed
+    )
+    monkeypatch.setattr(
+        pub.PublishOperation, "transform_template_govcloud", transformed
+    )
+    monkeypatch.setattr(pub.boto3, "client", lambda *a, **k: s3)
+    monkeypatch.setattr(
+        "idp_sdk._core.publish.IDPPublisher", lambda verbose=False: MagicMock()
+    )
+    (tmp_path / "VERSION").write_text("1\n")
+
+    with pytest.raises(IDPStackError, match="U\\+2014 EM DASH"):
+        IDPClient(region=REGION).publish.build(
+            source_dir=str(tmp_path),
+            bucket="b",
+            prefix="p",
+            no_validate=True,
+            **{variant: True},
+        )
+
+    uploaded = [c.args[2] for c in s3.upload_file.call_args_list]
+    assert not any(key.endswith(f"idp-{variant}.yaml") for key in uploaded)

@@ -152,7 +152,7 @@ def test_the_default_plan_fits_its_caps_and_each_arm_sets_its_feature():
         assert expected[arm.name](config), arm.name
         assert config.extraction.model == lp.DEFAULT_FAST_MODEL, arm.name
         assert config.extraction.confidence.mode == "separate", arm.name
-        assert not config.hitl.enabled and not config.use_bda, arm.name
+        assert not config.hitl.enabled and not config.use_aws_blueprints, arm.name
 
 
 def test_retries_are_counted_per_state_entry_across_concurrent_iterations():

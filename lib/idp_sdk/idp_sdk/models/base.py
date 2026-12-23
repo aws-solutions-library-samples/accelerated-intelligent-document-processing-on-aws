@@ -326,7 +326,7 @@ class RerunStep(str, Enum):
     (the beginning) and ``resume`` (the first step that has no output).
     ``scripts/tests/test_run_step_catalog.py`` holds the two lists together.
     Not every step exists in both processing modes: ``assessment`` is a
-    Pipeline-mode step, and in BDA mode ``classification`` and ``extraction``
+    Pipeline-mode step, and in Blueprint mode ``classification`` and ``extraction``
     mean the beginning.
     """
 

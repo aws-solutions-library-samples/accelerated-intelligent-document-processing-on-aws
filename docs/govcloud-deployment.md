@@ -7,9 +7,11 @@ SPDX-License-Identifier: MIT-0
 
 # GovCloud Deployment Guide
 
-Deploy the GenAI IDP Accelerator to AWS GovCloud (`us-gov-west-1` /
-`us-gov-east-1`) with a single `idp-cli` command. There are two deployment
-paths — pick one:
+The GenAI IDP Accelerator officially supports AWS GovCloud (US-West)
+(`us-gov-west-1`). Deployments to AWS GovCloud (US-East) (`us-gov-east-1`)
+may work and are outside official support.
+
+In `us-gov-west-1`, choose either of these `idp-cli` deployment paths.
 
 | | **Web UI: `--govcloud`** (recommended) | **Headless: `--headless`** |
 |---|---|---|
@@ -54,8 +56,14 @@ Install on the machine you build from:
 3. [sam (AWS SAM)](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
 4. Python 3.12 (required to generate templates)
 5. Node.js >=26.0.0 and npm >=10.0.0
-6. A local Docker daemon
-7. The IDP CLI and SDK packages — run `make setup-venv` from the project root
+6. Docker with a running daemon and the buildx plugin: the publish builds every
+   Lambda function's arm64 container image locally, in a docker-container builder
+   named `idp-publish` with BuildKit 0.13 or later (see
+   [Dependencies](./deployment.md#dependencies), and
+   [the remote arm64 builder](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+   for the two optional images an x86_64 host may not build itself)
+7. [uv](https://docs.astral.sh/uv/getting-started/installation/) (the publisher refuses to run without it)
+8. The IDP CLI and SDK packages — run `make setup-venv` from the project root
    to create a `.venv` with everything installed, then
    `source .venv/bin/activate`.
 
@@ -96,13 +104,14 @@ there (`E3006 Resource type 'AWS::CloudFront::Distribution' does not exist in
   (see [Chat in GovCloud](#chat-in-govcloud-non-streaming) below).
 - Remove the streaming endpoint's **handler** (`ChatStreamProcessorFunction`,
   its log group, its Lambda permission, and the IAM statement that granted
-  invoke on it). It runs under the [AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter),
-  which is published **only in the commercial partition** — AWS account IDs do
-  not exist across partitions, so `arn:${AWS::Partition}:` substitution cannot
-  make the layer ARN resolvable and the deploy fails with a 403 on
-  `lambda:GetLayerVersion`. There is no GovCloud LWA publication to point the
-  `LambdaWebAdapterLayerArn` override at, so that parameter is dropped from the
-  GovCloud template too. This does **not** disable chat: the polling transport
+  invoke on it). Its image is built by the `python-lwa` recipe, which runs the
+  function under the [AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter)
+  to serve that Function URL, so the transform removes every function built by
+  that recipe. The deprecated `LambdaWebAdapterLayerArn` parameter, which
+  nothing reads, is dropped from the GovCloud template too. Every other function
+  is an arm64 container image as in the commercial template (except the image
+  bootstrap's own function, which is inline code because it copies the images), and the image bootstrap
+  and the stack's image repository are kept. This does **not** disable chat: the polling transport
   is served by the retained `AgentChatProcessorFunction` /
   `ChatWithDocumentProcessorFunction` via the UI REST API, and the streaming
   function was never in that path.
@@ -179,7 +188,7 @@ token streaming:
   streaming.**
 
 This is auto-detected — the UI streams when a Function URL is configured
-(`VITE_STREAM_URL`) and polls when it is not; no configuration is needed. The
+(`streamUrl` in its `runtime-config.json`) and polls when it is not; no configuration is needed. The
 polling path reuses the Cognito-authed REST API, so it inherits the same
 `ApiGatewayVisibility=PRIVATE` / WAF posture as the rest of the UI. Long agent
 turns are supported (the UI polls for up to 5 minutes).
@@ -198,7 +207,7 @@ available in `us-gov-west-1`, but that specific project shape is not — the API
 rejects it with `ValidationException: Sync project does not support
 video/audio/document modality in Standard Output Configuration`.
 
-`BDAOCRProject` is therefore created only in the commercial partition
+`BDAOCRProjectG2` is therefore created only in the commercial partition
 (condition `ShouldCreateBDAOCRProject`). In GovCloud the project isn't created
 and `BDA_OCR_PROJECT_ARN` is empty; the OCR service raises a clear error *only
 if* `ocr.backend` is actually set to `bda`. Use `ocr.backend: textract` — the
@@ -357,7 +366,8 @@ and operational troubleshooting are covered in
 Common deployment issues:
 
 - **Build failures** — re-run with `--verbose` (publish) to see detailed
-  errors; ensure Docker is running and Node.js >= 26.
+  errors; ensure Docker is running with buildx and Node.js >= 26
+  (`make check-build-tools` reports the Docker, buildx, Node.js, npm and uv toolchain the publish needs).
 - **`E3006` cfn-lint errors during publish/deploy** — a GovCloud-unsupported
   resource type survived the transform; this is a bug worth reporting, not a
   local misconfiguration.

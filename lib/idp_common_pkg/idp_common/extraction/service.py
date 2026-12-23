@@ -107,12 +107,16 @@ logger = logging.getLogger(__name__)
 
 
 class ExtractionInputTooLarge(Exception):
-    """A section's single extraction request exceeded the model's input window.
+    """A section's extraction request was too large to send in one request.
 
-    Raised ``from`` Bedrock's ``ValidationException`` so the Step Functions cause
-    and the document's errors carry an explanation and a remedy instead of the
-    bare "Input is too long for requested model". Deterministic — the class name
-    is deliberately NOT in any retry list (#787).
+    Too large in tokens (the model's input window) or in bytes (Bedrock's total
+    request size, which it reports with the same "Input is too long for
+    requested model" wording, #2567). Raised ``from`` Bedrock's
+    ``ValidationException``, or from the ``RequestImagePayloadTooLarge`` the
+    request-size guard raises before sending, so the Step Functions cause and the
+    document's errors carry an explanation and a remedy, naming whichever limit
+    binds. Deterministic — the class name is deliberately NOT in any retry list
+    (#787).
     """
 
 
@@ -150,6 +154,14 @@ class ExtractionOutputIncomplete(Exception):
     again to stop early again.
     """
 
+
+# The fraction of ``image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES`` at which a
+# Bedrock "Input is too long" on a request whose token estimate fits the window
+# is explained as the request's SIZE rather than its tokens (#2567). The budget
+# keeps Simple-mode images under 25,000,000 bytes and the one measured rejection
+# was at 32.0 MB, so only a request near the budget is plausibly size-bound;
+# below this the more likely cause is a token under-estimate.
+_PAYLOAD_BOUND_FRACTION = 0.8
 
 # The shipped default of ``extraction.confidence.list_batch_size``. The field is
 # ``gt=0`` so it cannot express "unset", and its default is persisted into
@@ -1909,10 +1921,12 @@ class ExtractionService:
         # produces per mode.
         pages_to_attach = sum(1 for pid in sorted_page_ids if pid in document.pages)
         if self.config.extraction.agentic.enabled:
-            effective_image_count = (
-                self._agentic_images_per_request(pages_to_attach, page_texts) * 2
+            attached_per_request = self._agentic_images_per_request(
+                pages_to_attach, page_texts
             )
+            effective_image_count = attached_per_request * 2
         else:
+            attached_per_request = pages_to_attach
             effective_image_count = pages_to_attach
         max_dimension = image.max_dimension_for_image_count(effective_image_count)
 
@@ -1947,11 +1961,76 @@ class ExtractionService:
             page_images.append(image_content)
             loaded_page_ids.append(page_id)
 
+        page_images = self._fit_page_image_payload(
+            page_images, loaded_page_ids, attached_per_request
+        )
+
         t1 = time.time()
         logger.info(f"Time taken to read images: {t1 - t0:.2f} seconds")
 
         self._image_page_ids = loaded_page_ids
         return page_images
+
+    def _fit_page_image_payload(
+        self,
+        page_images: list[Any],
+        page_ids: list[str],
+        attached_per_request: int,
+    ) -> list[Any]:
+        """Hold the pages one request attaches under Bedrock's total request size.
+
+        Bedrock refuses a request whose payload is too large as "Input is too
+        long for requested model" whatever its token count (#2567), and the
+        per-image fit above bounds each page, not the sum. Done here as well as
+        in ``BedrockClient`` because this is where each re-encoded page can be
+        recorded in ``metadata.image_downscale`` — a second entry for a page the
+        per-image fit already changed — and because the agentic (Strands) path
+        sends this pool without going through the client.
+
+        The budget is applied to the ``attached_per_request`` largest pages:
+        the whole section in Simple mode, the shard planner's bound (NOT doubled
+        for re-sent images, unlike the many-image cap) in Advanced mode, so a
+        long section sharded into small requests is not degraded for a request
+        no shard sends. A pool that still does not fit is logged, not refused:
+        the images may not be attached at all (a text-only prompt), and in
+        Simple mode the client's guard refuses the request that would carry them
+        with an error naming the byte limit.
+        """
+        reduced, fit = image.reduce_image_payload(
+            page_images,
+            max_encoded_bytes=image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES,
+            images_per_request=attached_per_request,
+        )
+        if fit is None:
+            return page_images
+        for page_id, image_fit in zip(page_ids, fit.image_fits):
+            if image_fit is None:
+                continue
+            if self._pending_image_fit_metadata is None:
+                self._pending_image_fit_metadata = []
+            self._pending_image_fit_metadata.append(
+                {"page_id": page_id, **image_fit.to_dict()}
+            )
+        if fit.fits:
+            logger.warning(
+                "The page images one extraction request attaches (%s of them) "
+                "were over Bedrock's total request size; %s. Lower "
+                "extraction.image.target_width/target_height to avoid the "
+                "re-encode.",
+                attached_per_request,
+                fit.describe(),
+            )
+        else:
+            logger.warning(
+                "The page images one extraction request attaches (%s of them) "
+                "are over Bedrock's total request size even after the bounded "
+                "re-encode (%s); a request carrying them will be refused. Send "
+                "fewer pages per request or lower extraction.image.target_width/"
+                "target_height.",
+                attached_per_request,
+                fit.describe(),
+            )
+        return reduced
 
     def _initialize_extraction_context(
         self,
@@ -2976,6 +3055,9 @@ class ExtractionService:
         images = 0
         image_tokens = 0
         max_image_dimension = 0
+        image_encoded_bytes = image.request_image_encoded_bytes(
+            [{"content": content or []}]
+        )
         for block in content or []:
             if not isinstance(block, dict):
                 continue
@@ -3002,6 +3084,7 @@ class ExtractionService:
             "pages": pages,
             "images": images,
             "max_image_dimension": max_image_dimension,
+            "image_encoded_bytes": image_encoded_bytes,
         }
         if max_input and estimate > max_input:
             logger.warning(
@@ -3063,6 +3146,7 @@ class ExtractionService:
         path. ``fn`` is ``async`` (``extract_one_shard``): the try must wrap the
         await, not the call that merely creates the coroutine."""
         from idp_common.utils.bedrock_utils import (
+            find_request_image_payload_too_large,
             is_image_request_rejection,
             is_input_token_overflow,
         )
@@ -3070,6 +3154,13 @@ class ExtractionService:
         try:
             return await fn(**kwargs)
         except Exception as e:
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None:
+                msg = self._explain_image_payload(
+                    payload, str(kwargs.get("section_id") or "?"), is_agentic=True
+                )
+                logger.error(msg)
+                raise ExtractionInputTooLarge(msg) from e
             if is_image_request_rejection(e):
                 msg = self._explain_image_rejection(
                     e, str(kwargs.get("section_id") or "?")
@@ -3102,7 +3193,36 @@ class ExtractionService:
             if est.get("estimated_input_tokens") and est.get("max_input_tokens")
             else (f" ({pages} page(s))" if pages else "")
         )
-        if (
+        image_bytes = est.get("image_encoded_bytes") or 0
+        within_window = bool(
+            est.get("estimated_input_tokens")
+            and est.get("max_input_tokens")
+            and est["estimated_input_tokens"] <= est["max_input_tokens"]
+        )
+        # Only a request whose images come near the request-size budget is
+        # plausibly size-bound. A small-image request that fits on estimate is
+        # more likely an UNDER-estimate of its tokens (chars/4 is approximate),
+        # which a larger window does fix, so it keeps the window wording.
+        payload_bound = (
+            within_window
+            and image_bytes
+            >= image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES * _PAYLOAD_BOUND_FRACTION
+        )
+        if payload_bound:
+            # Bedrock words a request whose total SIZE is too large exactly as it
+            # words a context overflow (#2567). When the token estimate fits the
+            # window and the request's images come near the size budget, the size
+            # is the likelier limit, so name it alongside the token figures.
+            size += (
+                " — the estimate is within the model's window, so the limit "
+                "Bedrock applied is most likely the request's total size rather "
+                f"than its tokens: its images came to {image_bytes:,} bytes "
+                "base64-encoded, against the "
+                f"{image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES:,}-byte budget "
+                "the accelerator holds one request's images to, and the request's "
+                "text counts toward Bedrock's limit too."
+            )
+        elif (
             est.get("images", 0) > image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD
             or est.get("max_image_dimension", 0)
             > image.BEDROCK_MANY_IMAGE_MAX_DIMENSION
@@ -3122,6 +3242,12 @@ class ExtractionService:
             )
         if is_agentic and "remedies:" in str(exc).lower():
             advice = ""  # agentic_idp already translated it with its own remedies
+        elif payload_bound:
+            advice = (
+                " Send fewer pages per request (Advanced extraction shards a "
+                "section across requests) or lower extraction.image.target_width "
+                "/ target_height; a model with a larger window does not help."
+            )
         elif is_agentic:
             advice = (
                 " The request exceeded the model's input window even in Advanced "
@@ -3135,6 +3261,32 @@ class ExtractionService:
                 "which shards a section across requests, or split the document."
             )
         return f"Error processing section {section_id}: {exc}{size}{advice}"
+
+    def _explain_image_payload(
+        self, exc: BaseException, section_id: str, *, is_agentic: bool
+    ) -> str:
+        """The message for a request the image-size guard refused (#2567).
+
+        ``exc`` is the ``RequestImagePayloadTooLarge``, whose own text already
+        names the bytes, the budget and the re-encode that was tried. This adds
+        only the mode-specific remedy, and no token figures: the limit that
+        binds is the request's size, which a larger window does not change.
+        """
+        if is_agentic:
+            advice = (
+                " Lower extraction.agentic.max_pages_per_shard or "
+                "extraction.agentic.max_images_per_agent so each request attaches "
+                "fewer pages, or lower extraction.image.target_width / "
+                "target_height."
+            )
+        else:
+            advice = (
+                " Simple extraction sends the whole section as ONE request. Use "
+                "Advanced (agentic) extraction, which shards a section across "
+                "requests, split the document, or lower "
+                "extraction.image.target_width / target_height."
+            )
+        return f"Error processing section {section_id}: {exc}{advice}"
 
     def _explain_image_rejection(self, exc: BaseException, section_id: str) -> str:
         """The message for a Bedrock IMAGE rejection on a section (#994).
@@ -7305,6 +7457,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "reasoning_effort": reasoning_effort,
                 "tool_config": tool_config,
                 "tool_choice": tool_choice,
+                # Streamed: a whole-document extraction can take longer to generate
+                # than the client's read timeout, which bounds a non-streaming
+                # response end to end and so fails every attempt the same way.
+                # Ignored for a Lambda hook or an OpenAI Responses model.
+                "stream": True,
             }
             if output_config is not None:
                 invoke_kwargs["output_config"] = output_config
@@ -7326,9 +7483,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # and must not be remembered as a schema rejection.
                 from idp_common.utils.bedrock_utils import (
                     is_content_filter_block,
+                    is_image_request_rejection,
+                    is_input_token_overflow,
                 )
 
                 if is_content_filter_block(exc):
+                    raise
+                # Nor is a request Bedrock refused as too long (in tokens or in
+                # bytes, which it words the same way) or over its images: removing
+                # the output format leaves the same pages and text, so the retry
+                # is refused identically, at the cost of a second request, and it
+                # would be remembered as a schema rejection that never happened
+                # (#2601). Raised as it is, so the section's handler explains it.
+                if is_input_token_overflow(exc) or is_image_request_rejection(exc):
                     raise
                 message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
                 logger.warning(
@@ -7945,6 +8112,21 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         self._class_schema,
                         skip_grounded=True,
                     )
+                    # Only when the alert paths index the merged rows: shard-local
+                    # alerts cannot be matched to a merged path, and each shard
+                    # already reconciled its own rows (_ground_shard_assessment).
+                    if alert_rows_are_global:
+                        from idp_common.assessment.repeated_text_confidence import (
+                            apply_reconciled_alerts,
+                            reconcile_repeated_text_confidence,
+                        )
+
+                        merged_assessment_alerts = apply_reconciled_alerts(
+                            merged_assessment_alerts,
+                            reconcile_repeated_text_confidence(
+                                grounded, extracted_fields, page_data_by_page
+                            ),
+                        )
             except Exception as e:  # noqa: BLE001 - grounding is advisory
                 logger.warning(
                     "OCR geometry grounding failed for in-shard assessment "
@@ -8028,6 +8210,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             enrich_assessment_with_thresholds,
         )
         from idp_common.assessment.service import AssessmentService
+        from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
         # Which list fields still have unscored rows?
         targets = {
@@ -8109,6 +8292,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # rest of ``extracted_fields`` unsliced, so that is reserved as the fixed
             # part of each call's output.
             fixed_results = {k: v for k, v in extracted_fields.items() if k != field}
+            retry_scope: dict[str, Any] = extracted_fields
             batch_size = compute_token_aware_batch_size(
                 confidence_cfg.model,
                 rows,
@@ -8116,15 +8300,33 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 configured_batch_size,
                 fixed_results=fixed_results,
             )
-            if split_stats["derived_batch_size"] is None:
-                split_stats["derived_batch_size"] = batch_size
-            esc_batch = (
-                compute_token_aware_batch_size(
-                    escalation_model,
+            if batch_size == CONFIDENCE_DOES_NOT_FIT:
+                # #2805: the other fields leave no room for one row, so every
+                # retry call carrying them would truncate. The rung keeps only
+                # this field's rows, so send the rows on their own.
+                retry_scope = {field: rows}
+                fixed_results = {}
+                batch_size = compute_token_aware_batch_size(
+                    confidence_cfg.model,
                     rows,
                     geometry_mode,
                     configured_batch_size,
-                    fixed_results=fixed_results,
+                )
+            if split_stats["derived_batch_size"] is None:
+                split_stats["derived_batch_size"] = batch_size
+            # A smaller-cap escalation model can find the fixed part does not fit
+            # even where the primary did. Keep the one-row floor there rather than
+            # letting the ladder fall back to the PRIMARY model's batch size.
+            esc_batch = (
+                max(
+                    1,
+                    compute_token_aware_batch_size(
+                        escalation_model,
+                        rows,
+                        geometry_mode,
+                        configured_batch_size,
+                        fixed_results=fixed_results,
+                    ),
                 )
                 if escalation_one_call is not None
                 else batch_size
@@ -8133,7 +8335,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # model escalation for whatever still truncates.
             merged_assessment, _field_alerts, _metering, _dur = _retry_missing_rows(
                 _one_call,
-                extraction_results=extracted_fields,
+                extraction_results=retry_scope,
                 big_field=field,
                 merged_assessment=merged_assessment,
                 merged_alerts=new_alerts,
@@ -8254,6 +8456,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         tool_used = False
         table_stats = None
         shard_conflicts = None
+        shard_dropped_rows = None
         merged_assessment = None
         merged_assessment_alerts = None
         alert_rows_shard_local = False
@@ -8275,6 +8478,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 table_stats = self._normalize_table_parsing_stats(table_stats)
             # Scalar conflicts surfaced by sharded concurrent extraction.
             shard_conflicts = result.metering.pop("_shard_scalar_conflicts", None)
+            # Phantom list rows the shard merge dropped, one record per field and
+            # shard (#2800). Popped so it does not leak into metering.
+            shard_dropped_rows = result.metering.pop("_shard_dropped_rows", None)
             # Per-field confidence/bbox assessment collated from in-shard
             # assessment (integrated-assessment feature). Popped here so it does
             # not leak into metering; emitted as explainability_info below.
@@ -8525,6 +8731,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # extraction (two shards disagreed on a scalar; first value kept).
         if shard_conflicts:
             metadata["shard_scalar_conflicts"] = shard_conflicts
+        # Phantom continuation rows the shard merge dropped (#2800): field, shard,
+        # its pages and the count, so a row count that differs from the shards'
+        # own output is accounted for.
+        if shard_dropped_rows:
+            metadata["shard_dropped_rows"] = shard_dropped_rows
 
         # Apply BLANK vs MISSING field handling (no-op unless configured + declared).
         fields_for_output, missing_fields_report = self._apply_missing_field_handling(
@@ -8849,6 +9060,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     document.metering, failed_run_metering
                 )
             from idp_common.utils.bedrock_utils import (
+                find_request_image_payload_too_large,
                 is_content_filter_block,
                 is_image_request_rejection,
                 is_input_token_overflow,
@@ -8861,6 +9073,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return self._handle_content_filtered(
                     document, section, section_info, section_id, t0, e
                 )
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None:
+                # The request-size guard refused the images before Bedrock could
+                # (#2567). Ahead of the image-rejection branch, which also claims
+                # it but would explain pixels, and raised as an input that is too
+                # large — which it is — with the byte budget named, not tokens.
+                error_msg = self._explain_image_payload(
+                    payload,
+                    section_id,
+                    is_agentic=bool(self.config.extraction.agentic.enabled),
+                )
+                logger.error(error_msg)
+                document.errors.append(error_msg)
+                raise ExtractionInputTooLarge(error_msg) from e
             if is_image_request_rejection(e):
                 # Checked FIRST so the image case can never be absorbed by the
                 # overflow branch as Bedrock's wording evolves: the two families
@@ -9258,7 +9484,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
                 shard_assessment = result.get("assessment") or {}
                 if ground_in_shard:
-                    self._ground_shard_assessment(
+                    reconciled = self._ground_shard_assessment(
                         assessment=shard_assessment,
                         extracted_fields=extraction_results,
                         payload=payload,
@@ -9266,6 +9492,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         section_info=section_info,
                         geometry_mode=geometry_mode,
                     )
+                    if reconciled:
+                        # The shard's alerts index the shard's own rows, as the
+                        # reconciled paths do, so they are rebuilt here, before
+                        # the merge offsets either.
+                        from idp_common.assessment.repeated_text_confidence import (
+                            apply_reconciled_alerts,
+                        )
+
+                        result["alerts"] = apply_reconciled_alerts(
+                            result.get("alerts"), reconciled
+                        )
                 # Prune assessment rows for phantom DATA rows in lockstep with
                 # what the merge drops from the data, so the persisted (already
                 # grounded) per-shard assessment stays index-aligned with the
@@ -9294,7 +9531,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         document: Document,
         section_info: SectionInfo,
         geometry_mode: str,
-    ) -> None:
+    ) -> list[dict[str, Any]]:
         """Ground ONE shard's per-field assessment against ONLY its own pages.
 
         Loads OCR ``pageData.json`` for just the shard's page slice (keyed by the
@@ -9305,9 +9542,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         appear on its own pages, so cross-page false matches are avoided. Row-order
         disambiguation of repeated values is naturally scoped to the shard's rows.
         Best-effort: grounding never fails the shard's assessment.
+
+        Then reconciles list-row scores the model read off another line with the
+        same text (``reconcile_repeated_text_confidence``) and returns those
+        records, so the caller can rebuild the shard's alerts to match; an empty
+        list when nothing was reconciled or grounding did not run.
         """
         if not assessment:
-            return
+            return []
         try:
             from idp_common.assessment.ocr_grounding import (
                 ground_assessment_geometry,
@@ -9325,7 +9567,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 document.pages, shard_page_ids, page_offset=page_start
             )
             if not page_data_by_page:
-                return
+                return []
             # Observability: grounding is pure-CPU value→OCR-line matching; on a
             # large table it used to run for minutes SILENTLY (the exact-index fast
             # path now keeps it ~seconds, but log the size + duration so a
@@ -9352,6 +9594,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 time.time() - _t0,
                 geometry_mode,
             )
+            from idp_common.assessment.repeated_text_confidence import (
+                reconcile_repeated_text_confidence,
+            )
+
+            return reconcile_repeated_text_confidence(
+                assessment, extracted_fields, page_data_by_page
+            )
         except Exception as e:  # noqa: BLE001 - grounding is advisory
             logger.warning(
                 "In-shard OCR grounding failed for pages %s-%s (keeping ungrounded): %s",
@@ -9359,6 +9608,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 payload.get("page_end"),
                 e,
             )
+            return []
 
     def _assess_single_agent(
         self,
@@ -9900,6 +10150,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         extracted_fields = structured_data.model_dump(mode="json")
         if conflicts:
             merged_metering["_shard_scalar_conflicts"] = conflicts
+        # The merge wrote the shard count and page ranges (#2801). The shards ran
+        # in the Distributed Map, whose MaxConcurrency is set in the state machine
+        # rather than anywhere this code can read, so no parallelism is claimed.
+        shard_trace = merged_metering.get("_shard_process_trace")
+        if isinstance(shard_trace, dict):
+            shard_trace["runtime"] = "step_functions"
         parsing_succeeded = True
 
         # Same validation/escalation + completeness as the in-process path.

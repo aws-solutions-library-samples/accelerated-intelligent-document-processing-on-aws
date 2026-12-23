@@ -5,7 +5,7 @@
 Unit tests for `BDABlueprintCreator`, the client wrapper that creates and maintains
 the Bedrock Data Automation blueprints a BDA-mode deployment extracts against.
 
-A blueprint *is* the extraction contract in BDA mode: the project's
+A blueprint *is* the extraction contract in Blueprint mode: the project's
 `customOutputConfiguration.blueprints` list decides which document types are
 recognised and what fields come back. So the failures that matter here are not crashes
 but **quiet wrong writes to that list** — a blueprint dropped from it, a stage or
@@ -45,9 +45,9 @@ import botocore.session
 import pytest
 from botocore.exceptions import ClientError
 
-from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
+from idp_common.blueprints.bda_backend import BDABlueprintCreator
 
-MODULE = "idp_common.bda.bda_blueprint_creator"
+MODULE = "idp_common.blueprints.bda_backend"
 
 SCHEMA = {"class": "Invoice", "properties": {"total": {"type": "string"}}}
 
@@ -472,6 +472,138 @@ class TestBulkUpdateDataAutomationProject:
         creator.bedrock_client.get_data_automation_project.side_effect = _client_error()
         with pytest.raises(ClientError):
             creator.bulk_update_data_automation_project("arn:p", [])
+
+
+def _blueprint_item_shape():
+    """``BlueprintItem``, the element of ``customOutputConfiguration.blueprints``,
+    as the botocore model declares it for ``UpdateDataAutomationProject``."""
+    service = botocore.session.get_session().get_service_model(
+        "bedrock-data-automation"
+    )
+    update = service.operation_model("UpdateDataAutomationProject").input_shape
+    return update.members["customOutputConfiguration"].members["blueprints"].member
+
+
+def _a_value_for(shape) -> str:
+    """A value the model accepts for a string member: its first enum value, or a
+    plain string when it declares none."""
+    return shape.enum[0] if shape.enum else "3"
+
+
+#: The members a project's blueprint entry may carry besides its ARN, from the
+#: model (``blueprintStage``, ``blueprintVersion``). Asserted non-empty below,
+#: because an empty derivation would leave the test below asserting nothing.
+OPTIONAL_BLUEPRINT_MEMBERS: tuple[str, ...] = tuple(
+    name
+    for name in _blueprint_item_shape().members
+    if name not in _blueprint_item_shape().required_members
+)
+
+
+@pytest.mark.unit
+class TestBulkUpdateAgainstTheServiceModel:
+    """The request ``bulk_update_data_automation_project`` sends, checked by a
+    botocore ``Stubber`` on a real ``bedrock-data-automation`` client, so every
+    parameter is validated against the service model rather than accepted by a
+    ``MagicMock``.
+
+    The sync (``BDABlueprintService._process_single_class``) creates a version
+    only for a class whose schema changed; an unchanged class reaches this method
+    as ``{"blueprintArn": ..., "blueprintVersion": None}``. The project entry for
+    such a blueprint must go back exactly as the project holds it. The model
+    documents ``blueprintVersion`` only as "Blueprint Version" and says nothing
+    about what an omitted one selects, so the property pinned is the one the code
+    controls: a field the caller did not state is not changed.
+    """
+
+    PROJECT_ARN = (
+        "arn:aws:bedrock:us-west-2:123456789012:data-automation-project/abcdef"
+    )
+    BLUEPRINT_ARN = "arn:aws:bedrock:us-west-2:123456789012:blueprint/111111"
+
+    def _stubbed(self, existing_entry: dict):
+        from datetime import datetime, timezone
+
+        from botocore.stub import Stubber
+
+        with patch(f"{MODULE}.boto3.client"):
+            creator = BDABlueprintCreator(region="us-west-2")
+        client = botocore.session.get_session().create_client(
+            "bedrock-data-automation",
+            region_name="us-west-2",
+            aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+            aws_secret_access_key="EXAMPLEKEYEXAMPLEKEYEXAMPLEKEY",
+        )
+        creator.bedrock_client = client
+        stubber = Stubber(client)
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        project = {
+            "projectArn": self.PROJECT_ARN,
+            "creationTime": now,
+            "lastModifiedTime": now,
+            "projectName": "idp",
+            "status": "COMPLETED",
+            "projectStage": "LIVE",
+            "projectDescription": "desc",
+            "standardOutputConfiguration": {"document": {}},
+            "overrideConfiguration": {"document": {"splitter": {"state": "ENABLED"}}},
+            "customOutputConfiguration": {"blueprints": [existing_entry]},
+        }
+        stubber.add_response(
+            "get_data_automation_project",
+            {"project": project},
+            {"projectArn": self.PROJECT_ARN, "projectStage": "LIVE"},
+        )
+        return creator, stubber, project
+
+    def _expect_update(self, stubber, project, blueprints):
+        stubber.add_response(
+            "update_data_automation_project",
+            {"projectArn": self.PROJECT_ARN},
+            {
+                "projectArn": self.PROJECT_ARN,
+                "projectDescription": project["projectDescription"],
+                "projectStage": project["projectStage"],
+                "customOutputConfiguration": {"blueprints": blueprints},
+                "standardOutputConfiguration": project["standardOutputConfiguration"],
+                "overrideConfiguration": project["overrideConfiguration"],
+            },
+        )
+
+    def _pinned_entry(self) -> dict:
+        shape = _blueprint_item_shape()
+        entry = {"blueprintArn": self.BLUEPRINT_ARN}
+        for name in OPTIONAL_BLUEPRINT_MEMBERS:
+            entry[name] = _a_value_for(shape.members[name])
+        return entry
+
+    def test_the_model_declares_optional_members_to_keep(self):
+        assert "blueprintVersion" in OPTIONAL_BLUEPRINT_MEMBERS
+
+    def test_an_unchanged_blueprint_keeps_the_projects_pinned_entry(self):
+        existing = self._pinned_entry()
+        creator, stubber, project = self._stubbed(dict(existing))
+        self._expect_update(stubber, project, [existing])
+
+        with stubber:
+            creator.bulk_update_data_automation_project(
+                self.PROJECT_ARN,
+                [{"blueprintArn": self.BLUEPRINT_ARN, "blueprintVersion": None}],
+            )
+            stubber.assert_no_pending_responses()
+
+    def test_a_new_version_replaces_the_pinned_one(self):
+        existing = self._pinned_entry()
+        creator, stubber, project = self._stubbed(dict(existing))
+        expected = dict(existing, blueprintVersion="4")
+        self._expect_update(stubber, project, [expected])
+
+        with stubber:
+            creator.bulk_update_data_automation_project(
+                self.PROJECT_ARN,
+                [{"blueprintArn": self.BLUEPRINT_ARN, "blueprintVersion": "4"}],
+            )
+            stubber.assert_no_pending_responses()
 
 
 @pytest.mark.unit

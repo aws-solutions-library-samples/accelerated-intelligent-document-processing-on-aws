@@ -73,11 +73,12 @@ import base64
 import json
 import logging
 import os
-import re
 import uuid
 from decimal import Decimal
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
+
+from idp_common.cognito_groups import groups_from_claim, is_unreadable_claim
 
 logger = logging.getLogger(__name__)
 
@@ -340,45 +341,12 @@ class _DecimalEncoder(json.JSONEncoder):
 def _coerce_groups(groups: Any) -> List[str]:
     """Normalize a ``cognito:groups`` claim into a list of group names.
 
-    Handles every shape we have observed across authorizer types:
-    - ``None`` / missing                          -> ``[]``
-    - list (AppSync)                               -> unchanged (stringified)
-    - ``"Admin"`` (single group)                   -> ``["Admin"]``
-    - ``"Admin,Author"`` (REST API Cognito authorizer, comma-joined) -> ``["Admin", "Author"]``
-    - ``"[Admin Author]"`` (HTTP API JWT authorizer flattened array) -> ``["Admin", "Author"]``
-    - ``"[]"`` (empty bracketed)                   -> ``[]``
-    - ``'["Admin","Author"]'`` (JSON-encoded list) -> ``["Admin", "Author"]``
+    The parser is :func:`idp_common.cognito_groups.groups_from_claim`, shared with
+    :mod:`idp_common.document_scope`; its docstring lists every shape accepted
+    (list, REST comma-joined, HTTP API bracketed, JSON-encoded list, empty) and
+    what a malformed value yields.
     """
-    if groups is None:
-        return []
-    if isinstance(groups, list):
-        return [str(g) for g in groups]
-    if isinstance(groups, str):
-        s = groups.strip()
-        if not s:
-            return []
-        # Bracket-wrapped form from the HTTP API JWT authorizer.
-        if s.startswith("[") and s.endswith("]"):
-            inner = s[1:-1].strip()
-            if not inner:
-                return []
-            # Try JSON first (handles '["Admin","Author"]'), then fall back to
-            # the authorizer's space-separated, unquoted form ('[Admin Author]').
-            try:
-                parsed = json.loads(s)
-                if isinstance(parsed, list):
-                    return [str(g) for g in parsed]
-            except (ValueError, TypeError):
-                pass
-            return [g.strip().strip('"') for g in inner.split() if g.strip()]
-        # REST API Cognito User Pools authorizer joins groups with commas (and
-        # may use newlines/spaces). Split on any of those.
-        if any(sep in s for sep in (",", "\n", " ")):
-            return [g.strip().strip('"') for g in re.split(r"[,\n ]+", s) if g.strip()]
-        # Bare single group name.
-        return [s]
-    # Unknown type — best effort.
-    return [str(groups)]
+    return groups_from_claim(groups)
 
 
 def _is_appsync_event(event: Dict[str, Any]) -> bool:
@@ -425,6 +393,33 @@ def _verified_claims(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _presented_id_token(event: Dict[str, Any]) -> str:
+    """The raw ID token the request presented in its ``Authorization`` header.
+
+    The REST API's Cognito authorizer reads this header
+    (``IdentitySource: method.request.header.Authorization``) and validates the token
+    before the dispatcher runs; the web UI and the SDK send the token bare, and a
+    ``Bearer`` prefix is accepted as well. Header names are matched without regard
+    to case, because a REST API passes them as the client spelled them and an HTTP
+    API lower-cases them. ``""`` when there is no such header.
+
+    The value is a credential: it is put in the resolver event as
+    ``identity.idToken`` (see :func:`normalize_event`) and must never be logged.
+    """
+    headers = event.get("headers") if isinstance(event, dict) else None
+    if not isinstance(headers, dict):
+        return ""
+    for name, value in headers.items():
+        if isinstance(name, str) and name.lower() == "authorization":
+            if not isinstance(value, str):
+                return ""
+            value = value.strip()
+            if value[:7].lower() == "bearer ":
+                value = value[7:].strip()
+            return value
+    return ""
+
+
 def _principal_names(claims: Dict[str, Any]) -> List[str]:
     """Every identifier a claim set offers for the principal it describes.
 
@@ -467,7 +462,17 @@ def _refuse_if_contradicts_verified(
     if not isinstance(asserted_claims, dict):
         asserted_claims = {}
 
-    extra_groups = set(_coerce_groups(asserted_claims.get("cognito:groups"))) - set(
+    asserted_groups = asserted_claims.get("cognito:groups")
+    if is_unreadable_claim(asserted_groups) and asserted_groups != (
+        verified_claims.get("cognito:groups")
+    ):
+        # A groups claim that names nothing readable is still an assertion the
+        # token does not back; read as "no groups" it would pass this check.
+        raise CallerIdentityRefused(
+            "Unauthorized: the event asserts a group claim that cannot be read "
+            "and is not the claim the verified token carries"
+        )
+    extra_groups = set(_coerce_groups(asserted_groups)) - set(
         _coerce_groups(verified_claims.get("cognito:groups"))
     )
     if extra_groups:
@@ -548,6 +553,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
     "identity", "info"}`` with ``identity`` built from the **verified** claims and
     ``identity.claims['cognito:groups']`` restored to a list.
 
+    ``identity.idToken`` is the raw ID token from the request's ``Authorization``
+    header, which the gateway's authorizer validated (``""`` when the event carries
+    no verified claims). Most resolvers ignore it; one that must not trust
+    ``identity.claims`` from its invoker — because ``lambda:InvokeFunction`` on it is
+    enough to write them — verifies this token itself with
+    :func:`idp_common.cognito_id_token.verify_id_token` and reads the caller from the
+    verified claims. It is a credential and must never be logged.
+
     An event that carries its own ``identity`` is handled by the rule in this
     module's docstring, and only these three things can happen to it:
 
@@ -618,6 +631,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
             "username": email,  # AppSync uses email as identity.username
             "sub": jwt_claims.get("sub", ""),
             "sourceIp": (rc.get("http") or {}).get("sourceIp"),
+            # The raw ID token the authorizer validated, for a resolver that
+            # verifies the caller itself rather than trusting ``claims`` (the
+            # Workflow API does: a direct invoke can write any ``claims``, but not
+            # a token the user pool signed). Only when the gateway verified the
+            # request; ``""`` otherwise. A credential: never log it. Resolvers
+            # that log their event use ``sanitize_event_for_logging``, which
+            # redacts the whole ``identity`` subtree.
+            "idToken": _presented_id_token(event) if verified is not None else "",
         },
         "info": {"fieldName": field},
         # Preserve the original event for handlers that need raw HTTP context.

@@ -89,6 +89,20 @@ describe('History › Field Edits', () => {
     expect(rows[3].at).toBe('2026-10-22T09:00:00Z');
   });
 
+  it('lists a key a save changed outside the extracted values, with no values', () => {
+    const entry = {
+      timestamp: '2026-10-22T10:00:00Z',
+      editedBy: 'alice',
+      predictionEdits: { changedFields: [], changeCount: 0, diffs: {}, otherChangedKeys: ['document_class', 'metadata'] },
+    };
+    const rows = fieldEditRows(savedWith([entry]));
+    expect(rows.map((r) => [r.field, r.hasValues, r.appliesTo])).toEqual([
+      ['document_class', false, 'Prediction'],
+      ['metadata', false, 'Prediction'],
+    ]);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2);
+  });
+
   it('adds no row for an entry that changed no field', () => {
     const confirmed = { timestamp: '2026-10-22T10:00:00Z', editedBy: 'ann', source: 'annotation-review' };
     expect(fieldEditRows(savedWith([confirmed]))).toEqual([]);

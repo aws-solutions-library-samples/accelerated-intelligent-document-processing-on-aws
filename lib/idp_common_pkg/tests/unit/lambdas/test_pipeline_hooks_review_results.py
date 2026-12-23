@@ -11,6 +11,7 @@ event it always got, and a hook cannot change which results the run carries.
 """
 
 import importlib
+import io
 import json
 import os
 import sys
@@ -67,6 +68,12 @@ class _S3:
 
     def put_object(self, **kwargs):
         self.puts.append(kwargs)
+
+    def get_object(self, Bucket, Key):  # noqa: N803 - boto3's keyword names
+        """The body the dispatcher reads to check a returned document's identity:
+        this document's, which every wrapper in this file names."""
+        body = json.dumps({"id": DOC_KEY, "input_key": DOC_KEY}).encode("utf-8")
+        return {"Body": io.BytesIO(body)}
 
 
 def _dispatch(mod, monkeypatch, document, *, rows=None, hook_result=None):
