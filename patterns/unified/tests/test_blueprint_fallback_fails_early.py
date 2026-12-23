@@ -137,6 +137,19 @@ def test_ocr_refuses_before_any_ocr_call(ocr_module):
     assert "Amazon Textract Insights" in str(error)
 
 
+def test_ocr_refuses_a_document_that_has_no_pages_yet(ocr_module):
+    """A document reaches OCR with no pages, since OCR creates them; that is the
+    ordinary case, and the one a live run showed slipping through to
+    classification when only pages already present were examined."""
+    doc = _document()
+    doc.pages = {}
+    service, error = _run_ocr(
+        ocr_module, doc, _config("lending-package-textract-insights")
+    )
+    service.assert_not_called()
+    assert error is not None
+
+
 def test_ocr_runs_for_a_blueprint_profile_with_pipeline_prompts(ocr_module):
     """The control: a profile that can fall back still reaches the OCR service."""
     service, error = _run_ocr(

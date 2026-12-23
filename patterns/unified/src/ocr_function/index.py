@@ -296,7 +296,10 @@ def _handle(event, context):
     # succeed, so it fails here, before any OCR is paid for, with the profile, the
     # service and the remedy rather than a missing-prompt error at classification
     # (#2891). Not when every page is already classified: then nothing needs one.
-    if any(not (page.classification or "").strip() for page in document.pages.values()):
+    # A document arriving at OCR usually has no pages yet (OCR creates them), and
+    # that is the case this is for.
+    pages = list(document.pages.values())
+    if not pages or any(not (page.classification or "").strip() for page in pages):
         fallback_error = blueprint_fallback_error(config, config_version)
         if fallback_error is not None:
             logger.error(str(fallback_error))
