@@ -920,9 +920,22 @@ def ensure_artifacts_bucket(
     region: str,
     console: Optional[Console] = None,
     make_public: bool = False,
+    bucket: Optional[str] = None,
+    s3_client: Any = None,
 ) -> str:
     """Auto-generate the per-account artifacts bucket name and create it
     if missing. Returns the bucket name.
+
+    With ``bucket`` (an explicit ``--bucket-basename`` already resolved to its
+    full name), that bucket is created if missing, with the same settings a
+    new default bucket gets, and an existing one is used exactly as it is: no
+    owner check (an explicit bucket may be shared from another account), and
+    its policy and Block Public Access settings are left alone. Every publish
+    step that writes to the bucket, including the remote arm64 builder's input
+    staging, runs after this (:meth:`FeaturePublisher.publish` calls it before
+    its first write), so a publish to a new bucket name no longer fails with
+    ``NoSuchBucket`` part-way through (#2885). ``s3_client`` is the client to
+    use; one is created for ``region`` when omitted.
 
     Mirrors `idp-cli deploy --from-code` for the bucket name so the same
     bucket can host both flows.
@@ -952,24 +965,42 @@ def ensure_artifacts_bucket(
         BucketOwnerEnforced, which rejects ACLs entirely).
     """
     cons = console or Console()
-    sts = boto3.client("sts", region_name=region)
-    account_id = sts.get_caller_identity()["Account"]
-    bucket = default_artifacts_bucket(account_id, region)
-    s3 = boto3.client("s3", region_name=region)
-    # The name is this account's, but a bucket that already exists counts only
-    # if this account owns it: every request below carries ExpectedBucketOwner.
-    bind_expected_bucket_owner(s3, bucket, account_id)
+    s3 = s3_client or boto3.client("s3", region_name=region)
+    explicit = bucket is not None
+    account_id: Optional[str] = None
+    if bucket is None:
+        sts = boto3.client("sts", region_name=region)
+        account_id = sts.get_caller_identity()["Account"]
+        bucket = default_artifacts_bucket(account_id, region)
+        # The name is this account's, but a bucket that already exists counts
+        # only if this account owns it: every request below carries
+        # ExpectedBucketOwner.
+        bind_expected_bucket_owner(s3, bucket, account_id)
     bucket_created = False
     try:
-        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account_id)
+        if account_id:
+            s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account_id)
+        else:
+            s3.head_bucket(Bucket=bucket)
         cons.log(
             f"[green]✓[/green] using existing artifacts bucket [bold]{bucket}[/bold]"
         )
+        if explicit:
+            return bucket
     except Exception as exc:
         msg = str(exc)
-        if is_forbidden(exc):
+        if account_id and is_forbidden(exc):
             # Never fall back to another bucket name: publishing stops here.
             raise BucketNotOwnedError(bucket, account_id) from exc
+        if explicit and is_forbidden(exc):
+            # An explicit bucket that exists but cannot be listed by this
+            # identity, such as one shared from another account: used as it
+            # always was, with the later writes as the test of access.
+            cons.log(
+                f"[dim]Artifacts bucket {bucket} exists but HeadBucket was "
+                "denied; using it as given.[/dim]"
+            )
+            return bucket
         if "404" in msg or "NoSuchBucket" in msg or "Not Found" in msg:
             cons.log(f"[yellow]▸ creating artifacts bucket {bucket}[/yellow]")
             try:
