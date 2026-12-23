@@ -879,7 +879,7 @@ terraform-check: ## Translate template.yaml to Terraform offline, init + validat
 # binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
-	tests/test_forget_old.py
+	tests/test_forget_old.py tests/test_aws_mappers_storage.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
     scripts/tests/test_terraform_stale_dependency_cycle.py \
     scripts/tests/test_terraform_plan_check.py
@@ -2197,6 +2197,25 @@ PREMERGE_ARGS ?=
 .PHONY: premerge
 premerge: ## Run the full CI gate set (SHARED_GATES) locally, before merging
 	@python3 scripts/premerge.py $(PREMERGE_ARGS)
+
+# The same gates, or one target, on the remote gate runner (a CodeBuild project in
+# a development account) instead of this machine: the working tree is uploaded, the
+# log streams here, result files land in test-reports/remote/<run id>/, and the exit
+# code is the gate's. A developer tool, not a CI gate. Configure once with
+# `python3 scripts/remote_gate.py configure --account <id> --region <region>`; see
+# scripts/sdlc/docs/REMOTE_GATE_RUNNER.md. REMOTE_GATE_ARGS passes client options
+# (--compute-type, --timeout-minutes, --env KEY=VALUE).
+REMOTE_GATE_ARGS ?=
+.PHONY: premerge-remote remote-gate
+premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
+
+# TARGET reaches the client through the environment rather than the command line,
+# so a value holding quotes (COVERAGE_ARGS='--only scripts') arrives intact.
+remote-gate: export REMOTE_GATE_TARGET = $(TARGET)
+remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
+	@test -n "$$REMOTE_GATE_TARGET" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS)
 
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."
