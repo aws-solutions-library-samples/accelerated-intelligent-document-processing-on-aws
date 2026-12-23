@@ -283,3 +283,66 @@ def test_check_retention_shows_noncurrent_and_unevaluable_rows(
     assert result.exit_code == 1
     assert "cannot evaluate" in result.output
     assert "Not checked: rule filters" in result.output
+
+
+class TestRewriteDependencies:
+    def _invoke(self, runner, tmp_path, *extra, result=None):
+        client = MagicMock()
+        client.terraform.rewrite_dependencies.return_value = result or (
+            TerraformMigrationStepResult(
+                phase="rewrite-dependencies",
+                applied=False,
+                ok=True,
+                changes=["remove 3 recorded dependencies"],
+            )
+        )
+        with patch("idp_sdk.IDPClient", return_value=client):
+            out = runner.invoke(
+                cli_module.cli,
+                ["terraform", "rewrite-dependencies", "--terraform-dir", str(tmp_path)]
+                + list(extra),
+            )
+        return out, client.terraform.rewrite_dependencies
+
+    def test_it_is_a_dry_run_without_apply(self, runner, tmp_path):
+        out, op = self._invoke(runner, tmp_path)
+        assert out.exit_code == 0, out.output
+        op.assert_called_once_with(
+            str(tmp_path), terraform_bin="terraform", apply=False, awscc_adopted=False
+        )
+
+    def test_apply_is_passed_through(self, runner, tmp_path):
+        out, op = self._invoke(runner, tmp_path, "--apply")
+        assert out.exit_code == 0, out.output
+        assert op.call_args.kwargs["apply"] is True
+
+    def test_awscc_adopted_is_passed_through(self, runner, tmp_path):
+        out, op = self._invoke(runner, tmp_path, "--awscc-adopted")
+        assert out.exit_code == 0, out.output
+        assert op.call_args.kwargs["awscc_adopted"] is True
+
+    def test_the_backup_path_is_printed(self, runner, tmp_path):
+        applied = TerraformMigrationStepResult(
+            phase="rewrite-dependencies",
+            applied=True,
+            ok=True,
+            changes=["removed 3 recorded dependencies"],
+            backup_path="/x/idp-rewrite-dependencies-backup-1.tfstate",
+        )
+        out, _ = self._invoke(runner, tmp_path, "--apply", result=applied)
+        assert out.exit_code == 0, out.output
+        assert "idp-rewrite-dependencies-backup-1.tfstate" in out.output
+
+    def test_a_refusal_exits_non_zero(self, runner, tmp_path):
+        refused = TerraformMigrationStepResult(
+            phase="rewrite-dependencies",
+            applied=False,
+            ok=False,
+            findings=["run `terraform init` there first"],
+        )
+        out, _ = self._invoke(runner, tmp_path, result=refused)
+        assert out.exit_code == 1
+
+    def test_json_writes_the_payload(self, runner, tmp_path):
+        out, _ = self._invoke(runner, tmp_path, "--json")
+        assert json.loads(out.stdout)["phase"] == "rewrite-dependencies"
