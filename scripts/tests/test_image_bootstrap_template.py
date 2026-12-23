@@ -542,9 +542,13 @@ def test_the_key_checks_witness_is_encrypted_with_the_supplied_key(resources) ->
         pytest.skip(f"no {PREVIOUS_RELEASE_TAG} tag in this clone")
     before = previous["Resources"][witness]
     assert "Condition" not in before
-    assert _supplied_key_branch(before) == {
-        "Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"
-    }
+    # The check had its old name until 0.7.0, which renamed it.
+    old_check = next(
+        name
+        for name in ("CustomerManagedKmsKeyCheckG2", "CustomerManagedKmsKeyCheck")
+        if name in previous["Resources"]
+    )
+    assert _supplied_key_branch(before) == {"Fn::GetAtt": f"{old_check}.KeyArn"}
 
 
 def test_the_role_may_read_only_the_witness_table(resources) -> None:

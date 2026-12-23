@@ -29,8 +29,12 @@ resource is then classified against the current templates:
     refuses. The rename work owns making it ``renamed``; the neutraliser covers it
     either way, so the target list does not change when that lands.
 ``kept``
-    the current templates declare it with the same zip backing function, so it
-    receives no Delete. No resource is in this class today.
+    in every release that declares it, its backing functions are the current ones
+    with the package type each has now (a zip function still a zip, or an image
+    function, as every one is from 0.7.0, still an image), so the update keeps its
+    ``ServiceToken`` and it receives no Delete. A resource that is kept in some
+    releases and not others is ``token-changes``, and only the backers of the
+    releases that change it are targets.
 
 Every backing function of a custom resource in the first three classes is a
 **target**, named ``<nested-stack path>/<function logical id>`` (bare for the root
@@ -722,6 +726,8 @@ def classify(
     neutralise: list[dict[str, Any]] | None = None,
 ) -> Classification:
     backers: dict[str, set[str]] = {}
+    #: ``custom resource -> [(its backers, their package types) in each release]``
+    declared: dict[str, list[tuple[frozenset[str], dict[str, str]]]] = {}
     releases: dict[str, list[str]] = {}
     functions: dict[str, dict[str, Any]] = {}
     old_buckets: dict[str, str] = {}
@@ -735,6 +741,15 @@ def classify(
         for cr, body in record["customResources"].items():
             backers.setdefault(cr, set()).update(body["backers"])
             releases.setdefault(cr, []).append(version)
+            declared.setdefault(cr, []).append(
+                (
+                    frozenset(body["backers"]),
+                    {
+                        b: str(record["backingFunctions"][b]["package"])
+                        for b in body["backers"]
+                    },
+                )
+            )
         functions.update(record["backingFunctions"])
         old_buckets.update(record.get("rootBuckets") or {})
         nested.update(record.get("nestedStacks") or [])
@@ -747,9 +762,25 @@ def classify(
         elif cr not in current.custom_resources:
             cls = "removed"
         else:
+            # Per release: an upgrade from a release whose backers are the current
+            # ones, each with the package type it has now, keeps every function and
+            # so the ServiceToken. A zip function is kept as a zip; an image function
+            # (every one from 0.7.0) is updated in place under the same ARN.
             now = set(current.custom_resources[cr])
-            same_zip = now == old and all(b in current_zip for b in old)
-            cls = "kept" if same_zip else "token-changes"
+            changes = [
+                ids
+                for ids, packages in declared[cr]
+                if not (
+                    ids == now
+                    and all(
+                        b in current.functions
+                        and current.functions[b].package == packages[b]
+                        for b in ids
+                    )
+                )
+            ]
+            cls = "token-changes" if changes else "kept"
+            old = set().union(*changes) if changes else set()
         classes[cr] = cls
         if cls != "kept":
             targets.update(old)
