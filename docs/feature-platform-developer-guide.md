@@ -1654,7 +1654,7 @@ around it, so the search for the checkout above the project finds nothing. Name 
 git clone --depth 1 --branch <release tag> \
     https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git \
     .platform-checkout
-pip install .platform-checkout/lib/idp_common_pkg .platform-checkout/lib/idp_sdk \
+pip install .platform-checkout/lib/idp_common_pkg ".platform-checkout/lib/idp_sdk[terraform]" \
     .platform-checkout/lib/idp_feature_sdk          # one command; see dependency-confusion.md
 
 idp-feature-cli publish features/my-ext --platform-checkout .platform-checkout \
@@ -1758,6 +1758,10 @@ does not wait.
 The host contract test also expands each extension template with the SAM translator
 and fails on any dependency cycle, in this checkout and outside it, as
 `scripts/tests/test_extension_template_cycles.py` does for every bundled template.
+It uses the public API of `aws-sam-translator` and not cfn-lint, so it runs with
+whatever cfn-lint version, if any, the extension's repository has. The translator
+is declared by the SDK's `terraform` extra, so install `lib/idp_sdk[terraform]`
+(below); without it the check stops and says what to install.
 `make cfn-lint` reports such a cycle as `E3004`, except one through an
 `AWS::Serverless::Api`: its SAM transform replaces a REST API's definition before
 expanding, so the API never depends on its functions there, and the contract test is
@@ -1835,9 +1839,12 @@ exported by this host and the previous one, the image bootstrap copying exactly 
 template's images, the bootstrap role reaching only its stack, the UI deployer
 finding the host functions at run time and granted exactly the ones it calls, and the
 neutraliser running last and changing only its targets. The same checks run on a
-template outside the checkout:
+template outside the checkout. Install the checkout's packages first, the SDK with
+its `terraform` extra, which brings the SAM translator the cycle check uses:
 
 ```bash
+pip install .platform-checkout/lib/idp_common_pkg ".platform-checkout/lib/idp_sdk[terraform]" \
+    .platform-checkout/lib/idp_feature_sdk          # one command; see dependency-confusion.md
 IDP_EXTENSION_CONTRACT_TEMPLATES=$PWD/features/my-ext/template.yaml \
 IDP_EXTENSION_CONTRACT_RELEASED_REFS=v1.2.0,v1.3.0 \
     python3 -m pytest .platform-checkout/scripts/tests/test_feature_stack_host_contract.py \
