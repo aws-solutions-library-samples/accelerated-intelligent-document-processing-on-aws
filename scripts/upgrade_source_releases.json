@@ -10341,6 +10341,594 @@
     "WebUIBucket": "Retain",
     "WorkingBucket": "RetainExceptOnCreate"
    }
+  },
+  "0.7.0": {
+   "backingFunctions": {
+    "AgentCoreGatewayManagerFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "BackfillTriggerFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "ConfigurationCopyFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "CustomerManagedKmsKeyGrantCheckFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DOCUMENTKB/CreateOSSIndexLambdaFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DOCUMENTKB/GetAdjustedStackNameFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DOCUMENTKB/GetSeedUrlsFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DOCUMENTKB/S3VectorManagerFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DOCUMENTKB/StartIngestionJobFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DashboardMergerFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "DataMartMigrationDispatcherFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "ExtractBenchProDeployerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-ExtractBenchProDeployer-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "FccDatasetDeployerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-FccDatasetDeployer-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "GetDomainLambda": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "ImageBootstrapFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": "index.handler",
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Zip",
+     "runtime": "python3.12"
+    },
+    "InitializeConcurrencyTableLambda": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "McpCredentialManagerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-mcp-credential-manager-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "McpDefaultCredentialFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "McpInterceptorAttachFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "MeteringHourMigrationFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "OcrBenchmarkDeployerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-OcrBenchmarkDeployer-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "PATTERNSTACK/BDAOCRProjectFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "PATTERNSTACK/TextractInsightsOCRProjectFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "ReadPreviousIDPPatternFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "ResolveOIDCClientSecretFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "RvlCdipNmpDeployerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-RvlCdipNmpDeployer-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "TestSetBucketAutoDeleteFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "TestSetBucketNotificationFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "UpdateConfigurationFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "UpdateSettingsFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "UpgradeNeutraliserFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "W2DatasetDeployerFunction": {
+     "codeSigning": false,
+     "functionName": "${AWS::StackName}-W2DatasetDeployer-img",
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "WebUIClientOAuthUrlsFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    },
+    "WebUIDeployerFunction": {
+     "codeSigning": false,
+     "functionName": null,
+     "handler": null,
+     "layers": 0,
+     "nameHasStackPrefix": true,
+     "package": "Image",
+     "runtime": null
+    }
+   },
+   "buildProjects": {},
+   "customResources": {
+    "AgentCoreGatewayG2": {
+     "backers": [
+      "AgentCoreGatewayManagerFunction"
+     ],
+     "type": "Custom::AgentCoreGateway"
+    },
+    "BackfillCustomResourceG2": {
+     "backers": [
+      "BackfillTriggerFunction"
+     ],
+     "type": "Custom::GSIBackfill"
+    },
+    "CopyConfigurationFilesG2": {
+     "backers": [
+      "ConfigurationCopyFunction"
+     ],
+     "type": "Custom::ConfigurationCopy"
+    },
+    "CopySampleFilesG2": {
+     "backers": [
+      "ConfigurationCopyFunction"
+     ],
+     "type": "Custom::ConfigurationCopy"
+    },
+    "CustomerManagedKmsKeyCheckG2": {
+     "backers": [
+      "ImageBootstrapFunction"
+     ],
+     "type": "Custom::IdpImageBootstrap"
+    },
+    "CustomerManagedKmsKeyCloudFrontGrantCheck": {
+     "backers": [
+      "CustomerManagedKmsKeyGrantCheckFunction"
+     ],
+     "type": "Custom::CustomerManagedKmsKeyCloudFrontGrantCheck"
+    },
+    "DOCUMENTKB/AdjustedStackNameG2": {
+     "backers": [
+      "DOCUMENTKB/GetAdjustedStackNameFunction"
+     ],
+     "type": "Custom::GetLowercase"
+    },
+    "DOCUMENTKB/GetSeedUrlsG2": {
+     "backers": [
+      "DOCUMENTKB/GetSeedUrlsFunction"
+     ],
+     "type": "Custom::GetSeedUrls"
+    },
+    "DOCUMENTKB/InvokeCreateOSSIndexLambdaFunctionG2": {
+     "backers": [
+      "DOCUMENTKB/CreateOSSIndexLambdaFunction"
+     ],
+     "type": "Custom::InvokeCreateOSSIndexLambdaFunction"
+    },
+    "DOCUMENTKB/KnowledgeBaseS3VectorsCustomG2": {
+     "backers": [
+      "DOCUMENTKB/S3VectorManagerFunction"
+     ],
+     "type": "Custom::S3VectorsKnowledgeBase"
+    },
+    "DOCUMENTKB/S3VectorBucketAndIndexG2": {
+     "backers": [
+      "DOCUMENTKB/S3VectorManagerFunction"
+     ],
+     "type": "Custom::S3VectorBucketAndIndex"
+    },
+    "DOCUMENTKB/S3VectorBucketNameLowercaseG2": {
+     "backers": [
+      "DOCUMENTKB/GetAdjustedStackNameFunction"
+     ],
+     "type": "Custom::GetLowercase"
+    },
+    "DOCUMENTKB/StartS3IngestionJobG2": {
+     "backers": [
+      "DOCUMENTKB/StartIngestionJobFunction"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "DOCUMENTKB/StartWebIngestionJobG2": {
+     "backers": [
+      "DOCUMENTKB/StartIngestionJobFunction"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "DataMartRollupMigrationCustomResourceG2": {
+     "backers": [
+      "DataMartMigrationDispatcherFunction"
+     ],
+     "type": "Custom::DataMartRollupMigration"
+    },
+    "ExtractBenchProDeploymentG2": {
+     "backers": [
+      "ExtractBenchProDeployerFunction"
+     ],
+     "type": "Custom::ExtractBenchProDeployer"
+    },
+    "FccDatasetDeploymentG2": {
+     "backers": [
+      "FccDatasetDeployerFunction"
+     ],
+     "type": "Custom::FccDatasetDeployer"
+    },
+    "GetDomainG2": {
+     "backers": [
+      "GetDomainLambda"
+     ],
+     "type": "Custom::GetDomain"
+    },
+    "GetLowercaseG2": {
+     "backers": [
+      "GetDomainLambda"
+     ],
+     "type": "Custom::GetLowercase"
+    },
+    "ImageBootstrap": {
+     "backers": [
+      "ImageBootstrapFunction"
+     ],
+     "type": "Custom::IdpImageBootstrap"
+    },
+    "ImageBootstrapPreflight": {
+     "backers": [
+      "ImageBootstrapFunction"
+     ],
+     "type": "Custom::IdpImageBootstrap"
+    },
+    "InitializeConcurrencyTableCustomResourceG2": {
+     "backers": [
+      "InitializeConcurrencyTableLambda"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "McpCredentialsCleanupG2": {
+     "backers": [
+      "McpCredentialManagerFunction"
+     ],
+     "type": "Custom::McpCredentialsCleanup"
+    },
+    "McpDefaultCredentialG2": {
+     "backers": [
+      "McpDefaultCredentialFunction"
+     ],
+     "type": "Custom::McpDefaultCredential"
+    },
+    "McpGatewayInterceptorAttachmentG2": {
+     "backers": [
+      "McpInterceptorAttachFunction"
+     ],
+     "type": "Custom::McpGatewayInterceptor"
+    },
+    "MergedDashboardG2": {
+     "backers": [
+      "DashboardMergerFunction"
+     ],
+     "type": "Custom::DashboardMerger"
+    },
+    "MeteringHourMigrationCustomResourceG2": {
+     "backers": [
+      "MeteringHourMigrationFunction"
+     ],
+     "type": "Custom::MeteringHourMigration"
+    },
+    "OcrBenchmarkDeploymentG2": {
+     "backers": [
+      "OcrBenchmarkDeployerFunction"
+     ],
+     "type": "Custom::OcrBenchmarkDeployer"
+    },
+    "PATTERNSTACK/BDAOCRProjectG2": {
+     "backers": [
+      "PATTERNSTACK/BDAOCRProjectFunction"
+     ],
+     "type": "Custom::BDAOCRProject"
+    },
+    "PATTERNSTACK/TextractInsightsOCRProjectG2": {
+     "backers": [
+      "PATTERNSTACK/TextractInsightsOCRProjectFunction"
+     ],
+     "type": "Custom::TextractInsightsOCRProject"
+    },
+    "PATTERNSTACK/UpdateDefaultConfigG2": {
+     "backers": [
+      "UpdateConfigurationFunction"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "PATTERNSTACK/UpdateSchemaConfigG2": {
+     "backers": [
+      "UpdateConfigurationFunction"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "PreviousIDPPatternValueG2": {
+     "backers": [
+      "ReadPreviousIDPPatternFunction"
+     ],
+     "type": "Custom::ReadPreviousIDPPattern"
+    },
+    "ResolveOIDCClientSecretG2": {
+     "backers": [
+      "ResolveOIDCClientSecretFunction"
+     ],
+     "type": "Custom::ResolveSecret"
+    },
+    "RvlCdipNmpDeploymentG2": {
+     "backers": [
+      "RvlCdipNmpDeployerFunction"
+     ],
+     "type": "Custom::RvlCdipNmpDeployer"
+    },
+    "TestSetBucketAutoDeleteG2": {
+     "backers": [
+      "TestSetBucketAutoDeleteFunction"
+     ],
+     "type": "Custom::S3AutoDelete"
+    },
+    "TestSetBucketNotificationConfigurationG2": {
+     "backers": [
+      "TestSetBucketNotificationFunction"
+     ],
+     "type": "Custom::S3BucketNotification"
+    },
+    "UpdateSettingsValuesG2": {
+     "backers": [
+      "UpdateSettingsFunction"
+     ],
+     "type": "AWS::CloudFormation::CustomResource"
+    },
+    "UpgradeNeutraliser": {
+     "backers": [
+      "UpgradeNeutraliserFunction"
+     ],
+     "type": "Custom::IdpUpgradeNeutraliser"
+    },
+    "W2DatasetDeploymentG2": {
+     "backers": [
+      "W2DatasetDeployerFunction"
+     ],
+     "type": "Custom::W2DatasetDeployer"
+    },
+    "WebUIClientOAuthUrlsG2": {
+     "backers": [
+      "WebUIClientOAuthUrlsFunction"
+     ],
+     "type": "Custom::WebUIClientOAuthUrls"
+    },
+    "WebUIDeployment": {
+     "backers": [
+      "WebUIDeployerFunction"
+     ],
+     "type": "Custom::IdpWebUIDeployment"
+    }
+   },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK",
+    "WORKFLOWSSTACK"
+   ],
+   "rootBuckets": {
+    "ConfigurationBucket": "Retain",
+    "DiscoveryBucket": "RetainExceptOnCreate",
+    "EvaluationBaselineBucket": "RetainExceptOnCreate",
+    "FinetuningDataBucket": "RetainExceptOnCreate",
+    "InputBucket": "RetainExceptOnCreate",
+    "LoggingBucket": "Retain",
+    "MCPContentBucket": "RetainExceptOnCreate",
+    "OutputBucket": "RetainExceptOnCreate",
+    "ReportingBucket": "RetainExceptOnCreate",
+    "StagingBucket": "Delete",
+    "TestSetBucket": "Retain",
+    "WebUIBucket": "Retain",
+    "WorkingBucket": "RetainExceptOnCreate"
+   }
   }
  },
  "supportedFrom": "0.5.16"
