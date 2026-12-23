@@ -16,7 +16,7 @@ from pathlib import Path
 import boto3
 import pytest
 from _helpers import make_appsync_event
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 REGION = "us-east-1"
 HOST = "xc-host"
@@ -99,11 +99,14 @@ class _Ec2:
         self.bpa_reads = 0
         self.exclusions_allowed = "allowed"
         self.subnets_error = None
+        self.raise_on_read = {}
 
     def describe_vpcs(self, Filters):
         return {"Vpcs": [{"VpcId": "vpc-default"}]}
 
     def describe_subnets(self, Filters):
+        if "subnets" in self.raise_on_read:
+            raise self.raise_on_read["subnets"]
         if self.subnets_error:
             raise ClientError(
                 {"Error": {"Code": self.subnets_error, "Message": "slow down"}},
@@ -113,6 +116,8 @@ class _Ec2:
 
     def describe_vpc_block_public_access_options(self):
         self.bpa_reads += 1
+        if "bpa" in self.raise_on_read:
+            raise self.raise_on_read["bpa"]
         if self.bpa_error:
             raise ClientError(
                 {"Error": {"Code": self.bpa_error, "Message": "x"}},
@@ -479,6 +484,25 @@ def test_a_failed_subnet_lookup_is_reported_with_its_cause(env):
     with pytest.raises(env["mod"].ReportedServerError, match="RequestLimitExceeded"):
         _start(env)
     assert env["ddb"].Table("Runs").scan()["Items"] == []
+
+
+def test_an_unreachable_ec2_endpoint_is_reported_with_its_cause(env):
+    """A connection fault is not a ClientError, and is reported the same way."""
+    env["mod"]._ec2.raise_on_read["subnets"] = EndpointConnectionError(
+        endpoint_url="https://ec2.us-east-1.amazonaws.com"
+    )
+    with pytest.raises(env["mod"].ReportedServerError, match="Could not connect"):
+        _start(env)
+    assert env["ddb"].Table("Runs").scan()["Items"] == []
+
+
+def test_an_unreachable_block_public_access_read_starts_the_run_unchecked(env):
+    env["mod"]._ec2.bpa_mode = "block-ingress"
+    env["mod"]._ec2.raise_on_read["bpa"] = EndpointConnectionError(
+        endpoint_url="https://ec2.us-east-1.amazonaws.com"
+    )
+    _start(env)
+    assert _started_subnets(env) == ["subnet-a", "subnet-b"]
 
 
 def test_block_public_access_off_changes_nothing(env):

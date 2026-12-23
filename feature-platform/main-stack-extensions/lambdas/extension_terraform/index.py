@@ -42,7 +42,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_sdk import IDPClient
@@ -470,11 +470,13 @@ def _subnets_with_internet_egress(vpc_id: str, subnet_ids: List[str]) -> List[st
             return subnet_ids
         exclusion_modes = _BPA_PASSING_EXCLUSION_MODES[mode]
         passing = _bpa_passing_resources(exclusion_modes)
-    except ClientError as exc:
+    except (ClientError, BotoCoreError) as exc:
         logger.warning(
             "Could not read VPC Block Public Access settings (%s); starting the "
             "runner in %s without checking them",
-            exc.response.get("Error", {}).get("Code"),
+            exc.response.get("Error", {}).get("Code")
+            if isinstance(exc, ClientError)
+            else type(exc).__name__,
             vpc_id,
         )
         return subnet_ids
@@ -596,7 +598,7 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
     # refusal the caller reads, not a run that fails.
     try:
         network = _network()
-    except ClientError as exc:
+    except (ClientError, BotoCoreError) as exc:
         raise ReportedServerError(
             f"Could not find a network for the runner task: {exc}"
         ) from None
