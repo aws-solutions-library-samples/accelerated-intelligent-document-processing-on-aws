@@ -278,6 +278,16 @@ def tree_adoptions(
     return out
 
 
+def tree_adopted_awscc(tr: Translator) -> list[str]:
+    """The awscc address of every resource an earlier release wrote as awscc and
+    this one adopts as hashicorp/aws, from the root module and without instance
+    keys: the ``from`` of each exact :func:`tree_adoptions` entry (a fallback
+    entry matches by pattern, which a ``removed`` block cannot name). The module
+    forgets each one, so a root configuration that upgrades without the adoption
+    keeps the resource instead of destroying it."""
+    return [e["from"] for e in tree_adoptions(tr) if "from" in e]
+
+
 def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
     """Addresses of every resource a plug-in wrote as a module block."""
     out = [prefix + p.address for p in tr.plans.values() if p.kind == "plugin"]
@@ -720,7 +730,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         forget = moved.plan_forgets(previous, resources, renames, moves)
         errors.extend(forget.errors)
-        errors.extend(moved.forget_conflicts(forget.addresses, moves))
+        # An extension module has no earlier release that used awscc, so no
+        # extension state holds one of these addresses. A survey reports the
+        # translation's failures and writes no module.
+        adopted = [] if args.extension or args.survey else tree_adopted_awscc(tr)
+        forgotten = forget.addresses + [a for a in adopted if a not in forget.addresses]
+        errors.extend(moved.forget_conflicts(forgotten, moves))
         warnings = (
             move.warnings + rekeyed_attachments.warnings + dropped + forget.warnings
         )
@@ -741,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
-        forgets = moved.place_forgets(forget.addresses, called_modules(tr))
+        forgets = moved.place_forgets(forgotten, called_modules(tr))
         if forgets.get(()):
             files["removed.tf"] = moved.removed_tf(forgets[()])
         if args.label_template:
