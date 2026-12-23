@@ -864,7 +864,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   one adds the set to their `allowedTestSets`. `claimTestSetDocument` is
   `assign(..., only_if_unassigned=True)`: it fails `ALREADY_CLAIMED` or
   `ALREADY_REVIEWED` instead of overriding. While a document is assigned,
-  it carries `OwnerPK=RT#<annotator>`, so My Work › Tasks is one `OwnerIndex`
+  it carries `OwnerPK=RT#<annotator>`, so Home › Tasks is one `OwnerIndex`
   Query, and `SweepPK=TS` at the set's time limit for the reminder. When every
   section is reviewed, `complete_section_review` ends the assignment.
   `releaseTestSetDocument` (`unassign`) hands the document back (Release): the
@@ -886,7 +886,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `getAnnotationQueue` returns the summaries written so far with
   `summaryStatus: BUILDING`.
 - **The Test Studio queue list** is `listTestSetQueues` (every set for an Admin in
-  Review Management, only the sets listing the caller for an Annotator in My Work ›
+  Review Management, only the sets listing the caller for an Annotator in Home ›
   Queues): one DynamoDB read
   of the sets' metadata items, with the counts the build, assignments and reviews
   keep there (`fileCount`, `QueueReviewedDocs`, `QueueAssignedDocs` via

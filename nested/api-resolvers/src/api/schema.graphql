@@ -1811,6 +1811,9 @@ type QueueReference @aws_cognito_user_pools {
   published: Boolean!
   ruleId: String!
   ruleLabel: String
+  # Whether Review Routing (hitl.enabled) is on in that configuration. When it is
+  # off, the rule is not evaluated and sends no document to the queue.
+  reviewRoutingEnabled: Boolean!
 }
 
 # A page covers a number of configuration profiles, so it can hold no reference

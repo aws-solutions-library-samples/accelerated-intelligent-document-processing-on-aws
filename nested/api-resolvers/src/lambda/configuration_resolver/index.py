@@ -918,6 +918,7 @@ def handle_get_review_queue_references(manager, args, allowed_versions):
                 "published": reference.published,
                 "ruleId": reference.rule_id,
                 "ruleLabel": reference.rule_label or None,
+                "reviewRoutingEnabled": reference.review_routing_enabled,
             }
             for reference in references
         ],

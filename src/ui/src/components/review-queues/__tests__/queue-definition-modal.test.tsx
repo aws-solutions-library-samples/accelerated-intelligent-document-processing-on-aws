@@ -476,6 +476,38 @@ describe('the queue dialog', () => {
   });
 });
 
+describe('what a screen reader is told', () => {
+  const nativeInput = (label: string) => field(label).findControl()!.findInput()!.findNativeInput().getElement();
+
+  it('gives Priority and Time limit the range the server accepts', () => {
+    open({ queue: queue() });
+    expect([nativeInput('Priority').min, nativeInput('Priority').max]).toEqual(['0', '100']);
+    expect([nativeInput('Time limit (minutes)').min, nativeInput('Time limit (minutes)').max]).toEqual(['1', '10080']);
+  });
+
+  it('names the Enabled switch once, by its field label', () => {
+    open({ queue: queue() });
+    const input = field('Enabled').findControl()!.findToggle()!.findNativeInput().getElement();
+    // The text beside the switch says its state; it is not part of the name.
+    const labelledBy = (input.getAttribute('aria-labelledby') ?? '').split(' ').filter(Boolean);
+    const name = labelledBy.map((id) => document.getElementById(id)?.textContent).join(' ');
+    expect(name).toBe('Enabled');
+  });
+
+  it('names the button that takes an Annotator off the list, and drops the "None" placeholder once one is chosen', () => {
+    open({ queue: queue({ eligibleAnnotators: ['a@example.com'] }), annotators: ['a@example.com', 'b@example.com'] });
+    const multiselect = field('Eligible Annotators').findControl()!.findMultiselect()!;
+    expect(multiselect.findToken(1)!.findDismiss().getElement().getAttribute('aria-label')).toBe('Remove a@example.com');
+    expect(multiselect.findTrigger().getElement().textContent).toBe('Add Annotators');
+  });
+
+  it('says "None" while no Annotator is chosen', () => {
+    open({ queue: queue() });
+    const multiselect = field('Eligible Annotators').findControl()!.findMultiselect()!;
+    expect(multiselect.findTrigger().getElement().textContent).toBe('None (Admins and Reviewers only)');
+  });
+});
+
 describe('the reason lists’ info popovers (FR-12)', () => {
   const LISTS = ['Accepted reasons', 'Reroute reasons', 'Reject reasons', 'Release reasons'];
   /** The info popover beside a list's label, if it has one. */

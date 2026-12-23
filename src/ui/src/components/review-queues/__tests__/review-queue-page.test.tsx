@@ -216,27 +216,27 @@ describe('the routing rules that use the queue', () => {
       .findAllContainers()
       .find((c) => (c.findHeader()?.getElement().textContent ?? '').includes('Routing rules that use this queue'))!;
 
-  it('are read once for this queue and listed by profile, revision and rule', async () => {
+  it('are read once for this queue and listed by profile, revision, rule and whether Review Routing is on', async () => {
     getReviewQueueReferences.mockResolvedValue([
-      { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans' },
-      { profile: 'lending', revision: 4, published: false, ruleId: 'big', ruleLabel: 'Big loans' },
-      { profile: 'mortgage', revision: null, published: true, ruleId: 'plain', ruleLabel: null },
-      { profile: 'claims', revision: 2, published: true, ruleId: '', ruleLabel: null },
+      { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans', reviewRoutingEnabled: true },
+      { profile: 'lending', revision: 4, published: false, ruleId: 'big', ruleLabel: 'Big loans', reviewRoutingEnabled: true },
+      { profile: 'mortgage', revision: null, published: true, ruleId: 'plain', ruleLabel: null, reviewRoutingEnabled: false },
+      { profile: 'claims', revision: 2, published: true, ruleId: '', ruleLabel: null, reviewRoutingEnabled: true },
     ]);
     await renderPage();
     await waitFor(() => expect(referencesTable().findRows()).toHaveLength(4));
 
     expect(getReviewQueueReferences.mock.calls).toEqual([['default']]);
-    expect(headers(referencesTable())).toEqual(['Configuration profile', 'Revision', 'Routing rule']);
+    expect(headers(referencesTable())).toEqual(['Configuration profile', 'Revision', 'Routing rule', 'Review Routing']);
     expect(
       referencesTable()
         .findRows()
         .map((row) => row.findAll('td, th').map((cell) => cell.getElement().textContent)),
     ).toEqual([
-      ['lending', 'published r3', 'Big loans (big)'],
-      ['lending', 'current', 'Big loans (big)'],
-      ['mortgage', 'published', 'plain'],
-      ['claims', 'published r2', 'Default outcome'],
+      ['lending', 'published r3', 'Big loans (big)', 'On'],
+      ['lending', 'current', 'Big loans (big)', 'On'],
+      ['mortgage', 'published', 'plain', 'Off: not evaluated'],
+      ['claims', 'published r2', 'Default outcome', 'On'],
     ]);
     expect(referencesSection().findHeader()!.getElement().textContent).toContain('(4)');
     // Each profile opens on its Routing Rules tab.
@@ -421,6 +421,39 @@ describe('the queue Settings dialog', () => {
     await waitFor(() => expect(listReviewQueues).toHaveBeenCalledTimes(3));
     expect(settingsModal()?.isVisible()).toBe(true);
     expect(description().getTextareaValue()).toBe('typed, not saved');
+  });
+});
+
+describe('Load more', () => {
+  const secondPage = {
+    items: [{ ...firstPage().items[0], objectKey: 'in/second.pdf', cycleId: 'c2' }],
+    nextToken: null,
+  };
+  const pageFor = (args: unknown) => Promise.resolve((args as { nextToken?: string }).nextToken === 'pt1' ? secondPage : firstPage('pt1'));
+
+  it('is not undone by a refresh, which reads every page shown again and keeps the selection', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+    // Select the item Load more added.
+    await act(async () => {
+      itemsTable().findRowSelectionArea(2)!.click();
+    });
+
+    const refresh = createWrapper(document.body)
+      .findAllButtons()
+      .find((b) => b.getElement().getAttribute('aria-label') === 'Refresh')!;
+    const callsBefore = fetchQueueItems.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(refresh.getElement());
+    });
+    await waitFor(() => expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 2));
+
+    expect(itemsTable().findRows()).toHaveLength(2);
+    expect(itemsTable().findRowSelectionArea(2)!.find('input')!.getElement()).toHaveProperty('checked', true);
   });
 });
 

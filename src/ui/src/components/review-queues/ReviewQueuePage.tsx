@@ -8,7 +8,7 @@
 // which assigns them to the caller in Home › Tasks. Edit opens an item's
 // edit screen without changing its assignment (read-only unless it is yours). An Admin
 // also sees the routing rules, in every configuration profile, that send documents here.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
@@ -485,6 +485,10 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [tokenRefused, setTokenRefused] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // How many pages of this queue the list shows. Load more adds one, and every load
+  // (the poll included) reads that many again, so a refresh neither undoes Load more
+  // nor drops a selection on a later page.
+  const pagesShown = useRef<{ queue: string; pages: number }>({ queue: queueId, pages: 1 });
 
   const savedDefinitions = useSavedQueueDefinitions();
   // The routing rules that name this queue: an Admin's to read, once per queue and on Refresh.
@@ -514,8 +518,15 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const load = useCallback(async () => {
     if (roleLoading) return;
     try {
-      const [page] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
-      const loaded = page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'));
+      const [first] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
+      const pages = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
+      let page = first;
+      const read = [...first.items];
+      for (let shown = 1; shown < pages && page.nextToken; shown += 1) {
+        page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken: page.nextToken });
+        read.push(...page.items);
+      }
+      const loaded = read.map(fromReviewItem(isAdmin ? 'review' : 'queues'));
       setItems(loaded);
       setSelected((prev) => prev.filter((s) => loaded.some((i) => i.id === s.id)));
       setNextToken(page.nextToken ?? null);
@@ -705,6 +716,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       const page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken });
       setItems((prev) => [...(prev ?? []), ...page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'))]);
       setNextToken(page.nextToken ?? null);
+      const shown = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
+      pagesShown.current = { queue: queueId, pages: shown + 1 };
     } catch (err) {
       if (isRefusedPageToken(err)) {
         setTokenRefused(true);
@@ -719,6 +732,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
 
   const restartList = async () => {
     setRestarting(true);
+    pagesShown.current = { queue: queueId, pages: 1 };
     try {
       await load();
     } finally {
