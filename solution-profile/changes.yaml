@@ -84,7 +84,7 @@ releases:
         kind: action
         applies_if: "headless or GovCloud deployments"
         affects: [deployment:headless, deployment:govcloud]
-      - text: Upgrade a Terraform deployment on 0.6.15 or 0.6.16 to 0.6.18 first, with the 0.6.18 idp-cli and module, then to 0.7.0; a direct upgrade cannot be planned because Terraform reports a dependency cycle.
+      - text: Upgrade a Terraform deployment on 0.6.15 or 0.6.16 through 0.6.18, because a direct upgrade to 0.7.0 cannot be planned (Terraform reports a dependency cycle). First upgrade to 0.6.18 with the 0.6.18 idp-cli and module; then run terraform plan and run the same 0.6.18 deploy again until the plan is empty (from 0.6.15, one extra run restores an inline policy the first apply removes); then upgrade to 0.7.0 with the 0.7.0 idp-cli and module.
         kind: action
         applies_if: "a Terraform deployment on 0.6.15 or 0.6.16"
         affects: [deployment:terraform]

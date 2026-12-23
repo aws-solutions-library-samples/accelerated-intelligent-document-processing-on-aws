@@ -1395,10 +1395,17 @@ upgrade from an earlier module is an ordinary `terraform apply` of the new modul
 `idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
 except from 0.6.15 or 0.6.16.
 
-⚠️ **From 0.6.15 or 0.6.16, upgrade in two steps.** A Terraform deployment on either
+⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
 release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
-cycle. Upgrade to 0.6.18 first, with the 0.6.18 `idp-cli` and module, then to 0.7.0
-([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+Upgrade it in this order:
+
+1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
+2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
+   empty. From 0.6.15, one extra run is needed to restore an inline policy the first
+   apply removes
+   ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
 
 What the plan does, and why it is safe:
 
