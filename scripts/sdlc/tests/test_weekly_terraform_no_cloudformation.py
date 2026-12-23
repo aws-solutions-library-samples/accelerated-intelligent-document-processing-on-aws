@@ -264,8 +264,21 @@ def test_main_refuses_before_publish_and_dispatches_the_driver():
     assert "ok, migration_summary = run_terraform_no_cloudformation(" in branch
 
 
-def _run_with_fakes(monkeypatch, tmp_path, returncode=0, assumable=True):
+TEST_VPC_ENV = {
+    "IDP_TEST_VPC_ID": "vpc-1",
+    "IDP_TEST_PRIVATE_SUBNET_IDS": "subnet-a,subnet-b",
+    "IDP_TEST_LAMBDA_SG_ID": "sg-1",
+    "IDP_TEST_APIGW_VPCE_ID": "vpce-1",
+}
+
+
+def _run_with_fakes(monkeypatch, tmp_path, returncode=0, assumable=True, test_vpc=True):
     seen: dict = {"cleanup": [], "prompts": []}
+    for key, value in TEST_VPC_ENV.items():
+        if test_vpc:
+            monkeypatch.setenv(key, value)
+        else:
+            monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(
         cbd, "_invoke_bedrock", lambda prompt: seen["prompts"].append(prompt) or "• a"
     )
@@ -329,8 +342,13 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     assert _arg(cmd, "--deploy-role-arn") == "arn:role"
     # The destroy runs as the same role, without the deny.
     assert _arg(cmd, "--terraform-assume-role-arn") == "arn:role"
+    # The host goes into the persistent test VPC, so the runner's task leaves
+    # through its NAT gateway rather than the default VPC's internet gateway.
     assert _arg(cmd, "--parameters") == (
-        "PermissionsBoundaryArn=arn:aws:iam::1:policy/idp-1111-235959-B"
+        "PermissionsBoundaryArn=arn:aws:iam::1:policy/idp-1111-235959-B,"
+        "DeployInVPC=true,VpcId=vpc-1,PrivateSubnetIds=subnet-a,subnet-b,"
+        "LambdaSubnetIds=subnet-a,subnet-b,LambdaSecurityGroupId=sg-1,"
+        "ApiGatewayVpcEndpointId=vpce-1"
     )
     assert _arg(cmd, "--expected-account") == "123456789012"
     assert _arg(cmd, "--admin-email") == cbd.SUPPRESS_INVITE_ADMIN_EMAIL
@@ -352,6 +370,23 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     settings = nocfn.parse_args(argv)
     assert settings.deploy_role_arn == "arn:role"
     assert settings.module_url == MODULE
+    # ...and the driver hands the host deploy every VPC parameter whole, the
+    # subnet lists included.
+    host = nocfn.parse_parameters(nocfn.host_parameters(settings.parameters))
+    assert host["DeployInVPC"] == "true"
+    assert host["PrivateSubnetIds"] == "subnet-a,subnet-b"
+    assert host["LambdaSubnetIds"] == "subnet-a,subnet-b"
+    assert host["EnableExtensionTerraformRunner"] == "true"
+
+
+def test_a_build_with_no_test_vpc_is_refused_before_anything_is_created(
+    monkeypatch, tmp_path
+):
+    seen = _run_with_fakes(monkeypatch, tmp_path, test_vpc=False)
+    ok, summary = seen["result"]
+    assert not ok and "test VPC, which is not configured" in summary
+    assert "iam" not in seen and "cmd" not in seen
+    assert seen["cleanup"] == []
 
 
 def test_a_failed_driver_fails_the_run_with_its_own_analysis(monkeypatch, tmp_path):

@@ -13216,6 +13216,7 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
         "ecr_images_pushed_at_least": len(images),
     }
     _ECR_PROBE_REPOSITORIES[stack_name] = uri
+    _ECR_PROBE_DEPLOY_ROLES[stack_name] = deploy_role_arn
     print(
         f"📦 published {template_url} with its images in {uri} "
         f"({prep.details['ecr_publish_minutes']} min)"
@@ -13225,6 +13226,11 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
 #: The repository URI each ECR probe stack was deployed with, for its validator,
 #: which is called with the stack name only.
 _ECR_PROBE_REPOSITORIES: dict[str, str] = {}
+#: The deploy role each ECR probe stack was prepared with. The validator reads
+#: the stack's functions as that role: the build role's Lambda grant covers only
+#: functions named ``idp-*``, and several of the stack's functions are named
+#: ``GENAIIDP-<stack>-*``, so ``lambda:GetFunction`` on them is denied to it.
+_ECR_PROBE_DEPLOY_ROLES: dict[str, str] = {}
 
 
 def image_uri_repository(image_uri: str) -> str:
@@ -13286,8 +13292,16 @@ def validate_external_image_repository(stack_name):
             "success": False,
             "error": "no ECR repository was prepared for this stack",
         }
+    role = _ECR_PROBE_DEPLOY_ROLES.get(stack_name)
+    if not role:
+        return {
+            "success": False,
+            "error": "no deploy role was recorded for this stack's ECR probe",
+        }
     cfn = boto3.client("cloudformation")
-    lam = boto3.client("lambda")
+    # As the deploy role, like every other ECR-probe call: see
+    # _ECR_PROBE_DEPLOY_ROLES for why the build role cannot read these functions.
+    lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
     if _stack_resource_id(cfn, stack_name, "ImageRepository"):
         return {
             "success": False,
@@ -15982,12 +15996,15 @@ def terraform_no_cloudformation_driver_command(
     account,
     role_arn,
     boundary_arn,
+    vpc_params=None,
 ):
     """The no-CloudFormation driver's argv. The denied sessions are assumed from
     the run's TFDeployRole (``--deploy-role-arn``), so the deny applies on top of
     exactly the identity a Terraform nightly deploys with; the destroy's providers
-    assume the same role without it. The boundary is the deploy's one parameter,
-    as on the upgrade run."""
+    assume the same role without it. The boundary is a deploy parameter, as on the
+    upgrade run, followed by ``vpc_params`` (:func:`_test_vpc_params`) when given."""
+    pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
+    pairs += [f"{key}={value}" for key, value in (vpc_params or {}).items()]
     return [
         sys.executable,
         "scripts/sdlc/terraform_no_cloudformation_test.py",
@@ -16010,7 +16027,7 @@ def terraform_no_cloudformation_driver_command(
         "--expected-account",
         account,
         "--parameters",
-        f"PermissionsBoundaryArn={boundary_arn}",
+        ",".join(pairs),
     ]
 
 
@@ -16028,6 +16045,23 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
+        # The host goes into the persistent test VPC, so the extension Terraform
+        # runner's Fargate task runs in its private subnets and reaches ECR and the
+        # other AWS APIs through the VPC's NAT gateway. Outside a VPC the runner
+        # uses the account's default VPC with a public IP, and the CI account's
+        # VPC Block Public Access (block-ingress) drops the replies to traffic
+        # through an internet gateway, so the task cannot pull its image; NAT
+        # traffic is what that mode allows. Refused before anything is created
+        # when the test VPC is not configured, rather than deployed where the
+        # runner phases cannot pass.
+        vpc_params = _test_vpc_params()
+        if vpc_params is None:
+            return False, summary + (
+                "❌ the no-CloudFormation run deploys its host into the persistent "
+                "test VPC, which is not configured (IDP_TEST_VPC_ID / "
+                "IDP_TEST_PRIVATE_SUBNET_IDS / IDP_TEST_LAMBDA_SG_ID / "
+                "IDP_TEST_APIGW_VPCE_ID)"
+            )
         # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
             stack_name,
@@ -16050,6 +16084,7 @@ def run_terraform_no_cloudformation(
             account,
             role_arn,
             boundary_arn,
+            vpc_params=vpc_params,
         )
         deadline, timeout = terraform_migration_budget(
             time.monotonic() - started if started is not None else 0,

@@ -615,7 +615,12 @@ re-plan, one document's processing and that extension's lifecycle, not the agent
 the other features. A role-chained session lasts one hour, so the apply has to finish in
 that hour. It needs `cloudtrail:LookupEvents` for the caller, a deploy role that can
 create the runner's ECS cluster and task definition and the extension's resources, and
-a default VPC in the Region for the runner's task; it creates no IAM role of its own.
+a network the runner's task can leave: either a default VPC in the Region whose
+internet gateway traffic VPC Block Public Access does not block (check with
+`aws ec2 describe-vpc-block-public-access-options`; `block-ingress` or
+`block-bidirectional` breaks that path), or `--parameters` with `DeployInVPC=true` and
+the ids of a VPC whose private subnets have a NAT gateway, which is how CI runs it. It
+creates no IAM role of its own.
 
 **Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
 the deny is empty, no CloudFormation stack is named after the deployment,

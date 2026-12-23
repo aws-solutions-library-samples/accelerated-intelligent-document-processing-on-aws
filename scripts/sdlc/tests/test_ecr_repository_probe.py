@@ -495,21 +495,33 @@ def validator(cbd, monkeypatch):
         return None
 
     monkeypatch.setattr(cbd, "_stack_resource_id", _resource)
+    # The build role's own clients: CloudFormation only. A Lambda client made
+    # from them would be the build role's, which cannot read GENAIIDP-* functions.
     monkeypatch.setattr(
         cbd.boto3,
         "client",
-        lambda service, **_kw: {"cloudformation": state["cfn"], "lambda": None}[
-            service
-        ],
+        lambda service, **_kw: {"cloudformation": state["cfn"]}[service],
     )
-    monkeypatch.setattr(
-        cbd,
-        "_stack_image_functions",
-        lambda cfn, lam, stack: dict(state["functions"][stack]),
-    )
+    role_lambda = object()
+    state["role_lambda"] = role_lambda
+    state["sessions"] = []
+
+    def _session(role_arn, session_name, sts=None):
+        state["sessions"].append(role_arn)
+        return SimpleNamespace(client=lambda name: {"lambda": role_lambda}[name])
+
+    monkeypatch.setattr(cbd, "_role_boto_session", _session)
+    state["lambda_clients"] = []
+
+    def _functions(cfn, lam, stack):
+        state["lambda_clients"].append(lam)
+        return dict(state["functions"][stack])
+
+    monkeypatch.setattr(cbd, "_stack_image_functions", _functions)
     state["step3"] = {"success": True}
     monkeypatch.setattr(cbd, "test_step3_default_config", lambda stack: state["step3"])
     monkeypatch.setitem(cbd._ECR_PROBE_REPOSITORIES, STACK, URI)
+    monkeypatch.setitem(cbd._ECR_PROBE_DEPLOY_ROLES, STACK, "deploy-role-arn")
     return state
 
 
@@ -554,3 +566,65 @@ def test_a_stack_with_no_prepared_repository_fails(cbd, validator):
     cbd._ECR_PROBE_REPOSITORIES.pop(STACK)
     result = cbd.validate_external_image_repository(STACK)
     assert result["success"] is False
+
+
+def test_the_functions_are_read_as_the_deploy_role(cbd, validator):
+    """The build role may read only functions named idp-*, and the stack's
+    functions include GENAIIDP-<stack>-* ones, so lambda:GetFunction must run as
+    the deploy role the probe was prepared with, for the root and the pattern
+    stack alike."""
+    result = cbd.validate_external_image_repository(STACK)
+    assert result["success"] is True
+    assert validator["sessions"] == ["deploy-role-arn"]
+    assert validator["lambda_clients"] == [validator["role_lambda"]] * 2
+
+
+def test_a_stack_with_no_recorded_deploy_role_fails(cbd, validator):
+    cbd._ECR_PROBE_DEPLOY_ROLES.pop(STACK)
+    result = cbd.validate_external_image_repository(STACK)
+    assert result == {
+        "success": False,
+        "error": "no deploy role was recorded for this stack's ECR probe",
+    }
+    assert validator["sessions"] == []
+
+
+def test_a_prepared_probe_records_its_deploy_role_for_the_validator(cbd, monkeypatch):
+    class _Ecr:
+        def create_repository(self, **_kw):
+            return {
+                "repository": {
+                    "repositoryUri": URI,
+                    "repositoryArn": f"arn:aws:ecr:us-east-1:{ACCOUNT}:repository/x",
+                }
+            }
+
+        def set_repository_policy(self, **_kw):
+            return {}
+
+        def describe_images(self, **_kw):
+            return {"imageDetails": [{"imageDigest": DIGEST}]}
+
+    class _Sts:
+        def get_caller_identity(self):
+            return {"Account": ACCOUNT}
+
+    session = SimpleNamespace(client=lambda name: {"ecr": _Ecr(), "sts": _Sts()}[name])
+    monkeypatch.setattr(cbd, "_role_boto_session", lambda *a, **k: session)
+    monkeypatch.setattr(cbd, "_role_credentials_env", lambda *a, **k: {})
+    monkeypatch.setattr(
+        cbd,
+        "run_command",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    template = f"https://bucket.s3.amazonaws.com/{STACK}-ecr/0.7.0/idp-main.yaml"
+    monkeypatch.setattr(
+        cbd, "parse_publish_output", lambda _out: {"template_url": template}
+    )
+    monkeypatch.setattr(cbd, "_ECR_PROBE_DEPLOY_ROLES", {})
+    monkeypatch.setattr(cbd, "_ECR_PROBE_REPOSITORIES", {})
+    prep = cbd.ProbePreparation()
+    cbd.prepare_ecr_repository_probe(STACK, "deploy-role-arn", prep)
+    assert cbd._ECR_PROBE_DEPLOY_ROLES[STACK] == "deploy-role-arn"
+    assert cbd._ECR_PROBE_REPOSITORIES[STACK] == URI
+    assert prep.template_url == template

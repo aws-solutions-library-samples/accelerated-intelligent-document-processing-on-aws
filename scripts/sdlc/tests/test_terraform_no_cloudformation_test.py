@@ -1269,6 +1269,23 @@ def test_the_host_is_deployed_with_the_feature_platform_and_its_runner():
         nocfn.parse_parameters("PermissionsBoundaryArn")
 
 
+def test_a_list_value_stays_one_parameter():
+    """The CI build passes the test VPC's subnet lists; a comma starts a new
+    parameter only when a Key= follows it, as idp-cli's parser reads it."""
+    assert nocfn.parse_parameters(
+        "PermissionsBoundaryArn=arn:b,PrivateSubnetIds=subnet-a,subnet-b,"
+        "DeployInVPC=true"
+    ) == {
+        "PermissionsBoundaryArn": "arn:b",
+        "PrivateSubnetIds": "subnet-a,subnet-b",
+        "DeployInVPC": "true",
+    }
+    assert nocfn.host_parameters("PrivateSubnetIds=subnet-a,subnet-b") == (
+        "PrivateSubnetIds=subnet-a,subnet-b,EnableFeaturePlatform=true,"
+        "EnableExtensionTerraformRunner=true"
+    )
+
+
 def test_the_template_url_is_the_one_the_web_ui_shows():
     assert nocfn.template_url_from_cli_command(CLI_COMMAND) == TEMPLATE_URL
     with pytest.raises(nocfn.PhaseFailed, match="no --template-url"):

@@ -1013,8 +1013,17 @@ After each install `listInstalledFeatures` must list the extension as installed 
 Terraform, and after each uninstall it must not, with none of the extension's
 functions, repository, HTTP API or log groups left. On a failure the driver removes
 the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
-run) and then the host. The task runs in the account's default VPC with a public IP,
-so the CI account needs one in the run's Region (it has one in `us-east-1`).
+run) and then the host. The build deploys the host into the persistent test VPC
+(`DeployInVPC=true` and the `IDP_TEST_*` ids, `_test_vpc_params`), so the runner's
+task runs in its private subnets and reaches ECR and the other AWS APIs through the
+VPC's NAT gateway; a build without those ids is refused before the `-iam` pre-stack.
+Outside a VPC the runner would use the account's default VPC with a public IP, and
+the CI account has VPC Block Public Access in `block-ingress` mode, which drops the
+replies to traffic through an internet gateway and allows only NAT-gateway and
+egress-only paths, so the task could not pull its image (`ResourceInitializationError
+... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
+the driver still deploys outside a VPC, which needs a default VPC whose internet
+gateway traffic is not blocked.
 
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
