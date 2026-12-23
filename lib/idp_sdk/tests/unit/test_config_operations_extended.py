@@ -1550,9 +1550,12 @@ class TestDownload:
         full = operation.download(config_profile="p")
         minimal = operation.download(config_profile="p", format="minimal")
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"), full.config
-        )
+        # The diff, plus the mode flag, which the defaults also hold and which a
+        # minimal file always carries so it uploads back to the same mode (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full.config),
+            "use_aws_blueprints": False,
+        }
         assert minimal.config["notes"] == "only-this-changed"
         assert len(minimal.config) < len(full.config)
 
@@ -1595,11 +1598,17 @@ class TestDownload:
         )
 
         minimal = operation.download(config_profile="bda", format="minimal")
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-1"),
-            operation.download(config_profile="bda").config,
-        )
+        # The diff, plus the keys that select which defaults it is a diff
+        # against: the mode flag and service, and `notes`, the one other value
+        # the two defaults sets hold differently (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-1"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
 
     @mock_aws
     def test_an_explicit_pattern_overrides_the_auto_detection(
@@ -1628,11 +1637,145 @@ class TestDownload:
         minimal = operation.download(
             config_profile="bda", format="minimal", pattern="pattern-2"
         )
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"),
-            operation.download(config_profile="bda").config,
+        # Diffed against the defaults `pattern=` names, while the mode keys are
+        # still written from the configuration itself (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
+
+
+# --------------------------------------------------------------------------
+# download(format="minimal") -> upload() round trip
+# --------------------------------------------------------------------------
+
+# The processing modes and Blueprint-mode services a minimal download has to
+# carry through an upload. The legacy `use_bda` name is a source written before
+# the flag was renamed; migration stores it as `use_aws_blueprints`.
+MINIMAL_ROUND_TRIP_SOURCES = {
+    "pipeline": {"use_aws_blueprints": False},
+    "blueprint-bedrock-data-automation": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "bedrock-data-automation",
+    },
+    "blueprint-textract-insights": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "textract-insights",
+    },
+    "blueprint-legacy-use-bda": {"use_bda": True},
+}
+
+
+class TestMinimalDownloadRoundTrip:
+    """A minimal download uploads back to the same configuration (#2905).
+
+    `download(format="minimal")` writes only what differs from the system defaults
+    of the profile's processing mode, and `upload()` merges a file over the
+    stack's default profile. A Blueprint-mode minimal file used to leave out
+    `use_aws_blueprints`, because Blueprint mode's defaults already set it to true,
+    so uploading the file produced a Pipeline-mode profile with no warning, while
+    `blueprint_service` survived and made the file look like Blueprint mode.
+
+    Each case runs the whole round trip against a stack whose default profile is
+    what a deployment seeds, the Pipeline-mode system defaults: create the source
+    profile, download it minimal to a file, upload that file as a new profile,
+    download both in full and compare the effective configurations. The
+    comparison is of what the copy will run with, not of the file, so a mode key
+    dropped or written under the wrong name anywhere on the way fails here.
+    """
+
+    @pytest.mark.parametrize("source_name", sorted(MINIMAL_ROUND_TRIP_SOURCES))
+    @mock_aws
+    def test_minimal_download_uploads_back_to_the_same_configuration(
+        self, source_name, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
         )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                notes="source profile",
+                summarization={"enabled": False},
+                **MINIMAL_ROUND_TRIP_SOURCES[source_name],
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        source = operation.download(config_profile="source").config
+
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        minimal = yaml.safe_load(minimal_file.read_text(encoding="utf-8"))
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+        copy = operation.download(config_profile="copy").config
+
+        assert copy["use_aws_blueprints"] == source["use_aws_blueprints"], (
+            "the copy runs in a different processing mode from its source"
+        )
+        assert copy["blueprint_service"] == source["blueprint_service"]
+        assert copy == source
+        # The file states its mode itself, under the current name.
+        assert minimal["use_aws_blueprints"] is source["use_aws_blueprints"]
+        assert "use_bda" not in minimal
+
+    @mock_aws
+    def test_a_pipeline_minimal_file_stays_pipeline_over_a_blueprint_default(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The mirror case: the stack's default profile is in Blueprint mode.
+
+        A Pipeline-mode minimal file is a diff against the Pipeline defaults,
+        which hold `use_aws_blueprints: false`, so without the flag in the file
+        the copy inherited Blueprint mode from the default profile it was merged
+        over. Only the mode is asserted: every other value equal to the Pipeline
+        defaults is taken from that default profile on upload, which is what a
+        minimal file means (a full download is the exact copy).
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-1")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml", notes="source", use_aws_blueprints=False
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is False
 
 
 # --------------------------------------------------------------------------

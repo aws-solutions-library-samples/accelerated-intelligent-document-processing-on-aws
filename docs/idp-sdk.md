@@ -2279,6 +2279,12 @@ print(result.yaml_content)
 earlier = client.config.download(config_profile="lending", config_revision=7)
 ```
 
+`format="minimal"` returns only what differs from the system defaults of the profile's
+processing mode, and always includes `use_aws_blueprints` (and, in Blueprint mode,
+`blueprint_service`) so the file uploads back to the same mode. Every other value equal
+to the defaults takes the value of the configuration it is uploaded over; use
+`format="full"` for an exact copy.
+
 ### config.list()
 
 List all configuration profiles in a deployed stack.

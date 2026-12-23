@@ -3240,6 +3240,14 @@ they could not find, and write no file. A script that swallowed the exit code an
 carried on with the downloaded file will now be handed nothing instead of an empty
 configuration.
 
+**A minimal file states its processing mode.** `--format minimal` writes only what
+differs from the system defaults of the profile's mode, and `config-upload` merges a
+file over the stack's default profile, so the file always carries `use_aws_blueprints`,
+and in Blueprint mode `blueprint_service`, even where they equal those defaults.
+Without them a Blueprint-mode file uploaded as a Pipeline-mode profile. Every other
+value equal to the defaults takes the value of the configuration the file is uploaded
+over; download `--format full` for an exact copy of a profile.
+
 ---
 
 ### `config-upload`

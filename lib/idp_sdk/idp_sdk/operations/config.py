@@ -702,32 +702,14 @@ class ConfigOperation:
                 )
 
         if format == "minimal":
-            from idp_common.config.merge_utils import (
-                get_diff_dict,
-                load_system_defaults,
-            )
+            # One implementation in idp_common: it picks the defaults the
+            # configuration's processing mode selects (`use_aws_blueprints`,
+            # formerly `use_bda`) unless `pattern` names them, and it always keeps
+            # the keys that select those defaults, so the file uploads back to the
+            # same mode (#2905).
+            from idp_common.config.merge_utils import get_minimal_config
 
-            if not pattern:
-                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
-                # branches on. This used to sniff
-                # `classification.classificationMethod == "bda"` — a THIRD value
-                # that key never legitimately held (its enum was
-                # multimodalPageLevel/textbasedHolistic) and that nothing in the
-                # product wrote. It was removed in config format 0.8 and is
-                # migrated away on read, so a sniff for it now matches nothing.
-                # ⚠️ Read through `flag_is_true`, not plain truthiness: a
-                # YAML, DynamoDB or UI round-trip can deliver this flag as the
-                # string "false", which is truthy, and the wrong answer here
-                # merges a pipeline configuration onto the BDA defaults.
-                from idp_common.config.flags import blueprint_mode_value, flag_is_true
-
-                uses_bda = bool(
-                    config_data and flag_is_true(blueprint_mode_value(config_data))
-                )
-                pattern = "pattern-1" if uses_bda else "pattern-2"
-
-            defaults = load_system_defaults(pattern)
-            config_data = get_diff_dict(defaults, config_data)
+            config_data = get_minimal_config(config_data, pattern=pattern)
 
         yaml_content = yaml.dump(
             config_data,

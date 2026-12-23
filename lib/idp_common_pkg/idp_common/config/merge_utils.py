@@ -280,6 +280,125 @@ def get_diff_dict(base: Dict[str, Any], modified: Dict[str, Any]) -> Dict[str, A
     return diff
 
 
+def _pattern_for_config(config: Dict[str, Any]) -> str:
+    """The system-defaults pattern a configuration's processing mode selects.
+
+    Blueprint mode is ``use_aws_blueprints`` (or ``use_bda``, its former name),
+    read through ``flag_is_true`` because a YAML, DynamoDB or UI round-trip can
+    deliver it as the string ``"false"``, which plain truthiness reads as True.
+    """
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    uses_blueprints = bool(config) and flag_is_true(blueprint_mode_value(config))
+    return "pattern-1" if uses_blueprints else "pattern-2"
+
+
+def _paths_where_defaults_disagree(
+    chosen: Dict[str, Any], other: Dict[str, Any], prefix: Tuple[str, ...] = ()
+) -> List[Tuple[str, ...]]:
+    """Leaf paths both defaults sets hold with different values.
+
+    A minimal file drops every value equal to the defaults it was diffed against.
+    Where the two sets agree, that is harmless whichever set the file is later
+    read against; where they disagree, the dropped value comes back as the wrong
+    one. A path only one set holds is not listed: where the chosen set lacks it,
+    ``get_diff_dict`` keeps it already, and where the other set lacks it, listing
+    it would put whole Pipeline-mode sections (``ocr``, ``classification``) back
+    into every Pipeline-mode minimal file.
+    """
+    paths: List[Tuple[str, ...]] = []
+    for key, value in chosen.items():
+        if key not in other:
+            continue
+        path = prefix + (key,)
+        if isinstance(value, dict) and isinstance(other[key], dict):
+            paths.extend(_paths_where_defaults_disagree(value, other[key], path))
+        elif value != other[key]:
+            paths.append(path)
+    return paths
+
+
+def _get_path(config: Dict[str, Any], path: Tuple[str, ...]) -> Tuple[bool, Any]:
+    node: Any = config
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+def _set_path(config: Dict[str, Any], path: Tuple[str, ...], value: Any) -> None:
+    node = config
+    for key in path[:-1]:
+        child = node.get(key)
+        if not isinstance(child, dict):
+            child = {}
+            node[key] = child
+        node = child
+    node[path[-1]] = deepcopy(value)
+
+
+def get_minimal_config(
+    config: Dict[str, Any], pattern: Optional[str] = None
+) -> Dict[str, Any]:
+    """The minimal form of ``config``: what differs from its mode's system defaults.
+
+    This is what ``config download --format minimal`` writes, and the file has to
+    upload back to the same configuration. A plain ``get_diff_dict`` against the
+    mode's defaults does not: Blueprint mode's defaults already set
+    ``use_aws_blueprints: true``, so the diff dropped the flag, and an upload,
+    which is merged over the stack's default profile (Pipeline mode), silently
+    switched the copy to Pipeline mode (issue #2905). So the result always carries
+    the keys that say which defaults the rest of it is a diff against:
+
+    - ``use_aws_blueprints``, as a bool, whatever the defaults hold; a source that
+      names it only as ``use_bda`` is written under the current name;
+    - ``blueprint_service`` in Blueprint mode, which picks the service it runs on;
+    - every value the two defaults sets hold differently (derived, so a key that
+      starts differing between them is covered without an edit here).
+
+    Args:
+        config: The full configuration, as downloaded.
+        pattern: The defaults to diff against (``pattern-1`` or ``pattern-2``).
+            Defaults to the pattern ``config``'s processing mode selects. The
+            mode keys are written from ``config`` either way.
+
+    Returns:
+        A new dict; ``config`` is not modified.
+    """
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    if not config:
+        return {}
+    pattern = pattern or _pattern_for_config(config)
+    defaults = load_system_defaults(pattern)
+    other = load_system_defaults("pattern-2" if pattern == "pattern-1" else "pattern-1")
+
+    diff = get_diff_dict(defaults, config)
+
+    for path in _paths_where_defaults_disagree(defaults, other):
+        present, value = _get_path(config, path)
+        if present:
+            _set_path(diff, path, value)
+
+    uses_blueprints = flag_is_true(blueprint_mode_value(config))
+    diff.pop("use_bda", None)
+    diff["use_aws_blueprints"] = uses_blueprints
+    if uses_blueprints and "blueprint_service" in config:
+        diff["blueprint_service"] = deepcopy(config["blueprint_service"])
+
+    # Keep the source's key order, so the file reads like the configuration it
+    # came from; the mode flag leads when the source only had the legacy name.
+    ordered: Dict[str, Any] = {}
+    if "use_aws_blueprints" not in config:
+        ordered["use_aws_blueprints"] = diff.pop("use_aws_blueprints")
+    for key in config:
+        if key in diff:
+            ordered[key] = diff.pop(key)
+    ordered.update(diff)
+    return ordered
+
+
 def get_system_defaults_dir() -> Path:
     """
     Get the path to the system_defaults directory.
@@ -794,6 +913,14 @@ def generate_config_template(
 
     # Always include notes
     template["notes"] = "My IDP Configuration - customize as needed"
+    # A Blueprint-mode template has to say so: every reader that merges it
+    # (an upload over the stack's default profile, a deploy's custom
+    # configuration, validation) otherwise reads it as Pipeline mode, the same
+    # silent mode switch as a minimal download without the flag (#2905). A
+    # Pipeline-mode template leaves the flag out, so uploading it over a
+    # Blueprint-mode profile keeps that profile's mode.
+    if pattern == "pattern-1":
+        template["use_aws_blueprints"] = True
 
     written: List[str] = []
     empty: List[str] = []
