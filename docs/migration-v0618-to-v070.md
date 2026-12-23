@@ -628,8 +628,9 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   If you set `CustomerManagedKmsKeyArn` in the same upgrade, the new module has no key
   to import into, so Terraform refuses the plan with `Configuration for import target
   does not exist` and the state is put back as it was: the key is neither destroyed
-  nor removed from state. **Action:** upgrade with `CustomerManagedKmsKeyArn` as it was
-  (empty), and change it in a later deploy. See
+  nor removed from state. `CustomerManagedKmsKeyArn` is a creation-time choice that no
+  update can change, so the upgrade would be refused for it regardless. **Action:**
+  upgrade with `CustomerManagedKmsKeyArn` as it was (empty). See
   [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not

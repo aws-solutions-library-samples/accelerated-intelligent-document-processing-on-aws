@@ -1569,10 +1569,14 @@ at. Terraform refuses the plan with `Configuration for import target does not ex
 `idp-cli` explains the refusal and names the imports a setting can leave out, and the
 state is put back as it was. Nothing is destroyed and nothing is removed from state
 without being imported, because the resource may hold data: data encrypted under the
-KMS key cannot be read once the key is deleted. Either upgrade with the settings the
-earlier release had and change the setting in a later deploy, when the ordinary plan
-shows what it does to the resource, or decide what happens to the resource yourself
-and remove it from state with `terraform state rm <address>` before you deploy again.
+KMS key cannot be read once the key is deleted. Upgrade with the settings the earlier
+release had. `CustomerManagedKmsKeyArn` in particular is a creation-time choice that
+no update can change in either direction (the module's key check refuses it, as the
+stack's does), so for the stack KMS key this refusal is an earlier form of one the
+upgrade would meet anyway: keep the parameter empty. For any other resource, change
+the setting in a later deploy, whose ordinary plan shows what it does to the
+resource, or decide what happens to the resource yourself and remove it from state
+with `terraform state rm <address>` before you deploy again.
 With a root configuration of your own, `terraform plan` reports the same error after
 `idp-cli terraform adopt-awscc --apply`, but there nothing puts the state back: that
 command has already removed the old address from state, and the resource is in AWS
@@ -1581,8 +1585,7 @@ KMS key, `CustomerManagedKmsKeyArn` empty) so the import has an instance to land
 and plan again. Deleting the matching `import` block leaves the resource unmanaged,
 so do that only once you have decided its fate. To back out instead, import the
 resource into its earlier `awscc` address with the earlier module, as the command's
-back-out note says. Changing the setting on a later upgrade is refused the same way
-until you have decided what happens to the resource.
+back-out note says.
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an

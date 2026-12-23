@@ -4,7 +4,9 @@
 """Adopting an upgraded deployment's awscc resources as hashicorp/aws ones.
 
 Pinned here: which state instances an upgrade adopts and at which addresses
-(instance keys of counted modules and resources carried over), how import ids
+(the instance key of a counted module carried over, and a resource's own key taken from
+the new module's `instanceKind`; `MANIFEST` below has no `instanceKind`, so the
+tests on it pin the fallback for a manifest without it), how import ids
 are filled from the old resource's state, that the adoption file survives an
 interrupted deploy and merges with a later one, and that the plan guard refuses
 a plan that skips an import or replaces an adopted resource.
