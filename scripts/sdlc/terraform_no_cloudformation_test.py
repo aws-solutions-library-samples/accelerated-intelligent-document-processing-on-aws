@@ -666,8 +666,9 @@ def default_stack_name(now: Optional[datetime] = None) -> str:
 
 def parse_parameters(text: Optional[str]) -> Dict[str, str]:
     """``"K=V,K2=V2"`` (``--parameters``) as an ordered dict; ValueError for an
-    item with no ``=``. A comma splits items only when a ``Key=`` follows it, as
-    idp-cli's own parser does, so a list value (``PrivateSubnetIds=a,b``) stays
+    item with no ``=``. A comma splits items only when a ``Key=`` follows it, as it
+    does in idp-cli's parser (which also splits on whitespace; this one does not),
+    so a list value (``PrivateSubnetIds=a,b``) stays
     one item."""
     out: Dict[str, str] = {}
     for item in re.split(r",(?=\s*[A-Za-z][A-Za-z0-9]*=)", text or ""):

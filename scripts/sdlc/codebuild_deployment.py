@@ -13228,8 +13228,9 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
 _ECR_PROBE_REPOSITORIES: dict[str, str] = {}
 #: The deploy role each ECR probe stack was prepared with. The validator reads
 #: the stack's functions as that role: the build role's Lambda grant covers only
-#: functions named ``idp-*``, and several of the stack's functions are named
-#: ``GENAIIDP-<stack>-*``, so ``lambda:GetFunction`` on them is denied to it.
+#: functions named ``idp-*``, and the stack also has functions named
+#: ``GENAIIDP-<stack>-*`` (MultiDocPrepare), so ``lambda:GetFunction`` on those is
+#: denied to it.
 _ECR_PROBE_DEPLOY_ROLES: dict[str, str] = {}
 
 
@@ -13301,7 +13302,13 @@ def validate_external_image_repository(stack_name):
     cfn = boto3.client("cloudformation")
     # As the deploy role, like every other ECR-probe call: see
     # _ECR_PROBE_DEPLOY_ROLES for why the build role cannot read these functions.
-    lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
+    try:
+        lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
+    except Exception as e:  # noqa: BLE001 - the stack deployed; validation failed
+        return {
+            "success": False,
+            "error": f"could not assume the deploy role to read the functions: {e}",
+        }
     if _stack_resource_id(cfn, stack_name, "ImageRepository"):
         return {
             "success": False,

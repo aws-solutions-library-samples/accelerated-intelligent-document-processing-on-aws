@@ -1023,7 +1023,11 @@ replies to traffic through an internet gateway and allows only NAT-gateway and
 egress-only paths, so the task could not pull its image (`ResourceInitializationError
 ... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
 the driver still deploys outside a VPC, which needs a default VPC whose internet
-gateway traffic is not blocked.
+gateway traffic is not blocked. ⚠️ So no CI run starts the runner on a host outside a
+VPC any more: that branch of the runner's network choice (`_network` in
+`feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py`) is
+covered by its unit tests and by a manual run of the driver in an account without
+Block Public Access, not by a schedule.
 
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but

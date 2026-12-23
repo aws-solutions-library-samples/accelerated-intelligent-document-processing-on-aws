@@ -579,6 +579,21 @@ def test_the_functions_are_read_as_the_deploy_role(cbd, validator):
     assert validator["lambda_clients"] == [validator["role_lambda"]] * 2
 
 
+def test_a_deploy_role_that_cannot_be_assumed_fails_validation_not_the_deploy(
+    cbd, validator, monkeypatch
+):
+    def _refused(*_a, **_k):
+        raise RuntimeError("AccessDenied on sts:AssumeRole")
+
+    monkeypatch.setattr(cbd, "_role_boto_session", _refused)
+    result = cbd.validate_external_image_repository(STACK)
+    assert result == {
+        "success": False,
+        "error": "could not assume the deploy role to read the functions: "
+        "AccessDenied on sts:AssumeRole",
+    }
+
+
 def test_a_stack_with_no_recorded_deploy_role_fails(cbd, validator):
     cbd._ECR_PROBE_DEPLOY_ROLES.pop(STACK)
     result = cbd.validate_external_image_repository(STACK)
