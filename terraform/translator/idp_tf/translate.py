@@ -240,7 +240,9 @@ NO_ECHO_CUSTOM_READS: dict[tuple[str, str], SourceRead] = {
     # src/lambda/resolve_oidc_client_secret answers GetSecretValue's SecretString
     # for ResourceProperties.SecretArn.
     ("Custom::ResolveSecret", "SecretValue"): SourceRead(
-        "aws_secretsmanager_secret_version", {"secret_id": "SecretArn"}, "secret_string"
+        "aws_secretsmanager_secret_version",
+        {"secret_id": "SecretArn"},  # nosec B105 - a property name, not a credential
+        "secret_string",  # nosec B105 - a Terraform attribute name, not a credential
     ),
 }
 
