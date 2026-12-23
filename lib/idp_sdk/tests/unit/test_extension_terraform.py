@@ -774,3 +774,47 @@ def test_runner_state_destroy_with_no_state_anywhere_is_refused(
             terraform_state="runner",
             host=HOST,
         )
+
+
+def _deny(monkeypatch, operation):
+    import botocore.client
+    from botocore.exceptions import ClientError
+
+    real = botocore.client.BaseClient._make_api_call
+
+    def call(self, name, params):
+        if name == operation:
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, name
+            )
+        return real(self, name, params)
+
+    monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", call)
+
+
+def test_a_denied_runner_parameter_names_its_exact_arn(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The grant the refusal names is the contract's /idp/<host>/ path, as an ARN
+    in the caller's partition, Region and account."""
+    _deny(monkeypatch, "GetParameter")
+    with pytest.raises(IDPConfigurationError) as err:
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert (
+        "ssm:GetParameter on arn:aws:ssm:us-west-2:123456789012:parameter/idp/h/"
+        "ExtensionTerraformStateBucketName"
+    ) in str(err.value)
+
+
+def test_an_unreadable_registration_names_the_parameters_exact_arn(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The installed-features table parameter is the host's own, outside the
+    /idp/<host>/ contract: /<host>/feature-platform/installed-features-table."""
+    _deny(monkeypatch, "GetItem")
+    with pytest.raises(IDPConfigurationError) as err:
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert (
+        "ssm:GetParameter on arn:aws:ssm:us-west-2:123456789012:parameter/h/"
+        "feature-platform/installed-features-table"
+    ) in str(err.value)

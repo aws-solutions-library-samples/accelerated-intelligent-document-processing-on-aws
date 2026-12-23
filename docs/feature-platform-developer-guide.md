@@ -2193,17 +2193,21 @@ and this command can each update or uninstall what another installed:
   module installed first so the plan guards what it protects.
 - A deploy that finds no state in either place, for an extension the host's
   registration already lists, is refused: it was installed with CloudFormation or from
-  another directory, and a new plan would install it a second time. This reads
-  `/<host>/feature-platform/installed-features-table` (`ssm:GetParameter`) and the
-  table (`dynamodb:GetItem`), and is refused, not guessed, when either cannot be read.
+  another directory, and a new plan would install it a second time. This reads the
+  host's own parameter
+  `arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+  (`ssm:GetParameter`; it is outside the `/idp/<host>/` contract) and the table it names
+  (`dynamodb:GetItem`), and is refused, not guessed, when either cannot be read; the
+  refusal prints the parameter's ARN.
 - `--destroy --terraform-state runner` destroys a runner state from any directory,
   writing the configuration from the recorded module when the directory holds none,
   and removes the record; in a directory that still holds its own state it destroys
   that one there.
 
 The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
-`/idp/<host>/ExtensionTerraformStateBucketName` and
-`/idp/<host>/CustomerManagedEncryptionKeyArn`; `s3:GetObject`, `s3:PutObject`,
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`
+and `.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (both inside the
+`parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
 `s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
 `extensions/<host>-feature-<id>/` (the state, its lock file and the module record);
 and `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key.

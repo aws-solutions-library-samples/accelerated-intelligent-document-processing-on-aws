@@ -342,7 +342,8 @@ class TerraformOperation:
                     return ""
                 raise IDPConfigurationError(
                     f"cannot read /idp/{host}/{name} ({code or exc}); "
-                    "--terraform-state runner needs ssm:GetParameter on it"
+                    "--terraform-state runner needs ssm:GetParameter on "
+                    + ssm_parameter_arn(self._extension_region(), f"/idp/{host}/{name}")
                 ) from None
 
         bucket = value(eth.RUNNER_STATE_BUCKET_PARAMETER)
@@ -834,6 +835,26 @@ class TerraformOperation:
         )
 
 
+def ssm_parameter_arn(region: str, name: str) -> str:
+    """The ARN of the Parameter Store parameter ``name`` (``/idp/<host>/...``) in
+    ``region`` and the caller's account, for a refusal to name the grant exactly.
+    The account is read with ``sts:GetCallerIdentity``; when that fails the ARN
+    is still printed, with the account the credentials belong to named in words."""
+    import boto3
+
+    partition = boto3.session.Session().get_partition_for_region(region) or "aws"
+    try:
+        account = boto3.client("sts", region_name=region).get_caller_identity()[
+            "Account"
+        ]
+    except Exception:  # noqa: BLE001 - the message still names the path
+        return (
+            f"arn:{partition}:ssm:{region}:(the account of these credentials):"
+            f"parameter{name}"
+        )
+    return f"arn:{partition}:ssm:{region}:{account}:parameter{name}"
+
+
 class _RunnerStateMode:
     """``terraform_state="runner"`` of deploy_extension / destroy_extension: the
     extension's state, the module record and the tag where the host's extension
@@ -898,12 +919,14 @@ class _RunnerStateMode:
                 .get("Item")
             )
         except Exception as exc:  # noqa: BLE001 - refused rather than guessed
+            # This parameter is the host's own, outside the /idp/<host>/ contract.
+            name = hvd.INSTALLED_FEATURES_PARAMETER.format(host=self.host)
             raise IDPConfigurationError(
                 f"neither {self._where} nor {self.deployment.directory} holds a state "
                 f"of {self.stack_name}, and whether the host already has it installed "
                 f"cannot be read ({exc}), so it is not installed as new. This needs "
-                f"ssm:GetParameter on /{self.host}/feature-platform/"
-                "installed-features-table and dynamodb:GetItem on that table"
+                f"ssm:GetParameter on {ssm_parameter_arn(self.region, name)} and "
+                "dynamodb:GetItem on the table it names"
             ) from None
         if not item:
             return None
