@@ -2274,7 +2274,7 @@ def test_step3_default_config(stack_name):
             "error": f"Default config test failed: {inference_failure_reason(outcome)}",
         }
 
-    return {"success": True}
+    return inference_step_result(outcome)
 
 
 def test_step4_bda_mode(stack_name):
@@ -2362,7 +2362,7 @@ def test_step4_bda_mode(stack_name):
                 "error": f"BDA config test failed: {inference_failure_reason(outcome)}",
             }
 
-        return {"success": True}
+        return inference_step_result(outcome)
     finally:
         os.unlink(bda_config_path)
 
@@ -2576,7 +2576,7 @@ def test_step18_textract_insights_blueprint_mode(stack_name):
                 "success": False,
                 "error": f"Textract Insights Blueprint mode: {error}",
             }
-        return {"success": True}
+        return inference_step_result(outcome)
     finally:
         os.unlink(config_path)
         # The sync created a project and one blueprint per class, which neither
@@ -2643,7 +2643,7 @@ def test_step19_textract_insights_ocr(stack_name):
         )
         if error:
             return {"success": False, "error": f"Textract Insights OCR: {error}"}
-        return {"success": True}
+        return inference_step_result(outcome)
     finally:
         os.unlink(config_path)
 
@@ -2715,7 +2715,7 @@ def test_step5_rule_validation(stack_name):
             f"{inference_failure_reason(outcome)}",
         }
 
-    return {"success": True}
+    return inference_step_result(outcome)
 
 
 def test_step6_multi_document(stack_name):
@@ -8397,19 +8397,43 @@ class InferenceTestOutcome:
 
     Falsy when the test failed, so the existing `if not run_inference_test(...)`
     call sites keep their meaning, with the reason available alongside.
+
+    `skipped_checks` names each additional check that did not run because its
+    output file was not in the downloaded results (#2775). It does not change the
+    verdict; `inference_step_result` turns it into a warning row so the summary
+    does not list the step as passed with a check it never made.
     """
 
-    __slots__ = ("passed", "reason")
+    __slots__ = ("passed", "reason", "skipped_checks")
 
-    def __init__(self, passed, reason=""):
+    def __init__(self, passed, reason="", skipped_checks=()):
         self.passed = bool(passed)
         self.reason = reason
+        self.skipped_checks = list(skipped_checks)
 
     def __bool__(self):
         return self.passed
 
     def __repr__(self):
-        return f"InferenceTestOutcome(passed={self.passed!r}, reason={self.reason!r})"
+        return (
+            f"InferenceTestOutcome(passed={self.passed!r}, reason={self.reason!r}, "
+            f"skipped_checks={self.skipped_checks!r})"
+        )
+
+
+def inference_step_result(outcome) -> dict:
+    """A passing inference step's result: a pass, or a warning naming what did not run.
+
+    For the steps whose verdict `run_inference_test` decides, once it passed.
+    Where one of its additional checks found no output file to read, the step ran
+    and could not verify everything it checks, which is what `warned_step` is
+    for, so the summary lists it as a warning rather than as passed (#2775).
+    Tolerates a plain truthy stub, as `inference_failure_reason` does.
+    """
+    skipped = getattr(outcome, "skipped_checks", None) or []
+    if skipped:
+        return warned_step("; ".join(skipped))
+    return {"success": True}
 
 
 def inference_failure_reason(outcome, fallback="reason not recorded"):
@@ -8536,6 +8560,7 @@ def run_inference_test(
         print(f"✅ Found expected verification string: '{verify_string}'")
 
         # Run additional verification checks
+        skipped_checks = []
         if additional_checks:
             for check_name, check_path, verify_func in additional_checks:
                 print(f"Running additional check: {check_name}...")
@@ -8546,10 +8571,14 @@ def run_inference_test(
                 check_file = check_result.stdout.strip()
 
                 if not check_file:
-                    print(
-                        f"⚠️  {check_name}: file not found at {check_path} (may be optional)"
+                    # Not a failure, as it never was, but no longer silent: the
+                    # step's row becomes a warning naming the check (#2775).
+                    skipped_checks.append(
+                        f"{check_name} did not run: no {check_path} in the "
+                        "downloaded results"
                     )
-                    continue  # Skip optional checks
+                    print(f"⚠️  {skipped_checks[-1]}")
+                    continue
 
                 # Load and verify
                 try:
@@ -8570,7 +8599,7 @@ def run_inference_test(
                         False, f"{check_name} raised {type(e).__name__}: {e}"
                     )
 
-        return InferenceTestOutcome(True)
+        return InferenceTestOutcome(True, skipped_checks=skipped_checks)
 
     except Exception as e:
         print(f"❌ Inference test failed: {e}")

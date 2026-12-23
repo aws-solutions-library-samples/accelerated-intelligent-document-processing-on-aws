@@ -3489,9 +3489,9 @@ SNS on failure. It has two layers:
   as a warning. Neither a skip nor a warning fails the verdict; only a failed row
   does. A step that returns a bare `{"success": True}` is listed as passed, so a
   new skip or inconclusive path must use one of those two.
-  One gap is known: an additional check inside `run_inference_test` whose
-  output file is absent is treated as optional and noted only in the build
-  log, so Steps 3, 4 and 5 can be listed as passed with such a check not run.
+  An additional check inside `run_inference_test` whose output file is absent
+  does not fail its step, but the step (3, 4, 5, 18 or 19) is listed as a
+  warning naming the check that did not run, through `inference_step_result`.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 
