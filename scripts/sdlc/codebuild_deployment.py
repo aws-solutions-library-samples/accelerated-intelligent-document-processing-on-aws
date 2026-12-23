@@ -5806,9 +5806,13 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 #: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
 #: never created). The weekly no-CloudFormation run deploys such a host
 #: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
-#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call, on "*" because
-#: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition take
-#: no resource ARN; and iam:PassRole to ecs-tasks only, which registering a task
+#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call: CreateCluster,
+#: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition on
+#: "*", because they take no resource ARN, and every other call on the clusters and
+#: task definitions whose names start with the managed prefix, which the runner's
+#: cluster (``<stack>-FeaturePlatformStack-ExtensionTerraformRunnerCluster-<hash>``)
+#: and task family (``<stack>-extension-terraform-runner``) do; and iam:PassRole to
+#: ecs-tasks only, which registering a task
 #: definition with a task and an execution role requires, on the same role-name
 #: prefix the service role's own PassRole grant already covers (``role/idp*``).
 TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
@@ -5817,19 +5821,35 @@ TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
         "Effect": "Allow",
         "Action": [
             "ecs:CreateCluster",
+            "ecs:RegisterTaskDefinition",
+            "ecs:DeregisterTaskDefinition",
+            "ecs:DescribeTaskDefinition",
+        ],
+        "Resource": "*",
+    },
+    {
+        "Sid": "TerraformExtensionRunnerOwnClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
             "ecs:DeleteCluster",
             "ecs:DescribeClusters",
             "ecs:UpdateCluster",
             "ecs:UpdateClusterSettings",
             "ecs:PutClusterCapacityProviders",
-            "ecs:RegisterTaskDefinition",
-            "ecs:DeregisterTaskDefinition",
-            "ecs:DescribeTaskDefinition",
             "ecs:TagResource",
             "ecs:UntagResource",
             "ecs:ListTagsForResource",
         ],
-        "Resource": "*",
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "cluster/${ManagedStackNamePrefix}*"
+            },
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "task-definition/${ManagedStackNamePrefix}*"
+            },
+        ],
     },
     {
         "Sid": "TerraformExtensionRunnerPassRoleToEcsTasks",
@@ -13458,6 +13478,23 @@ def _resolve_probe_launch_stagger():
 # default-hosting (CloudFront) stack; these are ADDITIONAL deploy+smoke probes
 # of alternative deployment permutations, each on its own throwaway stack.
 PROBE_VARIANTS = [
+    # An image repository the customer owns (ExternalImageRepositoryUri). The
+    # probe creates an ECR repository of its own, publishes this checkout into it
+    # with `idp-cli publish --ecr-repository` under a prefix of its own, deploys
+    # that publish's template with `idp-cli deploy --ecr-repository`, checks every
+    # image function pulls from the repository by digest and processes the
+    # lending package, and deletes the repository with its images and the
+    # publish's objects once the stack is gone. First in the table, so it starts
+    # with no launch stagger: it is the longest probe, and its first part is a
+    # publish rather than the stack-create burst the stagger spreads.
+    Probe(
+        name="Own ECR repository (ExternalImageRepositoryUri)",
+        stack_suffix="ecrrepo",
+        deploy_params={},
+        validate_fn=validate_external_image_repository,
+        requires_vpc=False,
+        prepare_fn=prepare_ecr_repository_probe,
+    ),
     # No VPC. GLOBAL visibility = regional internet-facing REST API serving the
     # SPA as an S3 proxy. Asserts REGIONAL endpoint, ApplicationWebURL is the
     # execute-api /api URL, and a real HTTP GET returns 200.
@@ -13564,21 +13601,6 @@ PROBE_VARIANTS = [
         deploy_params={},
         validate_fn=validate_pii_tokenize,
         requires_vpc=False,
-    ),
-    # An image repository the customer owns (ExternalImageRepositoryUri). The
-    # probe creates an ECR repository of its own, publishes this checkout into it
-    # with `idp-cli publish --ecr-repository` under a prefix of its own, deploys
-    # that publish's template with `idp-cli deploy --ecr-repository`, checks every
-    # image function pulls from the repository by digest and processes the
-    # lending package, and deletes the repository with its images and the
-    # publish's objects once the stack is gone.
-    Probe(
-        name="Own ECR repository (ExternalImageRepositoryUri)",
-        stack_suffix="ecrrepo",
-        deploy_params={},
-        validate_fn=validate_external_image_repository,
-        requires_vpc=False,
-        prepare_fn=prepare_ecr_repository_probe,
     ),
     # --- Adding a future variant: one row + a validator ----------------------
     # deploy_params are extra CFN params; validate_fn is a new

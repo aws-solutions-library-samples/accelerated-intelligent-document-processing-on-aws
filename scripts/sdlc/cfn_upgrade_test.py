@@ -1542,7 +1542,7 @@ class Run(tmt.Run):
         findings = cbd.cleanup_stack(
             {"stack_name": self.s.stack_name}, cleanup_iam=False
         )
-        self.ctx["mainDeleted"] = bool(getattr(findings, "stack_deleted", False))
+        self.ctx["mainDeleted"] = bool(findings.stack_deleted)
         if findings:
             raise PhaseFailed("; ".join(str(f) for f in findings))
         return f"{self.s.stack_name} deleted with its retained buckets and key"

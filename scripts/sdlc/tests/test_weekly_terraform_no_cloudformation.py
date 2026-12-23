@@ -461,6 +461,38 @@ def test_the_runner_grant_passes_roles_to_ecs_tasks_only_and_starts_nothing():
     assert not {"ecs:RunTask", "ecs:StartTask", "ecs:*"} & actions
 
 
+#: The ECS calls that take no resource ARN, and so the only ones granted on "*".
+ECS_CALLS_WITHOUT_A_RESOURCE = {
+    "ecs:CreateCluster",
+    "ecs:RegisterTaskDefinition",
+    "ecs:DeregisterTaskDefinition",
+    "ecs:DescribeTaskDefinition",
+}
+
+
+def test_ecs_calls_that_take_a_resource_are_limited_to_the_runs_own_names():
+    """A cluster call on "*" would let the run delete or retag any cluster in the
+    shared CI account; the runner's cluster and task family both start with the
+    managed stack-name prefix."""
+    ecs = [
+        s
+        for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS
+        if any(a.startswith("ecs:") for a in s["Action"])
+    ]
+    for statement in ecs:
+        if statement["Resource"] == "*":
+            assert set(statement["Action"]) <= ECS_CALLS_WITHOUT_A_RESOURCE, statement
+        else:
+            assert [r["Fn::Sub"] for r in statement["Resource"]] == [
+                "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "cluster/${ManagedStackNamePrefix}*",
+                "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "task-definition/${ManagedStackNamePrefix}*",
+            ]
+    scoped = {a for s in ecs if s["Resource"] != "*" for a in s["Action"]}
+    assert {"ecs:DeleteCluster", "ecs:TagResource"} <= scoped
+
+
 def test_every_ecs_resource_of_the_runner_host_is_granted():
     """A new ECS resource type in the runner's template fails here rather than in
     the weekly run, an hour into a deploy."""
