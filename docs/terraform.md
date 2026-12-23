@@ -2148,9 +2148,8 @@ CloudFormation deployment of the same version, but these things differ:
   provider and do not affect the deployment.
 - A DynamoDB table whose encryption follows a condition, such as an extension's
   optional key parameter, gets the same key as under CloudFormation when it is
-  created. A later change to or from the AWS-owned key is planned, which was
-  verified against the provider's source and an offline plan, not a live
-  deployment. A later change
+  created. A later change to or from the AWS-owned key is planned as an in-place
+  update; that change has not been applied to a live deployment. A later change
   from a customer-managed key to the AWS-managed key is not: the provider keeps a key
   ARN the configuration leaves unset, so it plans no change and the table keeps the
   customer key. [The translator's
