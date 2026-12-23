@@ -27,6 +27,12 @@ console = Console()
 #: caller may be putting a payload on stdout: `idp-cli status --batch-id b
 #: --format json` printed both lines ahead of its JSON, so `| jq` failed at char 0.
 err_console = Console(stderr=True)
+#: USD per GB-second for the timing statistics' cost estimate: the arm64 us-east-1
+#: Lambda rate, because every function in this solution is arm64 since 0.7.0. The
+#: CLI does not read the stack's pricing table, so this is a copy of
+#: `lambda/duration` in config_library/pricing.yaml, and
+#: tests/test_tracking_table_searcher.py checks that the two agree.
+LAMBDA_GB_SECOND_PRICE = 0.0000133334
 
 
 class TrackingTableSearcher:
@@ -561,12 +567,8 @@ class TrackingTableSearcher:
 
                 console.print(table)
 
-                # Cost estimate at the arm64 us-east-1 Lambda rate ($0.0000133334 per
-                # GB-second, `lambda/duration` in config_library/pricing.yaml): every
-                # function in this solution is arm64 since 0.7.0.
-                cost_per_gb_second = 0.0000133334
-                total_cost = stage_stats["total"] * cost_per_gb_second
-                avg_cost = stage_stats["average"] * cost_per_gb_second
+                total_cost = stage_stats["total"] * LAMBDA_GB_SECOND_PRICE
+                avg_cost = stage_stats["average"] * LAMBDA_GB_SECOND_PRICE
                 console.print(
                     f"  [dim]Estimated cost: ${total_cost:.4f} total, ${avg_cost:.6f} avg per document[/dim]"
                 )

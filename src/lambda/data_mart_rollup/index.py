@@ -190,8 +190,12 @@ _ATHENA_MIN_BYTES_PER_QUERY = 10 * 1024**2
 # is the one that applies to its own functions; the x86_64 rate stays for any
 # function the lookup reports as x86_64 (and is what an unreadable architecture
 # falls back to, since x86_64 is the Lambda default). Both are us-east-1 list
-# prices from the AWS Lambda price list offer file, the same arm64 figure as
-# `lambda/duration` in config_library/pricing.yaml.
+# prices from the AWS Lambda price list offer file. Unlike the Bedrock prices
+# below, these are NOT read from the ConfigurationTable: a Pricing-page override
+# of `lambda/duration` changes a document's estimated cost but not the control-
+# plane Lambda cost this rollup writes. The arm64 constant is a copy of the
+# shipped `lambda/duration` price in config_library/pricing.yaml, and
+# test_data_mart_rollup.py checks that the two agree.
 LAMBDA_ARM64_GB_SECOND_PRICE = 0.0000133334  # per GB-second on arm64
 LAMBDA_X86_64_GB_SECOND_PRICE = 0.0000166667  # per GB-second on x86_64
 LAMBDA_REQUEST_PRICE = 0.20 / 1_000_000  # $0.20 per 1M requests, both archs

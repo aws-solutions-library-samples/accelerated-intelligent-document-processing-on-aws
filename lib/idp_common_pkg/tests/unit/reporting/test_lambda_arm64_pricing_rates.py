@@ -12,8 +12,8 @@ Source of the expected rates: the public AWS price list offer file for AWS Lambd
 in us-east-1 (``offers/v1.0/aws/AWSLambda/current/us-east-1/index.json``), usage
 type ``Lambda-GB-Second-ARM`` first tier, $0.0000133334 per GB-second, and
 ``Request-ARM``, $0.0000002 per request. The x86_64 ``Lambda-GB-Second`` rate,
-$0.0000166667, is about 25% higher and is the value these entries held before.
-The rates are stated here, independently of ``pricing.yaml``, so a wrong shipped
+$0.0000166667, is about 25% higher and is the value the ``lambda/duration`` entry
+held before 0.7.1; the request price did not change. The rates are stated here, independently of ``pricing.yaml``, so a wrong shipped
 rate fails.
 """
 

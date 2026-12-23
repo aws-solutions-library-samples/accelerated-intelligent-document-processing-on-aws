@@ -44,6 +44,7 @@ content and do not break under `FORCE_COLOR` or in an 80-column terminal.
 
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -1411,8 +1412,8 @@ class TestDisplayTimingStatistics:
 
         At $0.0000133334 per GB-second (arm64) a 1200 GB-second total is $0.0160
         and a 300 GB-second average is $0.004000 per document, at the four and six
-        decimal places the module formats them to. A rate typo or a per-stage/per-document
-        mix-up changes those strings.
+        decimal places the module formats them to. A rate typo or a
+        per-stage/per-document mix-up changes those strings.
         """
         with mock_aws():
             searcher, _ = build_searcher(monkeypatch)
@@ -1471,3 +1472,21 @@ class TestDisplayTimingStatistics:
         )
 
         assert "Lambda Metering" not in out.getvalue()
+
+
+def test_the_cost_estimate_rate_is_the_shipped_lambda_duration_price():
+    """The CLI keeps its own copy of the rate, so pin it to the shipped table.
+
+    The CLI does not read a stack's pricing table, so `LAMBDA_GB_SECOND_PRICE` is a
+    copy of `lambda/duration` `gb_seconds` in config_library/pricing.yaml. A copy
+    nothing compared is how the x86_64 rate outlived the move to arm64 by a release.
+    """
+    import yaml
+
+    pricing_path = (
+        Path(__file__).resolve().parents[3] / "config_library" / "pricing.yaml"
+    )
+    entries = yaml.safe_load(pricing_path.read_text())["pricing"]
+    (duration,) = [e for e in entries if e["name"] == "lambda/duration"]
+    (gb_seconds,) = [u for u in duration["units"] if u["name"] == "gb_seconds"]
+    assert mod.LAMBDA_GB_SECOND_PRICE == float(gb_seconds["price"])
