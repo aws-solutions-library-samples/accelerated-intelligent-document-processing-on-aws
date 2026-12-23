@@ -15722,6 +15722,10 @@ def main():
     # a local transcript, which is what the end-of-build failure analysis reads
     # instead of racing CloudWatch for its own output.
     transcript_path = install_suite_transcript()
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
     main_started = time.monotonic()
 
     print("Starting CodeBuild deployment process...")
