@@ -13,9 +13,9 @@ It never raises: anything it cannot do is logged and returned as a finding, and
 the caller attempts the delete regardless, since a crawler that was not running
 needs nothing and a delete that then fails names the crawler itself.
 
-The integration-test harness has the same logic in
-``scripts/sdlc/teardown_sweeps.py`` (``stop_crawlers``), which does not depend on
-this package; fix both copies together.
+The integration-test harness has the same logic, with the same bounds and the
+same tolerated answers, in ``scripts/sdlc/teardown_sweeps.py`` (``stop_crawlers``,
+#2742), which does not depend on this package; fix both copies together.
 """
 
 from __future__ import annotations
@@ -26,10 +26,11 @@ from typing import Any, Callable, List, Optional
 
 logger = logging.getLogger(__name__)
 
-#: How long to wait for stopped crawlers to reach READY. A crawl stops within a
-#: minute or two once asked; this bounds a delete that would otherwise hang.
-DEFAULT_WAIT_SECONDS = 300
-POLL_SECONDS = 10
+#: How long to wait for stopped crawlers to reach READY. A crawler finishes its
+#: current step before it stops, which takes minutes; this bounds a delete that
+#: would otherwise hang.
+DEFAULT_WAIT_SECONDS = 600
+POLL_SECONDS = 15
 
 #: StopCrawler answers these when there is nothing left to stop.
 _NOTHING_TO_STOP = ("CrawlerNotRunningException", "CrawlerStoppingException")
@@ -38,6 +39,15 @@ _NOTHING_TO_STOP = ("CrawlerNotRunningException", "CrawlerStoppingException")
 def _error_code(exc: BaseException) -> str:
     response = getattr(exc, "response", None) or {}
     return str(response.get("Error", {}).get("Code", ""))
+
+
+def _is_code(exc: BaseException, codes: tuple) -> bool:
+    """Whether ``exc`` carries one of ``codes``, as a botocore error code or, for an
+    error that carries its code only in its message, in the message."""
+    code = _error_code(exc)
+    if code:
+        return code in codes
+    return any(c in str(exc) for c in codes)
 
 
 def stack_crawlers(cfn: Any, stack_name: str) -> List[str]:
@@ -66,7 +76,7 @@ def _state(glue: Any, name: str) -> Optional[str]:
     try:
         crawler = glue.get_crawler(Name=name).get("Crawler") or {}
     except Exception as exc:
-        if _error_code(exc) == "EntityNotFoundException":
+        if _is_code(exc, ("EntityNotFoundException",)):
             return None
         raise
     return str(crawler.get("State") or "")
@@ -78,8 +88,8 @@ def stop_crawlers(
     *,
     wait_seconds: int = DEFAULT_WAIT_SECONDS,
     poll_seconds: int = POLL_SECONDS,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
+    sleep: Optional[Callable[[float], None]] = None,
+    clock: Optional[Callable[[], float]] = None,
 ) -> List[str]:
     """Stop each running crawler and wait until all are READY. Never raises.
 
@@ -87,6 +97,8 @@ def stop_crawlers(
     Returns findings (a state that could not be read, a refused stop, a crawler
     not READY by the deadline), each also logged as a warning.
     """
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
     findings: List[str] = []
     waiting: List[str] = []
     for name in crawlers:
@@ -99,7 +111,7 @@ def stop_crawlers(
                     glue.stop_crawler(Name=name)
                     logger.info(f"Stopping running Glue crawler {name}")
                 except Exception as exc:
-                    if _error_code(exc) not in _NOTHING_TO_STOP:
+                    if not _is_code(exc, _NOTHING_TO_STOP):
                         raise
             waiting.append(name)
         except Exception as exc:  # noqa: BLE001 - reported per crawler

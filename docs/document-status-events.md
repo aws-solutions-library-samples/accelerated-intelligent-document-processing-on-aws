@@ -98,7 +98,7 @@ The event is published at most once per tracker run, and the tracker does not fa
 when it cannot publish it, because retrying the whole tracker would repeat writes
 that are not all safe to repeat. A failed `PutEvents` call, or one that reports
 the entry as failed, is retried up to three times in all, and never with less than
-eight seconds of the tracker's invocation left. When every attempt fails, the
+twelve seconds of the tracker's invocation left. When every attempt fails, the
 tracker logs an error naming the document and adds 1 to the
 `DocumentStatusEventPublishFailed` metric in the stack's metric namespace (the
 stack name). The tracking record is written either way, so a consumer that must

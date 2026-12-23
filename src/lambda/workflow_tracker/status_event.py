@@ -36,8 +36,10 @@ SCHEMA_VERSION = "1"
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (0.2, 0.5)
 #: Never start an attempt with less than this much of the invocation left, so the
-#: rest of the tracker (the concurrency slot release above all) still runs.
-RESERVE_MS = 8000
+#: rest of the tracker (the concurrency slot release above all) still runs: one
+#: attempt can take about 6 s (the client's 2 s connect and 4 s read timeouts,
+#: with no SDK retry), which leaves at least 6 s for what follows.
+RESERVE_MS = 12000
 #: EventBridge accepts an entry up to 256 KB; the execution's cause is the only
 #: field that can approach it, so it is cut to this many characters.
 MAX_CAUSE_CHARS = 8192

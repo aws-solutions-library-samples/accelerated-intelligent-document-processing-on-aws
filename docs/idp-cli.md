@@ -715,7 +715,7 @@ idp-cli delete [OPTIONS]
 
 **Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
 stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
-stops every running crawler in the stack and its nested stacks and waits up to five
+stops every running crawler in the stack and its nested stacks and waits up to ten
 minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopCrawler`
 on the stack's crawlers. If a crawler cannot be read or stopped, or is not `READY` in
 time, the CLI logs a warning and still attempts the delete.

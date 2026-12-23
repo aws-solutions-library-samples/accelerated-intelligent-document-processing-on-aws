@@ -139,6 +139,18 @@ def test_a_refused_stop_is_reported_not_raised():
     assert len(findings) == 1 and "AccessDeniedException" in findings[0]
 
 
+def test_an_answer_that_carries_its_code_only_in_the_message_is_read():
+    """The CLI adapter's errors carry the code only in their message; a crawler that
+    finished between the read and the stop is still nothing to report."""
+
+    class Finished(FakeGlue):
+        def stop_crawler(self, Name: str) -> None:  # noqa: N803
+            self.states[Name] = "READY"
+            raise RuntimeError("An error occurred (CrawlerNotRunningException)")
+
+    assert stop_crawlers(Finished({"c": "RUNNING"}), ["c"], sleep=_no_sleep) == []
+
+
 def test_delete_stack_stops_crawlers_before_the_delete_call(monkeypatch):
     """Ordering through the real ``delete_stack``: the stop happens, and finishes,
     before ``DeleteStack`` is sent, and a failure to stop does not prevent it."""
