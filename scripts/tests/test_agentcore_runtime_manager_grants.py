@@ -319,13 +319,27 @@ def test_no_condition_or_deny_narrows_an_agentcore_grant() -> None:
     """The match above reads only actions and resources, so a ``Condition`` on an
     AgentCore allow, or a ``Deny`` naming one, would break a live install with
     every test here green."""
-    narrowing = [
+    conditioned = [
         st
         for st in _statements()
-        if any(a.startswith("bedrock-agentcore") for a in _actions(st))
-        and (st.get("Effect") != "Allow" or "Condition" in st)
+        if st.get("Effect") == "Allow"
+        and "Condition" in st
+        and any(a.startswith("bedrock-agentcore") for a in _actions(st))
     ]
-    assert not narrowing, narrowing
+    assert not conditioned, conditioned
+    # The role's one Deny keeps its log group deleted. Any other Deny, however its
+    # actions are spelled (``*``, ``NotAction``), could cover an AgentCore grant.
+    denies = [
+        st
+        for st in _statements()
+        if st.get("Effect") != "Allow"
+        and (
+            "NotAction" in st
+            or not _actions(st)
+            or not all(a.startswith("logs:") for a in _actions(st))
+        )
+    ]
+    assert not denies, denies
 
 
 @pytest.mark.unit
