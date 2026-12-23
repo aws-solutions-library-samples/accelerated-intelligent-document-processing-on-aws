@@ -81,6 +81,13 @@ EXPECTED_REFUSED = {
 }
 
 
+def test_every_expected_refusal_names_a_configuration_here():
+    """Staleness: a name in EXPECTED_REFUSED that no configuration carries any more
+    would make the expectation vacuous for it."""
+    stale = EXPECTED_REFUSED - set(CONFIGS)
+    assert not stale, f"stale EXPECTED_REFUSED entries: {sorted(stale)}"
+
+
 def _service_refuses(config: IDPConfig) -> bool:
     service = ClassificationService(region="us-west-2", config=config)
     try:
