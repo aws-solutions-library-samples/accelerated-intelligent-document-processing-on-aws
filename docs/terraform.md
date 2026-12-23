@@ -1381,6 +1381,11 @@ To upgrade, point the module at the new release's URL and apply:
    .terraform/modules/idp ...` as
    [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
    describes, so the plan imports those resources instead of recreating them.
+   If you skip this step, the module still does not destroy them: it forgets each
+   one (`will no longer be managed by Terraform, but will not be destroyed`) and the
+   plan creates a new resource for it, which fails on a name already in use or
+   duplicates the resource. Do not apply such a plan: run `adopt-awscc` and plan
+   again.
 4. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
    tables, the user pool, keys, the knowledge base) deserve a close look before you
    apply; `jq -r '.statefulAddresses[]'

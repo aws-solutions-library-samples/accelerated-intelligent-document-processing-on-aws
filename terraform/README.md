@@ -195,6 +195,11 @@ alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's ado
 from each published module with `awscc` resources
 (`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
 `scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+Each exact `from` also gets a `removed` block with `destroy = false` in the module that
+holds it (`cli.tree_adopted_awscc`, written with the `forget_old` renames by
+`moved.removed_tf`), so a root configuration that upgrades without the adoption forgets
+the old resource instead of destroying it; a `removed` block names a resource type, not
+a provider requirement, so a fresh deployment still installs no `awscc` provider.
 `usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw

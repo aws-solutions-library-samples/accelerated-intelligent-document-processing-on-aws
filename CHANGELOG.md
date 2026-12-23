@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A Terraform upgrade that skips `idp-cli terraform adopt-awscc` no longer destroys the resources earlier releases created with `awscc`.** In a root configuration of your own, planning the upgrade from 0.6.18 or earlier without that step planned to destroy every such resource (the customer managed key, the Cognito app clients, the Glue tables, the queues) and create a copy. The module now forgets each of them instead, with a `removed` block that keeps the resource; the plan's new copies then fail on a name already in use or duplicate the resource, so nothing is destroyed. Do not apply such a plan: run `adopt-awscc` and plan again. See [Upgrading](docs/terraform.md#upgrading).
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.

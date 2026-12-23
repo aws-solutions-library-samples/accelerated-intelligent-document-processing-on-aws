@@ -3162,6 +3162,32 @@ def test_every_awscc_adoption_imports_at_an_instance_this_module_has(
         assert set(STACK_KEY_IMPORTS) <= {_root_relative(i.to) for i in imports}
 
 
+def _forgotten(tree: Path) -> set[str]:
+    """Every address a ``removed`` block in ``tree`` forgets, from the root
+    module and without instance keys, as the manifest's ``adoptions`` name them."""
+    out: set[str] = set()
+    for path in tree.rglob("removed.tf"):
+        parts = path.parent.relative_to(tree).parts
+        prefix = "".join(f"module.{parts[i + 1]}." for i in range(0, len(parts), 2))
+        text = path.read_text()
+        out.update(
+            prefix + a for a in re.findall(r"^removed \{\n  from = (\S+)", text, re.M)
+        )
+    return out
+
+
+def test_every_awscc_adoption_is_forgotten_by_the_module(standard):
+    """A root configuration that upgrades without ``idp-cli terraform
+    adopt-awscc`` must not destroy what an earlier release wrote with awscc:
+    each adoption's ``from`` has a ``removed`` block with ``destroy = false`` in
+    the module that holds it, so such a plan forgets the old resource instead."""
+    manifest = json.loads((standard / "idp-terraform.json").read_text())
+    adopted = {entry["from"] for entry in manifest["adoptions"] if "from" in entry}
+    assert adopted, "no adoption at all would pass vacuously"
+    missing = sorted(adopted - _forgotten(standard))
+    assert not missing, missing
+
+
 def _import_blocks(imports: list) -> str:
     return "".join(
         f"import {{\n  to = {_root_relative(i.to)}\n  id = {json.dumps(i.id)}\n}}\n\n"
