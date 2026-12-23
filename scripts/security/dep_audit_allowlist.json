@@ -38,59 +38,11 @@
     "triagedOn": "2026-12-13"
   },
   {
-    "id": "GHSA-fxr6-p9fv-8hh3",
-    "package": "domutils",
-    "severity": "HIGH",
-    "unmapped": true,
-    "reason": "Not reachable. Memory exhaustion in getFeed(). domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile), and css-select uses domutils only as its default adapter, which svgo always replaces with its own (lib/xast.js). The fix is domutils 4.1.0, which needs domhandler 6; svgo 4.1.0, its latest release, requires css-select ^6.0.0, which requires domutils ^3.2.2, so it cannot be installed without a new svgo.",
-    "triagedOn": "2026-12-13"
-  },
-  {
     "id": "GHSA-67qx-9g9r-35qr",
     "package": "domutils",
     "severity": "HIGH",
-    "reason": "Not reachable. Nested feed items multiply media objects in getFeed(), the same function as GHSA-fxr6-p9fv-8hh3. Unlike that entry this one carries no unmapped marker, because OSV maps it to npm domutils (affected <= 4.0.2, fixed in 4.1.0) and the audit matches it on the OSV pass. domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile, and no tracked docs-site source names getFeed or domutils), and svgo replaces css-select's default domutils adapter with its own (lib/xast.js). No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
+    "reason": "Not reachable. Nested feed items multiply media objects in getFeed(). It carries no unmapped marker because OSV maps it to npm domutils (affected <= 4.0.2, fixed in 4.1.0) and the audit matches it on the OSV pass. domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile, and no tracked docs-site source names getFeed or domutils), and svgo replaces css-select's default domutils adapter with its own (lib/xast.js). No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
     "triagedOn": "2026-12-23"
-  },
-  {
-    "id": "GHSA-7qxh-jj2g-65rc",
-    "package": "domutils",
-    "severity": "HIGH",
-    "unmapped": true,
-    "reason": "Not reachable. CPU exhaustion in removeSubsets(), reached through css-select's selectAll(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files. css-select calls domutils only as its default adapter (opts.adapter ?? DomUtils), and svgo's one css-select call site, lib/xast.js, always passes its own adapter, so svgo's selectAll never runs domutils' removeSubsets. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-gvm7-35px-v4r9",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Uncontrolled recursion in findOne(), existsOne() and getElementById(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-2ww3-39g3-hf3x",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Quadratic time in find() and findAll(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-446c-3835-9qww",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Uncontrolled recursion in getText(), textContent() and innerText(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files; css-select's :contains filters call getText through options.adapter, which svgo sets to its own adapter (lib/xast.js), so domutils' getText is not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-2882-6qf8-39v6",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Quadratic time in compareDocumentPosition(), reached through uniqueSort(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
   },
   {
     "id": "GHSA-q489-h3j7-j39m",
