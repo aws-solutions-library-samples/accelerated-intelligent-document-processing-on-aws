@@ -642,6 +642,7 @@ class StackOperation:
             plan_path.unlink(missing_ok=True)
         tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
+        tf.finish_leftovers(runner, directory)
         tf.record_effective_parameters(directory, manifest, values, defaults)
         # The module before the upgrade, not the one a refused attempt installed.
         upgraded_from = before_upgrade or previous_manifest
@@ -683,7 +684,11 @@ class StackOperation:
         error is set when the re-apply could not run at all."""
         if plan is None:
             return [], None, None
-        lines: List[str] = plan.lines(allow_stale=allow_stale)
+        # The pre-flight read the host values before the apply, which may have
+        # created them; lines_after_update reads them again in that case.
+        lines: List[str] = self._client.upgrade.lines_after_update(
+            plan, stack_name=name, allow_stale=allow_stale
+        )
         reapplied = None
         error_text: Optional[str] = None
         if plan.before is not None:
