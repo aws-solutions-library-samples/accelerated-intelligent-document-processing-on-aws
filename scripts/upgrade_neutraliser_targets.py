@@ -688,6 +688,9 @@ class Classification:
     unscoped_build_projects: list[str] = field(default_factory=list)
     #: the ``/aws/codebuild/...`` name patterns of ``legacy_build_projects``
     legacy_build_log_groups: list[str] = field(default_factory=list)
+    #: ``old custom-resource identity -> sorted backing identities of the releases
+    #: whose upgrade sends it a Delete`` (empty for ``kept``): what must be targets
+    changed_backers: dict[str, list[str]] = field(default_factory=dict)
 
 
 def old_function_identity(entry: dict[str, Any], current: Tree) -> str:
@@ -755,6 +758,7 @@ def classify(
         nested.update(record.get("nestedStacks") or [])
     current_zip = sorted(i for i, f in current.functions.items() if f.package == "Zip")
     classes: dict[str, str] = {}
+    changed: dict[str, list[str]] = {}
     targets: set[str] = set()
     for cr, old in sorted(backers.items()):
         if cr in renames:
@@ -782,6 +786,7 @@ def classify(
             cls = "token-changes" if changes else "kept"
             old = set().union(*changes) if changes else set()
         classes[cr] = cls
+        changed[cr] = sorted(old) if cls != "kept" else []
         if cls != "kept":
             targets.update(old)
     # Released functions, plus the old functions of the renamed resources no release
@@ -827,6 +832,7 @@ def classify(
         legacy_build_projects=legacy_projects,
         unscoped_build_projects=unscoped_projects,
         legacy_build_log_groups=build_log_group_names(snapshot, legacy_projects),
+        changed_backers=changed,
     )
 
 

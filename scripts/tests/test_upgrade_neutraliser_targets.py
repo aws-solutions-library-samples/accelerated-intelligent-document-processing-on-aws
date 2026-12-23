@@ -402,7 +402,9 @@ def test_every_old_custom_resource_that_receives_a_delete_is_covered(
     for cr, cls in result.classes.items():
         if cls == "kept":
             continue
-        missing = [b for b in result.backers[cr] if b not in targets]
+        # The backers of the releases whose upgrade changes it; a release that keeps
+        # it (an image still an image) sends no Delete, so its backer is no target.
+        missing = [b for b in result.changed_backers[cr] if b not in targets]
         if missing:
             uncovered.append(f"{cr} ({cls}) <- {missing}")
         if cr.rsplit("/", 1)[-1] in passed and cr not in unt.PASS_DELETES:
@@ -805,6 +807,11 @@ def test_a_custom_resource_is_classified_per_release_by_its_backers_package():
         "ZipKept": "kept",
     }
     assert result.targets == ["OldZip"]
+    assert result.changed_backers == {
+        "Converted": ["OldZip"],
+        "ImageOnly": [],
+        "ZipKept": [],
+    }
     # An image backer that becomes a zip changes the ServiceToken too.
     current.functions["NewImage"] = unt.Function("Zip", "python3.12", 0, False, "i.h")
     assert unt.classify(snapshot, current, {}).classes["ImageOnly"] == "token-changes"
