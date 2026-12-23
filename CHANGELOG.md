@@ -8,6 +8,9 @@ SPDX-License-Identifier: MIT-0
 ### Fixed
 
 - **Lambda compute is priced at the arm64 rate.** Every function has been arm64 since 0.7.0, but the default pricing still priced `lambda/duration` at the x86_64 rate of $0.0000166667 per GB-second, so the Lambda compute in document cost estimates and the reporting database was about 25% too high. It now uses the arm64 `us-east-1` list price, $0.0000133334 per GB-second; the request price, the same on both architectures, is unchanged. `idp-cli` timing statistics use the same rate. A stack update replaces the default pricing, so a stack that has never saved the Pricing page gets the new rate with no action. Costs are stamped on reporting rows when they are written, so rows recorded before the update keep the old rate. ⚠️ **Action:** if you have ever saved the Pricing page, your saved table holds the old rate and overrides the default; choose **Restore default price** on the `lambda/duration` `gb_seconds` row and then **Save changes** (or **Restore default (All)** if you have no other custom prices). See [Cost calculator](docs/cost-calculator.md#3-processing-infrastructure).
+### Changed
+
+- **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
 ## [0.7.0]
 
