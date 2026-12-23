@@ -5264,7 +5264,11 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
     )
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
-        description="Bedrock model ID for analyzing document clusters",
+        description=(
+            "Bedrock model ID for analyzing document clusters. Cannot be "
+            "'LambdaHook': the cluster analysis agent has no hook path, so that "
+            "value is refused on validation, on save and when a job starts."
+        ),
     )
     model_lambda_hook_arn: Optional[str] = Field(
         default=None,
@@ -5272,10 +5276,9 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
             "Lambda function ARN for custom inference. Function name must start "
             "with GENAIIDP-. Used for the document embeddings when "
             "embedding_model_id is 'LambdaHook' (a protocolVersion 2 'embed' "
-            "request) and for the single-call reflection report when "
-            "analysis_model_id is 'LambdaHook'; one function can serve both by "
-            "reading the request's 'operation'. The per-cluster analysis agent "
-            "does not take a hook yet."
+            "request). The single-call reflection report would use it when "
+            "analysis_model_id is 'LambdaHook', but the per-cluster analysis "
+            "agent does not take a hook yet, so that value is refused."
         ),
     )
     temperature: float = Field(

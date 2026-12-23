@@ -32,11 +32,12 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import boto3
 from rich.console import Console
 
+from . import stack_parameters as sp
 from .manifest import FeatureManifest, bake_marketplace_identity, load_manifest
 from .publisher import FeaturePublisher, refuse_unresolved_template_tokens
 from .s3_owner import (
@@ -413,8 +414,17 @@ def deploy_pack(
     """Deploy the published wrapper, **create-or-update**. Returns the stack ARN.
 
     Reads the wrapper template's parameter list and submits values for
-    AdminEmail + a sensible default HostStackName. All other parameters
-    inherit their (publish-time-baked) defaults.
+    AdminEmail + a sensible default HostStackName (each where the wrapper
+    declares it), then ``extra_parameters`` (``--parameters``), which win over
+    those two for the same key, as ``--parameters`` wins over the other options
+    of ``idp-cli deploy``. A ``--parameters`` key the wrapper does not declare is
+    refused before anything is submitted, naming the keys it takes
+    (``stack_parameters.check_requested``). On a create every other parameter
+    takes its (publish-time-baked) default. On an update every other parameter
+    keeps its previous value, except one still at the running wrapper's default
+    where the new wrapper's default differs, which takes the new default: that is
+    how the publish-baked bucket, prefix and ``FeatureVersion`` move to a
+    republished release (``stack_parameters.stack_parameters``).
 
     Create-if-absent, update-if-present — delegating to
     ``create_or_update_stack`` so ``deploy-pack`` matches the rest of the
@@ -442,20 +452,26 @@ def deploy_pack(
             f"Failed to validate wrapper at {wrapper_url}: {exc}"
         ) from exc
 
-    expected_params = {p["ParameterKey"] for p in validation.get("Parameters") or []}
-    submitted: List[Dict[str, str]] = []
-
-    def _maybe_submit(key: str, value: str) -> None:
-        if key in expected_params:
-            submitted.append({"ParameterKey": key, "ParameterValue": value})
-
-    _maybe_submit("AdminEmail", admin_email)
+    declared = sp.validated_parameters(validation)
+    # --parameters keys are checked against the wrapper before anything is
+    # submitted: an unknown one is refused with the keys the wrapper takes
+    # (stack_parameters.check_requested).
+    try:
+        sp.check_requested(extra_parameters or {}, declared, {})
+    except sp.ParameterError as exc:
+        raise RuntimeError(f"{exc} (wrapper {wrapper_url})") from None
     # HostStackName is required (no default) on our wrapper. Default to a
-    # safe ≤25-char prefix derived from the wrapper stack name.
-    derived_host = f"{stack_name}-IDPAccelerator"[:25]
-    _maybe_submit("HostStackName", derived_host)
-    for k, v in (extra_parameters or {}).items():
-        _maybe_submit(k, v)
+    # safe ≤25-char prefix derived from the wrapper stack name, on a create only:
+    # an update keeps the name the stack has, which may be one --parameters gave.
+    own = {
+        "AdminEmail": admin_email,
+        "HostStackName": f"{stack_name}-IDPAccelerator"[:25],
+    }
+    given = {
+        **{k: v for k, v in own.items() if k in declared},
+        **(extra_parameters or {}),
+    }
+    submitted = [{"ParameterKey": k, "ParameterValue": v} for k, v in given.items()]
 
     caps = capabilities or _CAPABILITIES
 
@@ -467,6 +483,13 @@ def deploy_pack(
         capabilities=caps,
         wait=wait,
         console=cons,
+        declared_parameters=declared,
+        keep_on_update=[]
+        if "HostStackName" in (extra_parameters or {})
+        else ["HostStackName"],
+        # The wrapper's publish-baked defaults (bucket, prefix, FeatureVersion)
+        # must move to the release being deployed.
+        follow_changed_defaults=True,
     )
 
 
@@ -538,6 +561,23 @@ def _describe_one(cfn: Any, stack_name: str) -> Optional[Dict[str, Any]]:
         raise
 
 
+def _running_template_defaults(cfn: Any, stack_id: str) -> Dict[str, Optional[str]]:
+    """The parameter defaults of the template ``stack_id`` runs now, from
+    ``GetTemplateSummary``. Refused when they cannot be read: keeping every value
+    instead would leave a publish-baked default (a pack's ``FeatureVersion``) at
+    the release being replaced, so the update would quietly not upgrade."""
+    try:
+        summary = cfn.get_template_summary(StackName=stack_id)
+    except Exception as exc:  # noqa: BLE001 - botocore ClientError, reported
+        raise RuntimeError(
+            "Could not read the parameter defaults of the template the stack runs "
+            f"({exc}). The update needs cloudformation:GetTemplateSummary on the "
+            "stack to tell a publish-baked default from a value someone set; "
+            "nothing was changed."
+        ) from None
+    return {k: v.default for k, v in sp.validated_parameters(summary).items()}
+
+
 def create_or_update_stack(
     *,
     cfn: Any,
@@ -548,8 +588,25 @@ def create_or_update_stack(
     console: Optional[Console] = None,
     capabilities: Optional[List[str]] = None,
     role_arn: Optional[str] = None,
+    declared_parameters: Optional[Mapping[str, sp.ParameterSpec]] = None,
+    keep_on_update: Iterable[str] = (),
+    follow_changed_defaults: bool = False,
 ) -> str:
     """Create the stack if absent, else update it. Returns the stack ARN.
+
+    ``parameters`` are the values to submit. On an update every other parameter
+    the stack has keeps its previous value (``UsePreviousValue``), as
+    ``idp-cli deploy`` does for the main stack, so an update changes only what it
+    is given; a parameter the new template (``declared_parameters``) no longer
+    declares is left out. ``keep_on_update`` names given keys that an update does
+    not submit when the stack already has them, so they keep their value too.
+
+    ``follow_changed_defaults`` (``deploy-pack``) adds one exception: a parameter
+    whose value is still the default of the template the stack runs, where the new
+    template's default differs, takes the new default
+    (``stack_parameters.stack_parameters``). The running template's defaults are
+    read with ``GetTemplateSummary``, and the update is refused if they cannot be.
+    The parameters are logged, a NoEcho value as ``(NoEcho, set)``.
 
     ``role_arn`` is a CloudFormation service role for the stack operation
     (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack.
@@ -574,9 +631,37 @@ def create_or_update_stack(
         )
 
     is_update = existing is not None
+    given = {
+        p["ParameterKey"]: p["ParameterValue"]
+        for p in parameters
+        if "ParameterValue" in p
+    }
+    current = sp.current_parameters(existing)
+    if current is not None:
+        given = {
+            k: v for k, v in given.items() if not (k in keep_on_update and k in current)
+        }
+    previous_defaults = (
+        _running_template_defaults(cfn, existing["StackId"])
+        if follow_changed_defaults
+        and existing is not None
+        and declared_parameters is not None
+        else None
+    )
+    parameters = sp.stack_parameters(
+        given,
+        declared=declared_parameters,
+        current=current,
+        previous_defaults=previous_defaults,
+    )
+    no_echo = sp.no_echo_keys(declared_parameters)
     try:
         if is_update:
             cons.log(f"▸ Updating stack {stack_name}")
+            for line in sp.describe(parameters, no_echo):
+                cons.log(f"    {line}")
+            for line in sp.followed_defaults(parameters, current, declared_parameters):
+                cons.log(f"    {line}")
             resp = cfn.update_stack(
                 StackName=stack_name,
                 TemplateURL=template_url,
@@ -587,6 +672,8 @@ def create_or_update_stack(
             stack_arn = resp["StackId"]
         else:
             cons.log(f"▸ Creating stack {stack_name}")
+            for line in sp.describe(parameters, no_echo):
+                cons.log(f"    {line}")
             resp = cfn.create_stack(
                 StackName=stack_name,
                 TemplateURL=template_url,

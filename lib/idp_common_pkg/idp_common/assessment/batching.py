@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any, Callable
@@ -925,7 +926,13 @@ def compute_token_aware_batch_size(
 
     ``configured_batch_size`` is a user CEILING, not a target: the result is never
     larger. Pass 0 (or any non-positive value) for "no user ceiling", in which case
-    only the absolute reliability ceiling applies. The result is never 0.
+    only the absolute reliability ceiling applies.
+
+    The result is :data:`idp_common.bedrock.sizing.CONFIDENCE_DOES_NOT_FIT` (0)
+    when ``fixed_results`` leaves no room for one row under the cap, whatever the
+    ceiling: every call would carry that fixed part and truncate, so the caller
+    must score it separately rather than slice the list (#2805). Otherwise the
+    result is at least 1.
 
     An unknown model, or a row shape whose width cannot be measured, now yields a
     CONSERVATIVE derived size rather than the configured value — previously either
@@ -933,6 +940,7 @@ def compute_token_aware_batch_size(
     reached a small-cap model.
     """
     from idp_common.bedrock.sizing import (
+        CONFIDENCE_DOES_NOT_FIT,
         confidence_leaf_count,
         confidence_per_row_tokens,
         confidence_rows_for_per_row_tokens,
@@ -940,9 +948,9 @@ def compute_token_aware_batch_size(
         model_list_batch_ceiling,
     )
 
+    # No early return for a ceiling of 1: a pinned batch of one still carries the
+    # whole fixed part, so it has to go through the fit check like any other.
     ceiling = configured_batch_size if configured_batch_size > 0 else None
-    if ceiling is not None and ceiling <= 1:
-        return 1
 
     output_cap: int | None = None
     if model_id:
@@ -1023,7 +1031,7 @@ def compute_token_aware_batch_size(
             output_cap, per_row_tokens, ceiling, fixed_tokens=fixed_tokens
         )
         family = model_list_batch_ceiling(model_id)
-        if family is not None:
+        if family is not None and result != CONFIDENCE_DOES_NOT_FIT:
             result = max(1, min(result, family))
 
     # Logged unconditionally. Previously suppressed when the result equalled the
@@ -1031,14 +1039,18 @@ def compute_token_aware_batch_size(
     # likely to be debugging it — someone who pinned a ceiling.
     logger.info(
         "Token-aware batch sizing: model=%s cap=%s geometry=%s leaves/row=%s "
-        "per_row~%d fixed~%s -> batch %d (configured ceiling %s)",
+        "per_row~%d fixed~%s -> batch %s (configured ceiling %s)",
         model_id or "(none)",
         output_cap if output_cap else "unknown",
         geometry_mode,
         num_columns if num_columns is not None else "n/a",
         int(per_row_tokens),
         int(fixed_tokens) if fixed_tokens is not None else "n/a",
-        result,
+        (
+            "none: the fixed part leaves no room for one row"
+            if result == CONFIDENCE_DOES_NOT_FIT
+            else result
+        ),
         ceiling if ceiling is not None else "none",
     )
     return result
@@ -1072,6 +1084,10 @@ def _new_split_stats() -> dict[str, Any]:
         "deadline_reached": False,  # ladder stopped early on the wall-clock guard (1.5)
         "batch_count": None,  # number of list batches (item 4)
         "concurrent_batches": None,  # batches run concurrently after cache warm (item 4)
+        # #2805: how many separate scopes the section was scored in because the
+        # fields riding every list batch left no room for one row under the cap.
+        # None when the section was scored the ordinary way.
+        "separate_scopes": None,
         # List fields whose recovery was SKIPPED because the data is a list but the
         # class schema does not define them as arrays (off-schema or scalar-typed).
         # A stronger model can't fix a schema mismatch, so escalation is futile —
@@ -1320,6 +1336,8 @@ def merge_split_stats(
     merged["batch_count"] = sum(bc) if bc else None
     cc = [v for v in (a.get("concurrent_batches"), b.get("concurrent_batches")) if v]
     merged["concurrent_batches"] = max(cc) if cc else None
+    sc = [v for v in (a.get("separate_scopes"), b.get("separate_scopes")) if v]
+    merged["separate_scopes"] = sum(sc) if sc else None
     return merged
 
 
@@ -1370,6 +1388,12 @@ def format_split_stats_report(stats: dict[str, Any] | None) -> str:
         mode = f"{conc}-way concurrent (cache-warmed)" if conc > 1 else "sequential"
         lines.append(
             f"  - Confidence list batches: {stats.get('batch_count')} ({mode})"
+        )
+    if stats.get("separate_scopes"):
+        lines.append(
+            f"  - Scored in {stats.get('separate_scopes')} separate scopes: the "
+            "fields sent with every list batch did not leave room for one row "
+            "under the model's output cap."
         )
     return "\n".join(lines)
 
@@ -2456,6 +2480,192 @@ def _assess_slice_adaptive(
     }
 
 
+def _confidence_output_cap(model_id: str | None) -> int | None:
+    """The confidence model's output cap, or None when it is unknown.
+
+    None makes ``bedrock.sizing`` use its conservative fallback cap, the same one
+    :func:`compute_token_aware_batch_size` sizes against for that model.
+    """
+    if not model_id:
+        return None
+    from idp_common.bedrock.model_utils import get_model_max_output_tokens
+
+    try:
+        return get_model_max_output_tokens(model_id)
+    except Exception:  # noqa: BLE001 - unknown model → conservative fallback cap
+        return None
+
+
+def _deadline_placeholders(scope: dict[str, Any]) -> dict[str, Any]:
+    """Unscored placeholders for a scope no call was made for (deadline stop)."""
+    out: dict[str, Any] = {}
+    for key, value in scope.items():
+        if isinstance(value, list):
+            out[key] = [_row_placeholder(v, _UNASSESSED_DEADLINE_REASON) for v in value]
+        elif _is_populated_value(value):
+            out[key] = _row_placeholder(value, _UNASSESSED_DEADLINE_REASON)
+    return out
+
+
+class _CallTimer:
+    """Delegates to a confidence service and records its slowest single call.
+
+    The separate-scope path prices the next scope at ONE call, the rule every
+    other dispatch here follows. A scope can make many calls (a list sliced into
+    batches, recovery rungs), so timing the whole scope would price the next one
+    at several calls and refuse work the remaining time could hold.
+    """
+
+    def __init__(self, service: Any) -> None:
+        self._service = service
+        self._lock = threading.Lock()
+        self.slowest = 0.0
+
+    def assess_results(self, **kwargs: Any) -> Any:
+        started = time.time()
+        try:
+            return self._service.assess_results(**kwargs)
+        finally:
+            elapsed = time.time() - started
+            with self._lock:
+                self.slowest = max(self.slowest, elapsed)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._service, name)
+
+
+def _assess_in_separate_scopes(
+    assess_scope: Callable[[dict[str, Any]], dict[str, Any]],
+    *,
+    slowest_call: Callable[[], float],
+    extraction_results: dict[str, Any],
+    sliced_key: str,
+    confidence_model_id: str | None,
+    geometry_mode: str | None,
+    configured_batch_size: int,
+    deadline_epoch: float | None,
+    class_label: str,
+    class_schema: dict[str, Any] | None,
+    default_confidence_threshold: float | None,
+) -> dict[str, Any]:
+    """Score a section whose fixed part does not fit beside one row of its list.
+
+    ``assess_results_batched`` slices the longest list and sends every other field
+    with each slice. When that fixed part alone leaves no room for one row under
+    the confidence model's output cap, every slice is bound to truncate (#2805:
+    13 one-row calls, each returning exactly the 10,000-token cap). Here the
+    section is split into SCOPES instead: the fixed part packed into groups whose
+    estimated output fits the cap
+    (:func:`idp_common.bedrock.sizing.partition_confidence_fields`), then the
+    sliced list on its own. Each scope goes through ``assess_scope`` (the batcher
+    itself), so a scope keeps list batching, the adaptive splitter, the retry and
+    escalation rungs and the scalar rung. Every top-level field is in exactly one
+    scope, and only that scope's answer for it is kept, so every field and every
+    row is scored once.
+
+    Recursion terminates: every scope holds fewer top-level fields than the
+    section, and a scope holding only a list has no fixed part to overflow.
+
+    The wall-clock guard is checked before each scope at the price of one call:
+    the slowest single call measured so far (``slowest_call``), as on the batch
+    path, never the duration of a whole earlier scope. A refused scope and
+    every scope after it come back as unscored placeholders carrying the deadline
+    reason, with ``deadline_reached`` set.
+    """
+    from idp_common.bedrock.sizing import partition_confidence_fields
+
+    fixed = {k: v for k, v in extraction_results.items() if k != sliced_key}
+    groups = partition_confidence_fields(
+        fixed, _confidence_output_cap(confidence_model_id), geometry_mode
+    )
+    scopes = [{k: fixed[k] for k in group} for group in groups]
+    scopes.append({sliced_key: extraction_results[sliced_key]})
+    logger.warning(
+        "assess_results_batched: the fields that ride every '%s' batch leave no "
+        "room for one row under the output cap of %s, so every batch would "
+        "truncate. Scoring the section in %d separate scope(s) instead: %d for "
+        "the other fields and 1 for '%s' on its own (#2805).",
+        sliced_key,
+        confidence_model_id or "the confidence model",
+        len(scopes),
+        len(groups),
+        sliced_key,
+    )
+
+    merged_assessment: dict[str, Any] = {}
+    merged_alerts: list[dict[str, Any]] = []
+    merged_metering: dict[str, Any] = {}
+    duration_seconds = 0.0
+    parsing_succeeded = True
+    stats: dict[str, Any] | None = None
+    deadline_stop = False
+    skipped_rows = 0
+    scope_count = 0
+    for scope in scopes:
+        if deadline_stop or not _deadline_allows(
+            deadline_epoch, max(_ESTIMATED_MODEL_CALL_SECONDS, slowest_call())
+        ):
+            if not deadline_stop:
+                logger.warning(
+                    "assess_results_batched: stopping before scope %s - the "
+                    "remaining invocation time cannot hold another confidence "
+                    "call; leaving it and any later scope unscored (#1488).",
+                    list(scope),
+                )
+            deadline_stop = True
+            merged_assessment.update(_deadline_placeholders(scope))
+            skipped_rows += sum(len(v) for v in scope.values() if isinstance(v, list))
+            scope_count += 1
+            continue
+        out = assess_scope(scope)
+        scope_assessment = out.get("assessment") or {}
+        for key in scope:
+            if key in scope_assessment:
+                merged_assessment[key] = scope_assessment[key]
+        merged_alerts.extend(out.get("alerts") or [])
+        merged_metering = utils.merge_metering_data(
+            merged_metering, out.get("metering") or {}
+        )
+        duration_seconds += float(out.get("duration_seconds") or 0.0)
+        parsing_succeeded = parsing_succeeded and bool(out.get("parsing_succeeded"))
+        stats = merge_split_stats(stats, out.get("split_stats"))
+        # A scope that was itself split counts as the scopes it was scored in.
+        scope_count += int((out.get("split_stats") or {}).get("separate_scopes") or 1)
+
+    split_stats = stats or _new_split_stats()
+    split_stats["configured_batch_size"] = configured_batch_size
+    split_stats["separate_scopes"] = scope_count
+    if deadline_stop:
+        split_stats["deadline_reached"] = True
+        split_stats["unrecoverable_rows"] = (
+            split_stats.get("unrecoverable_rows", 0) + skipped_rows
+        )
+
+    # Extraction order, then the same final alignment the single-call and batched
+    # paths end with (pads anything no scope returned).
+    ordered = {
+        k: merged_assessment[k] for k in extraction_results if k in merged_assessment
+    }
+    ordered = reconcile_assessment_to_data(ordered, extraction_results)
+    split_stats["unrecoverable_fields"] = len(
+        _missing_scalar_fields(ordered, extraction_results)
+    )
+    if split_stats.get("oversized_row_fields"):
+        split_stats["oversized_row_class"] = class_label
+    if class_schema is not None and default_confidence_threshold is not None:
+        _, merged_alerts = enrich_assessment_with_thresholds(
+            ordered, class_schema, default_confidence_threshold
+        )
+    return {
+        "assessment": ordered,
+        "alerts": dedupe_alerts(merged_alerts),
+        "metering": merged_metering,
+        "parsing_succeeded": parsing_succeeded,
+        "duration_seconds": duration_seconds,
+        "split_stats": split_stats,
+    }
+
+
 def assess_results_batched(
     assessment_service: Any,
     *,
@@ -2586,6 +2796,51 @@ def assess_results_batched(
             fixed_results=fixed_results,
         )
         split_stats["derived_batch_size"] = effective_batch_size
+        from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
+
+        # #2805: the fixed part alone leaves no room for one row, so every slice of
+        # the list would carry it and truncate. Score the section as separate
+        # scopes instead: the fixed part in groups that each fit, and the list on
+        # its own, each through this same function so every scope keeps the
+        # batching, retry and escalation rungs. Each field is in exactly one scope.
+        if effective_batch_size == CONFIDENCE_DOES_NOT_FIT:
+            timed_service = _CallTimer(assessment_service)
+
+            def _assess_scope(scope: dict[str, Any]) -> dict[str, Any]:
+                return assess_results_batched(
+                    timed_service,
+                    class_label=class_label,
+                    extraction_results=scope,
+                    document_text=document_text,
+                    page_images=page_images,
+                    batch_size=batch_size,
+                    ocr_text_confidence=ocr_text_confidence,
+                    page_texts=page_texts,
+                    max_retries=max_retries,
+                    confidence_model_id=confidence_model_id,
+                    geometry_mode=geometry_mode,
+                    escalation_enabled=escalation_enabled,
+                    escalation_model=escalation_model,
+                    max_escalation_rounds=max_escalation_rounds,
+                    deadline_epoch=deadline_epoch,
+                    max_concurrent_batches=max_concurrent_batches,
+                    class_schema=class_schema,
+                    default_confidence_threshold=default_confidence_threshold,
+                )
+
+            return _assess_in_separate_scopes(
+                _assess_scope,
+                slowest_call=lambda: timed_service.slowest,
+                extraction_results=extraction_results,
+                sliced_key=sliced_key,
+                confidence_model_id=confidence_model_id,
+                geometry_mode=geometry_mode,
+                configured_batch_size=batch_size,
+                deadline_epoch=deadline_epoch,
+                class_label=class_label,
+                class_schema=class_schema,
+                default_confidence_threshold=default_confidence_threshold,
+            )
 
     # Resolve the escalation model once (per-call override handled by caller via
     # config precedence). None -> the ladder's model step is skipped.
@@ -2633,12 +2888,19 @@ def assess_results_batched(
 
         escalation_one_call = _escalation_call
         if all_list_fields_probe:
-            escalation_batch_size = compute_token_aware_batch_size(
-                ladder_escalation_model,
-                widest_list,
-                geometry_mode,
-                batch_size,
-                fixed_results=fixed_results,
+            # The scope decision above is made on the PRIMARY model. An escalation
+            # model whose cap is smaller than the fixed part (a configuration that
+            # escalates to a smaller model) keeps the previous one-row floor here;
+            # the ladder's oversized-row guard bounds what that costs.
+            escalation_batch_size = max(
+                1,
+                compute_token_aware_batch_size(
+                    ladder_escalation_model,
+                    widest_list,
+                    geometry_mode,
+                    batch_size,
+                    fixed_results=fixed_results,
+                ),
             )
 
     def _recovery_call(call: Callable[[dict[str, Any]], Any] | None):

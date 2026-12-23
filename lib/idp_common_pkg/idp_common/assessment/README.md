@@ -374,6 +374,26 @@ mode complete correctly on the first try:
    section heavy in scalars, or carrying a second list, gets a smaller batch instead
    of one planned to overrun the cap.
 
+   When the fixed part leaves no room for even one row (fixed part + one row + the
+   per-call overhead exceeds the cap), the sizer returns
+   `bedrock.sizing.CONFIDENCE_DOES_NOT_FIT` (0) instead of clamping to one row,
+   whatever `list_batch_size` is, because a one-row batch still carries the whole
+   fixed part. `assess_results_batched` then scores the section in separate scopes
+   (`_assess_in_separate_scopes`): the fixed part packed in extraction order into
+   groups that each fit (`bedrock.sizing.partition_confidence_fields`), then the
+   sliced list on its own. Each scope goes back through `assess_results_batched`, so
+   it keeps batching, the adaptive splitter and every recovery rung, and a group
+   whose own list cannot carry the rest of the group is split again. Every
+   top-level field is in exactly one scope, so each field and row is scored once;
+   `split_stats["separate_scopes"]` counts the scopes. The wall-clock guard is
+   checked before each scope, and a refused scope comes back as deadline
+   placeholders. The integrated-mode row retry does the same thing more simply: it
+   only keeps the target list's rows, so it sends that list on its own. Two cases
+   are not split further: a single group or scalar field too large for a call by
+   itself, which gets a call of its own and the ordinary truncation handling, and
+   an escalation model with a smaller cap than the primary, whose batch keeps the
+   one-row floor.
+
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
    1-column list, 13 for 3 columns and 5 for 8 (Nova Lite: 12, 12 and 5, because
