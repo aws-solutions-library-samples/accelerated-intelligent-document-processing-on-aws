@@ -691,7 +691,8 @@
         "version_check_resolver/log_sanitizer.py": 46.0,
         "webui_client_oauth_urls/index.py": 95.74,
         "webui_deployer/index.py": 89.38,
-        "workflow_tracker/index.py": 59.12
+        "workflow_tracker/index.py": 59.12,
+        "workflow_tracker/status_event.py": 100.0
       }
     },
     "api_resolvers": {
