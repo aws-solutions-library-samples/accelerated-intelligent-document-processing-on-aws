@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **Advanced extraction can send a section one agent can read to one agent instead of sharding it.** The new `extraction.agentic.single_agent_token_limit` (default `0`, off; **Single agent token limit** on the Configuration page) sends a section whose OCR text is within the limit to one agent, so values that depend on two parts of the section can be worked out; a longer section is sharded as before. The limit is lowered to what the extraction model's context window can hold. See [Extraction and confidence](docs/extraction-and-confidence.md). ([#2873](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2873))
+
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).

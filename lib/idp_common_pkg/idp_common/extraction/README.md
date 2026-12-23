@@ -2205,6 +2205,16 @@ Key behaviors:
   > call → read timeout. 8,000 + a 5-page ceiling reliably shard large docs so
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
+- **A section one agent can read is not sharded, when asked** (#2873).
+  `single_agent_token_limit` (default `0`, off) sends a section whose whole OCR text
+  (`estimate_tokens` over every page) is within the limit to the single-agent path,
+  whatever its page count: `_build_shard_payloads` returns no shards, and both
+  runtimes plan through it. `_single_agent_token_limit` lowers the configured value
+  to the page-text room the sizing plan leaves (`max_input_tokens * (1 -
+  context_buffer)` less the output, image and prompt-overhead reserves), ignoring a
+  `shard_token_budget` override, which bounds a shard rather than one agent. The
+  many-image estimate (`_agentic_images_per_request`) treats such a section as
+  unsharded. Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.

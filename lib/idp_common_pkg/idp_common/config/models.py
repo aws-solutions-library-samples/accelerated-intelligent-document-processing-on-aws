@@ -587,6 +587,20 @@ class AgenticConfig(BaseModel):
         "token-balanced shards and this value no longer applies. 0 = disabled "
         "(token budget alone bounds shards; not recommended for large docs).",
     )
+    single_agent_token_limit: int = Field(
+        default=0,
+        ge=0,
+        description="Opt-in (#2873). A section whose whole OCR text is estimated at "
+        "no more than this many tokens (~chars/4) goes to ONE agent instead of being "
+        "sharded, so values that depend on two parts of the section can be worked "
+        "out; a longer section is sharded as before. Clamped to what the extraction "
+        "model's context window leaves for page text (the same derivation as the "
+        "shard token budget), so a smaller-context model is never handed more than "
+        "it can read. One agent runs longer than a shard, and a section kept by the "
+        "Lambda time limit is reported as extraction_time_limit_reached. 0 = off "
+        "(default): every section over the shard bounds is sharded. 150000 was used "
+        "in the ExtractBench Pro prototype.",
+    )
     max_images_per_agent: int = Field(
         default=20,
         ge=0,

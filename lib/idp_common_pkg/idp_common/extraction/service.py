@@ -756,6 +756,19 @@ class ExtractionService:
         if num_pages <= 1:
             # Nothing to shard; let the caller use the single-pass path.
             return []
+        # #2873: a section one agent can read whole goes to one agent, so values
+        # that depend on two parts of it can be worked out. Both runtimes plan
+        # through here (the Step Functions planning step via
+        # _build_agentic_shard_plan), so both honour it.
+        if self._section_fits_one_agent(page_texts):
+            logger.info(
+                "Not sharding: the section's %d page(s), ~%d OCR tokens, are within "
+                "single_agent_token_limit (%d), so one agent reads it whole",
+                num_pages,
+                estimate_tokens("".join(page_texts)),
+                self._single_agent_token_limit(),
+            )
+            return []
 
         # Header context = the first page's *header region* (title / account
         # context / table COLUMN HEADERS), prepended to later shards so they
@@ -1333,6 +1346,52 @@ class ExtractionService:
             logger.warning("Auto-sizing shard budget failed (%s); using default", e)
             return DEFAULT_SHARD_TOKEN_BUDGET
 
+    def _single_agent_token_limit(self) -> int:
+        """``extraction.agentic.single_agent_token_limit``, clamped to the model (#2873).
+
+        0 means off. A positive limit is lowered to the page-text room the
+        extraction model's context window leaves (the shard budget's derivation,
+        ignoring any ``shard_token_budget`` override, which bounds a SHARD and is
+        not a statement about what one agent can read), so a configured 150,000
+        on a 200K-context model does not send one agent more than it can read.
+        """
+        agentic = self.config.extraction.agentic
+        limit = int(getattr(agentic, "single_agent_token_limit", 0) or 0)
+        if limit <= 0:
+            return 0
+        try:
+            plan = self._get_sizing_plan()
+            room = (
+                int(plan.max_input_tokens * (1.0 - plan.context_buffer))
+                - plan.output_reserve_tokens
+                - plan.image_reserve_tokens
+                - plan.prompt_overhead_tokens
+            )
+        except Exception as e:  # noqa: BLE001 - sizing must never break extraction
+            logger.warning(
+                "Could not size single_agent_token_limit against the model (%s); "
+                "using the configured %d",
+                e,
+                limit,
+            )
+            return limit
+        if room < limit:
+            logger.info(
+                "single_agent_token_limit %d lowered to %d: the extraction model's "
+                "context window leaves no more room for page text",
+                limit,
+                max(0, room),
+            )
+            return max(0, room)
+        return limit
+
+    def _section_fits_one_agent(self, page_texts: list[str] | None) -> bool:
+        """Whether this section goes to one agent under ``single_agent_token_limit``."""
+        if not page_texts:
+            return False
+        limit = self._single_agent_token_limit()
+        return limit > 0 and estimate_tokens("".join(page_texts)) <= limit
+
     def _max_pages_per_shard(self) -> int:
         """Per-shard page ceiling (config override or default).
 
@@ -1851,7 +1910,14 @@ class ExtractionService:
         """
         agentic = self.config.extraction.agentic
         bound = pages_to_attach
-        if agentic.max_concurrent_batches > 1 and page_texts and pages_to_attach > 1:
+        if (
+            agentic.max_concurrent_batches > 1
+            and page_texts
+            and pages_to_attach > 1
+            # #2873: a section within single_agent_token_limit is not sharded, so
+            # one request can carry every page up to max_images_per_agent.
+            and not self._section_fits_one_agent(page_texts)
+        ):
             try:
                 n = len(page_texts)
                 max_shards = min(agentic.max_concurrent_batches, n)
