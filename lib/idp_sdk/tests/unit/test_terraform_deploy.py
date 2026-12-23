@@ -3606,14 +3606,21 @@ class TestBundledExtensionModules:
                     Key="p/extensions/sample-feature/terraform/latest.json",
                 )["Body"].read()
             )
-        assert translated == ["# sample-feature as published\n"]
-        assert [m["featureId"] for m in modules] == ["sample-feature"]
+        # An extension that declares workflowServiceRoles gets a module too: a
+        # Terraform host checks its roles by their generated names.
+        assert translated == [
+            "# sample-feature as published\n",
+            "# workflows as published\n",
+        ]
+        assert [m["featureId"] for m in modules] == ["sample-feature", "workflows"]
         zip_key = ext.module_zip_key(
             "p/extensions/sample-feature", "sample-feature", "1.2.0"
         )
         assert zip_key in keys and f"{zip_key}.sha256" in keys
         assert pointer["sha256"] == modules[0]["sha256"]
-        assert not any(k.startswith("p/extensions/workflows/terraform") for k in keys)
+        assert (
+            ext.module_zip_key("p/extensions/workflows", "workflows", "0.1.0") in keys
+        )
 
     @pytest.mark.parametrize("failure", ["unreadable", "untranslatable"])
     def test_a_module_that_cannot_be_made_names_its_extension(
