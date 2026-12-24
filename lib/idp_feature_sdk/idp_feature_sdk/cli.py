@@ -1473,13 +1473,17 @@ def _deploy_terraform(
     except host_values.HostValueSourceError as exc:
         fail(str(exc))
     if access_log_bucket:
-        console.print(f"  Bridge bucket access logs: s3://{access_log_bucket}")
+        console.print(
+            f"  Host access-log bucket: s3://{access_log_bucket} (for a module whose "
+            "custom-resource bridge bucket logs there)"
+        )
     else:
         console.print(
-            "  [yellow]Bridge bucket access logs: none. The host publishes no "
+            "  [yellow]Host access-log bucket: none. The host publishes no "
             f"{host_values.LOGGING_BUCKET_NAME} (contract revision "
-            f"{host_values.LOGGING_BUCKET_REVISION} or later, from 0.7.1), so the "
-            "module's custom-resource bridge bucket keeps no access log.[/yellow]"
+            f"{host_values.LOGGING_BUCKET_REVISION} or later, from 0.7.1), so a "
+            "module whose custom-resource bridge bucket would log there keeps no "
+            "access log for it.[/yellow]"
         )
 
     # 2. The module and the bucket the extension's artifacts live in.

@@ -696,7 +696,7 @@ def test_the_hosts_logging_bucket_is_handed_to_the_install(
     [(_, call)] = recorder.calls
     assert call["access_log_bucket"] == expected
     if expected:
-        assert f"Bridge bucket access logs: s3://{expected}" in result.output
+        assert f"Host access-log bucket: s3://{expected}" in result.output
     else:
-        assert "Bridge bucket access logs: none" in result.output
+        assert "Host access-log bucket: none" in result.output
         assert "LoggingBucketName" in result.output
