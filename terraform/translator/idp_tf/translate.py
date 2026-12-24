@@ -1813,7 +1813,7 @@ class Translator:
             )
         ]
         out.append(self._tags_variable())
-        if self.is_root and self.extension and self.bridge_access_log_optional():
+        if self.bridge_access_log_variable() is not None:
             out.append(
                 hcl.block(
                     f'variable "{BRIDGE_LOG_BUCKET_VAR}"',

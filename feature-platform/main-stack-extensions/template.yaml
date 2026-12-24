@@ -1984,6 +1984,8 @@ Resources:
           # deliveries support no resource-level permissions. PutResourcePolicy
           # is one of the actions API Gateway documents as needed to turn on an
           # HTTP API stage's access logging, which every extension FeatureApi has.
+          # Measured on a live install: that logging added no statement to the
+          # account's CloudWatch Logs resource policy, so installs do not grow it.
           - Effect: Allow
             Action:
               - logs:DescribeLogGroups

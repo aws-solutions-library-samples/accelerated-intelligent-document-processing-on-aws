@@ -1194,7 +1194,11 @@ twice, as two principals, both on
   `/idp/<stack name>/ContractVersion` before anything is created, on every host and
   also when it passes a CloudFormation service role with `--role-arn`. Without the
   grant the command stops and names the permission, the ARN and the identity; it
-  does not install the extension against the host's exports instead.
+  does not install the extension against the host's exports instead. With
+  `--terraform` it also reads `/idp/<stack name>/ContractRevision` and, from a host
+  of revision 4 or later, `/idp/<stack name>/LoggingBucketName`, the bucket the
+  module's custom-resource bridge bucket logs its access to (see
+  [The bridge bucket's access log](feature-platform-developer-guide.md#the-bridge-buckets-access-log)).
 - The principal CloudFormation creates the extension as needs `ssm:GetParameters`
   to resolve the values: the service role passed with `--role-arn` or chosen in the
   console, or else the identity itself. This applies to an install from the web

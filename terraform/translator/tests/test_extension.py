@@ -673,3 +673,19 @@ def test_the_main_module_declares_no_host_logging_variable(tmp_path):
     assert tr.bridge_access_log_bucket() is None
     assert not tr.bridge_access_log_optional()
     assert tr.bridge_access_log_variable() is None
+
+
+def test_an_extension_without_custom_resources_declares_no_host_logging_variable(
+    tmp_path,
+):
+    """With no custom resource there is no bridge, so the module neither declares
+    the host logging variable nor names one in its manifest: no input exists that
+    nothing reads."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    out = tmp_path / "m"
+    assert main([str(t), "--offline", "--extension", "--out", str(out)]) == 0
+    assert not (out / "bridge.tf").exists()
+    assert "cfn_bridge_access_log_bucket" not in (out / "variables.tf").read_text()
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    assert manifest["bridgeAccessLogBucketVariable"] is None
