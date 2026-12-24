@@ -856,8 +856,10 @@ class StackOperation:
         """Destroy a Terraform deployment, keeping what CloudFormation retains.
 
         In ``terraform_dir`` (default ``./idp-terraform/<stack_name>``): runs
-        ``init``; disables the knowledge base's ingestion schedules and stops its
-        running ingestion jobs (``kb_ingestion.quiesce``, which never raises);
+        ``init``; stops the deployment's running Glue crawlers
+        (``glue_crawlers.stop_crawlers``) and disables the knowledge base's
+        ingestion schedules and stops its running ingestion jobs
+        (``kb_ingestion.quiesce``), neither of which raises;
         empties the deployment's S3 buckets that will be destroyed,
         with the helper the CloudFormation delete uses, except those with
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
@@ -942,14 +944,26 @@ class StackOperation:
                 # same, and then the bucket it meant is emptied and destroyed below.
                 logger.warning("Retained address not in state, skipped: %s", addr)
 
+        import boto3
+
+        from idp_sdk._core import glue_crawlers, kb_ingestion
+
+        region = self._client._region
+        # Terraform cannot destroy a running Glue crawler, and the module's crawler
+        # runs daily, so a running one is stopped first, as the CloudFormation
+        # delete does (#2774). Never raises.
+        try:
+            glue = boto3.client("glue", region_name=region)
+            crawlers = glue_crawlers.state_crawlers(tf._state_resources(state))
+        except Exception as e:  # noqa: BLE001 - logged; the destroy goes ahead
+            logger.warning("Glue crawlers not stopped: %s", e)
+        else:
+            if crawlers:
+                glue_crawlers.stop_crawlers(glue, crawlers, what="terraform destroy")
+
         # Bedrock cannot delete a knowledge base data source while an ingestion
         # job runs, and the module's schedule starts one every 30 minutes, so the
         # schedules are disabled and running jobs stopped first. Never raises.
-        import boto3
-
-        from idp_sdk._core import kb_ingestion
-
-        region = self._client._region
         try:
             scheduler = boto3.client("scheduler", region_name=region)
             agent = boto3.client("bedrock-agent", region_name=region)
