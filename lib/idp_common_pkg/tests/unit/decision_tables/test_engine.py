@@ -147,6 +147,14 @@ class TestFloatThresholds:
         )
         assert result.matched_rule_id == "r"
 
+    def test_a_value_outside_the_allowed_values_does_not_apply_the_table(self):
+        result = evaluate(
+            self._one_input("-", allowed_values="0.1, 0.5"), {"confidence": 0.3}
+        )
+        assert result.matched_rule_id == ""
+        assert result.default_used is False
+        assert result.outputs == {"outcome": None}
+
 
 class TestOutputs:
     def test_output_entries_are_typed_literals(self):
