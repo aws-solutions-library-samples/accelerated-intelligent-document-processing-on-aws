@@ -333,10 +333,13 @@ class TestAssessmentService:
         real_loads = json.loads
         calls = {"n": 0}
 
+        class TooManyParses(BaseException):
+            """Not an Exception, so the salvage's best-effort handler lets it out."""
+
         def counting_loads(*args, **kwargs):
             calls["n"] += 1
             if calls["n"] > 200:
-                raise AssertionError("the truncated reply was parsed over 200 times")
+                raise TooManyParses("the truncated reply was parsed over 200 times")
             return real_loads(*args, **kwargs)
 
         monkeypatch.setattr(json, "loads", counting_loads)
