@@ -95,6 +95,8 @@ client.stack.get_bucket_info()
 
 # Batch operations (multiple documents)
 client.batch.process(...)
+client.batch.process_test_set(...)
+client.batch.detect_test_sets(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
 client.batch.get_document_ids(...)
@@ -678,7 +680,7 @@ Process multiple documents through the IDP pipeline.
 - `batch_prefix` (str, optional): Batch ID prefix (default: "sdk-batch"). When `batch_id` is omitted the ID is generated as `<prefix>-<YYYYMMDD-HHMMSS>-<8 hex characters>` (UTC time, then a random suffix), so two batches with the same prefix started in the same second do not share an ID or an S3 prefix. `idp_sdk.generate_timestamped_id(prefix)` produces the same shape.
 - `file_pattern` (str, optional): File pattern for filtering (default: "*.pdf")
 - `recursive` (bool, optional): Recursively process subdirectories (default: True)
-- `number_of_files` (int, optional): Limit number of files to process
+- `number_of_files` (int, optional): Limit number of files to process. With `test_set` it must be at least 1: a limit of `0` is sent to the test runner, which refuses it, so the call raises `IDPProcessingError` (it used to be left out of the request, so the whole test set ran)
 - `config_path` (str, optional): Path to custom configuration file
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
 - `context` (str, optional): Context for test set processing
@@ -712,6 +714,68 @@ print(f"Batch ID: {result.batch_id}")
 print(f"Documents queued: {result.queued}")
 ```
 
+### batch.process_test_set()
+
+Start a test run of a stored test set. This is the run `process(test_set=...)`
+starts, and the one `idp-cli process --test-set` starts; it raises the SDK's own
+errors rather than wrapping them in `Batch processing failed: ...`, and reports what
+it is doing through `progress`.
+
+**Parameters:**
+- `test_set` (str, required): The test set's id, its folder in the test set bucket
+- `context` (str, optional, keyword-only): A description stored with the run
+- `number_of_files` (int, optional, keyword-only): Process only this many of the
+  test set's files. `0` is sent to the test runner as given, which refuses it, so the
+  call raises `IDPProcessingError`
+- `config_profile` (alias: `config_version`) (str, optional, keyword-only):
+  Configuration profile to run under
+- `config_revision` (int, optional, keyword-only): Revision of that profile to pin
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`, called
+  as the run starts. `idp_sdk.TEST_SET_PROGRESS_EVENTS` lists every event with the
+  keys of its `details`
+
+**Returns:** `BatchProcessResult` whose `batch_id` is the test run id. Its
+`document_ids` are `<test run id>/<file>` for every file under the test set's
+`input/` folder, however many there are, cut to the runner's `filesCount` when
+`number_of_files` was given.
+
+The stack's test-set resolver is invoked first, so a test set folder uploaded since
+the last listing is registered. It is optional: a resolver that is missing, cannot be
+looked up, or fails is reported through `progress` (and logged as a warning) and the
+run still starts. The test runner is required. A stack without one, or without a test set bucket,
+raises `IDPResourceNotFoundError` before any run starts; a runner that answers an error, or a status other than
+200, raises `IDPProcessingError`. Once the run has started, a test set listing that
+fails is reported as `document_ids_failed` and the run is still returned, with no
+document ids; `get_status` reads its documents from the run's record.
+
+```python
+from idp_sdk import TEST_SET_PROGRESS_EVENTS
+
+def show(event, details):
+    print(event, details)
+
+run = client.batch.process_test_set(
+    "fcc-example-test", number_of_files=10, config_profile="v2", progress=show
+)
+status = client.batch.get_status(run.batch_id)
+```
+
+### batch.detect_test_sets()
+
+Have the stack register test set folders uploaded since its last listing, the step
+`process_test_set` runs first. It invokes the stack's test-set resolver and raises
+nothing: a resolver that is missing or fails is reported through `progress` and
+logged as a warning. `idp-cli generate-manifest --test-set` calls it after
+uploading a test set.
+
+**Parameters:**
+- `test_set` (str, optional): The test set this is for, named in the
+  `resolver_started` event; the resolver registers every new folder
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`; the
+  `resolver_*` events of `idp_sdk.TEST_SET_PROGRESS_EVENTS`
+
 ### batch.get_status()
 
 Get processing status for all documents in a batch.
@@ -734,7 +798,9 @@ ended it settles as described below. A run that ended before any file was listed
 raises `IDPProcessingError` with the run's status and error. Reading the run's
 record needs `dynamodb:GetItem` on the stack's tracking table; when that read
 fails for any reason other than a missing table, `IDPProcessingError` is raised
-rather than "Batch not found". `batch.get_document_ids`, `get_results`,
+rather than "Batch not found". The record is read whenever the batch's metadata
+object in the output bucket is absent, which S3 reports as `NoSuchKey`, or as
+`AccessDenied` to a caller that may read the bucket's objects but not list them. `batch.get_document_ids`, `get_results`,
 `get_confidence` and `download_sources` read a test run the same way.
 `download_results` does not need the record: it lists the output bucket under the
 run id directly.
