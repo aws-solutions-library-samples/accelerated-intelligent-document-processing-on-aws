@@ -185,8 +185,8 @@ class SaveReportingData:
         in its metadata; one written by an earlier release is read instead.
         Rows of more than one document return ``_MIXED``, and an object S3
         refuses to return (for example one encrypted with a key this function
-        cannot use) returns ``_UNREADABLE``, as does a ``HeadObject`` that fails
-        other than with a 404 or a 403 (a 403 returns None: see below).
+        cannot use) returns ``_UNREADABLE``. A ``HeadObject`` that fails other
+        than with a 404 returns None, so the write goes ahead (see below).
         """
         try:
             head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
@@ -205,11 +205,11 @@ class SaveReportingData:
                     f"Could not check whether {s3_key} exists ({code}); writing it"
                 )
                 return None
-            # Any other failure has outlasted botocore's own retries. Whether
-            # an object is there is unknown, so this one write is refused; the
-            # document's other writes go ahead.
-            logger.warning(f"Could not check {s3_key} before writing it: {error}")
-            return _UNREADABLE
+            # Any other failure has outlasted botocore's own retries. The names
+            # are injective, so the write goes ahead rather than losing the
+            # rows; the error is logged so the dashboard's error widget shows it.
+            logger.error(f"Could not check {s3_key} before writing it: {error}")
+            return None
         metadata = head.get("Metadata") if isinstance(head, dict) else None
         if isinstance(metadata, dict):
             stored = metadata.get(_OWNER_METADATA_KEY)
@@ -222,7 +222,7 @@ class SaveReportingData:
         except ClientError as error:
             # The object exists but cannot be read, so whose rows it holds is
             # unknown: treat it as another document's rather than replace it.
-            logger.warning(f"Could not read {s3_key} to check its document: {error}")
+            logger.error(f"Could not read {s3_key} to check its document: {error}")
             return _UNREADABLE
         try:
             ids = (

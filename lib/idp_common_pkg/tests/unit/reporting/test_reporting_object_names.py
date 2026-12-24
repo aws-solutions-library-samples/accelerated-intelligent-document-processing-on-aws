@@ -316,7 +316,7 @@ class TestOtherObjects:
 
         assert _keys(s3, "metering/") == [key]
 
-    def test_a_failed_existence_check_refuses_only_that_write(self, aws):
+    def test_a_failed_existence_check_does_not_lose_the_write(self, aws):
         s3, _ = aws
         doc = _document("acme/W2.pdf")
         doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
@@ -329,8 +329,8 @@ class TestOtherObjects:
             patch(f"{MODULE}.emit_document_cost_metrics"),
         ):
             result = saver.save_metering_data(doc)
-        assert result["statusCode"] == 409
-        assert _keys(s3, "metering/") == []
+        assert result["statusCode"] == 200
+        assert len(_keys(s3, "metering/")) == 1
 
     def test_a_bucket_that_cannot_be_listed_still_takes_writes(self, aws):
         s3, _ = aws

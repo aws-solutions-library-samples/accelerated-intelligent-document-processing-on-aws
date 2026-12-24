@@ -62,6 +62,9 @@ which crawls the same tables: it is configured to merge new columns
 (`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
 existing columns and their comments alone. A crawler that replaced the column list
 would wipe the comments and the writer would refill them on every crawl.
+The crawler names the tables it creates after the prefix directories itself; the
+table-ownership rule under "File Naming Convention" governs only the tables this writer
+creates and updates.
 `scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
 
 ### SaveReportingData Class
@@ -676,10 +679,12 @@ release has no such metadata, so its `document_id` column is read instead. When
 `legacy_key` (the name an earlier release used) differs from the new key and holds only
 this document's rows, it is deleted, so a reprocessed document is not counted twice
 (within one `date=` partition: a run with a new event time writes a new partition, as
-before). An object that cannot be checked (a `ClientError` on `GetObject`, or on `HeadObject`
-other than a 404 or 403, after botocore's own retries) is treated as another
-document's, so only that one write is refused. A 403 on `HeadObject` is how S3 answers
-for a missing object when the caller may not list the bucket, so that write goes ahead. A writer that declines returns `statusCode: 409`, and
+before). An object that exists but cannot be read (a `ClientError` on `GetObject`) is treated
+as another document's, so that one write is refused and an error is logged. A failed
+`HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
+missing object when the caller may not list the bucket, any other failure has outlasted
+botocore's retries, and the names are injective, so losing the rows would be the worse
+outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409`, and
 the `save_reporting_data` Lambda returns that status to its caller, which logs a warning
 (the workflow tracker then does not record the metering as reported). The sections,
 document-review and rule-validation
