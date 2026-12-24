@@ -182,6 +182,7 @@ Deploying this solution requires an IAM role/user with the following permissions
   `athena:*` is needed to *query* that data, not to deploy it — no template
   declares an `AWS::Athena` resource, so the example service role does not grant it
 * `aoss:*` / `opensearch-serverless:*` - Create OpenSearch Serverless collections (Knowledge Base feature, only when `KnowledgeBaseVectorStore: OPENSEARCH_SERVERLESS`; the default S3 Vectors store does not need this)
+* `s3vectors:*` - Create the section search vector bucket and index (only when `SectionVectorSearch: ENABLED`; see [Section Search](section-search.md)). The knowledge base's S3 Vectors store is created by its own custom-resource Lambda and does not need this
 * `kms:*` - Create KMS keys for encryption
 * `wafv2:*` - Configure WAF rules (optional)
 * `ec2:*` - Create the VPC-attached resources used by the private/VPC hosting

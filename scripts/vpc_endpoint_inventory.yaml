@@ -482,9 +482,15 @@ entries:
     endpoint: s3vectors
     type: Interface
     boto3: [s3vectors]
-    purpose: S3 Vectors index management (the knowledge base stack's default vector store, deploy time)
+    purpose: >-
+      S3 Vectors index management (the knowledge base stack's default vector store,
+      deploy time), and section search's vectors (SectionVectorSearch: written by
+      classification, queried by the Analytics agent, deleted with documents and by
+      the daily sweep; run time)
     used_by:
       - nested/bedrockkb/src/s3_vectors_manager
+      - lib/idp_common_pkg/idp_common/section_vectors
+      - src/lambda/section_vector_sweep
     note: The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it.
     template: {parameter: CreateS3VectorsEndpoint, default: false}
     create_script: optional

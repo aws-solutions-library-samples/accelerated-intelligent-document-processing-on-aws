@@ -144,14 +144,38 @@ def test_an_admin_sees_every_document(index):
 
 def test_a_scoped_caller_sees_only_their_profiles_and_the_query_is_filtered(index):
     # An Author has Test Studio, so the lending run's document is in scope too.
-    result = _search(SCOPED)
+    sent = []
+    real = sv.query_sections
+
+    def spy(vector, **kwargs):
+        sent.append(kwargs["filter"])
+        return real(vector, **kwargs)
+
+    with patch.object(sv, "query_sections", spy):
+        result = _search(SCOPED)
     assert _docs(result) == ["lending/a.pdf", "run-1/c.pdf"]
-    # The scope reached the query, not only the post-filter.
-    assert {
-        "config_version": {"$in": ["lending"]}
-    } in tool.section_vectors.build_filter(
-        identity="x", profiles=tool._profiles_filter(["lending"])
-    )["$and"]
+    # The scope reached the query itself, not only the checks after it.
+    assert {"config_version": {"$in": ["lending"]}} in sent[0]["$and"]
+
+
+def test_each_layer_of_the_scope_holds_on_its_own(index):
+    """The query filter, the per-hit profile check and authorize_document are each
+    enough; with the other two switched off, each still withholds the rest."""
+    allow_all = patch.object(
+        tool.caller_context, "authorize_document", lambda key: None
+    )
+    no_query_filter = patch.object(tool, "_profiles_filter", lambda scope: None)
+    no_profile_check = patch.object(tool, "scope_allows", lambda scope, name: True)
+    with allow_all, no_query_filter:
+        assert _docs(_search(PATTERN)) == [
+            "lending-eu/d.pdf",
+            "lending/a.pdf",
+            "run-1/c.pdf",
+        ]
+    with allow_all, no_profile_check:
+        assert _docs(_search(SCOPED)) == ["lending/a.pdf", "run-1/c.pdf"]
+    with no_query_filter, no_profile_check:
+        assert _docs(_search(SCOPED)) == ["lending/a.pdf", "run-1/c.pdf"]
 
 
 def test_a_pattern_scope_is_applied_after_the_query(index):
