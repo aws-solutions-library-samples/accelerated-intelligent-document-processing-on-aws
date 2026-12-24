@@ -858,8 +858,8 @@ edges:
       Each processing mode builds that document differently: Pipeline mode keeps
       the markers from intake, and the Blueprint mode results step rebuilds the
       document from the job output and copies them from the tracking row. A step
-      that rebuilds the document without them holds every Test Studio document
-      of a run for review (#3029).
+      that rebuilds the document without them leaves routing with its run-folder
+      check alone (#3029).
     contract:
       - kind: shared-record
         detail: >-
