@@ -22,6 +22,7 @@ from idp_common.config_scope import (
     scope_allows,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
+from idp_common.cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -185,22 +186,24 @@ def _assert_may_write_profile(event, version):
 
     Discovery saves what it finds into the named profile, so the rule is the one
     ``updateConfiguration`` applies (``ConfigurationManager.profile_write_refusal``):
-    a caller who is not an Admin may not write ``default``, a stack-managed
-    profile, or a profile that does not exist yet. Checked before any upload URL
-    is issued or any schema is cleared. Admins are never looked up.
+    a caller who is not an Admin may not write ``default`` or a stack-managed
+    profile, and may create a profile that does not exist yet only within their
+    configuration scope (an unscoped Author any new name, a scoped Author a name
+    one of their pattern entries matches). Checked before any upload URL is issued
+    or any schema is cleared. Admins are never looked up.
     """
     if _caller_in_groups(event, ("Admin",)):
         return
-    refusal = _profile_write_refusal(version)
+    refusal = _profile_write_refusal(version, _caller_config_scope(event))
     if refusal:
         logger.warning(f"Rejecting discovery into profile '{version}': {refusal}")
         raise PermissionError(f"ROLE: {refusal}")
 
 
-def _profile_write_refusal(version):
+def _profile_write_refusal(version, creator_scope):
     from idp_common.config.configuration_manager import ConfigurationManager
 
-    return ConfigurationManager().profile_write_refusal(version)
+    return ConfigurationManager().profile_write_refusal(version, creator_scope)
 
 
 def _caller_email(event):
@@ -315,9 +318,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

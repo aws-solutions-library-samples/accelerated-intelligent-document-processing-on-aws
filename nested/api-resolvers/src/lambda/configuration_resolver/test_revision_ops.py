@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from idp_common.config.configuration_manager import NO_CREATE, ProfileWriteCheck
 from idp_common.config.models import CONFIG_FORMAT_VERSION
 
 os.environ.setdefault("CONFIGURATION_TABLE_NAME", "test-config-table")
@@ -65,7 +66,7 @@ def manager(monkeypatch):
     fake.delete_revision.return_value = True
     # An ordinary profile an Author may write; which profiles are Admin-only is
     # test_profile_write_rules.py's subject.
-    fake.profile_write_refusal.return_value = None
+    fake.profile_write_check.return_value = ProfileWriteCheck(None, exists=True)
     monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: fake)
     # Default to an unscoped caller unless a test says otherwise.
     monkeypatch.setattr(index, "_get_user_allowed_config_versions", lambda email, sub="": None)
@@ -157,7 +158,7 @@ class TestHappyPath:
         assert result["success"] is True
         # An Author's label follows the profile's write rule, and may not clear
         # or replace an existing label.
-        manager.profile_write_refusal.assert_called_once_with("lending")
+        manager.profile_write_check.assert_called_once_with("lending", NO_CREATE)
         manager.label_revision.assert_called_once_with(
             "lending", 1, label="known good", notes="n", may_replace_label=False
         )
@@ -171,7 +172,7 @@ class TestHappyPath:
             None,
         )
         assert result["success"] is True
-        manager.profile_write_refusal.assert_not_called()
+        manager.profile_write_check.assert_not_called()
         manager.label_revision.assert_called_once_with(
             "lending", 1, label="x", notes=None, may_replace_label=True
         )

@@ -397,9 +397,11 @@ Key role scopes include:
 * **Inbox producers**. A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):
   * `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:GetItem`, `dynamodb:Query`, `dynamodb:BatchGetItem`, `dynamodb:BatchWriteItem`, `dynamodb:ConditionCheckItem` on `NotificationsTable` and its `UnreadIndex`
   * read access to the Configuration table (for retention and the per-user cap)
-  * `cognito-idp:ListUsersInGroup` on the user pool, only when it posts to Cognito groups
+  * `cognito-idp:ListUsersInGroup` on the user pool, when the function's environment has `USER_POOL_ID`: that variable is what lets the Inbox expand a group recipient. A producer without `USER_POOL_ID` cannot post to a group (the post is refused before any Cognito call) and holds no Cognito grant for the Inbox
   * `cloudwatch:PutMetricData`
   * KMS use of the customer-managed key that encrypts the table
+
+* **Cognito grants**. Every function in every template that has `USER_POOL_ID`, imports code that creates a Cognito user pools client, or holds a `cognito-idp` grant is checked by `scripts/tests/test_cognito_grants.py`: its role must grant each Cognito action its handler can reach and no other, on the stack's user pool only.
 
 * **Configuration Resolver Role**, tenant additions: `dynamodb:Scan` on the UsersTable (the table only, not its indexes), so that saving a [tenant](./multi-tenancy.md) can refuse one that would leave a stored user scope crossing a tenant boundary.
 * **Test Runner Role**, tenant additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to check the caller's configuration scope before a test run starts.
@@ -424,7 +426,7 @@ Key role scopes include:
 * **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers`, `setUserTenant` and `selectActiveTenant`, with which a user chooses their active tenant when [`TenantSelection`](./multi-tenancy.md#letting-a-user-choose-among-their-tenants) is `UserSelect`):
   * `dynamodb` CRUD on the UsersTable
   * `dynamodb:GetItem` on the ConfigurationTable, restricted by a `dynamodb:LeadingKeys` condition to the single key `TenantIndex#__index` (reads the [tenant declarations](./multi-tenancy.md) so that a user's configuration scope cannot be set across tenants)
-  * `cognito-idp:AdminCreateUser`, `AdminDeleteUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminListGroupsForUser`, `ListUsers`, `ListUsersInGroup` on the stack's user pool
+  * `cognito-idp:AdminCreateUser`, `AdminDeleteUser`, `AdminAddUserToGroup`, `AdminListGroupsForUser`, `ListUsers`, `ListUsersInGroup` (the Annotator group's members, for the user list) on the stack's user pool. Group membership changes after a user is created are made by the User Sync Role below, not this one
   * `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the stack's customer-managed key
 
 * **User Sync Role** (`UserSyncFunction`, which consumes the UsersTable's DynamoDB stream and mirrors user rows into Cognito):

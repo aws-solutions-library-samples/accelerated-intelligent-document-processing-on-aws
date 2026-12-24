@@ -4067,7 +4067,9 @@ Resources:
               Action:
                 - cognito-idp:CreateUserPoolClient
                 - cognito-idp:DeleteUserPoolClient
-                - cognito-idp:DescribeUserPoolClient
+                # The Inbox expands a group recipient through this when the
+                # function has USER_POOL_ID (scripts/tests/test_cognito_grants.py).
+                - cognito-idp:ListUsersInGroup
               Resource: !GetAtt UserPool.Arn
             - Effect: Allow
               Action:
@@ -12861,7 +12863,7 @@ Resources:
             # Inbox producer grants (lease notices go to one user; no Cognito).
             # No USER_POOL_ID and no cognito-idp grant: a group notice is refused
             # before any Cognito call. Held to the code by
-            # scripts/tests/test_review_queue_sweeper_cognito_grants.py.
+            # scripts/tests/test_cognito_grants.py.
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -19154,12 +19156,15 @@ Resources:
                   dynamodb:LeadingKeys:
                     - "TenantIndex#__index"
         - Statement:
+            # Exactly the Cognito calls the handler makes (scripts/tests/
+            # test_cognito_grants.py). Group membership changes after creation are
+            # the user-sync stream's, not this function's. ListUsersInGroup reads
+            # the Annotator group's members for the user list.
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminAddUserToGroup
-                - cognito-idp:AdminRemoveUserFromGroup
                 - cognito-idp:AdminListGroupsForUser
                 - cognito-idp:ListUsers
                 - cognito-idp:ListUsersInGroup

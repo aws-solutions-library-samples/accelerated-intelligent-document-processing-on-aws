@@ -33,6 +33,7 @@ from urllib.parse import unquote
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import find_scope_row
 
 logger = logging.getLogger()
@@ -222,11 +223,8 @@ def _caller_sub(event: Dict[str, Any]) -> str:
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
-    raw = _caller_claims(event).get("cognito:groups") or []
-    if isinstance(raw, str):
-        # Cognito serializes the groups claim as a bracketed string over HTTP API.
-        raw = [g for g in raw.strip("[]").replace(",", " ").split() if g]
-    return list(raw)
+    """Cognito groups, read with the host's parser so every claim form agrees."""
+    return groups_from_claim(_caller_claims(event).get("cognito:groups"))
 
 
 def _caller_allowed_versions(email: str, caller_sub: str = "") -> Optional[list]:

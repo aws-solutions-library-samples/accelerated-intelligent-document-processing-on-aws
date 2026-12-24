@@ -148,8 +148,8 @@ configuration meant either destroying the previous one or asking an admin for a 
 name. Revisions give that lineage a home that is **not** an access-control object.
 
 The rule worth remembering: **revisions are content; profiles are access-control
-objects.** An Author scoped to a profile can move its content freely; only an Admin
-can create a new profile.
+objects.** An Author scoped to a profile can move its content freely. Creating a new
+profile follows the rule in [Who can create a profile](#who-can-create-a-profile).
 
 ### Viewing history
 
@@ -579,13 +579,48 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 #### Available Actions
 
 - **Open/Edit**: Click a profile name to open its page
-- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
+- **Create profile**: Create a new profile as a copy of an existing one (see [Who can create a profile](#who-can-create-a-profile)). Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
 - **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile, whose page then opens
 - **Activate**: Set a selected profile as the active profile for processing. Activation is offered on this page only; a profile's page shows an **Active** badge in its header
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
+
+### Who can create a profile
+
+A scope entry names profiles exactly or by pattern, so creating a profile can change
+who sees what: a user scoped to `claims-*` sees every new `claims-...` profile. A
+profile is therefore created only under a name the creator's own scope already
+covers, which widens nobody's access. The rule is the same for **Create profile**,
+**Save current edits as new profile**, **Save as Profile**, discovery's **Create
+profile** and the API (`updateConfiguration` naming a new profile):
+
+| Who | May create | Example |
+|-----|-----------|---------|
+| Admin | Any profile | `lending-auto` |
+| Author with no scope | Any new name; none when the stack runs with `TenantIsolationMode=Strict` or grants tenants externally, where an unscoped user's scope matches no profile | `lending-auto` |
+| Author scoped by a pattern | A name one of their patterns matches | Scoped to `claims-*`: `claims-auto`, not `lending-auto` |
+| Author scoped to exact names only | No new profile | Scoped to `claims-auto`: none, not even `claims-auto` |
+
+Whoever creates it:
+
+- `default` and the names of stack-managed profiles are created by an Admin only,
+  even when the deployment does not hold that profile yet.
+- A new profile is not active until an Admin, or an Author within whose scope it is
+  (its creator included), activates it, and receives no uploads from a prefix until
+  an Admin maps one to it. Prefix mappings and deleting a profile stay Admin-only.
+- **Import**, which also creates a profile, is offered to Admins only in the web UI.
+- A copy (**Create profile**, or **Save current edits as new profile**, whose source
+  is the open profile) needs its source profile to be within your scope too, and
+  keeps the source's routing rules, which only an Admin may change.
+- The dialogs name the patterns a scoped Author may use, check the name as it is
+  typed, and explain a refusal. For an Author scoped to exact names the buttons are
+  shown disabled, with the reason.
+
+To let a scoped Author create profiles, an Admin gives them a pattern entry on the
+**User Management** page (see [Managing User Scope](rbac.md#managing-user-scope)).
+Quick Start, which creates and activates a profile, stays Admin-only.
 
 ### Editing a Profile
 

@@ -662,7 +662,7 @@ Analytics' `submitAgentQuery` and its processor refuse it, so the panel is its o
 entry point. Its tools (`quick_start/tools/bootstrap_tools.py`)
 write the Configuration table and, when the Test Set Generator extension is
 installed, enqueue generation on that extension's queue. Because it creates a
-configuration profile, which only an Admin may create, a `quick_start` turn is
+configuration profile and can activate it, a `quick_start` turn is
 Admin only: the `agent_chat_resolver` refuses it from any other group with a 403,
 and the processor's `_enforce_agent_chat_groups` refuses it again from the groups
 either chat route forwards (`_QUICK_START_ROLES`). On a stack deployed with
