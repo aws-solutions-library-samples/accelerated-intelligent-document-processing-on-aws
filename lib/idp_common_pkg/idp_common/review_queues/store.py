@@ -545,9 +545,9 @@ class ReviewStore:
         """Give one page of a queue's items their ``QueueProfilePK``.
 
         Returns how many items needed it and the key to resume from. Each write is
-        conditional on the item still being in this queue, state and profile, so an
-        item changed meanwhile is left to the writer that changed it (whose write
-        derived the attribute itself).
+        conditional on the item's ``Version`` being the one read: every change to an
+        item writes it whole with a new version and derives the attribute itself, so
+        an item changed meanwhile already has the key its new state calls for.
         """
         response = self.client.query(
             "QueuePK = :h",

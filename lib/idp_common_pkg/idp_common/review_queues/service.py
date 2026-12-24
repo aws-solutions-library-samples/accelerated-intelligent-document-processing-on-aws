@@ -1475,7 +1475,9 @@ class ReviewQueueService:
         for profile in profiles:
             after: Optional[str] = None
             kept = 0
-            while True:
+            # Bounded like the queue read: a long run of the caller's own recent
+            # releases at the head of a profile is not read to its end.
+            for _ in range(CLAIM_NEXT_MAX_PAGES):
                 items, more = self.store.query_queue_profile(
                     ref.queue,
                     profile,
