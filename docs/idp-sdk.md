@@ -2203,7 +2203,7 @@ Upload configuration to a deployed stack.
 
 **Parameters:**
 - `config_file` (str, required): Path to the YAML or JSON configuration file
-- `config_profile` (alias: `config_version`) (str, required): Configuration profile to upload to (e.g., `"default"`, `"lending"`, `"production"`). If the profile doesn't exist, it will be created automatically.
+- `config_profile` (alias: `config_version`) (str, required): Configuration profile to upload to (e.g., `"default"`, `"lending"`, `"production"`). If the profile doesn't exist, it will be created automatically, from the `default` profile with the file applied over it. Only a read of the profile that succeeds and finds nothing counts as "doesn't exist": if the read fails (throttling, a network error, a stored profile that does not load), the upload is refused with `success=False` and an `error` saying so, and nothing is written, because building the profile anew would replace an existing profile's settings with the default profile's. Retry the upload; if the stored profile itself does not load, upload under a different profile name, which creates it from the `default` profile with the file applied over it, not from the profile that would not load. That does not help when the unreadable profile is `default` itself, which has to be repaired, because every new profile is built from it.
 - `stack_name` (str, optional): Stack name override
 - `validate` (bool, optional): Validate configuration before uploading (default: `True`)
 - `pattern` (str, optional): Pattern to validate against; defaults to the one the file's own `use_aws_blueprints` selects, as for `config.validate()`
