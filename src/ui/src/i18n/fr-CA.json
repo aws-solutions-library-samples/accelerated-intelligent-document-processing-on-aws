@@ -14239,6 +14239,10 @@
     "message": "{count, plural, one {# élément déplacé} other {# éléments déplacés}} vers {queue}.",
     "sourceHash": "d621596223723da7"
   },
+  "reviewQueues.supervisorActions.noEligibleAnnotator": {
+    "message": "Aucun annotateur ne peut se voir attribuer {count, plural, one {cet élément} other {ces éléments}}. Un annotateur doit figurer sous Annotateurs éligibles dans les paramètres de la file d’attente et avoir, dans Gestion des utilisateurs, une portée de configuration qui inclut le profil de configuration de l’élément.",
+    "sourceHash": "6b8caa3509f25f41"
+  },
   "reviewQueues.supervisorActions.noOtherQueue": {
     "message": "Il n’y a pas d’autre file d’attente",
     "sourceHash": "3c714c9d5eab5a2a"

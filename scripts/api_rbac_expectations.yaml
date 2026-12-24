@@ -1923,9 +1923,9 @@ operations:
     groups: [Admin]
     kind: read
     enforced_in: *rq
-    args: {}
+    args: { items: [{ objectKey: "__x__", cycleId: "000000000000000000000" }] }
     note: >-
-      Lists the emails of the Cognito Annotator group's members, the only users HITL work can be assigned to; Reviewers claim their own work and are never assigned it. Admin only.
+      Lists the emails of the Cognito Annotator group's members, the only users HITL work can be assigned to; Reviewers claim their own work and are never assigned it. With items (the Assign dialog's selection, at most 100), only the Annotators every item can be assigned to: listed on its queue, with a configuration scope admitting its profile, judged as reassignReviewItem judges an assignee (which still refuses anyone else with ASSIGNEE_NOT_ELIGIBLE). Driven with a nonexistent item, so an Admin gets a benign 404 (ITEM_NOT_FOUND). Admin only.
   listReviewQueues:
     groups: [Admin]
     kind: read

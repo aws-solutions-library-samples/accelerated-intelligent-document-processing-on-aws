@@ -2875,6 +2875,11 @@ export type QueryListAgentJobsArgs = {
 };
 
 
+export type QueryListAnnotatorsArgs = {
+  items?: InputMaybe<Array<ReviewItemRefInput>>;
+};
+
+
 export type QueryListBucketFilesArgs = {
   bucketType: Scalars['String']['input'];
   filePattern: Scalars['String']['input'];
@@ -3361,6 +3366,11 @@ export type ReviewItemDetail = {
 export type ReviewItemPage = {
   items: Array<ReviewItem>;
   nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReviewItemRefInput = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 export type ReviewPolicyFailure = {
@@ -5394,7 +5404,9 @@ export type ListAgentJobsQueryVariables = Exact<{
 
 export type ListAgentJobsQuery = { listAgentJobs?: { nextToken?: string | null, items?: Array<{ jobId: string, status: string, query: string, agentIds?: string | null, createdAt: string, completedAt?: string | null } | null> | null } | null };
 
-export type ListAnnotatorsQueryVariables = Exact<{ [key: string]: never; }>;
+export type ListAnnotatorsQueryVariables = Exact<{
+  items?: InputMaybe<Array<ReviewItemRefInput> | ReviewItemRefInput>;
+}>;
 
 
 export type ListAnnotatorsQuery = { listAnnotators?: Array<string> | null };

@@ -4,7 +4,7 @@
 // The Admin actions on production review items — Assign, Unassign, Move, Skip review —
 // for one item (row menu) or several (the selection), plus the modals they open. The
 // action id of Skip review is `remove` (its name before Skip review replaced Remove).
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
@@ -15,7 +15,7 @@ import { describeApiError } from '../../hooks/utils/graphql-error';
 import AssignModal from './AssignModal';
 import { MoveItemModal, SkipReviewModal, UnassignModal } from './SupervisorModals';
 import { forceReleaseItem, isCaseItem, itemName, moveItem, reassignItem, skipReviewItem } from './review-api';
-import { eligibleAnnotators, listAnnotatorEmails } from './reviewer-assignment';
+import { listEligibleAnnotatorEmails } from './reviewer-assignment';
 
 export type SupervisorAction = 'assign' | 'unassign' | 'move' | 'remove';
 const SUPERVISOR_ACTIONS = new Set<string>(['assign', 'unassign', 'move', 'remove']);
@@ -52,6 +52,7 @@ const messages = defineMessages<{
   noOtherQueue: NoMessageValues;
   remove: NoMessageValues;
   loadAnnotatorsAction: NoMessageValues;
+  noEligibleAnnotator: Count;
   assignItemAction: NoMessageValues;
   unassignItemAction: NoMessageValues;
   moveItemAction: NoMessageValues;
@@ -117,6 +118,13 @@ const messages = defineMessages<{
     defaultMessage: 'load the Annotators',
     description:
       'Action phrase completing an API error sentence ("Failed to …: <error>" / "You do not have permission to …") when the Annotators an Admin can assign items to cannot be loaded. Annotator is a user role.',
+  },
+  noEligibleAnnotator: {
+    id: 'reviewQueues.supervisorActions.noEligibleAnnotator',
+    defaultMessage:
+      "No Annotator can be assigned {count, plural, one {this item} other {these items}}. An Annotator must be listed under Eligible Annotators in the queue's Settings, with a configuration scope in User Management that includes the item's configuration profile.",
+    description:
+      'Shown in the Annotator list of the Assign to Annotator dialog when no Annotator can take every selected item. {count} is how many items are being assigned. "Eligible Annotators" names a field of the queue\'s Settings dialog; "User Management" is a page name; Annotator is a user role.',
   },
   assignItemAction: {
     id: 'reviewQueues.supervisorActions.assignItemAction',
@@ -207,7 +215,7 @@ const itemActionMessages: Record<SupervisorAction, TypedMessageDescriptor<NoMess
 };
 
 interface Options {
-  /** Every system-wide queue definition: the targets Move offers and each queue's eligible Annotators. */
+  /** Every system-wide queue definition: the targets Move offers. */
   queues: readonly ReviewQueueDefinition[];
   onChanged: () => void | Promise<void>;
 }
@@ -220,13 +228,21 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
   const [annotators, setAnnotators] = useState<string[] | null>(null);
   const [annotatorsLoading, setAnnotatorsLoading] = useState(false);
 
+  // The Annotators the items being assigned can go to, read for each Assign: the server
+  // leaves out anyone the queue doesn't list or whose configuration scope excludes an item.
   // Rethrows, so the handler that asked for the list words the error: this load never reads `intl`.
-  const loadAnnotators = useCallback(async () => {
+  // Only the latest request's answer is shown, so a slow answer for an earlier
+  // selection never fills the dialog of a later one.
+  const request = useRef(0);
+  const loadAnnotators = useCallback(async (items: readonly ReviewItem[]) => {
+    const mine = ++request.current;
+    setAnnotators(null);
     setAnnotatorsLoading(true);
     try {
-      setAnnotators(await listAnnotatorEmails());
+      const eligible = await listEligibleAnnotatorEmails(items);
+      if (mine === request.current) setAnnotators(eligible);
     } finally {
-      setAnnotatorsLoading(false);
+      if (mine === request.current) setAnnotatorsLoading(false);
     }
   }, []);
 
@@ -235,11 +251,11 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
       const eligible = items.filter(ELIGIBLE[action]);
       if (eligible.length === 0) return;
       setTarget({ action, items: eligible });
-      if (action === 'assign' && annotators == null) {
-        loadAnnotators().catch((err: unknown) => setErrorMessage(describeApiError(err, messages.loadAnnotatorsAction, intl)));
+      if (action === 'assign') {
+        loadAnnotators(eligible).catch((err: unknown) => setErrorMessage(describeApiError(err, messages.loadAnnotatorsAction, intl)));
       }
     },
-    [annotators, loadAnnotators, setErrorMessage, intl],
+    [loadAnnotators, setErrorMessage, intl],
   );
 
   /** Row menu entries for an item, as one "Admin" group. */
@@ -309,7 +325,6 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
   };
 
   const items = target?.items ?? [];
-  const firstQueue = queues.find((q) => q.id === items[0]?.queue) ?? null;
   const single = items.length === 1 ? items[0] : null;
 
   const modals = (
@@ -319,8 +334,9 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
         count={items.length}
         documentLabel={single ? itemName(single) : undefined}
         currentAssignee={single?.ownerEmail}
-        candidates={eligibleAnnotators(annotators ?? [], firstQueue)}
+        candidates={annotators ?? []}
         candidatesLoading={annotatorsLoading}
+        emptyMessage={intl.formatMessage(messages.noEligibleAnnotator, { count: items.length })}
         loading={busy}
         onDismiss={() => setTarget(null)}
         onConfirm={(email) =>

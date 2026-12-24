@@ -2875,6 +2875,11 @@ export type QueryListAgentJobsArgs = {
 };
 
 
+export type QueryListAnnotatorsArgs = {
+  items?: InputMaybe<Array<ReviewItemRefInput>>;
+};
+
+
 export type QueryListBucketFilesArgs = {
   bucketType: Scalars['String']['input'];
   filePattern: Scalars['String']['input'];
@@ -3361,6 +3366,11 @@ export type ReviewItemDetail = {
 export type ReviewItemPage = {
   items: Array<ReviewItem>;
   nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReviewItemRefInput = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 export type ReviewPolicyFailure = {

@@ -2401,6 +2401,12 @@ type MyReviewQueues @aws_cognito_user_pools {
 
 # Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
 # or PROFILE (profile + submittedFrom/submittedTo, UTC ISO-8601, at most 365 days).
+# One review queue item at its current review cycle.
+input ReviewItemRefInput {
+  objectKey: String!
+  cycleId: String!
+}
+
 input BulkSkipAllReviewsInput {
   mode: String!
   objectKeys: [String!]
@@ -3851,7 +3857,9 @@ type Query @aws_cognito_user_pools @aws_iam {
       cognito_groups: ["Admin"]
     )
   # Emails of the Cognito Annotator group's members: who HITL work can be assigned to.
-  listAnnotators: [String!]
+  # With items (at most 100), only the Annotators every item can be assigned to: on
+  # the item's queue, with a configuration scope that admits its profile.
+  listAnnotators(items: [ReviewItemRefInput!]): [String!]
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

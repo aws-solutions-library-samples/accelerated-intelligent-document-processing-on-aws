@@ -14239,6 +14239,10 @@
     "defaultMessage": "Moved {count, plural, one {# item} other {# items}} to {queue}.",
     "description": "Notice after an Admin moved review items to another queue. {count} is how many and {queue} is the queue's name, as stored."
   },
+  "reviewQueues.supervisorActions.noEligibleAnnotator": {
+    "defaultMessage": "No Annotator can be assigned {count, plural, one {this item} other {these items}}. An Annotator must be listed under Eligible Annotators in the queue's Settings, with a configuration scope in User Management that includes the item's configuration profile.",
+    "description": "Shown in the Annotator list of the Assign to Annotator dialog when no Annotator can take every selected item. {count} is how many items are being assigned. \"Eligible Annotators\" names a field of the queue's Settings dialog; \"User Management\" is a page name; Annotator is a user role."
+  },
   "reviewQueues.supervisorActions.noOtherQueue": {
     "defaultMessage": "There is no other queue",
     "description": "Why the Move to another queue… item of a review item's row menu is disabled: there is no other review queue."

@@ -2738,37 +2738,12 @@ class ReviewQueueService:
         old = self._supervised(caller, object_key, cycle_id)
         if old.state not in (OPEN, CLAIMED):
             raise ReviewConflict("INVALID_STATE", f"the item is {old.state}")
-        from idp_common.notifications.keys import normalize_recipient_key
-
         email = assignee_email.strip().lower()
         info = self.user_lookup(email) if self.user_lookup else None
-        groups = set(info.groups) if info else set()
-        # HITL work is assigned to Annotators only (Admins assign). Reviewers work every
-        # Production queue and claim their own work; they are never assigned it.
-        if info is None or not info.exists or "Annotator" not in groups:
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE", "the user isn't an Annotator"
-            )
-        assignee = CallerContext(
-            reviewer_key=normalize_recipient_key(email),
-            email=email,
-            groups=frozenset(groups),
-            is_admin="Admin" in groups,
-            allowed_versions=self._assignee_scope(info, groups),
-        )
-        # The assignee's own calls are held to their configuration-profile scope,
-        # so work they could never open is not assigned to them.
-        if not self._admits(assignee, old.profile):
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE",
-                "the Annotator's configuration scope doesn't include this item",
-            )
-        if not self.directory.is_member(
-            assignee.model_copy(update={"is_admin": False}), old.profile, old.queue
-        ):
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE", "the Annotator isn't eligible for this queue"
-            )
+        assignee = self._assignee_context(email, info)
+        refusal = self._assignment_refusal(assignee, old)
+        if refusal is not None:
+            raise ReviewValidationError("ASSIGNEE_NOT_ELIGIBLE", refusal)
         if old.state == CLAIMED and old.owner_key == assignee.reviewer_key:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the user already holds the claim"
@@ -2780,6 +2755,72 @@ class ReviewQueueService:
         if former_email:
             self.notify.claim_released(new, former_email, "reassign")
         return item_view(new, caller)
+
+    def _assignee_context(self, email: str, info: Optional[UserInfo]) -> CallerContext:
+        """The assignee as their own calls would be: their groups and their scope.
+
+        HITL work is assigned to Annotators only (Admins assign). Reviewers work every
+        Production queue and claim their own work; they are never assigned it.
+        Raises ``ASSIGNEE_NOT_ELIGIBLE`` for anyone else, and when the assignee's
+        scope cannot be read.
+        """
+        from idp_common.notifications.keys import normalize_recipient_key
+
+        groups = set(info.groups) if info else set()
+        if info is None or not info.exists or "Annotator" not in groups:
+            raise ReviewValidationError(
+                "ASSIGNEE_NOT_ELIGIBLE", "the user isn't an Annotator"
+            )
+        return CallerContext(
+            reviewer_key=normalize_recipient_key(email),
+            email=email,
+            groups=frozenset(groups),
+            is_admin="Admin" in groups,
+            allowed_versions=self._assignee_scope(info, groups),
+        )
+
+    def _assignment_refusal(
+        self, assignee: CallerContext, item: ReviewItemRecord
+    ) -> Optional[str]:
+        """Why ``item`` cannot be assigned to ``assignee``, or ``None`` when it can.
+
+        The assignee's own calls are held to their configuration-profile scope, so
+        work they could never open is not assigned to them, and the queue must list
+        them. The one decision both Assign and the Assign dialog's list make.
+        """
+        if not self._admits(assignee, item.profile):
+            return "the Annotator's configuration scope doesn't include this item"
+        if not self.directory.is_member(
+            assignee.model_copy(update={"is_admin": False}), item.profile, item.queue
+        ):
+            return "the Annotator isn't eligible for this queue"
+        return None
+
+    def eligible_assignees(
+        self,
+        caller: CallerContext,
+        items: Sequence[tuple[str, str]],
+        candidates: Sequence[UserInfo],
+    ) -> list[str]:
+        """The candidates every one of ``items`` (``(objectKey, cycleId)``) can be
+        assigned to, by email: what the Assign dialog offers.
+
+        Admin only. Each candidate is judged as ``reassign`` judges an assignee
+        (``_assignee_context``, ``_assignment_refusal``); one whose scope cannot be
+        read is left out. An item that no longer exists or has a newer cycle raises,
+        as assigning it would.
+        """
+        self._require_admin(caller)
+        records = [self._supervised(caller, key, cycle) for key, cycle in items]
+        eligible: list[str] = []
+        for info in candidates:
+            try:
+                assignee = self._assignee_context(info.email.strip().lower(), info)
+            except ReviewValidationError:
+                continue
+            if all(self._assignment_refusal(assignee, r) is None for r in records):
+                eligible.append(assignee.email)
+        return sorted(set(eligible))
 
     def _assignee_scope(self, info: UserInfo, groups: set[str]) -> Optional[list[str]]:
         """The assignee's ``allowedConfigVersions``; ``None`` when unrestricted.
