@@ -1098,6 +1098,7 @@ class StackOperation:
         operation: str = "UPDATE",
         poll_interval_seconds: int = 10,
         timeout_seconds: int = 3600,
+        clean_up_after_delete: bool = True,
         **kwargs,
     ) -> StackMonitorResult:
         """
@@ -1112,6 +1113,8 @@ class StackOperation:
             poll_interval_seconds: Seconds between CloudFormation API polls (default: 10)
             timeout_seconds: Maximum seconds to wait before returning a timeout result
                 (default: 3600 = 1 hour)
+            clean_up_after_delete: After a DELETE completes, run the cleanup below
+                (default True); False only observes
 
         Returns:
             StackMonitorResult with final success/status/outputs/error
@@ -1159,7 +1162,9 @@ class StackOperation:
         stack_id: Optional[str] = None
 
         def deleted() -> StackMonitorResult:
-            if stack_id:
+            if not clean_up_after_delete:
+                pass
+            elif stack_id:
                 deployer._cleanup_additional_resources(stack_id)
             else:
                 logger.info(

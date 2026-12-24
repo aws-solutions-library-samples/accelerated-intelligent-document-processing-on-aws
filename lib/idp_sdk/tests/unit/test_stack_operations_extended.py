@@ -943,6 +943,28 @@ class TestMonitor:
         assert result.success is True
         assert deployer.calls["_cleanup_additional_resources"] == stack_id
 
+    def test_a_delete_watched_only_to_observe_cleans_up_nothing(
+        self, deployer, aws_credentials, fake_clock
+    ):
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1"  # arn-partition-ok: test fixture
+        deployer.cfn = FakeCfn(
+            [
+                {
+                    "Stacks": [
+                        {"StackStatus": "DELETE_IN_PROGRESS", "StackId": stack_id}
+                    ]
+                },
+                _client_error("Stack with id s does not exist"),
+            ]
+        )
+
+        result = _client().stack.monitor(
+            operation="DELETE", clean_up_after_delete=False
+        )
+
+        assert result.success is True
+        assert "_cleanup_additional_resources" not in deployer.calls
+
     def test_a_delete_reporting_no_stacks_is_also_a_success(
         self, deployer, aws_credentials, fake_clock
     ):

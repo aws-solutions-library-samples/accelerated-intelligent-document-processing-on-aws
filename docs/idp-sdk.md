@@ -1842,8 +1842,11 @@ Monitor a CloudFormation stack operation until it reaches a terminal state. Bloc
 - `stack_name` (str, optional): Stack name override
 - `operation` (str, optional): Operation type being monitored: `"CREATE"`, `"UPDATE"`, or `"DELETE"` (default: `"UPDATE"`)
 - `poll_interval_seconds` (int, optional): Seconds between CloudFormation API polls (default: 10)
+- `clean_up_after_delete` (bool, optional): After a `"DELETE"` completes, clean up after the stack as a waited `stack.delete()` does (default: `True`); `False` only observes
 
 **Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, and `error`
+
+A `"DELETE"` that completes is followed, unless `clean_up_after_delete=False`, by the cleanup a waited `stack.delete()` runs for the stack the call saw being deleted: the stack's own log groups and resource policies that CloudFormation does not track, its permissions-boundary policy, its CloudFront response headers policy, and the two retained Knowledge Base roles (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)). It reads the deleted stack's resource list to find what it owned. `idp-cli delete --wait` on a delete already in progress uses this.
 
 ```python
 result = client.stack.monitor(operation="UPDATE")
