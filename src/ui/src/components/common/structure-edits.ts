@@ -27,6 +27,7 @@
  */
 
 import { derefLocal } from '../../utils/idpSchemaExtensions';
+import { configClassName } from './config-class-options';
 
 type Json = Record<string, unknown>;
 export type ValuePath = (string | number)[];
@@ -36,7 +37,7 @@ export const findClassSchema = (mergedConfig: Json | null | undefined, documentC
   if (!mergedConfig || !documentClass) return null;
   const classes = mergedConfig.classes;
   if (!Array.isArray(classes)) return null;
-  const nameOf = (cls: Json): string => String(cls.$id || cls['x-aws-idp-document-type'] || cls.name || '');
+  const nameOf = configClassName;
   const objects = classes.filter((c): c is Json => !!c && typeof c === 'object');
   const exact = objects.find((c) => nameOf(c) === documentClass);
   if (exact) return exact;
@@ -123,14 +124,25 @@ export const listLimits = (node: Json | null): { min: number; max: number } => {
   return { min: num(node?.minItems, 0), max: num(node?.maxItems, Number.POSITIVE_INFINITY) };
 };
 
+/** Whether an item schema says what an item is: a type, fields or items (an unresolved `$ref` does not). */
+const describesValue = (node: Json): boolean => !!node.properties || !!node.items || typesOf(node).length > 0;
+
+/** The resolved item schema of the list schema `node`, or null where it does not describe its items. */
+const itemSchemaOf = (node: Json | null, root: Json): Json | null => {
+  if (!node || !isArraySchema(node) || !node.items || typeof node.items !== 'object' || Array.isArray(node.items)) return null;
+  const items = resolve(node.items, root);
+  return describesValue(items) ? items : null;
+};
+
 /** What the editor may offer on the list at `path`, or null where the schema does not describe its items. */
 export const listEditing = (
   root: Json | null,
   path: ValuePath,
   length: number,
 ): { canAdd: boolean; canRemove: boolean; min: number; max: number } | null => {
+  if (!root) return null;
   const node = schemaAt(root, path);
-  if (!node || !isArraySchema(node) || !node.items || typeof node.items !== 'object' || Array.isArray(node.items)) return null;
+  if (!node || !itemSchemaOf(node, root)) return null;
   const { min, max } = listLimits(node);
   return { canAdd: length < max, canRemove: length > min, min, max };
 };
@@ -241,11 +253,10 @@ export const addField = (data: Json, root: Json, path: ValuePath, field: string)
  * and null otherwise (a scalar, typed into as usual).
  */
 export const nullFillKind = (root: Json | null, path: ValuePath): 'object' | 'list' | null => {
+  if (!root) return null;
   const node = schemaAt(root, path);
   if (!node) return null;
-  if (isArraySchema(node) && !isObjectSchema(node)) {
-    return node.items && typeof node.items === 'object' && !Array.isArray(node.items) ? 'list' : null;
-  }
+  if (isArraySchema(node) && !isObjectSchema(node)) return itemSchemaOf(node, root) ? 'list' : null;
   return isObjectSchema(node) && node.properties && typeof node.properties === 'object' ? 'object' : null;
 };
 
@@ -276,34 +287,40 @@ export const fillNull = (data: Json, root: Json, path: ValuePath): Json => {
 };
 
 /**
- * `after` with each text value that differs from `before` at the same path given its
+ * `after` with each text value the annotator typed into an empty field given its
  * schema's type: a number for a `number` or `integer` field and a boolean for a
  * `boolean` one, where the text reads as one. The editor's input for an empty field
- * stores text, so without this a line item added and filled in would save its amounts as
- * strings. Compared by path rather than by whether the field was empty, because an item
- * added after one is removed takes an index whose loaded value was not empty. A value
- * equal to the one loaded is left as it is.
+ * stores text, so without this a line item added and filled in would save its amounts
+ * as strings. A field counts as empty when the loaded value at its path is absent or
+ * `null`, or when it is under a path in `created` (what Add item, Add field and the
+ * null fill made, kept up to date by `shiftCreated` as items are removed), which is how
+ * an item added after another was removed is recognised although its index held a
+ * value when loaded. Other values are left as they are.
  */
-export const coerceFilledValues = (root: Json | null, before: unknown, after: unknown): unknown => {
+export const coerceFilledValues = (root: Json | null, before: unknown, after: unknown, created: ValuePath[] = []): unknown => {
   if (!root) return after;
-  const walk = (val: unknown, prev: unknown, node: Json | null, depth: number): unknown => {
+  const isCreated = (path: ValuePath): boolean =>
+    created.some((prefix) => prefix.length <= path.length && prefix.every((seg, i) => seg === path[i]));
+  const walk = (val: unknown, prev: unknown, node: Json | null, path: ValuePath, depth: number): unknown => {
     if (!node || depth > 12) return val;
     const n = resolve(node, root);
     if (Array.isArray(val)) {
       const items = n.items && typeof n.items === 'object' && !Array.isArray(n.items) ? (n.items as Json) : null;
-      return val.map((item, i) => walk(item, Array.isArray(prev) ? prev[i] : undefined, items, depth + 1));
+      return val.map((item, i) => walk(item, Array.isArray(prev) ? prev[i] : undefined, items, [...path, i], depth + 1));
     }
     if (isPlainObject(val)) {
       const props = (n.properties as Json | undefined) ?? {};
       const out: Json = {};
       Object.entries(val).forEach(([k, child]) => {
         out[k] = Object.prototype.hasOwnProperty.call(props, k)
-          ? walk(child, isPlainObject(prev) ? prev[k] : undefined, props[k] as Json, depth + 1)
+          ? walk(child, isPlainObject(prev) ? prev[k] : undefined, props[k] as Json, [...path, k], depth + 1)
           : child;
       });
       return out;
     }
-    if (typeof val !== 'string' || val === prev) return val;
+    if (typeof val !== 'string') return val;
+    // A value the controls created, or one typed into a field that was empty.
+    if (!isCreated(path) && prev !== null && prev !== undefined) return val;
     const types = typesOf(n);
     if (types.includes('string')) return val;
     const text = val.trim();
@@ -313,7 +330,7 @@ export const coerceFilledValues = (root: Json | null, before: unknown, after: un
     if (types.includes('boolean') && (text === 'true' || text === 'false')) return text === 'true';
     return val;
   };
-  return walk(after, before, root, 0);
+  return walk(after, before, root, [], 0);
 };
 
 export interface StructureViolation {
@@ -396,3 +413,15 @@ export interface StructureEditing {
   addField: (path: ValuePath, field: string) => void;
   fill: (path: ValuePath) => void;
 }
+
+/** The created paths after item `index` of the list at `listPath` is removed: that item's go, later ones move up. */
+export const shiftCreated = (created: ValuePath[], listPath: ValuePath, index: number): ValuePath[] => {
+  const under = (p: ValuePath) => p.length > listPath.length && listPath.every((seg, i) => seg === p[i]);
+  return created.flatMap((p) => {
+    if (!under(p)) return [p];
+    const at = p[listPath.length];
+    if (typeof at !== 'number' || at < index) return [p];
+    if (at === index) return [];
+    return [[...listPath, at - 1, ...p.slice(listPath.length + 1)]];
+  });
+};

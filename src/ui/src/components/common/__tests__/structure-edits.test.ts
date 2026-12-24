@@ -24,6 +24,7 @@ import {
   nullFillKind,
   removeListItem,
   schemaAt,
+  shiftCreated,
   structureViolations,
 } from '../structure-edits';
 
@@ -165,33 +166,50 @@ describe('structure edits', () => {
     expect((filled.explainability_info as Record<string, unknown>[])[0]).toHaveProperty('Notes');
   });
 
-  it('gives text typed into number fields its type, also in a row added after one was removed', () => {
+  it('gives typed text its type in created values and in fields that were empty, and nowhere else', () => {
     const before = {
       InvoiceNumber: '7',
       LineItems: [
-        { Description: 'A', Amount: 1 },
-        { Description: 'B', Amount: 2 },
+        { Description: 'A', Amount: '1' },
+        { Description: 'B', Amount: '2' },
       ],
     };
-    // Row 0 removed and a row added: the new row takes index 1, whose loaded Amount was 2.
+    // Row 0 removed and a row added: the new row takes index 1, whose loaded Amount was '2'.
     const after = {
       InvoiceNumber: '7',
       LineItems: [
-        { Description: 'B', Amount: 2 },
+        { Description: 'B', Amount: '2' },
         { Description: '12', Amount: '12.50' },
       ],
     };
-    expect(coerceFilledValues(INVOICE, before, after)).toEqual({
+    expect(coerceFilledValues(INVOICE, before, after, [['LineItems', 1]])).toEqual({
       InvoiceNumber: '7',
       LineItems: [
-        { Description: 'B', Amount: 2 },
+        // Untouched, moved up a row: kept as the labels held it.
+        { Description: 'B', Amount: '2' },
         { Description: '12', Amount: 12.5 },
       ],
     });
-    // Text that does not read as a number, and text the labels already held, are kept.
-    const odd = { LineItems: [{ Description: 'A', Amount: '1,200' }] };
-    expect(coerceFilledValues(INVOICE, odd, odd)).toEqual(odd);
-    expect(coerceFilledValues(INVOICE, {}, { LineItems: [{ Amount: 'n/a' }] })).toEqual({ LineItems: [{ Amount: 'n/a' }] });
+    // Typed into a field that was null when loaded.
+    expect(coerceFilledValues(INVOICE, { LineItems: [{ Amount: null }] }, { LineItems: [{ Amount: '3' }] })).toEqual({
+      LineItems: [{ Amount: 3 }],
+    });
+    // Text that does not read as a number is kept.
+    expect(coerceFilledValues(INVOICE, {}, { LineItems: [{ Amount: 'n/a' }] }, [['LineItems', 0]])).toEqual({
+      LineItems: [{ Amount: 'n/a' }],
+    });
+  });
+
+  it('keeps created paths on their items as earlier items are removed', () => {
+    const created = [['LineItems', 3], ['LineItems', 1, 'Codes'], ['Vendor']];
+    expect(shiftCreated(created, ['LineItems'], 1)).toEqual([['LineItems', 2], ['Vendor']]);
+    expect(shiftCreated(created, ['LineItems'], 4)).toEqual(created);
+  });
+
+  it('offers no Add item for a list whose item schema cannot be read', () => {
+    const schema = { type: 'object', properties: { Rows: { type: 'array', items: { $ref: '#/$defs/Missing' } } } };
+    expect(listEditing(schema, ['Rows'], 0)).toBeNull();
+    expect(nullFillKind(schema, ['Rows'])).toBeNull();
   });
 
   it('starts a nested list with as many empty items as its minItems asks for', () => {

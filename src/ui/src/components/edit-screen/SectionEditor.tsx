@@ -56,9 +56,11 @@ import {
   findClassSchema,
   introducedViolations,
   removeListItem,
+  shiftCreated,
   type StructureEditing,
+  type ValuePath,
   type StructureViolation,
-} from './structure-edits';
+} from '../common/structure-edits';
 import { collapseKeysAbove, focusFieldNode } from './field-focus';
 import type { FieldFocusRequest } from './field-focus';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -108,6 +110,7 @@ const messages = defineMessages<{
   problemRequired: { readonly path: string; readonly field: string };
   problemRequiredRoot: { readonly field: string };
   structureFiltered: NoMessageValues;
+  structureNoSchema: { readonly documentClass: string };
 }>({
   sectionTab: {
     id: 'editScreen.sectionEditor.sectionTab',
@@ -323,6 +326,13 @@ const messages = defineMessages<{
     description:
       'Note in the Visual Editor tab of the ground-truth editor of a Test Studio document while the Show Fields menu hides some fields. Add item, Add field and All fields name controls of the editor, and Show Fields the menu.',
   },
+  structureNoSchema: {
+    id: 'editScreen.sectionEditor.structureNoSchema',
+    defaultMessage:
+      'Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class.',
+    description:
+      "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it.",
+  },
 });
 
 /** One schema problem, worded. */
@@ -536,6 +546,7 @@ const SectionEditor = ({
       setIsLoading(true);
       setError(null);
       setStructureError(null);
+      createdPaths.current = [];
       setActiveFieldGeometry(null);
       try {
         const loaded = await loadRef.current(selectedSection.sectionId);
@@ -670,16 +681,36 @@ const SectionEditor = ({
    * Not while real values are shown: those edits live outside the working copy until
    * they are turned back into tokens, and the structure edits act on the working copy.
    */
+  // What Add item, Add field and the null fill made since the section was loaded or
+  // saved, so the save gives typed text in them its schema type (coerceFilledValues).
+  const createdPaths = useRef<ValuePath[]>([]);
+  const latestData = useRef(localData);
+  latestData.current = localData;
   const structureEditing = useMemo<StructureEditing | null>(() => {
     if (!classSchema || isReadOnly || protectedValues.shown) return null;
-    const apply = (change: (data: Record<string, unknown>) => Record<string, unknown>) =>
-      setLocalData((current) => (current ? change(current) : current));
+    const apply = (change: (data: Record<string, unknown>) => Record<string, unknown>, created?: ValuePath) => {
+      const current = latestData.current;
+      if (!current) return;
+      const next = change(current);
+      latestData.current = next;
+      if (created) createdPaths.current = [...createdPaths.current, created];
+      setLocalData(next);
+    };
+    const listAt = (path: ValuePath): unknown[] => {
+      let node: unknown = latestData.current?.inference_result ?? latestData.current?.inferenceResult;
+      for (const seg of path)
+        node = node && typeof node === 'object' ? (node as Record<string | number, unknown>)[seg as never] : undefined;
+      return Array.isArray(node) ? node : [];
+    };
     return {
       schema: classSchema,
-      addItem: (path) => apply((d) => addListItem(d, classSchema, path)),
-      removeItem: (path, index) => apply((d) => removeListItem(d, path, index)),
-      addField: (path, field) => apply((d) => addField(d, classSchema, path, field)),
-      fill: (path) => apply((d) => fillNull(d, classSchema, path)),
+      addItem: (path) => apply((d) => addListItem(d, classSchema, path), [...path, listAt(path).length]),
+      removeItem: (path, index) => {
+        createdPaths.current = shiftCreated(createdPaths.current, path, index);
+        apply((d) => removeListItem(d, path, index));
+      },
+      addField: (path, field) => apply((d) => addField(d, classSchema, path, field), [...path, field]),
+      fill: (path) => apply((d) => fillNull(d, classSchema, path), path),
     };
   }, [classSchema, isReadOnly, protectedValues.shown]);
 
@@ -720,7 +751,8 @@ const SectionEditor = ({
         }
         const irKey = base.inference_result === undefined && base.inferenceResult !== undefined ? 'inferenceResult' : 'inference_result';
         const pick = (d: Record<string, unknown>) => d.inference_result ?? d.inferenceResult ?? {};
-        if (base[irKey] !== undefined) checked = { ...base, [irKey]: coerceFilledValues(classSchema, pick(loaded), base[irKey]) };
+        if (base[irKey] !== undefined)
+          checked = { ...base, [irKey]: coerceFilledValues(classSchema, pick(loaded), base[irKey], createdPaths.current) };
         const problems = introducedViolations(classSchema, pick(loaded), pick(checked));
         if (problems.length > 0) {
           setStructureError(
@@ -742,6 +774,7 @@ const SectionEditor = ({
       const saved = (stored as Record<string, unknown> | undefined) ?? dataToSave;
       setLocalData(saved);
       setOriginalJson(JSON.stringify(saved, null, 2));
+      createdPaths.current = [];
       if (onSaved) onSaved(selectedSection.sectionId);
       return true;
     } catch (err) {
@@ -778,6 +811,7 @@ const SectionEditor = ({
 
   const handleDiscard = () => {
     setStructureError(null);
+    createdPaths.current = [];
     protectedValues.reset();
     if (originalJson !== null) {
       setLocalData(JSON.parse(originalJson));
@@ -1023,13 +1057,22 @@ const SectionEditor = ({
       structureEditing={structureEditing}
     />
   );
-  // Why the structure controls are not shown, while a Show Fields filter hides them.
-  const structureFilteredNote =
-    structureEditing && filterMode !== 'none' ? (
+  // Why the structure controls are not shown: a Show Fields filter hides them, or the
+  // section's class schema cannot be read.
+  let structureNote: React.ReactNode = null;
+  if (structureEditing && filterMode !== 'none') {
+    structureNote = (
       <Box variant="small" color="text-body-secondary">
         <FormattedMessage {...messages.structureFiltered} />
       </Box>
-    ) : null;
+    );
+  } else if (structureEdits && !classSchema && !isReadOnly && localData && documentClassType) {
+    structureNote = (
+      <Box variant="small" color="text-body-secondary">
+        <FormattedMessage {...messages.structureNoSchema} values={{ documentClass: documentClassType }} />
+      </Box>
+    );
+  }
 
   // The page image stays in view while the fields scroll, and the fields pane is sized
   // to the viewport rather than a fixed height.
@@ -1091,6 +1134,7 @@ const SectionEditor = ({
                         <FormattedMessage {...messages.baselineHint} values={{ b: bold }} />
                       </Box>
                     )}
+                    {structureNote}
                     {hasFieldValues ? (
                       <>
                         {/* One affordance for the selected field rather than a button on
@@ -1113,7 +1157,6 @@ const SectionEditor = ({
                             />
                           </FormField>
                         )}
-                        {structureFilteredNote}
                         {renderFields()}
                       </>
                     ) : (

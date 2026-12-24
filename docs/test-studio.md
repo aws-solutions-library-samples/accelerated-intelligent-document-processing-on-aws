@@ -1239,8 +1239,8 @@ under:
   it in from the schema the same way.
 
 A value you type into one of these is yours, so it shows no model confidence, and text
-you type into a number or true/false field is saved as a number or a boolean where it
-reads as one.
+you type into one of their number or true/false fields, or into any such field that
+was empty, is saved as a number or a boolean where it reads as one.
 
 The schema's bounds apply: **Add item** is unavailable once a list holds its
 `maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
@@ -1249,7 +1249,10 @@ required fields, which the **JSON Editor** tab can still do, and name each probl
 problems the labels already had when you opened them do not block a save. The controls
 are hidden while a **Show Fields** filter is on (a note under the filter says so),
 because an item added there would be hidden as it is added, and while real values of a
-tokenized document are shown. A section whose extraction returned no fields still
+tokenized document are shown. They need the section's class schema, so where the
+configuration the labels were written under cannot be read (it is still loading, it is
+not one your account may read, or it does not define the class) a note says so and
+they are not offered. A section whose extraction returned no fields still
 offers **Add field** (or **Add its fields**), so its labels can be written from the
 schema.
 

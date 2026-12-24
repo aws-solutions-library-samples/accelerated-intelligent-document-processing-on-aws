@@ -168,7 +168,7 @@ edit correct the values a run extracted, so their editors keep only the value co
 pin that they do not set it.
 
 - **The schema.** The editor finds the open section's class in `mergedConfig`
-  (`findClassSchema` in [`structure-edits.ts`](structure-edits.ts)) and hands the field
+  (`findClassSchema` in [`../common/structure-edits.ts`](../common/structure-edits.ts), which the field renderer also imports) and hands the field
   renderer a `StructureEditing`: the schema and the four operations. The renderer asks
   `listEditing`, `missingFields` and `nullFillKind` what to offer at each path and calls
   the operations; the editor applies them to the working copy with the pure functions
@@ -179,8 +179,14 @@ pin that they do not set it.
   `explainability_info` too, which is positional; an added item has no entry, and
   `addField` and `fillNull` remove any entry at the path they fill.
 - **Types.** The input of an empty field stores text, so before saving
-  `coerceFilledValues` turns text that differs from the loaded value at its path into
-  a number or boolean where the schema types the field so and the text reads as one.
+  `coerceFilledValues` turns text into a number or boolean where the schema types the
+  field so and the text reads as one, but only in values the controls created and in
+  fields that were empty when loaded. The editor keeps the created paths in a ref,
+  moved up by `shiftCreated` as items above them are removed, and clears them on load,
+  discard and save.
+- **Notes.** While a Show Fields filter hides the controls, or the section's class
+  schema cannot be read (the labelling profile is loading, out of the user's
+  `allowedConfigVersions`, or lacks the class), a line in the Visual Editor says so.
 - **The save check.** Before `onSave`, `introducedViolations` compares the working copy
   with the section as loaded and refuses the save (the editor's error alert, nothing
   sent) when the edits introduced a `minItems`, `maxItems` or `required` violation,

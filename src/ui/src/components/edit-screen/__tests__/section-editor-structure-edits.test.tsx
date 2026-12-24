@@ -230,4 +230,36 @@ describe('SectionEditor structure edits', () => {
     act(() => controller.current!.discard());
     expect(document.body.textContent).not.toContain('Not saved:');
   });
+
+  it('saves an amount typed into an item added after another was removed as a number', async () => {
+    const { onSave, save } = await setup();
+    act(() => button('Remove item 1 of LineItems')!.click());
+    act(() => button('Add an item to LineItems')!.click());
+    // The new item is at index 1, which held Gadget's amount when the section loaded.
+    const amount = createWrapper(document.querySelector('[data-field-path="LineItems[1].Amount"]') as HTMLElement).findInput()!;
+    act(() => amount.setInputValue('8'));
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])).toEqual([
+      { Description: 'Gadget', Amount: 7 },
+      { Description: null, Amount: 8 },
+    ]);
+  });
+
+  it('says why the controls are missing when the class schema cannot be read', async () => {
+    await setup({ mergedConfig: undefined });
+    expect(button('Add an item to LineItems')).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      'Add item, the remove buttons and Add field need the Invoice schema, which is not available here',
+    );
+  });
+
+  it('keeps track of an added item when an item above it is removed', async () => {
+    const { onSave, save } = await setup();
+    act(() => button('Add an item to LineItems')!.click());
+    act(() => button('Remove item 1 of LineItems')!.click());
+    const amount = createWrapper(document.querySelector('[data-field-path="LineItems[1].Amount"]') as HTMLElement).findInput()!;
+    act(() => amount.setInputValue('4.25'));
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: null, Amount: 4.25 });
+  });
 });

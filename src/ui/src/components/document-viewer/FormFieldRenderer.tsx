@@ -24,7 +24,7 @@ import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
 import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
-import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../edit-screen/structure-edits';
+import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
 
 /** Stands in at every level below the root, which does not render the count. */
 const EMPTY_COVERAGE = { located: 0, total: 0 };

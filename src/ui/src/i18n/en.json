@@ -8783,6 +8783,10 @@
     "defaultMessage": "Not saved: these labels no longer fit the {documentClass} schema: {problems}. Undo those changes, then save again.",
     "description": "Error in the ground-truth editor of a Test Studio document when Save or Process Changes is refused because the edits (usually made in the JSON Editor tab) break the class schema's list sizes or required fields. {documentClass} is the section's document class; {problems} is a list of the problems, each one of the problem messages, already joined."
   },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "defaultMessage": "Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it."
+  },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "defaultMessage": "You have unsaved ground truth changes. Discard them and switch sections?",
     "description": "Confirmation the browser shows when the user picks another section in the Section menu of the edit page's section editor with unsaved edits."
