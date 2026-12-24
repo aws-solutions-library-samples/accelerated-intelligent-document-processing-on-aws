@@ -165,3 +165,14 @@ def test_a_stopped_check_is_reported_on_the_section():
     assert issue.severity == "info"
     assert "64 of 400" in issue.message
     assert issue.details == {"fields": ["rows"], "rows_checked": {"rows": 64}}
+
+
+def test_the_check_leaves_the_correction_pass_room_to_start():
+    """The opt-in correction pass runs after the merge in the same invocation and
+    does not start with less than its floor plus its reserve left, so a check that
+    ran to its own stop with less left would silently skip the pass."""
+    from idp_common.extraction import correction_pass
+
+    assert runtime.DUPLICATE_CHECK_RESERVE_SECONDS >= (
+        correction_pass.MIN_SECONDS + correction_pass.RESERVE_SECONDS
+    )

@@ -316,7 +316,7 @@ def test_each_advisory_code_reports_an_absence_not_a_repair(code: str) -> None:
 def test_both_sides_are_derived_at_full_strength() -> None:
     """A floor, not a truthiness check.
 
-    Non-emptiness is satisfied by a derivation that found 4 of the 5 codes, and
+    Non-emptiness is satisfied by a derivation that found 5 of the 6 codes, and
     the missing one would be invisible to every other assertion here — each of
     them quantifies over the derived universe, so a code outside it is not
     unclassified, it is unseen. The sibling gate pins a floor for the same reason.
@@ -340,7 +340,7 @@ def test_no_new_unresolvable_severity_site_appears() -> None:
     A ``ProcessingIssue`` whose ``severity`` is computed — a subscript, a
     conditional, a local — resolves to None and is dropped, so it joins neither the
     classified nor the unclassified set. The floor does not catch that either: the
-    five literal codes still satisfy it. Pinning the known sites means the first
+    six literal codes still satisfy it. Pinning the known sites means the first
     one that could carry ``info`` turns this red instead of silently narrowing
     what every other assertion is about.
 

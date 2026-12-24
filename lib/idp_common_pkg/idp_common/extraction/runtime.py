@@ -44,6 +44,7 @@ from idp_common.config.models import IDPConfig
 # ``idp_common.utils`` would pull in an SSM client built at module scope there —
 # breaking this module's import-lightness and making it need an AWS region to
 # import at all. See ``idp_common/timeout_budget.py``.
+from idp_common.extraction import correction_pass as _correction_pass
 from idp_common.timeout_budget import AGENT_READ_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -408,9 +409,13 @@ _ROW_KEYS_ATTR = "__idp_row_keys__"
 DUPLICATE_CHECK_BLOCK_LIMIT = 50
 
 #: Seconds of the invocation the unkeyed duplicate check leaves unspent (#3034).
-#: The check is advisory, and validation, grounding and the save follow the
-#: merge in the same invocation, so it stops this long before the deadline.
-DUPLICATE_CHECK_RESERVE_SECONDS = 120.0
+#: The check is advisory, and what follows the merge in the same invocation must
+#: still fit: the opt-in correction pass, which does not start with less than
+#: ``MIN_SECONDS + RESERVE_SECONDS`` left, and after it validation, grounding and
+#: the save. So the check stops at least that long before the deadline.
+DUPLICATE_CHECK_RESERVE_SECONDS = max(
+    120.0, _correction_pass.MIN_SECONDS + _correction_pass.RESERVE_SECONDS
+)
 
 #: How many rows the duplicate check compares between two reads of the clock.
 _DUPLICATE_CHECK_CLOCK_EVERY = 64

@@ -2310,7 +2310,8 @@ Key behaviors:
   the rows from other shards that hold one of its normalised values, skipping a
   value more than `DUPLICATE_CHECK_BLOCK_LIMIT` (50) rows hold, so the cost is
   about linear in the row count (#3034). It reads the clock every 64 rows and stops
-  `DUPLICATE_CHECK_RESERVE_SECONDS` (120) before the invocation's deadline
+  `DUPLICATE_CHECK_RESERVE_SECONDS` (240: the correction pass's start floor plus its
+  reserve, so the pass still has room) before the invocation's deadline
   (`lambda_deadline.get_lambda_deadline_epoch`; no deadline outside Lambda), and a
   stopped list's entry carries `stopped_at_deadline`, `rows_checked` and
   `rows_to_check`. Findings ride as `_shard_suspected_duplicate_rows` into
