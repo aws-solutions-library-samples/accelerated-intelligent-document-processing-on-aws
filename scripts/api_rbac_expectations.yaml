@@ -1290,7 +1290,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
     note: >-
-      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history. A save that carries a baseline is refused for a Test Studio run's document, for every role and with copyToBaseline's text, because that baseline is the test set's ground truth.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a
@@ -2902,8 +2902,10 @@ mcp_tools:
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_status.py
     note: >-
-      Counts and lists only the batch's documents inside the caller's scope. A
-      batch with none in scope is answered exactly as a batch that does not exist.
+      Counts and lists only the batch's documents inside the caller's scope,
+      leaving out a Test Studio run's documents for a Viewer or Reviewer, as
+      getDocument withholds them. A batch with none visible is answered exactly
+      as a batch that does not exist.
       The four document roles, not ANY_GROUP: Annotator reaches documents only
       through test-set labelling, whose per-object control MCP does not have.
   get_results:
@@ -2915,8 +2917,9 @@ mcp_tools:
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_results.py
     note: >-
-      Single-document mode refuses a document outside the caller's scope; batch
-      mode pages over the in-scope documents only.
+      Single-document mode refuses a document outside the caller's scope, and a
+      Test Studio run's document to a Viewer or Reviewer, as getDocument does;
+      batch mode pages over the documents the caller may see only.
   process:
     groups: [Admin, Author]
     write: true

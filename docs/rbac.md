@@ -309,15 +309,21 @@ For a caller without Test Studio:
   bounded, possibly approximate tally.
 - **Reads refuse them**, with the refusal an out-of-scope document gets:
   `getDocument`, `listDocumentVersions`, `getDocumentVersion`,
-  `compareDocumentVersions`, `getStepFunctionExecution`, chat with the document
-  (`sendChatDocumentMessage` and the streaming route), the Error Analyzer agent's
+  `compareDocumentVersions`, `getStepFunctionExecution`, the Error Analyzer agent's
   document tools (see [Agent tools answer as the caller](#agent-tools-answer-as-the-caller)),
+  the MCP `get_results` tool,
   and the three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
   any Input, Output or Evaluation Baseline object the document owns, which includes
   its evaluation report and its staged ground truth. An object under a run's folder
   whose document row is gone is refused on its key. `getDocument` refuses a missing
   key under a run's folder too, so the answer does not say which test-run documents
-  exist.
+  exist. The MCP `status` tool and `get_results` for a batch leave them out of
+  their counts and pages, and a batch holding nothing else reads as one that does
+  not exist.
+- **Chat answers as for a document that does not exist.** A chat turn on one
+  (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
+  transcript and the model check a key that tracks nothing gets, so the chat does
+  not say whether the document exists.
 - **Knowledge Base answers that draw on them are withheld.** The knowledge base
   indexes the whole Output bucket, so `queryKnowledgeBase` checks every document an
   answer cites. When one is a test-run document, its reference is removed and the
@@ -332,8 +338,11 @@ For a caller without Test Studio:
 
 `getDocument` also returns `IsTestRunDocument`, computed from the same rule for
 every caller it serves. The document page and the edit page read it to hide **Use
-As Evaluation Baseline** on a test-run document, which `copyToBaseline` refuses:
-such a document's ground truth is its test set's, edited in Test Studio.
+As Evaluation Baseline** on a test-run document, which `copyToBaseline` refuses,
+and the edit page does not offer its baseline for editing, which
+`saveDocumentSectionEdits` refuses when a save carries one: such a document's
+ground truth is its test set's, edited in Test Studio. Both refusals apply to
+every role.
 
 ## Permission Matrix
 
@@ -1249,7 +1258,7 @@ enforcement itself is Layer 2.
 | `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
 | `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `releaseTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
-| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`)) | Admin, Author |
+| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`); a save carrying a baseline is refused for a Test Studio run's document, as `copyToBaseline` refuses it) | Admin, Author |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
 | `markInboxMessages`, `markAllInboxMessagesRead`, `deleteInboxMessages`, `clearReadInboxMessages`, `updateInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |
@@ -1791,8 +1800,8 @@ the same roles and configuration scope as UI users.
 | Tool | Admin | Author | Reviewer | Viewer | Corresponds to |
 |---|---|---|---|---|---|
 | `search` | ✅ | ✅ | ❌ | ✅ | Agent Chat (`sendAgentChatMessage`); refused to any caller with a configuration scope |
-| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; counts only documents in scope |
-| `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope |
+| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; counts only documents in scope, and for a Viewer or Reviewer leaves out a Test Studio run's documents |
+| `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents |
 | `process` | ✅ | ✅ | ❌ | ❌ | `uploadDocument`; refuses a destination profile outside scope |
 | `reprocess` | ✅ | ✅ | ❌ | ❌ | `reprocessDocument`; refuses if any named document is outside scope |
 | `lookup_documents` | ✅ | ✅ | ❌ | ✅ | `lookupDocumentsByAttribute`; omits documents outside scope and a Test Studio run's documents for every caller, and returns no resume token |

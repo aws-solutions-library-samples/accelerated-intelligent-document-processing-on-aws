@@ -51,6 +51,7 @@ from botocore.exceptions import ClientError
 from chat_session_owner import claim_chat_session, has_stored_messages
 
 from idp_common.chat_models import check_requested_chat_model_for_document
+from idp_common.cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -91,9 +92,10 @@ def _forwarded_identity(event: dict) -> dict | None:
 
     The processor resolves the caller's ``allowedConfigVersions`` itself, so it
     needs the caller's email — the only identifier that joins a Cognito principal
-    to a UsersTable row. Forward ONLY that claim: the processor logs its event, so
-    the rest of the identity object (tokens, source IP, group list it does not
-    read) does not belong in its log group. Mirrors ``_forwarded_identity`` in
+    to a UsersTable row, and the caller's groups, which decide whether a Test
+    Studio run's document is withheld. Forward ONLY those claims: the processor
+    logs its event, so the rest of the identity object (tokens, source IP) does not
+    belong in its log group. Mirrors ``_forwarded_identity`` in
     ``agent_chat_resolver``, which forwards only the group claim for the same
     reason.
 
@@ -136,12 +138,17 @@ def _forwarded_identity(event: dict) -> dict | None:
     if identity is None:
         return None
     if not isinstance(identity, dict):
-        return {"claims": {"email": "", "sub": ""}}
+        return {"claims": {"email": "", "sub": "", "cognito:groups": []}}
     claims = identity.get("claims") or {}
     return {
         "claims": {
             "email": str(claims.get("email") or ""),
             "sub": str(claims.get("sub") or ""),
+            # The processor withholds a Test Studio run's document from a caller
+            # with no Test Studio group (idp_common.testrun_documents), so it reads
+            # the groups too; without them every caller would be judged as having
+            # none.
+            "cognito:groups": groups_from_claim(claims.get("cognito:groups")),
         }
     }
 
@@ -281,10 +288,18 @@ def handler(event, _context):  # noqa: ANN001
     # Only a model the chat panel offers: the schema's chat models or the
     # document's configured one. A ValueError here is the dispatcher's 400; the
     # processor applies the same check again before it calls Bedrock.
+    # A document withheld from this caller is answered as a key that tracks
+    # nothing, here and in the processor, so neither says whether it exists.
+    # An identity-less invocation (None) is served without that rule, as the
+    # processor serves it.
+    forwarded_identity = _forwarded_identity(event)
     check_requested_chat_model_for_document(
         ui_model_id,
         s3_uri,
         tracking_table=lambda: _dynamodb.Table(TRACKING_TABLE),
+        caller_groups=None
+        if forwarded_identity is None
+        else forwarded_identity["claims"]["cognito:groups"],
     )
 
     # Fire-and-forget invoke of the processor.
@@ -311,7 +326,7 @@ def handler(event, _context):  # noqa: ANN001
                     # is null: the processor denies a turn whose event carries no
                     # `identity` key at all, so a wiring regression here fails
                     # closed instead of quietly disabling the check.
-                    "identity": _forwarded_identity(event),
+                    "identity": forwarded_identity,
                 }
             ).encode("utf-8"),
         )

@@ -78,13 +78,9 @@ from idp_common.config_scope import (
     scope_allows,
     unscoped_is_denied,
 )
+from idp_common.document_scope import hides_test_run_document
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
 from idp_common.stored_pages import expand_stored_item
-from idp_common.testrun_documents import (
-    RunRecordLookup,
-    is_test_run_document,
-    may_read_test_run_documents,
-)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -537,6 +533,26 @@ def _caller_groups(identity: dict) -> list[str]:
     if isinstance(groups, str):
         groups = [g.strip() for g in groups.strip("[]").replace(",", " ").split()]
     return [str(g) for g in groups]
+
+
+def _withheld_test_run_document(event: dict, object_key: str, document: dict) -> bool:
+    """Whether the turn's caller is withheld this document by the Test Studio rule.
+
+    ``document_scope.hides_test_run_document``: a document a Test Studio run
+    submitted, for a caller holding none of Admin, Author and Annotator. An
+    explicit null identity is the direct-invoke case the scope check serves
+    unrestricted. An event with no ``identity`` key is a wiring fault, not
+    something a caller sends, and the scope check refuses it after this.
+    """
+    identity = event.get("identity")
+    if not isinstance(identity, dict):
+        return False
+    return hides_test_run_document(
+        _caller_groups(identity),
+        object_key,
+        tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"]),
+        item=document,
+    )
 
 
 #: Opens each page's text in the cached full text. The summarization step writes
@@ -1287,6 +1303,16 @@ def handler(event, context):  # noqa: ANN001
             content="Loading document…",
         )
         document = _get_document_record(object_key)
+        if document and _withheld_test_run_document(event, object_key, document):
+            # A document a Test Studio run submitted is not shown to a caller
+            # without Test Studio, and that includes whether it exists: it gets
+            # the reply, the transcript and the result a key that tracks nothing
+            # gets, from the branch below.
+            logger.warning(
+                "Denied chat turn: the document was submitted by a Test Studio "
+                "run, and the caller has no Test Studio role."
+            )
+            document = {}
         if not document:
             message = "This document was not found."
             _emit(
@@ -1342,37 +1368,6 @@ def handler(event, context):  # noqa: ANN001
                 "Scope denied: allowed=%s doc_version=%s",
                 allowed_versions,
                 config_version,
-            )
-            _emit(
-                session_id=session_id,
-                method="assistant_error",
-                status="ERROR",
-                content=(
-                    "You do not have access to this document's configuration version."
-                ),
-                is_processing=False,
-            )
-            return {"ok": False, "reason": "scope_denied"}
-        # A document a Test Studio run submitted is not shown to a caller without
-        # Test Studio (a Viewer or Reviewer holding none of Admin, Author and
-        # Annotator), so it is refused here with the out-of-scope answer. An
-        # explicit null identity is the direct-invoke case the scope check above
-        # already serves unrestricted.
-        identity = event.get("identity")
-        if (
-            isinstance(identity, dict)
-            and not may_read_test_run_documents(_caller_groups(identity))
-            and is_test_run_document(
-                object_key,
-                document,
-                RunRecordLookup(
-                    lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
-                ),
-            )
-        ):
-            logger.warning(
-                "Denied chat turn: the document was submitted by a Test Studio "
-                "run, and the caller has no Test Studio role."
             )
             _emit(
                 session_id=session_id,

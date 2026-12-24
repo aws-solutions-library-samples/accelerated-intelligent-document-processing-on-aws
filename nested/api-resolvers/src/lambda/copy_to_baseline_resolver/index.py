@@ -36,7 +36,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from idp_common import document_scope, testrun_documents
+from idp_common import document_scope
 from idp_common.api_adapter import ResourceNotFound
 from idp_common.document_versions import is_own_output, nested_document_keys
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -115,8 +115,8 @@ def _is_test_run_document(object_key, item):
     requires the run id's timestamp shape and counts any ``SubmissionSource``; here
     a false positive only refuses a copy.
     """
-    return testrun_documents.is_test_run_document(
-        object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
+    return document_scope.is_test_run_document_key(
+        object_key, tracking_table=_tracking_table, item=item
     )
 
 
@@ -458,10 +458,7 @@ def handler(event, context):
                 "Rejecting copyToBaseline for %s: it is a Test Studio run's document",
                 object_key,
             )
-            raise ValueError(
-                "A Test Studio run's document cannot be used as an evaluation "
-                "baseline; edit the test set's ground truth instead"
-            )
+            raise ValueError(document_scope.TEST_RUN_BASELINE_REFUSAL)
         if item.get("ObjectStatus") not in COPYABLE_STATUSES:
             raise ValueError(
                 f"Document '{object_key}' is still processing "
