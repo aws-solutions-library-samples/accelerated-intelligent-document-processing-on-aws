@@ -1840,6 +1840,52 @@ def test_a_dead_run_is_destroyed_from_its_saved_configuration(cbd, monkeypatch):
     assert outcome["timed_out"] is True and outcome["findings"]
 
 
+@pytest.mark.parametrize(
+    ("tfvars", "extra"),
+    [
+        ('deploy_in_vpc            = "true"\n', True),
+        ('api_gateway_visibility = "PRIVATE"\n', True),
+        ('deploy_in_vpc = "false"\n', False),
+        ("", False),
+    ],
+)
+def test_a_dead_vpc_run_gets_time_for_the_eni_release_waits(
+    cbd, monkeypatch, tfvars, extra
+):
+    """Issue 3044: a VPC deployment's destroy waits 20 minutes in the nested
+    modules and 20 in the root before deleting the functions' roles, so the
+    30-minute bound would kill every reap of one."""
+    s3 = _FakeS3(
+        {
+            "terraform-runs/stk/main.tf": b"# main",
+            "terraform-runs/stk/terraform.tfvars": tfvars.encode(),
+            "terraform-runs/stk/terraform.tfstate": b"{}",
+            "terraform-runs/stk/run.json": json.dumps(
+                {"module_url": MODULE_URL, "role_arn": TF_ROLE_ARN}
+            ).encode(),
+        }
+    )
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, *a, **k: _Result(cmd, 0))
+    seen = {}
+
+    def _cleanup(result, terraform, iam=True, delete_timeout=None):
+        seen["timeout"] = delete_timeout
+        return []
+
+    monkeypatch.setattr(cbd, "cleanup_terraform_deployment", _cleanup)
+    keys = [k for k in s3.objects if isinstance(k, str)]
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    base = cbd.TERRAFORM_REAP_TIMEOUT_SECONDS
+    if extra:
+        assert seen["timeout"] >= base + 40 * 60
+        # Still bounded well under a build's budget.
+        assert seen["timeout"] <= 90 * 60
+    else:
+        assert seen["timeout"] == base
+
+
 def test_a_dead_run_without_its_configuration_is_a_finding(cbd):
     s3 = _FakeS3({"terraform-runs/stk/terraform.tfstate": b"{}"})
     outcome = cbd._reap_terraform_run(

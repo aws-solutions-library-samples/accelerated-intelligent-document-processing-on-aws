@@ -681,7 +681,9 @@ configuration and runs the same teardown as the run's deploy role. Every stack o
 run whose state is still in the bucket afterwards, its label and `-iam` pre-stack
 included, is kept by `cleanup_stale_idp_stacks`, so a failed attempt can be retried
 by the next build; if the state listing itself fails, every Terraform-labelled run is
-kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, and each
+kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, plus
+`TERRAFORM_REAP_VPC_EXTRA_SECONDS` for a run whose functions are in a VPC (its destroy
+waits for Lambda to release their network interfaces before deleting their roles), and each
 failed reap is counted beside its state (`reap-attempts.json`). A failure is fatal
 only while the run is still worth retrying: from the `TERRAFORM_REAP_MAX_ATTEMPTS`-th
 failure on, or on a destroy that times out again after a first attempt, the build

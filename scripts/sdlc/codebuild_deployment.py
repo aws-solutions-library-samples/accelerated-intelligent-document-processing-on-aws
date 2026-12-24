@@ -5761,6 +5761,25 @@ TERRAFORM_REAP_MAX_ATTEMPTS = 3
 #: budget so a stuck destroy cannot take a build's own suite with it. A destroy
 #: that times out again after a first attempt is reported, not fatal.
 TERRAFORM_REAP_TIMEOUT_SECONDS = 30 * 60
+#: Added to that bound for a deployment whose functions are in a VPC: its
+#: module waits 20 minutes after deleting them before it deletes their roles,
+#: once in the nested modules and again in the root (``ENI_RELEASE_DURATION`` in
+#: terraform/translator/idp_tf/translate.py, issue 3044), so its destroy takes
+#: about 40 minutes longer, and a 30-minute bound would kill every attempt.
+TERRAFORM_REAP_VPC_EXTRA_SECONDS = 45 * 60
+_TFVARS_IN_VPC = re.compile(
+    r'^\s*(deploy_in_vpc\s*=\s*"true"|api_gateway_visibility\s*=\s*"PRIVATE")\s*$',
+    re.M,
+)
+
+
+def terraform_reap_timeout(tfvars_text: str) -> int:
+    """The reaper's bound on destroying a run whose ``terraform.tfvars`` is
+    ``tfvars_text``: longer when its functions are in a VPC."""
+    if _TFVARS_IN_VPC.search(tfvars_text or ""):
+        return TERRAFORM_REAP_TIMEOUT_SECONDS + TERRAFORM_REAP_VPC_EXTRA_SECONDS
+    return TERRAFORM_REAP_TIMEOUT_SECONDS
+
 
 #: The marker every Terraform label stack's description carries
 #: (idp_common.utils.terraform_stack.TERRAFORM_SUFFIX, not imported here because
@@ -7763,7 +7782,7 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
     Downloads the root configuration beside the state into a scratch directory,
     then does what this run's own teardown does: read the retained list, run
     `idp-cli delete --terraform` as the run's deploy role (bounded by
-    TERRAFORM_REAP_TIMEOUT_SECONDS), sweep what it retained, and remove the
+    terraform_reap_timeout), sweep what it retained, and remove the
     prefix. Returns ``{"findings": [...], "timed_out": bool}``; no findings
     means destroyed.
     """
@@ -7823,11 +7842,14 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
                 "timed_out": init.returncode == -1,
             }
         outcome = {"stack_name": stack_name}
+        tfvars = Path(tmp, "terraform.tfvars")
         findings = cleanup_terraform_deployment(
             outcome,
             terraform,
             iam=False,
-            delete_timeout=TERRAFORM_REAP_TIMEOUT_SECONDS,
+            delete_timeout=terraform_reap_timeout(
+                tfvars.read_text() if tfvars.is_file() else ""
+            ),
         )
         return {
             "findings": [f"{stack_name}: {f}" for f in findings],
