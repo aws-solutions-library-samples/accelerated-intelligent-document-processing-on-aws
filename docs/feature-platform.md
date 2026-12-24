@@ -951,7 +951,10 @@ confirm a run, or run the console's or the command's action yourself.
 Every value of the command is filled in by the host (the template URL, the host's
 name, the Region, the stack name or the Terraform directory and state location), so
 it can be pasted as it is. What the host cannot know is said in text beside it, never
-as a placeholder inside it. On a CloudFormation host an extension is uninstalled by
+as a placeholder inside it. The host does not read the extension template's own
+parameters, so a parameter with no default is not in the CloudFormation command: the
+dialog says to add it with `--parameters Name=value`, without which CloudFormation
+refuses to create the stack. On a CloudFormation host an extension is uninstalled by
 deleting its stack in the CloudFormation console; the page offers no uninstall there.
 
 ### Extensions on a Terraform host
@@ -1016,9 +1019,11 @@ CloudFormation exports (its catalog entry does not list `ssm` in `hostValueSourc
 publishes no Terraform module and cannot be installed there. Its page says it is
 **not yet available for Terraform deployments** and offers no install or update;
 the configuration and the runner refuse it with the same message, before reading
-anything. A module pointer S3 reports as missing or refuses to read is reported the
-same way, as a release that publishes no Terraform module, rather than as the raw
-`AccessDenied` S3 answers for a missing object in a bucket the reader cannot list.
+anything. A module pointer S3 reports as missing is reported the same way, as a
+release that publishes no Terraform module, and so is the `AccessDenied` a seller's
+bucket answers for a missing object, because it is read unsigned and cannot be listed.
+An `AccessDenied` from the host's own artifacts bucket is reported as it is, since there
+it means the deployment's role cannot read the object.
 
 #### One state per extension
 

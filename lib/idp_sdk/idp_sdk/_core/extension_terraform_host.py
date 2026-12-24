@@ -32,7 +32,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from idp_sdk._core import extension_terraform as ext
 from idp_sdk._core import terraform_deploy as tf
@@ -197,9 +197,13 @@ class VerifiedModule:
     manifest: Dict[str, Any] = field(default_factory=dict)
 
 
-#: What S3 answers for a key that does not exist: ``NoSuchKey``, or ``AccessDenied``
-#: when the caller may not list the bucket (a seller bucket, read unsigned).
-_MISSING_CODES = ("NoSuchKey", "404", "NotFound", "AccessDenied", "403")
+#: What S3 answers for a key that does not exist in a bucket the caller may list.
+_MISSING_CODES = ("NoSuchKey", "404", "NotFound")
+#: What S3 answers instead for a missing key when the caller may not list the
+#: bucket: a seller bucket, read unsigned (``ModuleLocation.public``). Only for
+#: such a location is it read as "absent"; in the host's own artifacts bucket it
+#: means this deployment's role cannot read the object, and is reported as that.
+_UNLISTABLE_MISSING_CODES = ("AccessDenied", "403")
 
 
 def _error_code(exc: Exception) -> str:
@@ -212,14 +216,15 @@ def _json(
     key: str,
     what: str,
     missing: Optional[str] = None,
+    missing_codes: Tuple[str, ...] = _MISSING_CODES,
 ) -> Dict[str, Any]:
     """The JSON object at ``s3://bucket/key``. ``missing``, when given, is the
-    message for an object S3 reports as absent or refused (:data:`_MISSING_CODES`)
-    in place of the raw S3 error."""
+    message for an object S3 reports as absent (one of ``missing_codes``) in
+    place of the raw S3 error."""
     try:
         value = json.loads(read(bucket, key))
     except Exception as exc:  # noqa: BLE001 - surfaced with the object
-        if missing and _error_code(exc) in _MISSING_CODES:
+        if missing and _error_code(exc) in missing_codes:
             raise TerraformUnavailable(missing) from None
         raise ExtensionModuleError(
             f"cannot read the {what} s3://{bucket}/{key}: {exc}"
@@ -232,6 +237,13 @@ def _json(
 def load_verified_module(location: ModuleLocation, read: ReadObject) -> VerifiedModule:
     """The extension's current module, read through ``read(bucket, key)`` and
     checked (module docstring). Nothing outside ``location`` is read."""
+    where = f"s3://{location.bucket}/{location.pointer_key}"
+    answered = (
+        f"S3 answered that {where} does not exist or cannot be read, which is what "
+        "it answers for a missing object in a bucket the reader cannot list"
+        if location.public
+        else f"S3 answered that {where} does not exist"
+    )
     pointer = _json(
         read,
         location.bucket,
@@ -239,12 +251,12 @@ def load_verified_module(location: ModuleLocation, read: ReadObject) -> Verified
         "module pointer",
         missing=(
             f"{location.feature_id} is not yet available for Terraform deployments: "
-            "its current release publishes no Terraform module (S3 answered that "
-            f"s3://{location.bucket}/{location.pointer_key} does not exist or "
-            "cannot be read, which is what it answers for a missing object in a "
-            "bucket the reader cannot list). It can be installed here once a "
-            "release of it is published with idp-feature-cli publish --terraform."
+            f"its current release publishes no Terraform module ({answered}). It "
+            "can be installed here once a release of it is published with "
+            "idp-feature-cli publish --terraform."
         ),
+        missing_codes=_MISSING_CODES
+        + (_UNLISTABLE_MISSING_CODES if location.public else ()),
     )
     latest = _json(
         read, location.bucket, f"{location.base}/latest.json", "release pointer"

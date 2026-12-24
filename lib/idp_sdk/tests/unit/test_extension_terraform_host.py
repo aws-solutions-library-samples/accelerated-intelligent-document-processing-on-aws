@@ -10,6 +10,7 @@ applies it, and the configuration generated for a customer's own pipeline.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -200,8 +201,7 @@ class _S3Error(Exception):
         self.response = {"Error": {"Code": code}}
 
 
-@pytest.mark.parametrize("code", ["AccessDenied", "NoSuchKey", "403", "404"])
-def test_a_release_without_a_module_says_so_rather_than_access_denied(code):
+def _reader_without_pointer(code):
     objects, _ = _published()
     del objects[(BUCKET, f"{BASE}/terraform/latest.json")]
 
@@ -210,10 +210,41 @@ def test_a_release_without_a_module_says_so_rather_than_access_denied(code):
             raise _S3Error(code)
         return objects[(bucket, key)]
 
+    return read
+
+
+@pytest.mark.parametrize(
+    "code, public",
+    [
+        ("NoSuchKey", False),
+        ("404", False),
+        ("NoSuchKey", True),
+        ("404", True),
+        # A seller bucket is read unsigned and cannot be listed, so S3 answers
+        # AccessDenied for a key that is not there.
+        ("AccessDenied", True),
+        ("403", True),
+    ],
+)
+def test_a_release_without_a_module_says_so_rather_than_access_denied(code, public):
+    location = _location()
+    if public:
+        location = dataclasses.replace(location, public=True)
     with pytest.raises(host.TerraformUnavailable) as err:
-        host.load_verified_module(_location(), read)
+        host.load_verified_module(location, _reader_without_pointer(code))
     assert "publishes no Terraform module" in str(err.value)
     assert "Access Denied" not in str(err.value)
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "403"])
+def test_access_denied_in_the_hosts_own_bucket_is_not_called_a_missing_release(code):
+    """The host's own artifacts bucket is one its role can list, so a refusal
+    there is about this deployment's permissions, not about the release."""
+    with pytest.raises(host.ExtensionModuleError) as err:
+        host.load_verified_module(_location(), _reader_without_pointer(code))
+    assert not isinstance(err.value, host.TerraformUnavailable)
+    assert code in str(err.value)
+    assert "publishes no Terraform module" not in str(err.value)
 
 
 def test_another_pointer_failure_is_still_reported_as_it_is():
@@ -403,6 +434,50 @@ def test_no_command_or_backend_holds_a_placeholder(action, runner):
         in out["cliCommand"]
     )
     assert ("--destroy" in out["cliCommand"]) == (action == "uninstall")
+
+
+def _generated_runner_backend(tmp_path: Path) -> Tuple[Path, str]:
+    """The directory an admin pastes the generated runner configuration into,
+    holding its backend.tf (with the host's comment header), and the stack."""
+    out = host.generate_configuration(
+        _module(), action="update", host="xc-host", runner=RUNNER
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "backend.tf").write_text(files["backend.tf"])
+    return directory, out["stackName"]
+
+
+def test_the_generated_runner_backend_is_the_same_state_location(tmp_path):
+    """The dialog's configuration, then the dialog's own
+    `idp-feature-cli deploy --terraform --terraform-state runner` in the same
+    directory: the backend differs from the CLI's only in its comment header, so
+    it is the same location, and no state is moved or refused as a second one."""
+    directory, stack_name = _generated_runner_backend(tmp_path)
+    deployment = ext.ExtensionDeployment(
+        directory=directory,
+        region=REGION,
+        stack_name=stack_name,
+        state=RUNNER.location(stack_name, REGION),
+        may_move_state=True,
+    )
+    assert (directory / "backend.tf").read_text() != deployment.state.backend_tf()
+    assert deployment.state_kept_elsewhere() is False
+    deployment.write(
+        _zip(MANIFEST), "u", {"MainStackName": "xc-host", "FeatureBucket": "b"}
+    )
+    assert deployment.moves_state is False
+
+
+def test_a_backend_naming_another_key_is_a_state_elsewhere(tmp_path):
+    directory, stack_name = _generated_runner_backend(tmp_path)
+    location = RUNNER.location(stack_name, REGION)
+    location.key = "extensions/another/terraform.tfstate"
+    deployment = ext.ExtensionDeployment(
+        directory=directory, region=REGION, stack_name=stack_name, state=location
+    )
+    assert deployment.state_kept_elsewhere() is True
 
 
 def test_with_the_runner_every_path_shares_the_runners_state():

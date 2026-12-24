@@ -2213,7 +2213,11 @@ and this command can each update or uninstall what another installed:
   `backend.tf` naming another location) has it moved to the runner's with `terraform
   init -migrate-state -force-copy` on its next deploy, and a local file left behind is
   renamed `terraform.tfstate.before-move`. This is how an extension installed from the
-  command line becomes one the runner manages.
+  command line becomes one the runner manages. Only `--terraform-state runner` moves a
+  state, because only it first checks that the destination holds none: with
+  `--terraform-state s3://<bucket>/<key>` naming a location other than the directory's,
+  `terraform init` refuses the changed backend as Terraform itself does, and the state
+  stays where it is until you move it.
 - A deploy is refused when both the directory and the runner's location hold a state,
   so neither is copied over the other.
 - A deploy from a new directory against a runner state updates it, with the recorded
@@ -2237,7 +2241,12 @@ and `.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (both inside the
 `parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
 `s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
 `extensions/<host>-feature-<id>/` (the state, its lock file and the module record);
-and `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key.
+`kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key; and, for the
+check that an extension with no state is not already installed, `ssm:GetParameter` on
+`arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+(outside the `parameter/idp/<host>/*` grant) and `dynamodb:GetItem` on the table it names.
+When that check runs and either cannot be read, the deploy is refused rather than
+guessed.
 A host without the runner refuses `--terraform-state runner`, naming the parameter.
 
 The record lives in the root configuration directory, so the values are kept only

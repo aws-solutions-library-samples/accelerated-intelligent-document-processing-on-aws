@@ -922,5 +922,8 @@ def test_an_extension_installed_from_the_cli_names_the_command(env, action):
     assert f"--host-stack-name {HOST}" in message
     assert "--terraform-state runner" in message
     assert ("--destroy" in message) == (action == "uninstall")
+    # Nothing is left for the runner to manage after an uninstall.
+    assert ("the runner can manage it too" in message) == (action != "uninstall")
+    assert ("moves its state" in message) == (action != "uninstall")
     assert "<" not in message
     assert env["mod"]._ecs.started == []

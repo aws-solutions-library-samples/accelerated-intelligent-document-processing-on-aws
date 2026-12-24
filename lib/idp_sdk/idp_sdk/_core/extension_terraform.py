@@ -457,6 +457,22 @@ def root_values(
     return values
 
 
+def _backend_location(
+    text: str,
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """The ``bucket``, ``key`` and ``region`` a ``backend.tf`` names (each
+    ``None`` when it names none or the value cannot be read)."""
+    found: Dict[str, Optional[str]] = {}
+    for line in text.splitlines():
+        m = tf._BACKEND_SETTING.match(line)
+        if m:
+            try:
+                found.setdefault(m.group(1), json.loads(m.group(2)))
+            except ValueError:
+                found.setdefault(m.group(1), None)
+    return found.get("bucket"), found.get("key"), found.get("region")
+
+
 @dataclass
 class ExtensionDeployment:
     """One extension's root configuration (module docstring)."""
@@ -474,6 +490,12 @@ class ExtensionDeployment:
     kept: List[str] = field(default_factory=list)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
+    #: Set by a caller that has refused a destination already holding a state
+    #: (``--terraform-state runner``): only then may :meth:`write` move a state
+    #: kept elsewhere to :attr:`state`. Without it the next ``init`` is
+    #: Terraform's own, which refuses a changed backend rather than copying a
+    #: state over whatever the new location holds.
+    may_move_state: bool = False
     #: Whether :meth:`write` changed where the directory keeps its state while
     #: a state is kept where it was, so the next ``init`` moves it
     #: (:meth:`moves_state`).
@@ -482,11 +504,20 @@ class ExtensionDeployment:
     def state_kept_elsewhere(self) -> bool:
         """Whether the directory holds a state at a location other than
         :attr:`state`: a local ``terraform.tfstate`` holding resources, or a
-        ``backend.tf`` naming another backend. Read before :meth:`write`."""
+        ``backend.tf`` naming another bucket, key or Region. The location is
+        compared, not the file's text, so the configuration the host generates
+        (the same backend under its own comment header) is not another one.
+        Read before :meth:`write`."""
         backend_path = self.directory / "backend.tf"
         new = self.state.backend_tf()
         if backend_path.is_file():
-            return new is not None and backend_path.read_text() != new
+            if new is None:
+                return False
+            return _backend_location(backend_path.read_text()) != (
+                self.state.bucket,
+                self.state.key,
+                self.state.region,
+            )
         local = self.directory / tf.LOCAL_STATE_FILE
         if new is None or not local.is_file():
             return False
@@ -608,7 +639,7 @@ class ExtensionDeployment:
         tf._write_parameters_file(self.directory, manifest, values)
         backend = self.state.backend_tf()
         backend_path = self.directory / "backend.tf"
-        self._moving = self.state_kept_elsewhere()
+        self._moving = self.may_move_state and self.state_kept_elsewhere()
         if backend:
             backend_path.write_text(backend)
         elif backend_path.exists():
@@ -668,11 +699,13 @@ class ExtensionDeployment:
         return remove
 
     def _init(self, runner: Any, upgrade: bool) -> None:
-        """``terraform init``; when :meth:`write` changed where the state is kept,
-        ``init -migrate-state -force-copy``, which copies the state to the new
-        location, and a local ``terraform.tfstate`` left behind is renamed so it
-        is no longer read. The caller has refused a destination that already
-        holds a state."""
+        """``terraform init``; when :meth:`write` changed where the state is kept
+        and the caller allowed the move (:attr:`may_move_state`, which only
+        ``--terraform-state runner`` sets, after refusing a destination that
+        already holds a state), ``init -migrate-state -force-copy``, which copies
+        the state to the new location, and a local ``terraform.tfstate`` left
+        behind is renamed so it is no longer read. Any other changed location
+        gets a plain ``init``, which Terraform refuses until the state is moved."""
         if not self._moving:
             runner.init(upgrade=upgrade)
             return

@@ -233,8 +233,9 @@ const terraformMessages = defineMessages<{
   cloudFormationInstallHelp: {
     id: 'featurePage.cloudformation.installHelp',
     defaultMessage:
-      'The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.',
-    description: 'Help text under the Install button, on a host deployed with CloudFormation.',
+      'The button opens a dialog with the ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, and with a command from a terminal when this host provides one. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.',
+    description:
+      'Help text under the Install button, on a host deployed with CloudFormation. The dialog always offers the console; it offers the command only when the host sends one.',
   },
   install: {
     id: 'featurePage.terraform.installButton',
@@ -353,7 +354,7 @@ export const InstallPrompt: React.FC<{
             </Alert>
           )}
           <Box>
-            <Button variant="primary" loading={loading} onClick={onInstall}>
+            <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
               <FormattedMessage {...terraformMessages.install} />
             </Button>
           </Box>
@@ -369,7 +370,7 @@ export const InstallPrompt: React.FC<{
             </Alert>
           )}
           <Box>
-            <Button variant="primary" loading={loading} onClick={onInstall}>
+            <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
               <FormattedMessage {...terraformMessages.cloudFormationInstall} />
             </Button>
           </Box>
@@ -460,7 +461,7 @@ export const UpdateAvailableBanner: React.FC<{
     header={`Update available: v${latestVersion}`}
     action={
       isAdmin && onUpdate ? (
-        <Button loading={loading} onClick={onUpdate}>
+        <Button ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
           {installTool === 'terraform' ? <FormattedMessage {...terraformMessages.update} /> : 'Update'}
         </Button>
       ) : undefined
