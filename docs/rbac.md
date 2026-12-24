@@ -1383,11 +1383,14 @@ A LambdaHook function is named in any of the forms Lambda accepts (a full ARN, a
 with an alias, a bare name, `name:alias`), and in every form its name must start with
 `GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to. A decision
 model whose backend is `lambda` follows the same rule for its `endpoint`. Both are
-checked when a profile is saved from the web UI, for an Admin as for an Author: a save
-or restore that sets or changes one of them to a function without the prefix is
-refused as a `ValidationError` naming the setting, instead of being stored and
-failing on the first document. A value already stored is not re-checked by a save
-that leaves it unchanged; the call itself still refuses it.
+checked when a profile is edited and saved from the web UI (an edit, Save as
+Profile, Save as Default), for an Admin as for an Author: a save that sets or changes
+one of them to a function without the prefix is refused as a `ValidationError`
+naming the setting, instead of being stored and failing on the first document. A
+value already stored is not re-checked by a save that leaves it unchanged. A revision
+restore and Reset to default are not checked, because they are the ways back from a
+bad profile; for those, and for a CLI or SDK upload, the call itself still refuses
+such a name when a document is processed.
 
 Each of these writes is conditional on the configuration the operation read. When
 another save lands between that read and the write, the change is applied again

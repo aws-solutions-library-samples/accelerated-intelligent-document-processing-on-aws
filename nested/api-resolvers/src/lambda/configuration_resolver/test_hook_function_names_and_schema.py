@@ -153,7 +153,8 @@ class TestFunctionNamesAreCheckedOnSave:
         assert result["success"] is True
         assert _stored(stack).notes == "unrelated"
 
-    def test_a_restore_that_brings_back_another_function_is_refused(self, stack):
+    def test_a_restore_of_a_revision_holding_another_function_is_allowed(self, stack):
+        """A restore is a way out of a bad profile, so it is not held to the rule."""
         stored = IDPConfig()
         stored.summarization.model_lambda_hook_arn = BAD
         stack.save_configuration(CONFIG_TYPE_CONFIG, stored, version=PROFILE)
@@ -169,9 +170,21 @@ class TestFunctionNamesAreCheckedOnSave:
             None,
         )
 
-        assert result["success"] is False
-        assert "summarization.model_lambda_hook_arn" in result["error"]["message"]
-        assert _stored(stack).summarization.model_lambda_hook_arn != BAD
+        assert result["success"] is True, result
+        assert _stored(stack).summarization.model_lambda_hook_arn == BAD
+
+    def test_a_reset_to_default_holding_another_function_is_allowed(self, stack):
+        """Reset to default is the escape from a bad profile."""
+        default = IDPConfig()
+        default.summarization.model_lambda_hook_arn = BAD
+        stack.save_configuration(CONFIG_TYPE_CONFIG, default, version="default")
+        stack.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="mine"), version=PROFILE
+        )
+
+        result = _save({"resetToDefault": True}, "Admin")
+
+        assert result["success"] is True, result
 
 
 class TestTheEditorSchemaMarksAdminOnlySettings:

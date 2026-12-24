@@ -817,6 +817,8 @@ const ConfigBuilder = ({
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
   const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
+  // How many Admin-only settings shown read-only enclose the field being rendered.
+  const adminReadOnlyDepth = { current: 0 };
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -1244,16 +1246,25 @@ const ConfigBuilder = ({
       }
     }
 
-    let rendered: React.JSX.Element | null;
-    if (property.type === 'list' || property.type === 'array') {
-      rendered = renderListField(key, property, currentPath);
-    } else if (property.type === 'object') {
-      rendered = renderObjectField(key, property, path);
-    } else {
-      rendered = renderInputField(key, property, value, currentPath);
-    }
     // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
-    if (rendered && (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading) {
+    const adminReadOnly = (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading;
+    // The render helpers run synchronously, so this counter tells everything rendered
+    // inside a read-only setting that it is: lists and groups there open expanded,
+    // because the disabled fieldset also disables their expand buttons.
+    if (adminReadOnly) adminReadOnlyDepth.current += 1;
+    let rendered: React.JSX.Element | null;
+    try {
+      if (property.type === 'list' || property.type === 'array') {
+        rendered = renderListField(key, property, currentPath);
+      } else if (property.type === 'object') {
+        rendered = renderObjectField(key, property, path);
+      } else {
+        rendered = renderInputField(key, property, value, currentPath);
+      }
+    } finally {
+      if (adminReadOnly) adminReadOnlyDepth.current -= 1;
+    }
+    if (rendered && adminReadOnly) {
       // The server refuses the change anyway; this keeps the editor from offering it.
       return <AdminOnlySetting group={property.type === 'object'}>{rendered}</AdminOnlySetting>;
     }
@@ -1362,7 +1373,8 @@ const ConfigBuilder = ({
       }
 
       // User's explicit toggle (if any) wins; otherwise fall back to the default.
-      const isExpanded = expandedItems[objectKey] !== undefined ? expandedItems[objectKey] === true : defaultExpanded;
+      const isExpanded =
+        adminReadOnlyDepth.current > 0 || (expandedItems[objectKey] !== undefined ? expandedItems[objectKey] === true : defaultExpanded);
 
       // Object header similar to list header
       const objectHeader = (
@@ -1477,7 +1489,7 @@ const ConfigBuilder = ({
     };
 
     // Check if list is expanded - default to collapsed
-    const isListExpanded = expandedItems[listKey] === true;
+    const isListExpanded = expandedItems[listKey] === true || adminReadOnlyDepth.current > 0;
 
     // List header with expand/collapse icon and label in the same row
     const listHeader = (

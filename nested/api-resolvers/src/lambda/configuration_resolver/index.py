@@ -117,7 +117,7 @@ _rule_translator = None
 _REVIEW_STORE = create_review_store()
 
 
-def _admin_settings_write_guard(is_admin):
+def _admin_settings_write_guard(is_admin, check_function_names=True):
     """A ``WriteGuard`` that lets only an Admin change a profile's Admin-only settings.
 
     Routing and the human-review gate decide which documents people review, and
@@ -130,16 +130,21 @@ def _admin_settings_write_guard(is_admin):
     revision, a reset to default, a Save as. A profile with nothing stored
     compares against the built-in defaults.
 
-    For every caller, Admin or not, it then refuses a save that sets or changes a
-    LambdaHook or decision-model function to one the pipeline cannot invoke
-    (``idp_common.config.hook_function_names``), rather than letting the profile
-    fail on its first document.
+    With ``check_function_names``, for every caller, Admin or not, it then refuses
+    a save that sets or changes a LambdaHook or decision-model function to one the
+    pipeline cannot invoke (``idp_common.config.hook_function_names``), rather than
+    letting the profile fail on its first document. A revision restore and a Reset
+    to default pass it off, as they skip the manager's other cross-field refusals:
+    both compare against a configuration other than the one being edited, so the
+    rule would re-check a stored value, and they are the ways out of a bad profile.
+    The function call still refuses such a name.
     """
 
     def guard(before, after, profile):
         if not is_admin:
             _refuse_admin_only_changes(before, after, profile)
-        check_hook_function_names(before, after)
+        if check_function_names:
+            check_hook_function_names(before, after)
 
     return guard
 
@@ -602,6 +607,7 @@ def handler(event, context):
             # (saveAsVersion) is decided by the profile write rule below, which
             # lets an Author create a profile within their scope.
             is_save_as_version = False
+            is_reset_to_default = False
             if custom_config:
                 config_data = (
                     json.loads(custom_config)
@@ -615,6 +621,11 @@ def handler(event, context):
                 )
                 is_save_as_version = bool(
                     config_data.get("saveAsVersion", False)
+                    if isinstance(config_data, dict)
+                    else False
+                )
+                is_reset_to_default = bool(
+                    config_data.get("resetToDefault", False)
                     if isinstance(config_data, dict)
                     else False
                 )
@@ -685,7 +696,11 @@ def handler(event, context):
                 version,
                 description,
                 created_by=caller["email"],
-                write_guard=_admin_settings_write_guard(caller["is_admin"]),
+                # Reset to default is the escape from a bad profile, so it is not
+                # held to the function-name rule (see _admin_settings_write_guard).
+                write_guard=_admin_settings_write_guard(
+                    caller["is_admin"], check_function_names=not is_reset_to_default
+                ),
                 routing_queue_lookup=_routing_queue_lookup(),
                 warnings=collected,
                 must_exist=existed is True,
@@ -792,7 +807,11 @@ def handler(event, context):
                     profile,
                     revision,
                     caller["email"],
-                    write_guard=_admin_settings_write_guard(caller["is_admin"]),
+                    # A restore brings back a configuration the profile has already
+                    # run, so it is not held to the function-name rule.
+                    write_guard=_admin_settings_write_guard(
+                        caller["is_admin"], check_function_names=False
+                    ),
                 )
             if operation == "labelConfigProfileRevision":
                 # A label exempts a revision from retention, so labelling follows

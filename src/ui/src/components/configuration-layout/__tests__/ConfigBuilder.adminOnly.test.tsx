@@ -36,6 +36,12 @@ const schema = {
       properties: {
         model: { type: 'string', description: 'Model' },
         model_lambda_hook_arn: { type: 'string', description: 'Hook ARN', adminOnly: true },
+        postHook: {
+          type: 'array',
+          description: 'Post-step hooks',
+          adminOnly: true,
+          items: { type: 'object', properties: { arn: { type: 'string', description: 'Hook' } } },
+        },
       },
     },
   },
@@ -43,7 +49,11 @@ const schema = {
 
 const formValues = {
   hitl: { confidence_threshold: 0.8 },
-  summarization: { model: 'some-model', model_lambda_hook_arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-x' },
+  summarization: {
+    model: 'some-model',
+    model_lambda_hook_arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-x',
+    postHook: [{ arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-post' }],
+  },
 };
 
 const renderBuilder = (locale = 'en', translated: Record<string, string> = {}) =>
@@ -77,6 +87,12 @@ describe('Admin-only settings in the configuration editor', () => {
     expect(container.textContent).toContain('Only Admins can change these settings');
     expect(container.textContent).toContain('Only Admins can change this setting');
     expect(container.textContent).not.toContain('review queue settings');
+  });
+
+  it('show a read-only list open, so it can be read without its disabled expand button', () => {
+    const { container } = renderBuilder();
+
+    expect(readOnly(inputWithValue(container, formValues.summarization.postHook[0].arn))).toBe(true);
   });
 
   it('are not shown read-only while the role is still loading', () => {
