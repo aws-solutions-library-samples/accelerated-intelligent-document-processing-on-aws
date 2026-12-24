@@ -243,3 +243,28 @@ def test_register_with_simulator_signs_only_a_function_url(
     (req, _ctx) = calls[0]
     assert req.full_url == url.rstrip("/") + "/admin/products"
     assert (req.get_header("Authorization") is not None) is signed
+
+
+def test_the_published_control_endpoint_is_read_from_parameter_store(
+    monkeypatch,
+) -> None:
+    """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint`` (contract revision 4)
+    is read with its trailing slash dropped; an absent one reads as no endpoint."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_feature_sdk.cli import _published_control_endpoint
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", KEY_ID)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret-for-tests")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        ssm = boto3.client("ssm", region_name="us-east-1")
+        assert _published_control_endpoint(ssm, "host-a") is None
+        ssm.put_parameter(
+            Name="/idp/host-a/FeaturePlatformSimulatorControlEndpoint",
+            Value=FRONT_DOOR,
+            Type="String",
+        )
+        assert _published_control_endpoint(ssm, "host-a") == FRONT_DOOR.rstrip("/")
+        assert _published_control_endpoint(ssm, "host-b") is None
