@@ -4847,9 +4847,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "before it finished. The extraction it had already "
                         "committed was kept, so later rows or corrections may be "
                         "missing, and its confidence was left to the Assessment "
-                        "step. Lower extraction.agentic.single_agent_token_limit "
-                        "or max_pages_per_shard so each agent has less to read, "
-                        "or split the document."
+                        "step. Give each agent less to read: let the section be "
+                        "sharded (extraction.agentic.max_concurrent_batches above "
+                        "1, with single_agent_token_limit lowered if it is set) "
+                        "or lower max_pages_per_shard, or split the document."
                     ),
                     root_cause=(
                         "agentic extraction with model "

@@ -4,6 +4,7 @@ import React from 'react';
 import { FormField, Multiselect } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { X_AWS_IDP_ROW_KEY } from '../../../constants/schemaConstants';
+import { rowFields } from '../../../utils/idpSchemaExtensions';
 
 interface RowKeyAttribute {
   type?: string;
@@ -48,16 +49,13 @@ const messages = defineMessages<{
   },
 });
 
-/** The item field names of a list attribute, from inline items or the class its items reference. */
+/**
+ * The item field names of a list attribute: the same resolution the save check uses
+ * (`rowFields` in `utils/idpSchemaExtensions.ts`), so the two cannot disagree.
+ */
 export const rowFieldNames = (attribute: RowKeyAttribute, availableClasses: RowKeyClass[]): string[] => {
-  const items = attribute.items;
-  if (!items) return [];
-  if (items.$ref) {
-    const name = String(items.$ref).replace('#/$defs/', '');
-    const cls = availableClasses.find((c) => c.name === name);
-    return Object.keys(cls?.attributes?.properties || {});
-  }
-  return Object.keys(items.properties || {});
+  const fields = rowFields(attribute as Record<string, unknown>, {}, availableClasses);
+  return Array.isArray(fields) ? fields : [];
 };
 
 /** The stored row key as a list of field names. */

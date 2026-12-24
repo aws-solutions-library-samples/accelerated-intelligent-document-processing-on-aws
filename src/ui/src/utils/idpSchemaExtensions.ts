@@ -153,7 +153,7 @@ const rowKeyMessages = defineMessages<{
 let englishIntl: IntlShape | null = null;
 /** English formatting for callers without an IntlProvider, which is how the save gate runs. */
 const english = (): IntlShape => {
-  englishIntl ??= createIntl({ locale: 'en', messages: {}, onError: () => undefined });
+  englishIntl ??= createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
   return englishIntl;
 };
 
@@ -162,7 +162,7 @@ const english = (): IntlShape => {
  * `'not-objects'` when the rows are resolved and are not objects with fields, which
  * the backend refuses; `null` only for a `$ref` the editor cannot resolve here.
  */
-const rowFields = (
+export const rowFields = (
   spec: Record<string, unknown>,
   defsRoot: Record<string, unknown>,
   classes: readonly unknown[],

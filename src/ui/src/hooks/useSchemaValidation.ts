@@ -1,4 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useContext } from 'react';
+import { IntlContext, type IntlShape } from 'react-intl';
+
+type IntlShapeOrNull = IntlShape | null;
 import { SchemaValidationError } from '../types/common';
 import { validateIdpClassExtensions } from '../utils/idpSchemaExtensions';
 
@@ -89,28 +92,34 @@ export const validateClassShape = (data: unknown): SchemaValidationError[] => {
 export const useSchemaValidation = (): UseSchemaValidationReturn => {
   const [validationErrors, setSchemaValidationErrors] = useState<SchemaValidationError[]>([]);
 
-  const validateSchema = useCallback((schema: unknown, classes: readonly unknown[] = []): ValidationResult => {
-    try {
-      const shapeErrors = validateClassShape(schema);
+  // The UI locale's formatter when there is a provider, so the save check speaks the
+  // user's language; without one (a bare hook test) the messages fall back to English.
+  const intl = useContext(IntlContext) as IntlShapeOrNull;
+  const validateSchema = useCallback(
+    (schema: unknown, classes: readonly unknown[] = []): ValidationResult => {
+      try {
+        const shapeErrors = validateClassShape(schema);
 
-      // The other classes resolve a list's `$ref`'d row class for the row-key check.
-      const idpErrors = validateIdpClassExtensions(schema, classes);
+        // The other classes resolve a list's `$ref`'d row class for the row-key check.
+        const idpErrors = validateIdpClassExtensions(schema, classes, intl ?? undefined);
 
-      if (shapeErrors.length > 0) {
-        return { valid: false, errors: [...shapeErrors, ...idpErrors] };
+        if (shapeErrors.length > 0) {
+          return { valid: false, errors: [...shapeErrors, ...idpErrors] };
+        }
+
+        if (idpErrors.length > 0) {
+          return { valid: false, errors: idpErrors };
+        }
+
+        return { valid: true, errors: [] };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : 'Unknown validation error';
+        const errors = [{ path: '/', message: errorMessage }];
+        return { valid: false, errors };
       }
-
-      if (idpErrors.length > 0) {
-        return { valid: false, errors: idpErrors };
-      }
-
-      return { valid: true, errors: [] };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown validation error';
-      const errors = [{ path: '/', message: errorMessage }];
-      return { valid: false, errors };
-    }
-  }, []);
+    },
+    [intl],
+  );
 
   const validateAttribute = useCallback((attribute: unknown): ValidationResult => {
     const errors: SchemaValidationError[] = [];

@@ -291,3 +291,19 @@ describe('row key on rows that are not objects (#2857)', () => {
     expect(res.errors[0].message).toContain('not objects');
   });
 });
+
+describe('row key save check language (#2857)', () => {
+  it('formats its messages in the UI locale when there is a provider', async () => {
+    const { IntlProvider } = await import('react-intl');
+    const React = await import('react');
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(
+        IntlProvider,
+        { locale: 'fr-CA', messages: { 'schemaBuilder.rowKey.validation.notAList': 'pas une liste : {field}' } },
+        children,
+      );
+    const { result } = renderHook(() => useSchemaValidation(), { wrapper });
+    const res = result.current.validateSchema(cls({}, { title: { type: 'string', 'x-aws-idp-row-key': 'x' } }), []);
+    expect(res.errors[0].message).toBe('pas une liste : title');
+  });
+});
