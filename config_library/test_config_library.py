@@ -346,8 +346,13 @@ class TestPolicyClassRegexCoverage:
             if not pc.get("x-aws-idp-document-name-regex")
             and not pc.get("x-aws-idp-document-page-content-regex")
         ]
+        where = (
+            config_file.relative_to(CONFIG_LIBRARY_ROOT)
+            if config_file.is_relative_to(CONFIG_LIBRARY_ROOT)
+            else config_file
+        )
         assert not missing, (
-            f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
+            f"Config file {where}: "
             f"{len(missing)} of {len(policy_classes)} policy classes have no "
             f"x-aws-idp-document-name-regex and no "
             f"x-aws-idp-document-page-content-regex: "

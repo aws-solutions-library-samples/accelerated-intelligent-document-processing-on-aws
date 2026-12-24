@@ -26,8 +26,17 @@ before the test is gone (CloudTrail keeps it for 90 days).
   is deleted. When the setting cannot be put back, the role is kept and the
   command to restore it by hand is printed.
 
-This mirrors the sweep in ``scripts/sdlc/terraform_migration_test.py``
-(``restore_api_gateway_role``). Exit status: 0 when nothing is left to do, 1 when
+The resolved role name is written back into the state file before anything is
+changed, so a ``restore`` run again after a refusal, once the stack is gone,
+still knows which role to put the setting back from. A recorded value naming an
+earlier run's role of this stack (a run whose restore was refused) is treated
+as not pre-existing, so the setting is cleared rather than pinned to it.
+
+This follows the sweep in ``scripts/sdlc/terraform_migration_test.py``
+(``hand_back_api_gateway_role``), with one deliberate difference: that sweep
+clears the setting when the restore is refused, because its build deletes the
+run's role anyway, while this helper leaves the setting and the role in place
+and fails, so nothing in the Region loses its logging role. Exit status: 0 when nothing is left to do, 1 when
 a problem was reported, 2 on a usage error.
 """
 
@@ -82,14 +91,25 @@ def set_setting(apigateway: Any, arn: str) -> Optional[str]:
 
 def stack_role_name(cloudformation: Any, stack_name: str) -> Optional[str]:
     """The physical name of the stack's API Gateway CloudWatch role, or None when
-    the stack or the resource is not there (a deploy that failed before it)."""
+    the stack or the resource is not there (a deploy that failed before it).
+
+    Any other error (throttling, expired credentials, a missing permission)
+    raises: it says nothing about whether the role exists."""
     try:
         detail = cloudformation.describe_stack_resource(
             StackName=stack_name, LogicalResourceId=ROLE_LOGICAL_ID
         )["StackResourceDetail"]
-    except Exception:  # noqa: BLE001 - no stack or no such resource
-        return None
+    except Exception as e:
+        if _error_code(e) == "ValidationError" and "does not exist" in str(e):
+            return None
+        raise
     return detail.get("PhysicalResourceId") or None
+
+
+def earlier_run_role(name: str, stack_name: str) -> bool:
+    """Whether role ``name`` is one CloudFormation generated for this stack's
+    ``ApiGatewayCloudWatchRole`` (``<stack>-<logical id>-<suffix>``)."""
+    return name.startswith(f"{stack_name}-{ROLE_LOGICAL_ID}-")
 
 
 def delete_role(iam: Any, name: str) -> Optional[str]:
@@ -133,21 +153,38 @@ def restore(clients: ClientFactory, state_file: Path, stack_name: str) -> List[s
 
     apigateway = clients("apigateway")
     iam = clients("iam")
-    stack_role = stack_role_name(clients("cloudformation"), stack_name)
+    try:
+        stack_role = stack_role_name(clients("cloudformation"), stack_name)
+    except Exception as e:  # noqa: BLE001 - reported
+        return [
+            f"cannot read the role of stack {stack_name}: {e}; the API Gateway "
+            f"account setting was not changed, and the record is kept"
+        ]
+    if stack_role:
+        if start.get("stackRole") != stack_role:
+            start["stackRole"] = stack_role
+            state_file.write_text(json.dumps(start), encoding="utf-8")
+    else:
+        # A restore run again after the stack is gone falls back to the role an
+        # earlier restore recorded.
+        stack_role = start.get("stackRole")
     try:
         arn = current_setting(apigateway)
     except Exception as e:  # noqa: BLE001 - reported
         return [f"cannot read the API Gateway account setting: {e}"]
 
     if not stack_role:
-        # The deploy never created the role, so it cannot have set the account
-        # setting to it.
+        # The stack does not hold the role and no earlier restore recorded one:
+        # the deploy never created it, so it cannot have set the setting to it.
         return []
 
     problems: List[str] = []
     if arn and role_name(arn) == stack_role:
         start_arn = start.get("arn") or ""
-        if start_arn and role_name(start_arn) == stack_role:
+        if start_arn and (
+            role_name(start_arn) == stack_role
+            or earlier_run_role(role_name(start_arn), stack_name)
+        ):
             start_arn = ""
         target = start_arn if start_arn and start.get("exists") is not False else ""
         problem = set_setting(apigateway, target)

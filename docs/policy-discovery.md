@@ -542,7 +542,7 @@ After a Policy Discovery job completes, add either (or both) of the following fi
   (?i)(account\s+summary|summary\s+of\s+your\s+accounts)
   ```
 
-  A policy class that sets its page-content pattern under `x-aws-idp-page-content-regex`, a misspelling earlier releases suggested in a log message, still has it honoured when `x-aws-idp-document-page-content-regex` is not set, and each load logs a warning to rename the key. The Policy Schema editor shows only the current key, so rename it there.
+  A policy class that sets its page-content pattern under `x-aws-idp-page-content-regex`, a misspelling earlier releases suggested in a log message, still has it honoured when `x-aws-idp-document-page-content-regex` is not set, and each load logs a warning to rename the key. The Policy Schema editor loads the old spelling under the current key, so opening the policy class there and saving the profile renames it.
 
 Saving the profile refuses a pattern longer than 1,000 characters or one that does not compile, naming the policy class that holds it, unless that policy class already stores it. A stored pattern that does not compile is ignored and logged as an error, so that policy class is treated as having no pattern and the others still match (see [Error Handling](classification.md#error-handling)).
 

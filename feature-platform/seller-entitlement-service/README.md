@@ -503,7 +503,10 @@ Deliberately not per-commit, for reasons worth stating rather than discovering:
   probe, puts the recorded value back (or clears it, when the recorded role no
   longer exists) and then deletes the stack's retained role. It changes the setting
   only while it still names the test stack's role, and it keeps the role and prints
-  the `aws apigateway update-account` command when the restore is refused. With
+  the `aws apigateway update-account` command when the restore is refused; it
+  writes the role's name into its record first, so the `restore` command, run
+  again after the stack is deleted, can still finish the job. A recorded value
+  naming an earlier run's role of the same stack is cleared rather than put back. With
   `--no-teardown` it prints the `restore` command to run before
   `tests/teardown_test_stack.sh`.
 

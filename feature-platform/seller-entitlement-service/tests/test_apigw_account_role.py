@@ -34,6 +34,12 @@ class NotFound(Exception):
         self.response = {"Error": {"Code": code}}
 
 
+class ClientError(Exception):
+    def __init__(self, code, message):
+        super().__init__(f"An error occurred ({code}): {message}")
+        self.response = {"Error": {"Code": code, "Message": message}}
+
+
 class FakeAws:
     """API Gateway, IAM and CloudFormation, holding just what the helper reads."""
 
@@ -45,6 +51,7 @@ class FakeAws:
         self.updates = []
         self.deleted = []
         self.detached = []
+        self.describe_error = None
 
     def __call__(self, service):
         return self
@@ -85,8 +92,12 @@ class FakeAws:
     # cloudformation
     def describe_stack_resource(self, StackName, LogicalResourceId):  # noqa: N803
         assert LogicalResourceId == "ApiGatewayCloudWatchRole"
+        if self.describe_error:
+            raise self.describe_error
         if StackName != STACK or not self.stack_role:
-            raise NotFound("ValidationError")
+            raise ClientError(
+                "ValidationError", f"Stack with id {StackName} does not exist"
+            )
         return {"StackResourceDetail": {"PhysicalResourceId": self.stack_role}}
 
 
@@ -233,3 +244,43 @@ def test_stacktest_restores_in_the_exit_trap_before_the_stack_is_deleted():
     assert STACKTEST.index("trap teardown EXIT") < STACKTEST.index(
         "seller-service deploy"
     )
+
+
+@pytest.mark.unit
+def test_an_unreadable_stack_role_is_a_problem_not_a_success(tmp_path):
+    """A throttle or a missing permission says nothing about the role, so the
+    restore must fail and keep the record rather than report nothing to do."""
+    aws = FakeAws(setting=arn(STACK_ROLE), roles={STACK_ROLE, PRIOR_ROLE})
+    state = tmp_path / "s.json"
+    subject.record(FakeAws(setting=arn(PRIOR_ROLE), roles={PRIOR_ROLE}), state)
+    aws.describe_error = ClientError("Throttling", "Rate exceeded")
+    problems = subject.restore(aws, state, STACK)
+    assert problems and "Rate exceeded" in problems[0]
+    assert aws.updates == [] and aws.deleted == []
+    assert json.loads(state.read_text())["arn"] == arn(PRIOR_ROLE)
+
+
+@pytest.mark.unit
+def test_a_retry_after_the_stack_is_gone_still_restores(tmp_path):
+    """The first restore is refused; the stack is then deleted; the printed
+    restore command, run again, must still put the setting back."""
+    aws = FakeAws(refuse_update="AccessDenied")
+    code, state = run(aws, tmp_path, arn(PRIOR_ROLE), {PRIOR_ROLE})
+    assert code == 1
+    assert json.loads(state.read_text())["stackRole"] == STACK_ROLE
+    aws.refuse_update = None
+    aws.stack_role = None  # the stack has been deleted
+    assert subject.restore(aws, state, STACK) == []
+    assert aws.setting == arn(PRIOR_ROLE)
+    assert aws.deleted == [STACK_ROLE]
+
+
+@pytest.mark.unit
+def test_a_recorded_role_from_an_earlier_run_of_this_stack_is_cleared(tmp_path):
+    """A previous run's refused restore left the setting naming its own role;
+    this run must not pin the Region to that dead test role again."""
+    earlier = f"{STACK}-ApiGatewayCloudWatchRole-OLD999"
+    aws = FakeAws()
+    code, _ = run(aws, tmp_path, arn(earlier), {earlier})
+    assert code == 0
+    assert aws.updates == [""]
