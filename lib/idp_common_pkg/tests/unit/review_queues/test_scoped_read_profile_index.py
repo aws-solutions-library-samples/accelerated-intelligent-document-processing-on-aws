@@ -197,6 +197,60 @@ class TestAScopedReadStartsAtTheCallersItems:
         assert _keys(page) == ["open.pdf"]
 
 
+class TestWhileDynamoDBStillBuildsTheIndex:
+    """An update can complete while DynamoDB still builds the index over the table's
+    items, and every read of it is refused until then."""
+
+    @staticmethod
+    def _building(service, monkeypatch):
+        from idp_common.dynamodb.client import DynamoDBError
+
+        def refuse(*a, **k):
+            raise DynamoDBError(
+                "Query failed: Cannot read from backfilling global secondary index",
+                "ValidationException",
+            )
+
+        monkeypatch.setattr(service.store, "query_queue_profile", refuse)
+        monkeypatch.setattr(service.store, "count_queue_profile", refuse)
+
+    def test_a_scoped_list_falls_back_to_the_bounded_read(self, service, monkeypatch):
+        _ready(service)
+        _seed(service, "a.pdf", "profile-a")
+        self._building(service, monkeypatch)
+        page = service.list_queue_items(
+            SCOPED, FIRST, claimable=False, limit=10, cursor=None
+        )
+        assert _keys(page) == ["a.pdf"]
+
+    def test_next_item_and_my_queues_fall_back_too(self, service, monkeypatch):
+        _ready(service)
+        _seed(service, "a.pdf", "profile-a")
+        self._building(service, monkeypatch)
+        first = next(
+            q for q in service.get_my_queues(SCOPED).queues if q.name == "first"
+        )
+        assert first.depth == 1
+        result = service.claim_next(SCOPED, FIRST)
+        assert result.item is not None and result.item.object_key == "a.pdf"
+
+    def test_the_sweeper_marks_it_ready_only_once_it_answers(
+        self, service, monkeypatch
+    ):
+        sweeper = _sweeper(service)
+        far = int(time.time() * 1000) + 600_000
+        monkeypatch.setattr(service.store, "profile_index_queryable", lambda: False)
+        sweeper._backfill_profile_index(SweepReport(), far)
+        assert not service.store.profile_index_ready()
+        assert service.store.profile_index_state().get("Clean") is True
+        monkeypatch.setattr(service.store, "profile_index_queryable", lambda: True)
+        sweeper._backfill_profile_index(SweepReport(), far)
+        assert service.store.profile_index_ready()
+
+    def test_the_probe_reads_a_built_index(self, service):
+        assert service.store.profile_index_queryable() is True
+
+
 class TestUntilTheIndexIsReady:
     def test_the_bounded_read_answers(self, service):
         # Not ready: the read is the one this release had before the index, which

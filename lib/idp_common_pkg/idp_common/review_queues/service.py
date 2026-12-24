@@ -26,7 +26,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from idp_common.config.feature_flags import step_enabled
 from idp_common.config_scope import normalize_scope, scope_allows
 from idp_common.document_history.field_edits import EDIT_HISTORY_KEY
-from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
+from idp_common.dynamodb.client import DynamoDBError, DynamoDBTransactionCanceledError
 from idp_common.dynamodb.ttl import calculate_ttl
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 from idp_common.run_plan.planned import planned_run
@@ -780,6 +780,57 @@ class ReviewQueueService:
             if self._admits(caller, p)
         ]
 
+    def _profile_index_page(
+        self,
+        ref: QueueRef,
+        profiles: Sequence[str],
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str],
+    ) -> tuple[list[ReviewItemRecord], Optional[str]]:
+        """``_queue_page`` through ``QueueProfileIndex``: each admitted profile's
+        partition read after ``after``, merged by ``QueueSK``."""
+        merged: list[ReviewItemRecord] = []
+        more = False
+        for profile in profiles:
+            read, has_more = self.store.query_queue_profile(
+                ref.queue, profile, open_only=open_only, limit=limit, after=after
+            )
+            merged.extend(read)
+            more = more or has_more
+        merged.sort(key=lambda r: keys.queue_sk(r.enqueued_at_ms, r.doc_key))
+        more = more or len(merged) > limit
+        taken = merged[:limit]
+        resume = (
+            keys.queue_sk(taken[-1].enqueued_at_ms, taken[-1].doc_key)
+            if more and taken
+            else None
+        )
+        return taken, resume
+
+    def _profile_index_counts(
+        self, ref: QueueRef, profiles: Sequence[str], client: Any
+    ) -> tuple[int, int, Optional[str]]:
+        """A queue's depth, unclaimed count and oldest enqueue time over the admitted
+        profiles (``QueueProfileIndex``): the count costs the caller's items, not the
+        whole queue's."""
+        depth = unclaimed = 0
+        oldest_at: Optional[str] = None
+        for profile in profiles:
+            depth += self.store.count_queue_profile(
+                ref.queue, profile, open_only=False, client=client
+            )
+            unclaimed += self.store.count_queue_profile(
+                ref.queue, profile, open_only=True, client=client
+            )
+            first, _ = self.store.query_queue_profile(
+                ref.queue, profile, open_only=False, limit=1, client=client
+            )
+            if first and (oldest_at is None or first[0].enqueued_at < oldest_at):
+                oldest_at = first[0].enqueued_at
+        return depth, unclaimed, oldest_at
+
     def _queue_page(
         self,
         caller: CallerContext,
@@ -802,23 +853,14 @@ class ReviewQueueService:
         """
         profiles = self._scoped_profiles(caller, ref)
         if profiles is not None:
-            merged: list[ReviewItemRecord] = []
-            more = False
-            for profile in profiles:
-                read, has_more = self.store.query_queue_profile(
-                    ref.queue, profile, open_only=open_only, limit=limit, after=after
+            try:
+                return self._profile_index_page(
+                    ref, profiles, open_only=open_only, limit=limit, after=after
                 )
-                merged.extend(read)
-                more = more or has_more
-            merged.sort(key=lambda r: keys.queue_sk(r.enqueued_at_ms, r.doc_key))
-            more = more or len(merged) > limit
-            taken = merged[:limit]
-            resume = (
-                keys.queue_sk(taken[-1].enqueued_at_ms, taken[-1].doc_key)
-                if more and taken
-                else None
-            )
-            return taken, resume
+            except DynamoDBError:
+                # The index cannot be read (DynamoDB is still building it): the
+                # bounded read below answers instead.
+                logger.warning("event=review_profile_index_unreadable", exc_info=True)
         items: list[ReviewItemRecord] = []
         lek: Optional[dict[str, Any]] = None
         for _ in range(max(1, max_pages)):
@@ -865,25 +907,17 @@ class ReviewQueueService:
                 if use_index
                 else None
             )
+            counted = None
             if profiles is not None:
-                # Counted per admitted profile (``QueueProfileIndex``), so the
-                # count costs the caller's items, not the whole queue's.
-                depth = unclaimed = 0
-                oldest_at = None
-                for profile in profiles:
-                    depth += self.store.count_queue_profile(
-                        ref.queue, profile, open_only=False, client=client
+                try:
+                    counted = self._profile_index_counts(ref, profiles, client)
+                except DynamoDBError:
+                    # Still being built: the projected pass below counts instead.
+                    logger.warning(
+                        "event=review_profile_index_unreadable", exc_info=True
                     )
-                    unclaimed += self.store.count_queue_profile(
-                        ref.queue, profile, open_only=True, client=client
-                    )
-                    first, _ = self.store.query_queue_profile(
-                        ref.queue, profile, open_only=False, limit=1, client=client
-                    )
-                    if first and (
-                        oldest_at is None or first[0].enqueued_at < oldest_at
-                    ):
-                        oldest_at = first[0].enqueued_at
+            if counted is not None:
+                depth, unclaimed, oldest_at = counted
                 claimed = max(0, depth - unclaimed)
             elif scoped:
                 depth = unclaimed = claimed = 0
@@ -1428,6 +1462,43 @@ class ReviewQueueService:
             return ClaimNextResult(item=None, reason="CAP_REACHED")
         return ClaimNextResult(item=None, reason="CONTENDED" if saw_open else "EMPTY")
 
+    def _profile_index_peek(
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        profiles: Sequence[str],
+        now_ms: int,
+    ) -> list[ReviewItemRecord]:
+        """``_claimable_peek`` through ``QueueProfileIndex``."""
+        found: list[ReviewItemRecord] = []
+        released: list[ReviewItemRecord] = []
+        # A scoped caller reads only its admitted profiles' open items
+        # (``QueueProfileIndex``), so a backlog of other profiles' items does not
+        # hide its own. Each profile is read past the caller's recent releases.
+        for profile in profiles:
+            after: Optional[str] = None
+            kept = 0
+            while True:
+                items, more = self.store.query_queue_profile(
+                    ref.queue,
+                    profile,
+                    open_only=True,
+                    limit=CLAIM_NEXT_SCAN_PAGE,
+                    after=after,
+                )
+                for item in items:
+                    if self._recently_released_by(caller, item, now_ms):
+                        released.append(item)
+                    else:
+                        found.append(item)
+                        kept += 1
+                if kept >= CLAIM_NEXT_TIER_PEEK or not more or not items:
+                    break
+                after = keys.queue_sk(items[-1].enqueued_at_ms, items[-1].doc_key)
+        found.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+        released.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+        return (found[:CLAIM_NEXT_TIER_PEEK] + released)[:CLAIM_NEXT_TIER_PEEK]
+
     def _claimable_peek(
         self, caller: CallerContext, ref: QueueRef, now_ms: int
     ) -> list[ReviewItemRecord]:
@@ -1440,32 +1511,11 @@ class ReviewQueueService:
         released: list[ReviewItemRecord] = []
         profiles = self._scoped_profiles(caller, ref)
         if profiles is not None:
-            # A scoped caller reads only its admitted profiles' open items
-            # (``QueueProfileIndex``), so a backlog of other profiles' items does not
-            # hide its own. Each profile is read past the caller's recent releases.
-            for profile in profiles:
-                after: Optional[str] = None
-                kept = 0
-                while True:
-                    items, more = self.store.query_queue_profile(
-                        ref.queue,
-                        profile,
-                        open_only=True,
-                        limit=CLAIM_NEXT_SCAN_PAGE,
-                        after=after,
-                    )
-                    for item in items:
-                        if self._recently_released_by(caller, item, now_ms):
-                            released.append(item)
-                        else:
-                            found.append(item)
-                            kept += 1
-                    if kept >= CLAIM_NEXT_TIER_PEEK or not more or not items:
-                        break
-                    after = keys.queue_sk(items[-1].enqueued_at_ms, items[-1].doc_key)
-            found.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
-            released.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
-            return (found[:CLAIM_NEXT_TIER_PEEK] + released)[:CLAIM_NEXT_TIER_PEEK]
+            try:
+                return self._profile_index_peek(caller, ref, profiles, now_ms)
+            except DynamoDBError:
+                # Still being built: the bounded read below answers instead.
+                logger.warning("event=review_profile_index_unreadable", exc_info=True)
         start: Optional[dict] = None
         for page in range(CLAIM_NEXT_MAX_PAGES):
             # The first read is the peek itself, so a queue whose oldest items are

@@ -502,6 +502,11 @@ class ReviewSweeper:
             state = dict(self.store.profile_index_state())
             if state.get("ReadyAt"):
                 return
+            if state.get("Clean"):
+                # Every item carries its key; ready once DynamoDB has built the
+                # index, which can still be running after the stack update.
+                self._mark_profile_index_ready()
+                return
             queues = sorted(
                 {
                     QueueRef.from_partition(str(row.get("SK", ""))).queue
@@ -544,7 +549,19 @@ class ReviewSweeper:
                 # was written meanwhile without the attribute.
                 self.store.put_profile_index_state({"Updated": 0})
                 return
-            self.store.put_profile_index_state({"ReadyAt": _iso(self.clock())})
-            logger.info("event=review_profile_index_ready")
+            self.store.put_profile_index_state({"Clean": True})
+            self._mark_profile_index_ready()
         except Exception:  # noqa: BLE001 — the pass never stops the sweep
             logger.warning("event=review_profile_index_backfill_failed", exc_info=True)
+
+    def _mark_profile_index_ready(self) -> None:
+        """Mark ``QueueProfileIndex`` ready, once DynamoDB answers a query of it.
+
+        Scoped reads use it from then on; marking it while DynamoDB still builds it
+        would have every one of them refused until the build ends.
+        """
+        if not self.store.profile_index_queryable():
+            logger.info("event=review_profile_index_building")
+            return
+        self.store.put_profile_index_state({"ReadyAt": _iso(self.clock())})
+        logger.info("event=review_profile_index_ready")

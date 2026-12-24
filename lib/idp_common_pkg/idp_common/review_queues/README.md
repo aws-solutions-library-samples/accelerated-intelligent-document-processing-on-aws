@@ -836,9 +836,13 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   (`ReviewStore._ensure_queue_profile`, once per pair per store), so no indexed item
   sits in a partition the read does not know. The index is usable once the sweeper
   has given every item written before it existed its key
-  (`ReviewSweeper._backfill_profile_index`, recorded in `QPINDEX`/`BACKFILL`, ready
-  after a whole pass updates nothing). Until then, and always for Admins and
-  unscoped callers, the queue is read in order as follows. A listing that leaves
+  (`ReviewSweeper._backfill_profile_index`, recorded in `QPINDEX`/`BACKFILL`): it is
+  marked ready after a whole pass updates nothing and DynamoDB answers a query of the
+  index (`ReviewStore.profile_index_queryable`), because a stack update can complete
+  while DynamoDB is still building the index over the table's items and refuses
+  every read of it until then. A read of the index that fails anyway falls back to
+  the bounded read. Until then, and always for Admins and unscoped callers, the
+  queue is read in order as follows. A listing that leaves
   items out still pages
   forward, so a page can be short. `list_queue_items` for one queue reads on until
   the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than

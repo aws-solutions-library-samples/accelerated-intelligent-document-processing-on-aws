@@ -486,6 +486,27 @@ class ReviewStore:
             or {}
         )
 
+    def profile_index_queryable(self) -> bool:
+        """Whether ``QueueProfileIndex`` answers a query yet.
+
+        DynamoDB refuses every read of a GSI it is still building over the table's
+        existing items, with a ``ValidationException``, and an update can complete
+        while it builds. ``False`` then; any other failure raises.
+        """
+        try:
+            self.client.query(
+                "#pk = :h",
+                {"#pk": "QueueProfilePK"},
+                {":h": "QP#~probe"},
+                1,
+                index_name=keys.QUEUE_PROFILE_INDEX,
+            )
+            return True
+        except DynamoDBError as exc:
+            if exc.error_code == "ValidationException":
+                return False
+            raise
+
     def profile_index_ready(self) -> bool:
         """Whether every item of every queue carries its ``QueueProfilePK``."""
         return bool(self.profile_index_state().get("ReadyAt"))
