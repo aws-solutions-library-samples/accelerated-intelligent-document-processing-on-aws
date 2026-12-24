@@ -56,6 +56,7 @@ RETRYING_STEPS = ["analyze", "embed", "save"]
 def _load(name: str, monkeypatch):
     status = types.ModuleType("appsync_status")
     status.update_status = MagicMock()
+    status.job_was_deleted = MagicMock(return_value=False)
     monkeypatch.setitem(sys.modules, "appsync_status", status)
     files = {**STEPS, "save": "save_handler.py"}
     path = _find_repo_root() / "src/lambda/multi_doc_discovery" / files[name]

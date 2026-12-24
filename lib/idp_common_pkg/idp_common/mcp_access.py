@@ -43,7 +43,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from idp_common.cognito_groups import groups_from_claim
 
@@ -113,7 +113,9 @@ class ToolPolicy:
 #:   configuration scope is refused here before the agent runs, and under strict
 #:   tenant isolation it is Admin-only, as Agent Chat is.
 #: * ``status`` and ``get_results`` read documents, as ``getDocument`` does, and
-#:   filter what they return by the caller's scope.
+#:   filter what they return by the caller's scope and, for a Viewer or Reviewer,
+#:   leave out or refuse a Test Studio run's documents
+#:   (:func:`withholds_test_run_documents`).
 #: * ``process`` uploads a document (``uploadDocument``: Admin, Author).
 #: * ``reprocess`` re-runs documents (``reprocessDocument``: Admin, Author).
 #: * ``lookup_documents`` finds documents by an indexed attribute value, as
@@ -591,6 +593,85 @@ def require_document_keys_in_scope(
         return
     for key in keys:
         assert_document_in_scope(key, caller.scope, config_version_of=config_version_of)
+
+
+# --- Test Studio run documents ---------------------------------------------------
+
+
+def withholds_test_run_documents(caller: Caller) -> bool:
+    """Whether ``caller`` is withheld the documents Test Studio runs submitted.
+
+    The rule ``getDocument`` applies (``idp_common.testrun_documents``): a caller
+    holding none of Admin, Author and Annotator, which among the MCP roles is a
+    Viewer or a Reviewer.
+    """
+    from idp_common import testrun_documents
+
+    return not testrun_documents.may_read_test_run_documents(caller.roles)
+
+
+def document_keys_not_withheld(
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
+) -> List[str]:
+    """The keys in ``keys`` that are not Test Studio run documents withheld from
+    ``caller``, in order.
+
+    Each key is judged by ``document_scope.hides_test_run_document``. A caller who
+    may read them is not looked up at all. ``tracking_table`` is a table or a
+    zero-argument callable returning one. ``item_of(key)``, when given, returns
+    the key's tracking row (``None`` for none) already read for another check,
+    so the row is not read again; it must carry the Test Studio markers.
+    """
+    from idp_common import document_scope, testrun_documents
+
+    keys = list(keys)
+    if not withholds_test_run_documents(caller):
+        return keys
+    runs = testrun_documents.RunRecordLookup(tracking_table)
+    return [
+        key
+        for key in keys
+        if not document_scope.hides_test_run_document(
+            caller.roles,
+            key,
+            tracking_table=tracking_table,
+            item=item_of(key) if item_of is not None else document_scope.ABSENT,
+            run_exists=runs,
+        )
+    ]
+
+
+def require_document_keys_not_withheld(
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
+) -> None:
+    """Refuse unless no key names a Test Studio run document withheld from
+    ``caller``.
+
+    The refusal is ``document_scope``'s, the one an out-of-scope document gets, and
+    a missing key under a test run's folder is refused like a present one.
+    ``item_of`` is :func:`document_keys_not_withheld`'s.
+    """
+    from idp_common import document_scope
+
+    keys = list(keys)
+    if keys and len(
+        document_keys_not_withheld(
+            caller, keys, tracking_table=tracking_table, item_of=item_of
+        )
+    ) < len(keys):
+        logger.warning(
+            "Denied an MCP document read: the document was submitted by a Test "
+            "Studio run, and the caller has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
 
 
 def require_profile_in_scope(caller: Caller, profile: Optional[str]) -> None:

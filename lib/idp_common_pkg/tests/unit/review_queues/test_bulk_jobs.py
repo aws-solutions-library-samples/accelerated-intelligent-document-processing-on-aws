@@ -48,6 +48,12 @@ def _meta(env, job_id):
     return env.jobs.get(job_id)
 
 
+def _rows(env, job_id):
+    return env.jobs.client.query(
+        "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 1000, None
+    )["Items"]
+
+
 @pytest.mark.unit
 class TestWorkerStep:
     def test_a_selected_job_runs_to_completion_across_pages(self, env):
@@ -357,11 +363,75 @@ class TestDelete:
         assert env.service.get_job(REV, job_id) is None
         assert env.service.list_jobs(REV).jobs == []
         assert env.service.list_jobs(ADMIN).jobs == []
-        # Its result rows remain only until they expire, unreachable without META.
-        rows = env.jobs.client.query(
-            "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 100, None
-        )["Items"]
-        assert rows and all(r.get("ExpiresAfter") for r in rows)
+        assert _rows(env, job_id) == []
+
+    def test_deleting_removes_every_result_and_chunk_row(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        env.service.run_job_step(job_id, wake, PLENTY)
+        assert len(_rows(env, job_id)) > 30  # results and chunks
+        assert env.service.delete_job(REV, job_id) is True
+        assert _rows(env, job_id) == []
+
+    def test_a_reused_request_id_after_delete_processes_every_document(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        request = BulkSkipRequest(
+            mode="SELECTED",
+            object_keys=keys,
+            reason=REASON,
+            client_request_id="req-1",
+        )
+        first = env.service.submit(REV, request)
+        env.service.run_job_step(first.job_id, env.sent[-1][1], PLENTY)
+        assert env.service.submit(REV, request).job_id == first.job_id
+        assert env.service.delete_job(REV, first.job_id) is True
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        second = env.service.submit(REV, request)
+        env.service.run_job_step(second.job_id, env.sent[-1][1], PLENTY)
+        page = env.service.get_job(REV, second.job_id)
+        assert page.job.status is JobStatus.SUCCEEDED
+        assert page.job.processed == 7
+        assert {r.object_key for r in page.results} == set(keys)
+        assert all(env.status(k) == "Review Skipped" for k in keys)
+
+    def test_cancel_then_delete_of_a_running_job_frees_the_lock(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        left = iter([800.0, 10.0])
+        assert env.service.run_job_step(job_id, wake, lambda: next(left)) == 0
+        assert not env.jobs.acquire_lock("brj-" + "5" * 24, 0)  # held by the job
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+        assert env.jobs.acquire_lock("brj-" + "5" * 24, 0)
+
+    def test_a_worker_whose_job_is_gone_frees_the_lock(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        left = iter([800.0, 10.0])
+        assert env.service.run_job_step(job_id, wake, lambda: next(left)) == 0
+        env.jobs.client.delete_item(rkeys.bulk_job_key(job_id))
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
+
+    def test_a_delete_during_a_running_page_writes_nothing_back(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+        calls = []
+
+        def delete_midway(*a, **kw):
+            calls.append(a)
+            if len(calls) == 3:
+                env.service.cancel_job(REV, job_id)
+                assert env.service.delete_job(REV, job_id) is True
+            return real(*a, **kw)
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_midway):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert len(calls) == 3  # the worker stopped at the first write after it
+        assert env.jobs.get(job_id) is None
+        assert _rows(env, job_id) == []
+        assert env.jobs.acquire_lock("brj-" + "7" * 24, 0)
 
     def test_a_cancelled_job_can_be_deleted(self, env):
         job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
@@ -499,6 +569,95 @@ class TestScale:
         assert view.status is JobStatus.SUCCEEDED
         assert view.processed == MAX_JOB_DOCS == view.total
         assert steps >= MAX_JOB_DOCS // (env.service.pacing_cap + 25)
+
+
+def _request(keys, client_request_id="req-9"):
+    return BulkSkipRequest(
+        mode="SELECTED",
+        object_keys=list(keys),
+        reason=REASON,
+        client_request_id=client_request_id,
+    )
+
+
+@pytest.mark.unit
+class TestRequestIds:
+    def test_a_second_job_for_the_same_request_id_is_not_created(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        first = env.service.submit(REV, _request(keys))
+        # A concurrent duplicate: it gets past the lookup, then loses the claim.
+        again = env.service.create_job(REV, _request(keys), rkeys.new_bulk_job_id(), 5)
+        assert again.job_id == first.job_id
+        jobs = env.service.list_jobs(REV).jobs
+        assert [j.job_id for j in jobs] == [first.job_id]
+
+    def test_a_request_id_naming_a_deleted_job_is_taken_over(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        first = env.service.submit(REV, _request(keys))
+        # The job is gone but the request row was left behind.
+        env.jobs.client.delete_item(rkeys.bulk_job_key(first.job_id))
+        second = env.service.submit(REV, _request(keys))
+        assert second.job_id != first.job_id
+        assert env.jobs.for_request(REV.reviewer_key, "req-9")["JobId"] == (
+            second.job_id
+        )
+
+    def test_a_deleted_jobs_request_row_is_kept_when_it_names_another_job(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, _ = _job(env, REV, keys)
+        env.service.cancel_job(REV, job_id)
+        meta = env.jobs.get(job_id)
+        meta["ClientRequestId"] = "req-9"
+        env.jobs.client.put_item(
+            {**rkeys.bulk_request_key(REV.reviewer_key, "req-9"), "JobId": "other"}
+        )
+        assert env.jobs.delete(meta) is True
+        row = env.jobs.client.get_item(
+            rkeys.bulk_request_key(REV.reviewer_key, "req-9")
+        )
+        assert row["JobId"] == "other"
+
+    def test_an_inline_run_recorded_second_reports_the_first_job(self, env):
+        env.doc("a.pdf", HITLStatus="Review Pending")
+        first = env.service.submit(REV, _request(["a.pdf"]))
+        recorded = env.service._record_sync(
+            REV,
+            _request(["a.pdf"]),
+            rkeys.new_bulk_job_id(),
+            [DocumentOutcome(object_key="a.pdf", outcome=BulkOutcome.SKIPPED)],
+        )
+        assert recorded == first.job_id
+
+
+@pytest.mark.unit
+class TestAJobDeletedWhileItRuns:
+    def test_a_total_for_a_deleted_job_is_not_written(self, env):
+        with pytest.raises(bulk_jobs.BulkJobGone):
+            env.jobs.add_total("brj-" + "8" * 24, 3)
+        assert env.jobs.get("brj-" + "8" * 24) is None
+
+    def test_a_page_update_refused_because_the_job_is_gone_frees_the_lock(self, env):
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        real = env.jobs.update
+
+        def gone_on_page_update(jid, sets, **kw):
+            if "NextPage" in sets:
+                env.jobs.client.delete_item(rkeys.bulk_job_key(jid))
+            return real(jid, sets, **kw)
+
+        with patch.object(env.jobs, "update", side_effect=gone_on_page_update):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert env.jobs.acquire_lock("brj-" + "9" * 24, 0)
+
+    def test_failing_a_job_that_is_gone_frees_its_lock(self, env):
+        job_id = "brj-" + "a" * 24
+        assert env.jobs.acquire_lock(job_id, 0)
+        env.service.fail_job(job_id, "chunk_missing")
+        assert env.jobs.acquire_lock("brj-" + "c" * 24, 0)
 
 
 def _roles(*answers):

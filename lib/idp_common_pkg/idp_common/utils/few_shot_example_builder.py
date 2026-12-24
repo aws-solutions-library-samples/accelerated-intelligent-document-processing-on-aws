@@ -1,7 +1,8 @@
 import logging
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 
-from idp_common import image, s3
+from idp_common import image, s3, s3_targets
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
     LEGACY_ATTRIBUTES_PROMPT,
@@ -38,9 +39,65 @@ def _example_field(example: Dict[str, Any], *keys: str) -> Any:
     return None
 
 
+class ExampleImageLocationRefused(ValueError):
+    """An example image path names a location examples may not be read from."""
+
+
+def _assert_example_key(key: str) -> None:
+    """Refuse an example key or folder that is empty or not a canonical relative path."""
+    canonical = key[:-1] if key.endswith("/") else key
+    if not canonical:
+        raise ExampleImageLocationRefused(
+            "an example image path must name a file or folder, not a whole bucket"
+        )
+    try:
+        s3_targets.assert_relative_key(canonical, what="example image path")
+    except ValueError as e:
+        raise ExampleImageLocationRefused(str(e)) from None
+
+
+def _assert_example_s3_location(image_path: str, config_bucket: Optional[str]) -> None:
+    """Refuse an ``s3://`` example image path outside the Configuration bucket.
+
+    A profile's examples are configuration, so their images are read from where
+    configuration lives: the deployment's Configuration bucket
+    (``CONFIGURATION_BUCKET``), never another bucket the function's role can read,
+    such as the buckets that hold documents. Inside a Lambda function with no
+    Configuration bucket configured every ``s3://`` path is refused. Outside one
+    (a local run with no ``CONFIGURATION_BUCKET``) the path is read as given, with
+    the caller's own credentials.
+    """
+    from idp_common.utils import parse_s3_uri
+
+    try:
+        bucket, key = parse_s3_uri(image_path)
+    except Exception:  # noqa: BLE001 - an unparseable URI names no allowed location
+        raise ExampleImageLocationRefused(
+            "the example image path is not a valid S3 URI"
+        ) from None
+    if not config_bucket:
+        if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            raise ExampleImageLocationRefused(
+                "no Configuration bucket is configured to read example images from"
+            )
+        return
+    if bucket != config_bucket:
+        raise ExampleImageLocationRefused(
+            "example images are read only from the Configuration bucket"
+        )
+    _assert_example_key(key)
+
+
 def _get_image_files_from_path(image_path: str) -> List[str]:
     """
     Get list of image files from a path that could be a single file, directory, or S3 prefix.
+
+    Every path is checked before anything is listed or read: an ``s3://`` path
+    must be in the Configuration bucket (:func:`_assert_example_s3_location`), a
+    relative path is a canonical key in that bucket, and a local path (``ROOT_DIR``)
+    must stay inside ``ROOT_DIR``. A path outside those locations raises
+    :class:`ExampleImageLocationRefused`, which the callers turn into a text-only
+    example.
 
     Args:
         image_path: Path to image file, directory, or S3 prefix
@@ -48,12 +105,13 @@ def _get_image_files_from_path(image_path: str) -> List[str]:
     Returns:
         List of image file paths/URIs sorted by filename
     """
-    import os
-
     from idp_common import s3
+
+    config_bucket = os.environ.get("CONFIGURATION_BUCKET")
 
     # Handle S3 URIs
     if image_path.startswith("s3://"):
+        _assert_example_s3_location(image_path, config_bucket)
         # Check if it's a direct file or a prefix
         if image_path.endswith(
             (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".tif", ".webp")
@@ -65,11 +123,11 @@ def _get_image_files_from_path(image_path: str) -> List[str]:
             return s3.list_images_from_path(image_path)
     else:
         # Handle local paths
-        config_bucket = os.environ.get("CONFIGURATION_BUCKET")
         root_dir = os.environ.get("ROOT_DIR")
 
         if config_bucket:
             # Use environment bucket with imagePath as key
+            _assert_example_key(image_path)
             s3_uri = f"s3://{config_bucket}/{image_path}"
 
             # Check if it's a direct file or a prefix
@@ -82,9 +140,14 @@ def _get_image_files_from_path(image_path: str) -> List[str]:
                 # S3 prefix - list all images
                 return s3.list_images_from_path(s3_uri)
         elif root_dir:
-            # Use relative path from ROOT_DIR
-            full_path = os.path.join(root_dir, image_path)
-            full_path = os.path.normpath(full_path)
+            # Use relative path from ROOT_DIR, and only inside it: an absolute path
+            # or a ".." that climbs out names a file outside the configuration tree.
+            root = os.path.realpath(root_dir)
+            full_path = os.path.realpath(os.path.join(root, image_path))
+            if os.path.commonpath([root, full_path]) != root:
+                raise ExampleImageLocationRefused(
+                    "the example image path is outside ROOT_DIR"
+                )
 
             if os.path.isfile(full_path):
                 # Single local file

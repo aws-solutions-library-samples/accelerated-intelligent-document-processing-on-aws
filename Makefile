@@ -1833,8 +1833,14 @@ endif
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
+# A MODULE_URL naming the headless module (idp-terraform-headless-<version>.zip,
+# which every release publishes) tests that module the same way, without the
+# extension and runner phases: the headless module has no web UI, Cognito or
+# feature platform. That run is the headless module's apply test.
 #   make stacktest-terraform-no-cloudformation \
 #       MODULE_URL=https://.../idp-terraform-<version>.zip [STACK_NAME=nocfn1]
+#   make stacktest-terraform-no-cloudformation \
+#       MODULE_URL=https://.../idp-terraform-headless-<version>.zip
 _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
@@ -1847,7 +1853,7 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module (standard or headless) with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner (standard only), check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif

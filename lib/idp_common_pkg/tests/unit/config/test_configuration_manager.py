@@ -47,6 +47,32 @@ class TestConfigurationManagerActivateVersion:
         with pytest.raises(ValueError, match="Config version test-version not found"):
             manager.activate_version("test-version")
 
+    @patch("idp_common.config.configuration_manager.boto3")
+    def test_the_active_pointer_name_is_refused(self, mock_boto3):
+        """The pointer row exists, so only the name rule keeps it from activating."""
+        mock_table = Mock()
+        mock_boto3.resource.return_value.Table.return_value = mock_table
+        mock_table.get_item.return_value = {"Item": {"Configuration": "Config#x"}}
+
+        manager = ConfigurationManager(table_name="test-table")
+
+        with pytest.raises(ValueError, match="reserved"):
+            manager.activate_version("__active")
+        mock_table.update_item.assert_not_called()
+        mock_table.put_item.assert_not_called()
+
+    @patch("idp_common.config.configuration_manager.boto3")
+    def test_the_active_pointer_cannot_be_deleted_as_a_profile(self, mock_boto3):
+        mock_table = Mock()
+        mock_boto3.resource.return_value.Table.return_value = mock_table
+        mock_table.get_item.return_value = {"Item": {"Configuration": "Config#x"}}
+
+        manager = ConfigurationManager(table_name="test-table")
+
+        with pytest.raises(ValueError, match="reserved"):
+            manager.delete_configuration("Config", "__active")
+        mock_table.delete_item.assert_not_called()
+
 
 @pytest.mark.unit
 class TestConfigurationManagerListConfigVersions:
