@@ -10555,6 +10555,118 @@
     "message": "{count, plural, one {# message marqué comme non lu} other {# messages marqués comme non lus}}",
     "sourceHash": "a4a819a18a7aa08e"
   },
+  "inbox.serverMessage.bulkJob.cancelled.title": {
+    "message": "Exécution groupée de « Ignorer toutes les révisions » annulée (documents ignorés : {skipped} sur {total})",
+    "sourceHash": "780aeb998408b143"
+  },
+  "inbox.serverMessage.bulkJob.counts": {
+    "message": "Ignorés : {skipped}, traités : {processed}{trouble, plural, =0 {} one {, à vérifier : #} other {, à vérifier : #}}.",
+    "sourceHash": "22eb2731bb1bf404"
+  },
+  "inbox.serverMessage.bulkJob.countsError": {
+    "message": "Ignorés : {skipped}, traités : {processed}{trouble, plural, =0 {} one {, à vérifier : #} other {, à vérifier : #}}. Erreur : {error}",
+    "sourceHash": "0f7e10042bc3955c"
+  },
+  "inbox.serverMessage.bulkJob.failed.title": {
+    "message": "Échec de l’exécution groupée de « Ignorer toutes les révisions »",
+    "sourceHash": "e54316cedbf66e75"
+  },
+  "inbox.serverMessage.bulkJob.finished.title": {
+    "message": "Exécution groupée de « Ignorer toutes les révisions » terminée (documents ignorés : {skipped} sur {total})",
+    "sourceHash": "28a7702ac344b396"
+  },
+  "inbox.serverMessage.claimExpired.body": {
+    "message": "Votre réclamation a expiré et l’élément est de retour dans sa file d’attente. Votre brouillon est conservé.",
+    "sourceHash": "4e235d0b912b278b"
+  },
+  "inbox.serverMessage.claimExpired.title": {
+    "message": "{item} : réclamation expirée",
+    "sourceHash": "a5293bf2bb1e5e8c"
+  },
+  "inbox.serverMessage.claimExpiring.body": {
+    "message": "Votre réclamation de cet élément expire bientôt. Continuez à travailler sur l’élément pour la prolonger.",
+    "sourceHash": "74f3fc642be9be3d"
+  },
+  "inbox.serverMessage.claimExpiring.title": {
+    "message": "{item} : réclamation bientôt expirée",
+    "sourceHash": "1b6455bf8fa6ec99"
+  },
+  "inbox.serverMessage.claimReleased.ended": {
+    "message": "L’élément que vous aviez réclamé ne vous est plus attribué. Votre brouillon est conservé.",
+    "sourceHash": "52380c6233628763"
+  },
+  "inbox.serverMessage.claimReleased.forceRelease": {
+    "message": "Un administrateur a libéré l’élément que vous aviez réclamé. Votre brouillon est conservé.",
+    "sourceHash": "18d91c5e5792e44d"
+  },
+  "inbox.serverMessage.claimReleased.move": {
+    "message": "Un administrateur a déplacé l’élément vers une autre file d’attente. Votre brouillon est conservé.",
+    "sourceHash": "e6bc01c5c4ecf0fc"
+  },
+  "inbox.serverMessage.claimReleased.reassign": {
+    "message": "Un administrateur a attribué l’élément à un autre réviseur. Votre brouillon est conservé.",
+    "sourceHash": "1cd611467cfdf5f8"
+  },
+  "inbox.serverMessage.claimReleased.reprocessed": {
+    "message": "Le document a été retraité, sa révision a donc été retirée. Votre brouillon est conservé.",
+    "sourceHash": "f4c840313cdcb42b"
+  },
+  "inbox.serverMessage.claimReleased.skipped": {
+    "message": "La révision a été ignorée; le document se termine avec ses résultats automatiques.",
+    "sourceHash": "66e50e450f9de905"
+  },
+  "inbox.serverMessage.claimReleased.takeOver": {
+    "message": "Un administrateur a repris l’élément pour le terminer. Votre brouillon reste avec lui.",
+    "sourceHash": "cc75ffdc2038d995"
+  },
+  "inbox.serverMessage.claimReleased.title": {
+    "message": "{item} : élément libéré",
+    "sourceHash": "e21fd8dfdc6c03a9"
+  },
+  "inbox.serverMessage.itemReassigned.body": {
+    "message": "Un administrateur vous a attribué **{item}** dans la file d’attente **{queue}**.",
+    "sourceHash": "c460a15760781aa2"
+  },
+  "inbox.serverMessage.queueItemsWaiting.body": {
+    "message": "Des documents attendent une révision dans **{queue}** ({profile}).",
+    "sourceHash": "38773fe832f9d878"
+  },
+  "inbox.serverMessage.queueItemsWaiting.title": {
+    "message": "{queue} : documents en attente",
+    "sourceHash": "3546a4627f93db18"
+  },
+  "inbox.serverMessage.stillToComplete.title": {
+    "message": "{item} : encore à terminer",
+    "sourceHash": "7a91c85836c9b91f"
+  },
+  "inbox.serverMessage.taskReminder.case": {
+    "message": "**{item}** dans la file d’attente **{queue}** vous a été attribué et est toujours ouvert. Répondez-y à partir de Accueil › Tâches.",
+    "sourceHash": "b5c2c3847a66b09a"
+  },
+  "inbox.serverMessage.taskReminder.document": {
+    "message": "**{item}** dans la file d’attente **{queue}** vous a été attribué et est toujours ouvert. Annotez-le et terminez-le à partir de Accueil › Tâches.",
+    "sourceHash": "0d159b05334371fd"
+  },
+  "inbox.serverMessage.testSet.assigned": {
+    "message": "{assignedBy} vous a attribué **{item}** dans le jeu de tests **{testSet}**. Annotez-le à partir de Accueil › Tâches.",
+    "sourceHash": "d0ec78a2a3e0826f"
+  },
+  "inbox.serverMessage.testSet.assignedByAdmin": {
+    "message": "Un administrateur vous a attribué **{item}** dans le jeu de tests **{testSet}**. Annotez-le à partir de Accueil › Tâches.",
+    "sourceHash": "560b8c9af4141a11"
+  },
+  "inbox.serverMessage.testSet.reminder": {
+    "message": "**{item}** dans le jeu de tests **{testSet}** vous a été attribué et est toujours ouvert. Annotez-le et terminez-le à partir de Accueil › Tâches.",
+    "sourceHash": "085ee81cda0555ea"
+  },
+  "inbox.serverMessage.testSet.unassigned.body": {
+    "message": "**{item}** dans le jeu de tests **{testSet}** ne vous est plus attribué.",
+    "sourceHash": "bfc21c7114da8162"
+  },
+  "inbox.serverMessage.testSet.unassigned.title": {
+    "message": "{item} : n’est plus attribué",
+    "sourceHash": "bbe07e6073ef01b1"
+  },
   "inbox.severity.error": {
     "message": "Erreur",
     "sourceHash": "54a0e8c17ebb21a1"

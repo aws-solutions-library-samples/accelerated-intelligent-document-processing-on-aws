@@ -2624,6 +2624,11 @@ type InboxMessage @aws_cognito_user_pools {
   read: Boolean!
   readAt: AWSDateTime
   metadata: AWSJSON
+  # The web UI's catalog entry that words this message in the reader's language,
+  # and its arguments; title and body are the same text in English. Null for a
+  # message stored without one.
+  messageKey: String
+  messageArgs: AWSJSON
 }
 
 type InboxMessagePage @aws_cognito_user_pools {

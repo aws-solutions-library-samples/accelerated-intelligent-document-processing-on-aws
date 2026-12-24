@@ -965,6 +965,8 @@ export type InboxMessage = {
   createdAt: Scalars['AWSDateTime']['output'];
   id: Scalars['ID']['output'];
   link?: Maybe<Scalars['String']['output']>;
+  messageArgs?: Maybe<Scalars['AWSJSON']['output']>;
+  messageKey?: Maybe<Scalars['String']['output']>;
   metadata?: Maybe<Scalars['AWSJSON']['output']>;
   read: Scalars['Boolean']['output'];
   readAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -5551,7 +5553,7 @@ export type ListInboxMessagesQueryVariables = Exact<{
 }>;
 
 
-export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null }> } | null };
+export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null, messageKey?: string | null, messageArgs?: string | null }> } | null };
 
 export type ListIndexedAttributeKeysQueryVariables = Exact<{ [key: string]: never; }>;
 

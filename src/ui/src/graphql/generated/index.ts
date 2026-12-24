@@ -2496,6 +2496,8 @@ export const listInboxMessages = /* GraphQL */ `
         read
         readAt
         metadata
+        messageKey
+        messageArgs
       }
       nextToken
       unreadCount
