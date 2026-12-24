@@ -12,16 +12,17 @@ pool. The logic is in :mod:`idp_sdk._core.terraform_migrate`; see
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
-import os
-import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+# The state backup directory is shared with the deploy's move of a local state
+# into S3 (terraform_deploy.migrate_local_state), so it lives there.
+from idp_sdk._core.terraform_deploy import private_directory as _private_directory
+from idp_sdk._core.terraform_deploy import state_backup_directory
 from idp_sdk.exceptions import IDPConfigurationError
 from idp_sdk.models.terraform import (
     TerraformMigrationPlanResult,
@@ -727,6 +728,7 @@ class TerraformOperation:
         *,
         apply: bool = False,
         awscc_adopted: bool = False,
+        clear_declared: bool = False,
     ) -> TerraformMigrationStepResult:
         """Rewrite the recorded dependencies that make an upgrade's plan fail with
         ``Error: Cycle``, for a root configuration you wrote yourself.
@@ -753,18 +755,25 @@ class TerraformOperation:
         resources being deleted. When the module's adoption list cannot be read,
         any ``awscc`` resource the configuration does not declare is refused the
         same way unless ``awscc_adopted`` says the adoption has run.
+
+        ``clear_declared`` is the second rewrite, for a plan that still reports
+        the cycle after the first (a state written by 0.6.15 or 0.6.16): every
+        recorded dependency of each resource the configuration declares, or a
+        ``moved`` block moves, is removed, so those resources are ordered by the
+        configuration alone; removed resources keep theirs. ``idp-cli deploy
+        --terraform`` runs it after the first one when its plan still cycles.
         """
         from idp_sdk._core import terraform_deploy as tf
 
         directory = Path(terraform_dir).resolve()
-        found = tf.configuration_addresses(directory)
+        found = tf.configuration_blocks(directory)
         if found is None:
             return self._rewrite_refused(
                 f"the configuration in {directory} calls a module that is "
                 "neither a local path nor installed by `terraform init`; run "
                 "`terraform init` there first"
             )
-        declared, forgotten = found
+        declared, forgotten, moved = found
         if not declared:
             return self._rewrite_refused(
                 f"{directory} declares no resources and calls no module that "
@@ -778,7 +787,9 @@ class TerraformOperation:
             if order:
                 return self._rewrite_refused(order)
             pulled = json.loads(json.dumps(state))
-            count = tf.strip_boundary_dependencies(state, declared, forgotten)
+            count = tf.strip_boundary_dependencies(
+                state, declared, forgotten, moved=moved, clear_declared=clear_declared
+            )
         else:
             pulled, count = state, 0
         backup: Optional[str] = None
@@ -788,21 +799,34 @@ class TerraformOperation:
             tf._push_private_state(runner, state)
         noun = "dependency" if count == 1 else "dependencies"
         notes = []
-        if not count:
+        second = (
+            "if the plan still reports Error: Cycle, run this again with "
+            "clear_declared=True (--clear-declared)"
+        )
+        if not count and clear_declared:
+            notes.append(
+                "nothing to rewrite: no resource the configuration declares has a "
+                "recorded dependency, so a cycle has another cause"
+            )
+        elif not count:
             notes.append(
                 "nothing to rewrite: no recorded dependency crosses what the "
-                "configuration declares, so a cycle has another cause"
+                f"configuration declares; {second}"
             )
         elif apply:
             notes.append(
                 f"run `{Path(terraform_bin).name} plan` again: the deletes are now "
                 "ordered without the removed records"
+                + ("" if clear_declared else f"; {second}")
             )
         else:
             # The dry run's remedy is worded by each caller (the CLI: --apply).
             notes.append("nothing was pushed: this was a dry run")
         change = (
-            f"{'removed' if apply else 'remove'} {count} recorded {noun} on "
+            f"{'removed' if apply else 'remove'} {count} recorded {noun} of "
+            "resources the configuration declares"
+            if clear_declared
+            else f"{'removed' if apply else 'remove'} {count} recorded {noun} on "
             "resources the configuration no longer declares"
         )
         return TerraformMigrationStepResult(
@@ -1128,34 +1152,6 @@ def _awscc_before_rewrite(
         "first, or, if it has already run, pass awscc_adopted=True "
         "(--awscc-adopted)"
     )
-
-
-#: Where ``rewrite_dependencies`` backs up the state, under the user's home
-#: directory: never inside the root configuration, which is typically a git
-#: repository, while the state holds the module's secret values.
-STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
-
-
-def state_backup_directory(directory: Path) -> Path:
-    """The per-user directory the state of the root configuration in
-    ``directory`` is backed up to: its name, made safe for a path, and a hash of
-    its absolute path, so two roots with the same name do not share one."""
-    resolved = str(Path(directory).resolve())
-    name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(resolved).name).strip("._") or "root"
-    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
-    return Path.home() / STATE_BACKUP_DIR / f"{name}-{digest}"
-
-
-def _private_directory(path: Path) -> None:
-    """Create ``path`` and any missing parent, each readable by its owner only."""
-    missing = []
-    for candidate in (path, *path.parents):
-        if candidate.exists():
-            break
-        missing.append(candidate)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for created in (*missing, path):
-        os.chmod(created, 0o700)
 
 
 def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:

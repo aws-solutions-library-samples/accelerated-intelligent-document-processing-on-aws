@@ -867,13 +867,16 @@ It then runs, in that directory:
 5. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
    because it holds your settings too.
 6. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
-   `terraform plan`. If it would create an `aws_iam_role_policy`, the command warns,
-   naming each one, and tells you to run the same deploy again: such an upgrade can
-   finish with a role missing one of its inline policies (see
+   `terraform plan`, because such an upgrade can finish with a role missing one of
+   its inline policies (see
    [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
-   Nothing is applied from that plan. The deploy you run next is not an upgrade
-   across 0.6.16, so it does not check again: run `terraform plan` in the directory
-   afterwards to confirm nothing is left to create. The check needs the version of
+   If all that plan does is create `aws_iam_role_policy` resources, the command
+   logs each one and applies that saved plan, then plans once more to confirm none
+   is left to create. A plan that also changes anything else is not applied: the
+   command warns, naming each policy, and tells you to run the same deploy again.
+   The deploy you run next is not an upgrade across 0.6.16, so it does not check
+   again: run `terraform plan` in the directory afterwards to confirm nothing is
+   left to create. The check needs the version of
    the module the deployment was on, which the command reads from `.terraform/` in the
    directory or, without it, from `.idp-module/`. When an update can read neither (a
    new directory pointed at an existing state), the command warns
@@ -899,7 +902,8 @@ The options are:
 | `--terraform-bin` | `terraform` or `tofu` |
 | `--terraform-assume-role-arn ARN` | an IAM role both providers assume, written into the provider blocks of `main.tf` in each provider's own `assume_role` syntax (a block for `aws`, and an attribute for `awscc` where `main.tf` still has that provider), so the resources are created as that role instead of as you. You need `sts:AssumeRole` on it. The role needs permission to create, change and delete every resource the deployment creates, including `iam:CreateRole`/`iam:PassRole` on the roles the module creates; a module published before the module stopped using `awscc` also needs the Cloud Control actions. A new deployment names every role starting with the deployment name (`stack_name`); a deployment first applied with an earlier module keeps the names its roles were created with (Terraform's generated `terraform-<timestamp>` names among them), because an upgrade does not rename a role, so a role scoped to a name prefix must also cover those. If its role creation is conditioned on a permissions boundary, as the [CloudFormation service role](../iam-roles/cloudformation-management/README.md)'s is, pass that boundary as `PermissionsBoundaryArn` in `--parameters` so the module attaches it to every role it creates |
 | `--terraform-allow-replace-stateful` | apply even if the plan deletes or replaces a resource that holds data or that CloudFormation would retain, losing its data; without it such a plan is refused and nothing is applied. `--terraform-allow-replace-retained` is the earlier name and still works |
-| `--terraform-state local\|s3` | where Terraform keeps the state. `local`, the default, keeps it in `terraform.tfstate` in the directory. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table; see [Keeping the state in S3](#keeping-the-state-in-s3) |
+| `--terraform-state local\|s3` | where Terraform keeps the state. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table, and moves a local state already in the directory into it first; `local` keeps it in `terraform.tfstate` in the directory. Without the option, a new directory gets `s3` and a directory a deploy has already used keeps the backend it has; see [Keeping the state in S3](#keeping-the-state-in-s3) |
+| `--terraform-plan-only` | make and check the plan, write it as text to `idp-cli-plan.txt` in the directory (readable by you only), print what it would change, and stop. Nothing is applied, the state is put back as it was, and a local state is not moved into S3; see [Checking an upgrade before it runs](#checking-an-upgrade-before-it-runs) |
 | `--wait` | accepted as on the CloudFormation path |
 
 `--parameters` takes CloudFormation names, not Terraform variable names. The CLI maps
@@ -907,10 +911,17 @@ each one to its variable through the `idp-terraform.json` file shipped in the mo
 so `--parameters` lines you already use with CloudFormation deployments work
 unchanged.
 
-Terraform state is kept locally in that directory unless you pass
-`--terraform-state s3` or put a backend there first. With a local state, keep the
-directory: it is the only record Terraform has of what it deployed, and without it
-neither `idp-cli` nor Terraform can update or delete the deployment. To use a backend
+A new deployment keeps its Terraform state in S3 (see
+[Keeping the state in S3](#keeping-the-state-in-s3)), unless you pass
+`--terraform-state local` or put a backend of your own in the directory first. A
+deployment made with an earlier `idp-cli`, whose state is a local `terraform.tfstate`
+in the directory, keeps it there until you deploy it once with `--terraform-state s3`,
+which moves it. With a local state, keep the directory: it is the only record
+Terraform has of what it deployed, and without it neither `idp-cli` nor Terraform can
+update or delete the deployment. A first deploy, one that finds no state, of a name
+whose [label stack](#the-read-only-label-stack) already exists is refused before
+anything is planned: the deployment's state is in another directory or backend, and a
+plan here would create every resource a second time. To use a backend
 of your own, create the directory before the first deploy and put a
 `terraform { backend "..." { ... } }` block in a file of its own, such as `backend.tf`.
 `idp-cli` writes `main.tf` itself and marks it with a comment; it does not overwrite a
@@ -921,10 +932,10 @@ runs.
 
 #### Keeping the state in S3
 
-`idp-cli deploy --terraform --terraform-state s3` keeps the state in S3 instead of in
-the directory, so the deployment survives the loss of the directory and a second
-operator, whose credentials are in the same account, can deploy from another
-directory against the same state:
+`idp-cli deploy --terraform` keeps the state of a new deployment in S3 instead of in
+the directory (`--terraform-state s3` asks for it explicitly), so the deployment
+survives the loss of the directory and a second operator, whose credentials are in the
+same account, can deploy from another directory against the same state:
 
 ```bash
 idp-cli deploy --terraform --terraform-state s3 \
@@ -975,12 +986,40 @@ wrote yourself, which `idp-cli` leaves to you. The check reads `backend.tf` as
 `idp-cli` writes it, one setting per line; it does not follow an edit to that file, an
 `override.tf` or a `-backend-config` passed through `TF_CLI_ARGS_init`.
 
-Two directory changes are refused rather than carried out. A directory that already
-holds a local `terraform.tfstate` cannot be switched to `s3`, because moving an
-existing state into S3 (`terraform init -migrate-state`) is not supported yet; it is
-planned as a follow-up. And a directory whose `backend.tf` `idp-cli` wrote must keep
-being deployed with `--terraform-state s3`. A deploy from a new directory with
-`--terraform-state s3` and the same stack name uses the same bucket and state.
+**Moving a local state into S3.** Deploy the directory once with
+`--terraform-state s3`:
+
+```bash
+idp-cli deploy --terraform --terraform-state s3 \
+  --stack-name idp-tf --terraform-dir ./idp-terraform/idp-tf --region us-east-1
+```
+
+Before it stages the new module, the deploy creates or reuses the bucket and the lock
+table as above, copies the local `terraform.tfstate` to a backup file readable by you
+only under `~/.idp-cli/terraform-backups/<directory name>-<hash>/`, writes `backend.tf`,
+and runs `terraform init -migrate-state -force-copy` with the configuration the state
+was applied with. It then compares `terraform state list` against the resources the
+local state held. Only when they match does it move `terraform.tfstate` and
+`terraform.tfstate.backup` out of the directory into that backup directory, so no copy
+of the state's values stays beside your configuration, and it goes on with the deploy
+as an update. Delete the backup directory once you no longer need it. The move is
+refused, and nothing is written, when the bucket already holds a state for the name
+(copying would overwrite it), when the directory has no `main.tf`, and when `terraform
+init` recorded a backend for the directory that is configured outside `backend.tf`.
+If the migration fails, `backend.tf` is removed again and the local state is left
+where it was. `--terraform-plan-only` does not move the state: it plans against the
+local one and says the deploy would move it first. Measured on two upgraded
+deployments of about 1,800 resource instances each: the move took under a minute,
+`terraform state list` was identical before and after, the plan after it was empty,
+and the directory kept no state file. Terraform leaves the local `terraform.tfstate`
+empty after `-migrate-state`, and `state rm` and `state push` leave
+`terraform.tfstate.<timestamp>.backup` copies beside a local state; all of them are
+moved into the backup directory.
+
+A directory whose `backend.tf` `idp-cli` wrote must keep being deployed with
+`--terraform-state s3` (or without the option); moving the state back to a local file
+is refused. A deploy from a new directory with the same stack name uses the same bucket
+and state.
 
 The identity running `idp-cli` needs these permissions in addition to the deployment's
 own:
@@ -1446,6 +1485,38 @@ changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
+### Checking an upgrade before it runs
+
+`idp-cli upgrade check` reads a CloudFormation stack and a change set, so pointed at a
+Terraform deployment's label stack alone it would check nothing; it refuses that
+instead, naming the command to run. Give it the deployment's directory:
+
+```bash
+idp-cli upgrade check --stack-name idp-tf \
+  --terraform-dir ./idp-terraform/idp-tf \
+  --terraform-module-url <the new module's zip URL>
+```
+
+Without `--terraform-module-url` (or `--terraform-module-version`) it checks the
+latest published module for the Region. It runs `idp-cli deploy --terraform
+--terraform-plan-only`, which does everything a deploy does up to the apply: it
+stages the new module, adopts `awscc` resources, rewrites recorded dependencies if the
+plan reports a cycle, and runs every check of the saved plan (resources that hold data
+or that CloudFormation retains, the adoption, the host values installed extensions
+read). Then it writes the plan as text to `idp-cli-plan.txt` in the directory, readable
+by you only, prints how many resources it would create, update, replace, delete,
+import and forget, and stops. It exits 1 when the deploy would refuse the plan, naming
+why, and prints `Nothing refuses this update` otherwise.
+
+Nothing is applied. The state changes the plan needed (the adoption, a dependency
+rewrite) are undone: the state is pushed back as it was, at a higher serial, and the
+adoption files are put back. A local state is not moved into S3. The directory is left
+configured for the new module, as after a refused deploy, and the deploy you run next
+plans again from the start, so the plan file is for reading, not for `terraform
+apply`. Read it before you upgrade: replacements of the resources the check guards
+are refused anyway, but every other replacement, and each in-place update, is listed
+there.
+
 ### What an upgrade does to the module's secret values
 
 No secret value changes on an upgrade, so the MCP callers and the external identity
@@ -1476,17 +1547,45 @@ upgrade from an earlier module is an ordinary `terraform apply` of the new modul
 `idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
 except from 0.6.15 or 0.6.16.
 
-⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
-release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
-cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
-Upgrade it in this order:
+⚠️ **From 0.6.15 or 0.6.16, use `idp-cli` 0.7.1 or later, or upgrade through 0.6.18.**
+A Terraform deployment on either release cannot plan a direct upgrade with the 0.7.0
+`idp-cli` or with a root configuration of your own that has had only the first
+dependency rewrite, because Terraform reports a dependency cycle
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+`idp-cli deploy --terraform` from 0.7.1 on upgrades it directly: its plan is refused
+twice, and the deploy rewrites the recorded dependencies each time (see below). An
+upgrade from 0.6.15 also crosses the inline-policy rename of 0.6.16, and its apply can
+remove an inline policy it has just written
+([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861));
+the deploy then applies the follow-up plan that creates it again. Run `idp-cli upgrade
+check --terraform-dir <dir>` first to read the plan. For a root configuration of your
+own, run `idp-cli terraform rewrite-dependencies --apply` and then, if the plan still
+reports the cycle, `--clear-declared --apply`; after the apply, run `terraform plan`
+and apply again if it creates an `aws_iam_role_policy`. With the 0.7.0 `idp-cli`, upgrade
+in this order instead:
 
 1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
 2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
    empty. From 0.6.15, one extra run is needed to restore an inline policy the first
-   apply removes
-   ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+   apply removes.
 3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
+What has been measured on the direct path: a 0.6.15 and a 0.6.16 deployment, each made
+with that release's `idp-cli deploy --terraform` and module with its state local, were
+upgraded with one `idp-cli deploy --terraform` of a development build of 0.7.1 to a
+module published from the same build, with Terraform 1.17.2. On both, `idp-cli upgrade
+check --terraform-dir` first reported the plan after both rewrites and put the state
+back with every resource unchanged. On both, the deploy's plan was refused after the
+first rewrite and succeeded after the second, the apply completed, the plan after it
+was empty, every inline policy the state records existed in IAM, every user pool, app
+client, key, queue, table, Glue table, secret, parameter and topic kept its identity,
+and a document was processed. The 0.6.15 upgrade's apply removed
+`document_processing_state_machine_role_policy15`, the policy #2861 names, and the
+deploy created it again with the follow-up plan. The one bucket that went is the
+multi-document discovery stack's custom-resource bridge bucket, which this module no
+longer has, as on an upgrade from 0.6.18. Two orders the second rewrite gives up (the
+destroys of replaced old objects) cannot be seen in a plan; on these two deployments
+nothing in the apply failed for them.
 
 What the plan does, and why it is safe:
 
@@ -1598,13 +1697,32 @@ resource keeps its records. Three orders are given up for that plan, which is wh
 the rewrite waits for Terraform to refuse it: a removal that does nothing is no longer
 ordered against the kept resources it depended on; a kept resource the plan replaces
 no longer has its old object destroyed before the removed resources it depended on;
-and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged. A
-root configuration of your own gets the same rewrite on request: if its plan reports
-`Error: Cycle` on such an upgrade, run
+and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged.
+
+A state written by 0.6.15 or 0.6.16 still cycles after that rewrite
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)):
+its records tie resources the new module still declares to each other in the layouts
+later releases changed (inline policy names in 0.6.16, nested-stack moves in 0.6.17,
+index-keyed policy attachments and the IAM wait resources in 0.6.18), and the loop
+closes through the create-before-destroy replacements of the functions and the wait
+resources. When the plan is refused again, `idp-cli deploy --terraform` makes a second
+rewrite: every recorded dependency of each resource the module still declares, or
+that a `moved` block moves, is removed, and the plan is made once more. Those
+resources are then ordered by the configuration alone, as in a deployment created
+from this module; the one order given up is that of the destroys of replaced old
+objects, which their old records gave them. Removed resources keep their records, so
+their deletes still come before the destroy of what they depended on. Each rewrite
+the deploy made is printed after it. If the deploy stops before its apply, the state
+is put back as it was.
+
+A root configuration of your own gets the same rewrites on request: if its plan
+reports `Error: Cycle` on such an upgrade, run
 `idp-cli terraform rewrite-dependencies --terraform-dir <your root directory>` to see
 how many records it would remove, add `--apply` to back up the state (under
 `~/.idp-cli/terraform-backups/`, outside the root directory; delete the backup once the
-upgrade has applied) and push the rewritten one, and plan again. It reads the module where `terraform init` installed
+upgrade has applied) and push the rewritten one, and plan again. If the plan still
+reports the cycle, run it once more with `--clear-declared --apply`, which is the
+second rewrite, and plan again. It reads the module where `terraform init` installed
 it, so run it after `terraform init`, and after `adopt-awscc --apply` when the
 deployment held `awscc` resources: it refuses a state that still holds resources the
 module adopts. Only recorded dependencies change, and the next apply records them
