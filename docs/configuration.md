@@ -147,8 +147,10 @@ The GenAI IDP Accelerator uses a **system defaults** architecture where configur
    - `pattern-2.yaml` - Pipeline mode defaults
 
    Which of the two is used comes from the caller's explicit pattern argument. Where
-   that is omitted, the tools that auto-detect it (the SDK's config download and
-   upload, and the `update_configuration` Lambda) read the top-level **`use_aws_blueprints`**
+   that is omitted, the tools that auto-detect it (the SDK's config download, upload
+   and validate, so `idp-cli config-download`, `config-upload` and `config-validate`,
+   `deploy --custom-config`, and the `update_configuration` Lambda) read the top-level
+   **`use_aws_blueprints`**
    flag: `pattern-1.yaml` when it is set, `pattern-2.yaml` otherwise. That is the same
    flag that routes the workflow at run time, so the defaults merged underneath a
    configuration match the branch it will actually take. In Blueprint mode,
