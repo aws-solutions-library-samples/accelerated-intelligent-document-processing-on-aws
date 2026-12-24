@@ -1094,7 +1094,7 @@ class BulkSkipService:
             self.fail_job(job_id, "scope_revoked")
             return None
         try:
-            return self._run_pages(job_id, meta, caller, remaining_seconds)
+            return self._run_pages(job_id, caller, remaining_seconds)
         except BulkJobGone:
             logger.info("event=bulk_job_stopped_deleted")
             self.jobs.release_lock(job_id)
@@ -1103,11 +1103,11 @@ class BulkSkipService:
     def _run_pages(
         self,
         job_id: str,
-        meta: dict[str, Any],
         caller: ReviewCaller,
         remaining_seconds: Callable[[], float],
     ) -> Optional[int]:
-        """The page loop of ``run_job_step``, once the job holds the lock."""
+        """The page loop of ``run_job_step``, once the job holds the lock. Each page
+        reads the job's META row afresh, so it works from no earlier snapshot."""
         deps = self._deps()
         resubmits = 0
         while remaining_seconds() > WORKER_RESERVE_SECONDS:
