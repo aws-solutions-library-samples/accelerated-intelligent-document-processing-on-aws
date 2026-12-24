@@ -15527,3 +15527,230 @@ class TestDraftRunsAreHeldToTheCallersProfileScope:
             test_set_index.generate_draft_labels({"input": {"testSetId": "ts1"}})
         payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
         assert "onBehalfOf" not in payload
+
+
+# ------------------------------------------- structure edits in annotation (#1325)
+
+_INVOICE_CONFIG = {
+    "classes": [
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "Invoice",
+            "x-aws-idp-document-type": "Invoice",
+            "type": "object",
+            "properties": {
+                "InvoiceNumber": {
+                    "type": "string",
+                    "x-aws-idp-evaluation-method": "EXACT",
+                },
+                "DueDate": {"type": "string", "x-aws-idp-evaluation-method": "EXACT"},
+                "LineItems": {
+                    "type": "array",
+                    "x-aws-idp-evaluation-match-threshold": 0.5,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "Description": {
+                                "type": "string",
+                                "x-aws-idp-evaluation-method": "EXACT",
+                            },
+                            "Amount": {
+                                "type": "number",
+                                "x-aws-idp-evaluation-method": "NUMERIC_EXACT",
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    ]
+}
+_EXTRACTED = {
+    "InvoiceNumber": "INV-1",
+    "LineItems": [
+        {"Description": "Widget", "Amount": 5.0},
+        {"Description": "Bogus", "Amount": 0.0},
+    ],
+}
+# The annotator removed the bogus row, added the missed one and the missed due date.
+_ANNOTATED = {
+    "InvoiceNumber": "INV-1",
+    "DueDate": "2026-12-31",
+    "LineItems": [
+        {"Description": "Widget", "Amount": 5.0},
+        {"Description": "Gizmo", "Amount": 9.0},
+    ],
+}
+
+
+def _seed_invoice_label(s3):
+    s3.put_object(
+        Bucket="test-set-bucket",
+        Key="ts1/baseline/a.pdf/sections/1/result.json",
+        Body=json.dumps(
+            {
+                "document_class": {"type": "Invoice"},
+                "labelSource": "uploaded",
+                "inference_result": _EXTRACTED,
+            }
+        ).encode(),
+    )
+
+
+def _save_event(field, groups, email, data):
+    return {
+        "info": {"fieldName": field},
+        "arguments": {
+            "testSetId": "ts1",
+            "objectKey": "a.pdf",
+            "sectionId": "1",
+            "data": json.dumps(data),
+            **({"baseRevision": 0} if field.endswith("Draft") else {}),
+        },
+        "identity": {"claims": {"cognito:groups": list(groups), "email": email}},
+    }
+
+
+@pytest.mark.unit
+class TestAnnotationStructureEdits:
+    """Ground truth with list items added and removed and a missing field added
+    (#1325) is stored as sent by the draft and the reviewed save, recorded in the
+    label's edit trail, refused to the same callers as any other label write, and
+    evaluated row for row when a test run compares an extraction with it."""
+
+    def _annotated_label(self):
+        return {
+            "document_class": {"type": "Invoice"},
+            "labelSource": "uploaded",
+            "inference_result": _ANNOTATED,
+        }
+
+    def test_a_draft_keeps_the_added_and_removed_rows_and_the_added_field(
+        self, drafts_env
+    ):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSectionDraft",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        [key] = _draft_keys(s3)
+        draft = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert draft["inference_result"] == _ANNOTATED
+
+    def test_the_reviewed_label_keeps_them_and_its_trail_names_who_changed_what(
+        self, drafts_env
+    ):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        result = test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSection",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        assert result["reviewed"] is True
+        stored = _stored_label(s3)
+        assert stored["inference_result"] == _ANNOTATED
+        assert stored["labelSource"] == "reviewed-human"
+        entry = stored["_editHistory"][-1]
+        assert entry["editedByEmail"] == "ann@example.com"
+        diffs = entry["baselineEdits"]["diffs"]
+        assert diffs["DueDate"] == {"originalValue": None, "newValue": "2026-12-31"}
+        assert diffs["LineItems[1].Description"] == {
+            "originalValue": "Bogus",
+            "newValue": "Gizmo",
+        }
+
+    @pytest.mark.parametrize(
+        "field", ["saveTestSetDocumentSection", "saveTestSetDocumentSectionDraft"]
+    )
+    def test_an_annotator_outside_the_set_is_refused_and_nothing_is_written(
+        self, drafts_env, field
+    ):
+        from idp_common import testset_scope
+
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        testset_scope.clear_scope_cache()
+        with patch.object(testset_scope, "get_allowed_test_sets", return_value=["ts2"]):
+            with pytest.raises(testset_scope.TestSetAccessDenied):
+                test_set_index.handler(
+                    _save_event(
+                        field, ["Annotator"], "ann@example.com", self._annotated_label()
+                    ),
+                    None,
+                )
+        assert _stored_label(s3)["inference_result"] == _EXTRACTED
+        assert _draft_keys(s3) == []
+
+    @pytest.mark.parametrize(
+        "field", ["saveTestSetDocumentSection", "saveTestSetDocumentSectionDraft"]
+    )
+    def test_an_annotator_who_is_not_the_assignee_is_refused(self, drafts_env, field):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        with pytest.raises(ValueError, match="assigned to ann@example.com"):
+            test_set_index.handler(
+                _save_event(
+                    field, ["Annotator"], "other@example.com", self._annotated_label()
+                ),
+                None,
+            )
+        assert _stored_label(s3)["inference_result"] == _EXTRACTED
+
+    def test_an_evaluation_against_the_saved_label_scores_the_added_row(
+        self, drafts_env
+    ):
+        """The round trip: the label as saved is the evaluation's expected result,
+        so the row the annotator added is counted as missed by an extraction that
+        lacks it, and matched by one that has it."""
+        from idp_common.evaluation.service import EvaluationService
+        from idp_common.models import Section
+
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSection",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        expected = _stored_label(s3)["inference_result"]
+        svc = EvaluationService(
+            region="us-east-1", config=_INVOICE_CONFIG, max_workers=1
+        )
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+
+        missed = svc.evaluate_section(
+            section,
+            expected,
+            {"InvoiceNumber": "INV-1", "LineItems": [_EXTRACTED["LineItems"][0]]},
+        )
+        found = svc.evaluate_section(section, expected, dict(_ANNOTATED))
+
+        def row_keys(result, matched):
+            return {
+                d["expected_key"]
+                for a in result.attributes
+                if a.name == "LineItems"
+                for d in (a.field_comparison_details or [])
+                if bool(d.get("match")) is matched
+            }
+
+        assert missed.metrics["recall"] < 1.0
+        assert found.metrics["recall"] == pytest.approx(1.0)
+        assert any(k.startswith("LineItems[1]") for k in row_keys(found, True))

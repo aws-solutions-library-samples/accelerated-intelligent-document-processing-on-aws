@@ -5051,6 +5051,26 @@
     "message": "Aperçu du document",
     "sourceHash": "7009e4afe3c497d5"
   },
+  "documents.formField.addField": {
+    "message": "Ajouter un champ",
+    "sourceHash": "5f42d901b61b789b"
+  },
+  "documents.formField.addFieldAriaLabel": {
+    "message": "Ajouter un champ à {label}",
+    "sourceHash": "da0880a7ee259119"
+  },
+  "documents.formField.addItem": {
+    "message": "Ajouter un article",
+    "sourceHash": "d1a0b329a72b8f16"
+  },
+  "documents.formField.addItemAriaLabel": {
+    "message": "Ajouter un article à {label}",
+    "sourceHash": "602f6f26649087de"
+  },
+  "documents.formField.addItemAtMax": {
+    "message": "Le schéma de la classe permet au plus {max, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "94daa17c0901b5de"
+  },
   "documents.formField.baselineEdited": {
     "message": "✏️ Référence d’évaluation modifiée",
     "sourceHash": "b2c1b67dbf3108a7"
@@ -5099,6 +5119,14 @@
     "message": "Attendu (référence d’évaluation) :",
     "sourceHash": "cb08332d333819a7"
   },
+  "documents.formField.fillFields": {
+    "message": "Ajouter ses champs",
+    "sourceHash": "1f187f6d2a3c44fa"
+  },
+  "documents.formField.fillFieldsAriaLabel": {
+    "message": "Ajouter les champs de {label}",
+    "sourceHash": "91e8056e6300691d"
+  },
   "documents.formField.groupScore": {
     "message": "Score du groupe : {score}",
     "sourceHash": "fe2d8494b3c6e12c"
@@ -5134,6 +5162,14 @@
   "documents.formField.nullPlaceholder": {
     "message": "null (entrez une valeur pour la modifier)",
     "sourceHash": "d461eeb90c2e4bb1"
+  },
+  "documents.formField.removeItemAriaLabel": {
+    "message": "Retirer l’article {index} de {label}",
+    "sourceHash": "e3f7bac586f1138d"
+  },
+  "documents.formField.removeItemAtMin": {
+    "message": "Le schéma de la classe exige au moins {min, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "f37d1b193f666f07"
   },
   "documents.formField.rootHeading": {
     "message": "Données du document",
@@ -8723,6 +8759,26 @@
     "message": "Cette section n’a aucun inference_result.",
     "sourceHash": "ff9aea79ae537fdc"
   },
+  "editScreen.sectionEditor.problem.maxItems": {
+    "message": "{path} peut contenir au plus {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "45f7f7b1d53ca4e8"
+  },
+  "editScreen.sectionEditor.problem.minItems": {
+    "message": "{path} doit contenir au moins {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "c43fc21dd56811de"
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "message": "{count, plural, one {# autre problème} other {# autres problèmes}}",
+    "sourceHash": "73aac22169798024"
+  },
+  "editScreen.sectionEditor.problem.required": {
+    "message": "il manque à {path} le champ obligatoire {field}",
+    "sourceHash": "95a91cd2c31cc19f"
+  },
+  "editScreen.sectionEditor.problem.requiredRoot": {
+    "message": "il manque à la section le champ obligatoire {field}",
+    "sourceHash": "dd58a0173a8b177f"
+  },
   "editScreen.sectionEditor.renderingPages": {
     "message": "Rendu des pages du document…",
     "sourceHash": "281db6f7ee4f65d1"
@@ -8750,6 +8806,18 @@
   "editScreen.sectionEditor.showEvaluation": {
     "message": "Afficher l’évaluation",
     "sourceHash": "8d44747ec2f460f3"
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ s’affichent lorsque Afficher les champs est réglé sur Tous les champs.",
+    "sourceHash": "378ff837bb370350"
+  },
+  "editScreen.sectionEditor.structureInvalid": {
+    "message": "Non enregistré : ces étiquettes ne respectent plus le schéma {documentClass} : {problems}. Annulez ces modifications, puis enregistrez de nouveau.",
+    "sourceHash": "6b67ebcbdc7b8ef4"
+  },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe sous une forme que ces commandes peuvent lire.",
+    "sourceHash": "4e7f5242e29ae61c"
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "Vous avez des modifications de vérité terrain non enregistrées. Voulez-vous les abandonner et changer de section?",
@@ -8887,9 +8955,17 @@
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "5a300e6a35dfe8dc"
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "92fb988ac944c422"
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "32de7303c33243f8"
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "e57f01c1fc0cb5b4"
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "message": "Cette section n’a pas de classe de document, il n’y a donc aucun schéma selon lequel extraire — c’est pourquoi elle n’a pas de champs. Définissez d’abord sa classe dans Modifier le regroupement de pages; réextraire avant cela ne produira rien.",

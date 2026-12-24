@@ -117,6 +117,11 @@ const renderItem = async () => {
 };
 
 describe('drafts on a Test Studio item', () => {
+  it('offers Add item, remove item and Add field in the editor (#1325)', async () => {
+    await renderItem();
+    expect(editorProps!.structureEdits).toBe(true);
+  });
+
   it('opens a section from its draft, which a later session reads from the queue', async () => {
     await renderItem();
     let loaded: unknown;
