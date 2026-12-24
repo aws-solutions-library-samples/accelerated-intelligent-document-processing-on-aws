@@ -17,8 +17,8 @@ that provider. It serves two operations:
     the draft is saved, minting a token for a value the vault does not hold.
 
 Both require, in this order, a role that reviews documents, the ``PiiRevealer``
-group, the document in the caller's configuration scope, and a profile with
-value protection enabled. The provider records every reveal; nothing here logs a
+group, the document in the caller's configuration scope (and, for a caller without
+Test Studio, not a Test Studio run's), and a profile with value protection enabled. The provider records every reveal; nothing here logs a
 value.
 """
 
@@ -150,7 +150,12 @@ def _parse_json(value: Any, name: str) -> Any:
 
 
 def _enforce_document_scope(event: Dict[str, Any], object_key: str) -> None:
-    """Refuse unless the document is in the caller's configuration scope."""
+    """Refuse unless the caller may read the document.
+
+    The document must be in the caller's configuration scope, and a caller without
+    Test Studio is refused a document a Test Studio run submitted, as every other
+    read of a document refuses it (``document_scope``), with the same message.
+    """
     document_scope.require_document_scope(
         event,
         [object_key],
@@ -158,6 +163,9 @@ def _enforce_document_scope(event: Dict[str, Any], object_key: str) -> None:
         dynamodb=_dynamodb,
         tracking_table=_tracking_table,
         cache=_scope_cache,
+    )
+    document_scope.assert_not_hidden_test_run_document(
+        document_scope.caller_claims(event), object_key, tracking_table=_tracking_table
     )
 
 

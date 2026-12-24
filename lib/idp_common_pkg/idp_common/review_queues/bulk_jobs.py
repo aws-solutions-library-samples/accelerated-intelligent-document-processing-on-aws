@@ -705,7 +705,18 @@ class BulkSkipService:
         ):
             record = ReviewItemRecord.from_item(raw)
             items[record.doc_key] = record
-        return [classify(rows.get(k), items.get(k), caller)[0] for k in object_keys]
+        run_exists = deps.run_exists()
+        return [
+            classify(
+                rows.get(k),
+                items.get(k),
+                caller,
+                object_key=k,
+                tracking_table=deps.tracking_table,
+                run_exists=run_exists,
+            )[0]
+            for k in object_keys
+        ]
 
     # ---------------------------------------------------------------- API
 

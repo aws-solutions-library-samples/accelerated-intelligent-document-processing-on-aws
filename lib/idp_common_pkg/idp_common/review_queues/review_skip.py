@@ -13,7 +13,7 @@ matches its mode: a live queue item through the queue's finalize path (the
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Mapping, Optional, Tuple
 
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT
@@ -53,6 +53,15 @@ class SkipDeps:
     review_service: Any  # ReviewQueueService
     store: Any  # ReviewStore
     resubmitter: Any = None  # DocumentResubmitter
+    _run_records: Any = field(default=None, init=False, repr=False)
+
+    def run_exists(self) -> Callable[[str], bool]:
+        """This thread's memoised ``testrun#<id>`` lookup (:func:`is_test_studio`)."""
+        if self._run_records is None:
+            from idp_common.testrun_documents import RunRecordLookup
+
+            self._run_records = RunRecordLookup(self.tracking_table)
+        return self._run_records
 
 
 def _put_metric(outcome: BulkOutcome) -> None:
@@ -79,8 +88,29 @@ def in_scope(caller: ReviewCaller, row: Mapping[str, Any]) -> bool:
     return scope_allows(caller.allowed_versions, version)
 
 
-def is_test_studio(row: Mapping[str, Any]) -> bool:
-    return bool(row.get("TestSetId")) or row.get("ItemType") == ITEM_TYPE_TEST_DOCUMENT
+def is_test_studio(
+    row: Mapping[str, Any],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    run_exists: Optional[Callable[[str], bool]] = None,
+) -> bool:
+    """Whether the document on ``row`` is Test Studio's, which bulk review leaves alone.
+
+    A row in the test-document partition, or a document a Test Studio run submitted
+    as ``document_scope.is_test_run_document_key`` recognises one (``TestSetId``,
+    ``SubmissionSource`` or the run's folder in ``object_key``), so these routes
+    agree with the document reads on which documents are a run's. ``run_exists``
+    is a shared ``RunRecordLookup``; ``tracking_table`` is read for the run record
+    when the row's markers do not decide.
+    """
+    if row.get("ItemType") == ITEM_TYPE_TEST_DOCUMENT:
+        return True
+    from idp_common.document_scope import is_test_run_document_key
+
+    return is_test_run_document_key(
+        object_key, tracking_table=tracking_table, item=row, run_exists=run_exists
+    )
 
 
 def _skipped_by_job(row: Mapping[str, Any], job_id: Optional[str]) -> bool:
@@ -98,19 +128,26 @@ def classify(
     item: Optional[ReviewItemRecord],
     caller: ReviewCaller,
     *,
+    object_key: str,
+    tracking_table: Any,
+    run_exists: Optional[Callable[[str], bool]] = None,
     job_id: Optional[str] = None,
 ) -> Tuple[Optional[BulkOutcome], Kind]:
     """``(outcome, kind)``: an outcome when nothing is to be done, else ``None``
     with the path (``queue`` or ``legacy``) that will skip it.
 
-    A ``SKIPPED`` outcome with a ``job_id`` means this job already skipped the
-    document (a retried step); a legacy one still owes its resubmit.
+    ``object_key``, ``tracking_table`` and ``run_exists`` are
+    :func:`is_test_studio`'s. A ``SKIPPED`` outcome with a ``job_id`` means this job
+    already skipped the document (a retried step); a legacy one still owes its
+    resubmit.
     """
     if not row:
         return BulkOutcome.NOT_PERMITTED, "none"
     if not in_scope(caller, row):
         return BulkOutcome.NOT_PERMITTED, "none"
-    if is_test_studio(row):
+    if is_test_studio(
+        row, object_key, tracking_table=tracking_table, run_exists=run_exists
+    ):
         return BulkOutcome.TEST_STUDIO_EXCLUDED, "none"
     if item is not None and item.state in {s.value for s in LIVE_ITEM_STATES}:
         state = item.state
@@ -224,7 +261,15 @@ def _skip(
 
     row = read_row(deps.tracking_table, object_key)
     item = deps.store.get_item(object_key) if row else None
-    outcome, kind = classify(row, item, caller, job_id=job_id)
+    outcome, kind = classify(
+        row,
+        item,
+        caller,
+        object_key=object_key,
+        tracking_table=deps.tracking_table,
+        run_exists=deps.run_exists(),
+        job_id=job_id,
+    )
     if outcome is BulkOutcome.SKIPPED and kind == "legacy":
         # This job skipped it already (a retried step): repeat the resubmit only.
         detail = _resubmit(deps, object_key, job_id) if resubmit else "resubmit_skipped"

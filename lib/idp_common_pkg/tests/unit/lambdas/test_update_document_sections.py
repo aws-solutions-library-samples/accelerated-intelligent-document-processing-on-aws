@@ -688,6 +688,25 @@ class TestAnnotatorObjectScope:
         assert "Forbidden: reviewer" in caplog.text
         assert tracking.get_item_calls == 1
 
+    def test_a_reviewer_is_refused_a_run_document_marked_by_its_source(
+        self, resolver, document
+    ):
+        """A run's document is recognised by its ``SubmissionSource`` as well as by
+        a ``TestSetId``, from the same one read."""
+        tracking = _FakeTable(item={"SubmissionSource": "test-studio"})
+        with pytest.raises(
+            resolver.ResourceAccessDenied,
+            match="^Unauthorized: test-set documents are worked by Annotators",
+        ):
+            _call_scoped(
+                resolver,
+                document,
+                _event(sections=self._regroup(), groups=("Reviewer",)),
+                tracking=tracking,
+                users=_FakeTable(),
+            )
+        assert tracking.get_item_calls == 1
+
     def test_a_reviewer_whose_document_cannot_be_read_is_refused(
         self, resolver, document
     ):

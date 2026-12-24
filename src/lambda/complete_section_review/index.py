@@ -292,8 +292,10 @@ def _assert_annotator_scope(event, groups, object_key, email):
       which is checked against the caller's allowedTestSets. A document with no test
       set is production HITL work and is refused.
     * A Reviewer who is not also Admin, Author or Annotator works production review
-      only: a document with a ``TestSetId`` is refused. Test-set documents are
-      worked by Annotators.
+      only: a document a Test Studio run submitted is refused, recognised as
+      ``document_scope.hides_test_run_document`` recognises it (``TestSetId``,
+      ``SubmissionSource`` or the run's folder). Test-set documents are worked by
+      Annotators.
 
     Only Admin and Author are exempt — the same set ``testset_scope`` treats as
     unscoped. Exempting Reviewer as well turned object scope *off* for anyone holding
@@ -308,10 +310,15 @@ def _assert_annotator_scope(event, groups, object_key, email):
     if not is_annotator and "Reviewer" not in groups:
         return
 
-    test_set_id, _filename, _doc = _test_set_of(object_key)
+    test_set_id, _filename, doc = _test_set_of(object_key)
 
     if not is_annotator:
-        if test_set_id:
+        if document_scope.hides_test_run_document(
+            groups,
+            object_key,
+            tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
+            item=doc or None,
+        ):
             logger.warning(
                 "Forbidden: reviewer %s may not work test-set document %s",
                 email,
