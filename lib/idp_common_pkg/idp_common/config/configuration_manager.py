@@ -2991,7 +2991,9 @@ class ConfigurationManager:
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
-                self._reject_invalid_patterns(config_dict, version)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3021,7 +3023,9 @@ class ConfigurationManager:
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
-                self._reject_invalid_patterns(config_dict, version)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3135,13 +3139,20 @@ class ConfigurationManager:
             raise ConfigurationValidationError(refusal)
 
     def _reject_invalid_patterns(
-        self, delta: Any, version: str, *, check_length: bool = True
+        self,
+        delta: Any,
+        version: str,
+        *,
+        check_length: bool = True,
+        copy_of: Any = None,
     ) -> None:
         """Refuse a write that carries a new document name or page-content
         pattern that is too long or does not compile.
 
         Scoped to ``delta``, what this write submitted, and within it to
-        patterns that ``version`` and the default profile do not already store.
+        patterns that ``version``, the default profile and ``copy_of`` (the
+        profile a Save as copies) do not already store: copying a stored
+        value is not a new write.
         The web UI resends every policy class and class on each save, and the
         raw writers resend whole lists, so a pattern stored before this check
         existed would otherwise refuse every edit to the profile. Every pattern
@@ -3167,9 +3178,11 @@ class ConfigurationManager:
 
         if not pattern_refusals(delta, check_length=check_length):
             return
+        sources = [version, DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in sources:
+            sources.append(copy_of)
         stored = stored_pattern_values(
-            self.get_raw_configuration(CONFIG_TYPE_CONFIG, version),
-            self.get_raw_configuration(CONFIG_TYPE_CONFIG, DEFAULT_VERSION),
+            *(self.get_raw_configuration(CONFIG_TYPE_CONFIG, v) for v in sources)
         )
         refusals = pattern_refusals(delta, stored, check_length=check_length)
         if refusals:
