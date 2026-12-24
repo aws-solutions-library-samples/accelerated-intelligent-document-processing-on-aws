@@ -85,9 +85,18 @@ def test_the_strict_sentinel_is_never_printed():
 @pytest.mark.parametrize("scope", [None, ["claims-*"]])
 def test_an_existing_profile_is_decided_without_the_scope(scope):
     """The scope widens creating only; an existing profile keeps its rule."""
-    assert admin_only_write_reason("claims-auto", exists=True, managed=False, creator_scope=scope) is None
-    assert admin_only_write_reason("claims-auto", exists=True, managed=True, creator_scope=scope)
-    assert admin_only_write_reason("default", exists=True, managed=False, creator_scope=scope)
+    assert (
+        admin_only_write_reason(
+            "claims-auto", exists=True, managed=False, creator_scope=scope
+        )
+        is None
+    )
+    assert admin_only_write_reason(
+        "claims-auto", exists=True, managed=True, creator_scope=scope
+    )
+    assert admin_only_write_reason(
+        "default", exists=True, managed=False, creator_scope=scope
+    )
 
 
 def test_stack_managed_profile_names():
