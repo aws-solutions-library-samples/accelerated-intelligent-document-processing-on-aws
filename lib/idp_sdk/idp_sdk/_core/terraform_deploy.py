@@ -1096,6 +1096,12 @@ def write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
+#: The manifest key naming an extension module's root variable for the host's
+#: logging bucket, where its custom-resource bridge bucket logs its access (null or
+#: absent: the module reads none).
+BRIDGE_ACCESS_LOG_KEY = "bridgeAccessLogBucketVariable"
+
+
 def variable_specs(manifest: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Terraform variable name -> {type, sensitive}, including ``stack_name``."""
     specs: Dict[str, Dict[str, Any]] = {
@@ -1106,6 +1112,11 @@ def variable_specs(manifest: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             "type": hcl_type(str(spec.get("type", "String"))),
             "sensitive": bool(spec.get("sensitive")),
         }
+    # An extension module's bridge access-log bucket, which an installer sets
+    # from the host value LoggingBucketName (extension_terraform.root_values).
+    bridge_log = manifest.get(BRIDGE_ACCESS_LOG_KEY)
+    if bridge_log:
+        specs[str(bridge_log)] = {"type": "string", "sensitive": False}
     return specs
 
 

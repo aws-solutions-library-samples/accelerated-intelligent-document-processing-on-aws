@@ -7,8 +7,9 @@ Only ``assessment_recovered_with_retries`` reports a repair; every other
 ``info``-severity ``ProcessingIssue`` code reports something **missing** —
 ``extraction_sparse`` ("possible silent extraction loss"),
 ``extraction_off_schema_fields`` (fields dropped before assessment),
-``extraction_row_count_unverified`` (no OCR evidence to check a row count against)
-and ``assessment_geometry_incomplete`` (scored fields with no bounding box). This
+``extraction_row_count_unverified`` (no OCR evidence to check a row count against),
+``extraction_duplicate_check_incomplete`` (rows the suspected-duplicate check did not
+reach) and ``assessment_geometry_incomplete`` (scored fields with no bounding box). This
 file owns the enumeration, so no count is written in prose. Rendering them all as
 "Auto-recovered" told an operator the opposite of what happened, on the notes most
 worth reading
@@ -46,6 +47,7 @@ ADVISORY_INFO_CODES = {
     "extraction_off_schema_fields": "fields outside the schema, dropped before assessment",
     "assessment_geometry_incomplete": "scored fields carrying no bounding box",
     "extraction_row_count_unverified": "no OCR evidence to check an extracted row count against",
+    "extraction_duplicate_check_incomplete": "rows the suspected-duplicate check did not reach before the time limit",
 }
 
 
@@ -314,7 +316,7 @@ def test_each_advisory_code_reports_an_absence_not_a_repair(code: str) -> None:
 def test_both_sides_are_derived_at_full_strength() -> None:
     """A floor, not a truthiness check.
 
-    Non-emptiness is satisfied by a derivation that found 4 of the 5 codes, and
+    Non-emptiness is satisfied by a derivation that found 5 of the 6 codes, and
     the missing one would be invisible to every other assertion here — each of
     them quantifies over the derived universe, so a code outside it is not
     unclassified, it is unseen. The sibling gate pins a floor for the same reason.
@@ -323,9 +325,9 @@ def test_both_sides_are_derived_at_full_strength() -> None:
     naming the code that stopped being emitted.
     """
     backend = _backend_info_codes()
-    assert len(backend) >= 5, (
+    assert len(backend) >= 6, (
         f"derived only {len(backend)} backend info codes ({sorted(backend)}); the "
-        "tree has at least 5, so the walk is missing some and every closure "
+        "tree has at least 6, so the walk is missing some and every closure "
         "assertion here is weaker than it looks"
     )
     assert len(_ui_recovery_codes()) >= 1, "the UI lists no recovery codes"
@@ -338,7 +340,7 @@ def test_no_new_unresolvable_severity_site_appears() -> None:
     A ``ProcessingIssue`` whose ``severity`` is computed — a subscript, a
     conditional, a local — resolves to None and is dropped, so it joins neither the
     classified nor the unclassified set. The floor does not catch that either: the
-    five literal codes still satisfy it. Pinning the known sites means the first
+    six literal codes still satisfy it. Pinning the known sites means the first
     one that could carry ``info`` turns this red instead of silently narrowing
     what every other assertion is about.
 

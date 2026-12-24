@@ -833,3 +833,72 @@ def test_the_identity_lookup_cannot_hold_up_the_refusal(aws_env):
     assert client.meta.service_model.service_name == "sts"
     assert config.connect_timeout <= 5 and config.read_timeout <= 5
     assert config.retries["total_max_attempts"] == 1
+
+
+class _ByName:
+    """An SSM client answering each parameter name from ``values``; a name it
+    does not hold is ParameterNotFound, and an Exception value is raised."""
+
+    def __init__(self, values):
+        self.values = values
+        self.names = []
+
+    def get_parameter(self, Name):  # noqa: N803 - boto3's keyword
+        self.names.append(Name)
+        value = self.values.get(Name, _Error("ParameterNotFound"))
+        if isinstance(value, Exception):
+            raise value
+        return {"Parameter": {"Value": value}}
+
+
+def test_logging_bucket_is_a_host_value_of_revision_four():
+    assert "LoggingBucketName" in hv.HOST_VALUE_NAMES
+    assert hv.LOGGING_BUCKET_NAME == "LoggingBucketName"
+    assert int(hv.CONTRACT_REVISION) >= int(hv.LOGGING_BUCKET_REVISION) == 4
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        # 0.7.0: no ContractRevision, so revision 1; the name is not read.
+        ({}, None, ["ContractRevision"]),
+        # A revision before 4 is not asked for the name, even if it held one.
+        (
+            {"ContractRevision": "3", "LoggingBucketName": "logs"},
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {"ContractRevision": "4", "LoggingBucketName": "logs"},
+            "logs",
+            ["ContractRevision", "LoggingBucketName"],
+        ),
+        # Revision 4 with no logging bucket (the parameter is conditional).
+        ({"ContractRevision": "4"}, None, ["ContractRevision", "LoggingBucketName"]),
+        (
+            {"ContractRevision": "5", "LoggingBucketName": "logs"},
+            "logs",
+            ["ContractRevision", "LoggingBucketName"],
+        ),
+    ],
+)
+def test_the_logging_bucket_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_logging_bucket(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {"ContractRevision": "4", "LoggingBucketName": _Error("ThrottlingException")},
+        {"ContractRevision": "four"},
+    ],
+)
+def test_an_unreadable_logging_bucket_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_logging_bucket(ssm, "h")

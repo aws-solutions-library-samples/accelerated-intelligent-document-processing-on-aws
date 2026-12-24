@@ -16,7 +16,7 @@ The control endpoint cannot be discovered from the public one, so it is passed
 in: ``IDP_SIMULATOR_CONTROL_ENDPOINT`` in the environment of ``idp-feature-cli``,
 or the host's ``FeaturePlatformSimulatorControlEndpoint`` stack parameter (also
 published as ``/idp/<host>/FeaturePlatformSimulatorControlEndpoint`` from host
-contract revision 4).
+contract revision 5).
 
 Only an ``https`` Lambda function URL is ever signed, so credentials are never
 used to sign a request to any other host or over plain HTTP. Nothing here logs a

@@ -618,6 +618,7 @@ PLAN_HOST_VALUE_SAMPLES: dict[str, str] = {
     "HostVersion": "0.7.0",
     "HttpApiFieldFunctionMapParameterName": "/idp-plan/http-api-field-function-map",
     "InputBucketName": "idp-plan-input",
+    "LoggingBucketName": "idp-plan-logging",
     "OutputBucketName": "idp-plan-output",
     "ReportingBucketArn": "arn:aws:s3:::idp-plan-reporting",  # arn-partition-ok: plan fixture value, never deployed
     "ReportingBucketName": "idp-plan-reporting",

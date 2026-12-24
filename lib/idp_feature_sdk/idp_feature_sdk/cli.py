@@ -1449,10 +1449,11 @@ def _deploy_terraform(
             console.print(f"  kept (the template retains it): {address}")
         return
 
-    # 1. The host: its Parameter Store contract version, and nothing else.
+    # 1. The host: its Parameter Store contract version, and its logging bucket.
+    ssm = boto3.client("ssm", region_name=region)
     try:
         contract_version = host_values.published_contract_version(
-            boto3.client("ssm", region_name=region),
+            ssm,
             host_stack_name,
             sts=_identity_client(region),
             installer=host_values.INSTALLER_TERRAFORM,
@@ -1471,6 +1472,26 @@ def _deploy_terraform(
         f"  Host {host_stack_name}: host-value contract v{contract_version} "
         "(Parameter Store)"
     )
+    # Where the module's custom-resource bridge bucket logs its access: the host
+    # value LoggingBucketName, from contract revision 4. A host that does not
+    # publish it leaves that bucket unlogged, and the install goes on.
+    try:
+        access_log_bucket = host_values.published_logging_bucket(ssm, host_stack_name)
+    except host_values.HostValueSourceError as exc:
+        fail(str(exc))
+    if access_log_bucket:
+        console.print(
+            f"  Host access-log bucket: s3://{access_log_bucket} (for a module whose "
+            "custom-resource bridge bucket logs there)"
+        )
+    else:
+        console.print(
+            "  [yellow]Host access-log bucket: none. The host publishes no "
+            f"{host_values.LOGGING_BUCKET_NAME} (contract revision "
+            f"{host_values.LOGGING_BUCKET_REVISION} or later, from 0.7.1), so a "
+            "module whose custom-resource bridge bucket would log there keeps no "
+            "access log for it.[/yellow]"
+        )
 
     # 2. The module and the bucket the extension's artifacts live in.
     if from_code:
@@ -1540,6 +1561,7 @@ def _deploy_terraform(
             terraform_use_lockfile=terraform_use_lockfile,
             terraform_bin=terraform_bin,
             allow_replace_stateful=allow_replace_stateful,
+            access_log_bucket=access_log_bucket,
         )
     except IDPError as exc:
         fail(str(exc))
@@ -1733,20 +1755,15 @@ def _host_stack_value(host: dict, key: str) -> Optional[str]:
 def _published_control_endpoint(ssm: Any, host_stack_name: str) -> Optional[str]:
     """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``, or None.
 
-    Host contract revision 4 publishes it when the host's parameter is set. Its
-    absence, or a read this identity may not make, means "no control endpoint":
-    the seed then calls the public endpoint unsigned, as before.
+    Host contract revision 5 publishes it when the host's parameter is set, and it
+    is read only from such a host. Its absence, or a read this identity may not
+    make, means "no control endpoint": the seed then calls the public endpoint
+    unsigned, as before.
     """
-    from botocore.exceptions import BotoCoreError, ClientError
-
-    name = host_values.parameter_name(
-        host_stack_name, host_values.SIMULATOR_CONTROL_ENDPOINT_NAME
-    )
     try:
-        value = ssm.get_parameter(Name=name)["Parameter"]["Value"]
-    except (ClientError, BotoCoreError, KeyError):
+        return host_values.published_simulator_control_endpoint(ssm, host_stack_name)
+    except host_values.HostValueSourceError:
         return None
-    return (value or "").strip().rstrip("/") or None
 
 
 def _seed_simulator_product(

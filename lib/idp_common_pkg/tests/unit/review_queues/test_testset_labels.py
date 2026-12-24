@@ -18,7 +18,8 @@ import pytest
 from moto import mock_aws
 
 import idp_common.evaluation.curve_store as curve_store
-from idp_common.review_queues import keys, testset_docs, testset_labels
+from idp_common import field_diff
+from idp_common.review_queues import keys, testset_docs
 from idp_common.review_queues.exceptions import (
     ReviewConflict,
     ReviewItemNotFound,
@@ -422,7 +423,7 @@ class TestFieldDiffsByRow:
         )
 
     def test_a_list_too_large_to_align_falls_back_to_position(self, monkeypatch):
-        monkeypatch.setattr(testset_labels, "MAX_ALIGNMENT_CELLS", 4)
+        monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 4)
         rows = _rows(6)
         diffs = _diff(rows, rows[:1] + rows[2:-1] + [{"n": "z"}])
         # Head (row 0) still matches; the four middle rows are paired by position.

@@ -15,7 +15,7 @@ one String parameter each in AWS Systems Manager Parameter Store:
     /idp/<host name>/FeaturePlatformSimulatorControlEndpoint
                                          SIMULATOR_CONTROL_ENDPOINT_NAME, for
                                          idp-feature-cli, only when set
-                                         (revision 4)
+                                         (revision 5)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -74,6 +74,9 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "HostVersion",
     "HttpApiFieldFunctionMapParameterName",
     "InputBucketName",
+    # Revision 4: the host's access-log bucket, where an extension's
+    # custom-resource bridge bucket on a Terraform install logs its access.
+    "LoggingBucketName",
     "OutputBucketName",
     "PoliciesTableName",
     "ReportingBucketArn",
@@ -109,9 +112,14 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: ``ContractVersion`` (an installer of an earlier release refuses any version but
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
-#: The revision a host of this release publishes. Revision 4 adds
+#: The revision a host of this release publishes. Revision 4 adds the host value
+#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), and revision 5
 #: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
-CONTRACT_REVISION = "4"
+CONTRACT_REVISION = "5"
+#: The revision that added the host value ``LoggingBucketName``.
+LOGGING_BUCKET_REVISION = "4"
+#: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
+LOGGING_BUCKET_NAME = "LoggingBucketName"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -158,10 +166,12 @@ RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
 #: simulator's IAM-authorized control endpoint (a Lambda function URL), from the
 #: host's parameter of the same name, which ``idp-feature-cli`` signs its simulator
 #: control calls for (``idp_feature_sdk.simulator_auth``). A contract value from
-#: revision 4, like ``HostDeploymentTool``: it has no export, no extension reads
+#: revision 5, like ``HostDeploymentTool``: it has no export, no extension reads
 #: it, and a host publishes it only when the parameter is set, because a Parameter
 #: Store value cannot be empty. Read its absence as "no control endpoint".
 SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
+#: The revision that added :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
+SIMULATOR_CONTROL_ENDPOINT_REVISION = "5"
 #: Every name under ``/idp/<host>/`` that is not a host value.
 CONTRACT_NAMES = (
     CONTRACT_VERSION_NAME,
@@ -716,6 +726,65 @@ def published_contract_version(
             "unreadable set is not read as an absent one"
         ) from exc
     return str((response.get("Parameter") or {}).get("Value") or "")
+
+
+def _read_optional(ssm: Any, name: str) -> Optional[str]:
+    """The value of the parameter ``name``, or None when it does not exist. Any
+    other error is raised as :class:`HostValueSourceError`, because an unreadable
+    value is not an absent one."""
+    try:
+        response = ssm.get_parameter(Name=name)
+    except Exception as exc:  # botocore ClientError, read by its code
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+        if code == "ParameterNotFound":
+            return None
+        raise HostValueSourceError(
+            f"cannot read {name} ({code or type(exc).__name__}); the installer "
+            "reads it with ssm:GetParameter, as it reads the host's contract "
+            "version"
+        ) from exc
+    return str((response.get("Parameter") or {}).get("Value") or "") or None
+
+
+def published_contract_revision(ssm: Any, host: str) -> int:
+    """``/idp/<host>/ContractRevision`` as a number; 1 when the host does not
+    publish it (a host of 0.7.0). Raises :class:`HostValueSourceError` when it
+    cannot be read or is not a number."""
+    name = parameter_name(host, CONTRACT_REVISION_NAME)
+    value = _read_optional(ssm, name)
+    if value is None:
+        return 1
+    try:
+        return int(value)
+    except ValueError:
+        raise HostValueSourceError(f"{name} is {value!r}, not a number") from None
+
+
+def published_simulator_control_endpoint(ssm: Any, host: str) -> Optional[str]:
+    """The marketplace simulator's IAM-authorized control endpoint the host
+    publishes (:data:`SIMULATOR_CONTROL_ENDPOINT_NAME`), without a trailing slash,
+    or None when it publishes none: a host of a contract revision earlier than
+    :data:`SIMULATOR_CONTROL_ENDPOINT_REVISION`, or one whose parameter is empty.
+    Read only from a host whose ``ContractRevision`` is that revision or later.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(
+        SIMULATOR_CONTROL_ENDPOINT_REVISION
+    ):
+        return None
+    value = _read_optional(ssm, parameter_name(host, SIMULATOR_CONTROL_ENDPOINT_NAME))
+    return (value or "").strip().rstrip("/") or None
+
+
+def published_logging_bucket(ssm: Any, host: str) -> Optional[str]:
+    """The host's access-log bucket (the host value ``LoggingBucketName``), or None
+    when the host does not publish it: a host of a contract revision earlier than
+    :data:`LOGGING_BUCKET_REVISION`, or one with no logging bucket. Read, as the
+    compatibility rule says, only from a host whose ``ContractRevision`` is that
+    revision or later. Raises :class:`HostValueSourceError` when either parameter
+    cannot be read."""
+    if published_contract_revision(ssm, host) < int(LOGGING_BUCKET_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, LOGGING_BUCKET_NAME))
 
 
 def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:

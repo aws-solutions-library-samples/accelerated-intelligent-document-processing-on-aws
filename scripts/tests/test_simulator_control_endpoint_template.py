@@ -12,7 +12,7 @@ reading of the template could get wrong without any other gate noticing:
   an ARN is named, so there is no wildcard and no grant on a default host;
 * the unsubscribe function receives the endpoint, which is what makes it sign;
 * the endpoint is published under ``/idp/<host>/`` only when set, and the host
-  publishes contract revision 4;
+  publishes contract revision 5 or later;
 * the root template passes both values down and refuses one without the other;
 * empty, the default, keeps both parameters valid and today's behaviour.
 """
@@ -120,7 +120,7 @@ def test_the_endpoint_is_published_only_when_set(fp: dict) -> None:
     }
     assert param["Properties"]["Value"] == {"Ref": "SimulatorControlEndpoint"}
     revision = fp["Resources"]["HostContractRevisionParameter"]["Properties"]
-    assert revision["Value"] == "4"
+    assert int(revision["Value"]) >= 5
 
 
 def test_the_root_passes_both_values_down(root: dict) -> None:

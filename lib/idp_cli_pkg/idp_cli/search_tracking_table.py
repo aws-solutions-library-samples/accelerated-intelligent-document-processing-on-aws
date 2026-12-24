@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 import boto3
 from botocore.config import Config
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from idp_sdk import IDPClient
@@ -84,7 +85,7 @@ class TrackingTableSearcher:
         try:
             status_label = object_status or "ALL"
             err_console.print(
-                f"[yellow]Searching tracking table for PK containing '{pk}' and ObjectStatus='{status_label}'...[/yellow]"
+                f"[yellow]Searching tracking table for PK containing '{escape(str(pk))}' and ObjectStatus='{escape(str(status_label))}'...[/yellow]"
             )
 
             # Build scan parameters with filter expression using contains()
@@ -117,7 +118,9 @@ class TrackingTableSearcher:
                     break
 
             count = len(matching_items)
-            err_console.print(f"[green]✓ Found {count} matching documents[/green]")
+            err_console.print(
+                f"[green]✓ Found {escape(str(count))} matching documents[/green]"
+            )
 
             return {
                 "success": True,
@@ -139,7 +142,7 @@ class TrackingTableSearcher:
             show_details: Whether to show detailed item information
         """
         if not results.get("success"):
-            console.print(f"[red]✗ Error: {results.get('error')}[/red]")
+            console.print(f"[red]✗ Error: {escape(str(results.get('error')))}[/red]")
             return
 
         count = results.get("count", 0)
@@ -148,9 +151,9 @@ class TrackingTableSearcher:
 
         console.print()
         console.print("[bold]Search Results:[/bold]")
-        console.print(f"  PK: [cyan]{pk}[/cyan]")
-        console.print(f"  ObjectStatus: [cyan]{object_status}[/cyan]")
-        console.print(f"  Count: [green]{count}[/green]")
+        console.print(f"  PK: [cyan]{escape(str(pk))}[/cyan]")
+        console.print(f"  ObjectStatus: [cyan]{escape(str(object_status))}[/cyan]")
+        console.print(f"  Count: [green]{escape(str(count))}[/green]")
 
         if show_details and count > 0:
             items = results.get("items", [])
@@ -167,13 +170,15 @@ class TrackingTableSearcher:
                 status = item.get("ObjectStatus", {}).get("S", "N/A")
                 pk_value = item.get("PK", {}).get("S", "N/A")
 
-                table.add_row(object_key, status, pk_value)
+                table.add_row(
+                    escape(str(object_key)), escape(str(status)), escape(str(pk_value))
+                )
 
             console.print(table)
 
             if count > 50:
                 console.print(
-                    f"\n[yellow]Note: Showing first 50 of {count} results[/yellow]"
+                    f"\n[yellow]Note: Showing first 50 of {escape(str(count))} results[/yellow]"
                 )
 
     def calculate_timing_statistics(
@@ -438,16 +443,18 @@ class TrackingTableSearcher:
             stats: Statistics dictionary from calculate_timing_statistics
         """
         if not stats.get("success"):
-            console.print(f"[red]✗ Error: {stats.get('error')}[/red]")
+            console.print(f"[red]✗ Error: {escape(str(stats.get('error')))}[/red]")
             return
 
         console.print()
         console.print("[bold]Timing Statistics:[/bold]")
-        console.print(f"  Valid documents: [green]{stats['valid_count']}[/green]")
+        console.print(
+            f"  Valid documents: [green]{escape(str(stats['valid_count']))}[/green]"
+        )
 
         if stats.get("missing_data_count", 0) > 0:
             console.print(
-                f"  Missing data: [yellow]{stats['missing_data_count']}[/yellow]"
+                f"  Missing data: [yellow]{escape(str(stats['missing_data_count']))}[/yellow]"
             )
 
         # Helper function to format seconds to human-readable
@@ -474,13 +481,21 @@ class TrackingTableSearcher:
             table.add_column("Value", style="yellow")
             table.add_column("ObjectKey", style="dim")
 
-            table.add_row("Average", format_duration(pt["average"]), "")
-            table.add_row("Median", format_duration(pt["median"]), "")
-            table.add_row("Minimum", format_duration(pt["min"]), pt.get("min_key", ""))
-            table.add_row("Maximum", format_duration(pt["max"]), pt.get("max_key", ""))
+            table.add_row("Average", escape(str(format_duration(pt["average"]))), "")
+            table.add_row("Median", escape(str(format_duration(pt["median"]))), "")
+            table.add_row(
+                "Minimum",
+                escape(str(format_duration(pt["min"]))),
+                escape(str(pt.get("min_key", ""))),
+            )
+            table.add_row(
+                "Maximum",
+                escape(str(format_duration(pt["max"]))),
+                escape(str(pt.get("max_key", ""))),
+            )
             if pt["stdev"] > 0:
-                table.add_row("Std Dev", format_duration(pt["stdev"]), "")
-            table.add_row("Total", format_duration(pt["total"]), "")
+                table.add_row("Std Dev", escape(str(format_duration(pt["stdev"]))), "")
+            table.add_row("Total", escape(str(format_duration(pt["total"]))), "")
 
             console.print(table)
 
@@ -497,13 +512,21 @@ class TrackingTableSearcher:
             table.add_column("Value", style="yellow")
             table.add_column("ObjectKey", style="dim")
 
-            table.add_row("Average", format_duration(qt["average"]), "")
-            table.add_row("Median", format_duration(qt["median"]), "")
-            table.add_row("Minimum", format_duration(qt["min"]), qt.get("min_key", ""))
-            table.add_row("Maximum", format_duration(qt["max"]), qt.get("max_key", ""))
+            table.add_row("Average", escape(str(format_duration(qt["average"]))), "")
+            table.add_row("Median", escape(str(format_duration(qt["median"]))), "")
+            table.add_row(
+                "Minimum",
+                escape(str(format_duration(qt["min"]))),
+                escape(str(qt.get("min_key", ""))),
+            )
+            table.add_row(
+                "Maximum",
+                escape(str(format_duration(qt["max"]))),
+                escape(str(qt.get("max_key", ""))),
+            )
             if qt["stdev"] > 0:
-                table.add_row("Std Dev", format_duration(qt["stdev"]), "")
-            table.add_row("Total", format_duration(qt["total"]), "")
+                table.add_row("Std Dev", escape(str(format_duration(qt["stdev"]))), "")
+            table.add_row("Total", escape(str(format_duration(qt["total"]))), "")
 
             console.print(table)
 
@@ -520,13 +543,21 @@ class TrackingTableSearcher:
             table.add_column("Value", style="yellow")
             table.add_column("ObjectKey", style="dim")
 
-            table.add_row("Average", format_duration(tt["average"]), "")
-            table.add_row("Median", format_duration(tt["median"]), "")
-            table.add_row("Minimum", format_duration(tt["min"]), tt.get("min_key", ""))
-            table.add_row("Maximum", format_duration(tt["max"]), tt.get("max_key", ""))
+            table.add_row("Average", escape(str(format_duration(tt["average"]))), "")
+            table.add_row("Median", escape(str(format_duration(tt["median"]))), "")
+            table.add_row(
+                "Minimum",
+                escape(str(format_duration(tt["min"]))),
+                escape(str(tt.get("min_key", ""))),
+            )
+            table.add_row(
+                "Maximum",
+                escape(str(format_duration(tt["max"]))),
+                escape(str(tt.get("max_key", ""))),
+            )
             if tt["stdev"] > 0:
-                table.add_row("Std Dev", format_duration(tt["stdev"]), "")
-            table.add_row("Total", format_duration(tt["total"]), "")
+                table.add_row("Std Dev", escape(str(format_duration(tt["stdev"]))), "")
+            table.add_row("Total", escape(str(format_duration(tt["total"]))), "")
 
             console.print(table)
 
@@ -537,12 +568,12 @@ class TrackingTableSearcher:
                 "[bold green]Lambda Metering (GB-seconds by Stage):[/bold green]"
             )
             console.print(
-                f"  Documents with metering: [green]{stats.get('metering_count', 0)}[/green]"
+                f"  Documents with metering: [green]{escape(str(stats.get('metering_count', 0)))}[/green]"
             )
 
             for stage, stage_stats in stats["metering"].items():
                 console.print()
-                console.print(f"[bold yellow]{stage}:[/bold yellow]")
+                console.print(f"[bold yellow]{escape(str(stage))}:[/bold yellow]")
 
                 table = Table(show_header=True, header_style="bold magenta")
                 table.add_column("Metric", style="cyan")
@@ -554,12 +585,12 @@ class TrackingTableSearcher:
                 table.add_row(
                     "Minimum",
                     f"{stage_stats['min']:.2f}",
-                    stage_stats.get("min_key", ""),
+                    escape(str(stage_stats.get("min_key", ""))),
                 )
                 table.add_row(
                     "Maximum",
                     f"{stage_stats['max']:.2f}",
-                    stage_stats.get("max_key", ""),
+                    escape(str(stage_stats.get("max_key", ""))),
                 )
                 if stage_stats["stdev"] > 0:
                     table.add_row("Std Dev", f"{stage_stats['stdev']:.2f}", "")

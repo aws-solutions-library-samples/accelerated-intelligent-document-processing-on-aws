@@ -118,7 +118,7 @@ def test_the_host_key_is_the_contract_name() -> None:
         == host_values.SIMULATOR_CONTROL_ENDPOINT_NAME
     )
     assert host_values.SIMULATOR_CONTROL_ENDPOINT_NAME in host_values.CONTRACT_NAMES
-    assert host_values.CONTRACT_REVISION == "4"
+    assert int(host_values.CONTRACT_REVISION) >= 5
 
 
 def test_sign_refuses_a_url_that_is_not_a_function_url(monkeypatch) -> None:
@@ -248,7 +248,7 @@ def test_register_with_simulator_signs_only_a_function_url(
 def test_the_published_control_endpoint_is_read_from_parameter_store(
     monkeypatch,
 ) -> None:
-    """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint`` (contract revision 4)
+    """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint`` (contract revision 5)
     is read with its trailing slash dropped; an absent one reads as no endpoint."""
     import boto3
     from moto import mock_aws
@@ -265,6 +265,15 @@ def test_the_published_control_endpoint_is_read_from_parameter_store(
             Name="/idp/host-a/FeaturePlatformSimulatorControlEndpoint",
             Value=FRONT_DOOR,
             Type="String",
+        )
+        # A host of an earlier revision is not read, as the compatibility rule says.
+        ssm.put_parameter(Name="/idp/host-a/ContractRevision", Value="4", Type="String")
+        assert _published_control_endpoint(ssm, "host-a") is None
+        ssm.put_parameter(
+            Name="/idp/host-a/ContractRevision",
+            Value="5",
+            Type="String",
+            Overwrite=True,
         )
         assert _published_control_endpoint(ssm, "host-a") == FRONT_DOOR.rstrip("/")
         assert _published_control_endpoint(ssm, "host-b") is None

@@ -488,7 +488,7 @@ def test_from_code_reads_the_published_control_endpoint(
     demo_feature_project: Path, aws_env, monkeypatch
 ) -> None:
     """With no env var and no host parameter, the control endpoint comes from the
-    host's /idp/<host>/FeaturePlatformSimulatorControlEndpoint (contract revision 4)."""
+    host's /idp/<host>/FeaturePlatformSimulatorControlEndpoint (contract revision 5)."""
     import idp_feature_sdk.cli as cli_mod
 
     captured: dict = {}
@@ -503,10 +503,14 @@ def test_from_code_reads_the_published_control_endpoint(
         cfn = boto3.client("cloudformation", region_name="us-east-1")
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket="feature-bucket-test-us-east-1")
-        boto3.client("ssm", region_name="us-east-1").put_parameter(
+        ssm = boto3.client("ssm", region_name="us-east-1")
+        ssm.put_parameter(
             Name=f"/idp/{_HOST}/FeaturePlatformSimulatorControlEndpoint",
             Value=_HOST_CONTROL + "/",
             Type="String",
+        )
+        ssm.put_parameter(
+            Name=f"/idp/{_HOST}/ContractRevision", Value="5", Type="String"
         )
         _create_host_with_sim(cfn, "https://sim.example.com")
         result = CliRunner().invoke(

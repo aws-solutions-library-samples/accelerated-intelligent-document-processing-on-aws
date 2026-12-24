@@ -88,7 +88,7 @@ function URL calls only can require `lambda:InvokedViaFunctionUrl` in its resour
 policy. For a function in another account, that account must also allow the role
 in the function's resource policy. The host publishes the endpoint as
 `/idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint` (host contract
-revision 4), and `idp-feature-cli` signs its own simulator calls for it (see
+revision 5), and `idp-feature-cli` signs its own simulator calls for it (see
 [Seeding a simulator with an IAM-authorized control endpoint](feature-platform-developer-guide.md#seeding-a-simulator-with-an-iam-authorized-control-endpoint)).
 
 With both parameters empty, the default, every call goes to
@@ -1227,12 +1227,24 @@ twice, as two principals, both on
   `/idp/<stack name>/ContractVersion` before anything is created, on every host and
   also when it passes a CloudFormation service role with `--role-arn`. Without the
   grant the command stops and names the permission, the ARN and the identity; it
-  does not install the extension against the host's exports instead.
+  does not install the extension against the host's exports instead. With
+  `--terraform` it also reads `/idp/<stack name>/ContractRevision` and, from a host
+  of revision 4 or later, `/idp/<stack name>/LoggingBucketName`, the bucket the
+  module's custom-resource bridge bucket logs its access to (see
+  [The bridge bucket's access log](feature-platform-developer-guide.md#the-bridge-buckets-access-log)).
 - The principal CloudFormation creates the extension as needs `ssm:GetParameters`
   to resolve the values: the service role passed with `--role-arn` or chosen in the
   console, or else the identity itself. This applies to an install from the web
   UI's **Install** and **Update** links too, which open the console as the
   signed-in identity.
+- The same principal, the one that creates the extension's resources (or the
+  identity running `--terraform`), turns on its HTTP API stage's access log, and
+  API Gateway documents the CloudWatch Logs delivery actions that needs:
+  `logs:CreateLogDelivery`, `logs:GetLogDelivery`, `logs:UpdateLogDelivery`,
+  `logs:DeleteLogDelivery`, `logs:ListLogDeliveries`, `logs:PutResourcePolicy`,
+  `logs:DescribeResourcePolicies` and `logs:DescribeLogGroups`, none of which takes
+  a resource ARN. The example service role holds `logs:*`, and the host's extension
+  Terraform runner holds them.
 
 The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
 and the `PassRolePolicy` its stack creates for deploying identities grants the
