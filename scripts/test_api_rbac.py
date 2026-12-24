@@ -2267,6 +2267,119 @@ def classify(role, allowed, status, et, in_band, control=CONTROL_UNLABELLED) -> 
 
 
 # ----------------------------------------------------------------------------
+# Strict tenant isolation (#3027)
+# ----------------------------------------------------------------------------
+#: The role no tenant rule restricts. Every other group is scoped by
+#: ``allowedConfigVersions``.
+ADMIN_ROLE = "Admin"
+assert ADMIN_ROLE in ROLES, "the Admin row is driven by name"
+
+
+def unscoped_denial_reason(isolation_mode, grant_source):
+    """Why an unscoped non-admin is refused every profile on this stack, or None.
+
+    The rule is the stack's own, ``idp_common.config_scope.unscoped_is_denied``,
+    fed the two stack parameter values: ``TenantIsolationMode=Strict``, or a
+    ``TenantGrantSource`` that grants tenants from outside (``IdpClaim``, ``Api``).
+    The matrix's role users carry no ``allowedConfigVersions``, so on such a stack
+    each one is refused by the scope check before the control a cell tests is
+    reached.
+    """
+    from idp_common.config_scope import (
+        ISOLATION_STRICT,
+        TENANT_GRANT_SOURCE_ENV,
+        TENANT_ISOLATION_ENV,
+        unscoped_is_denied,
+    )
+
+    environ = {}
+    if isolation_mode:
+        environ[TENANT_ISOLATION_ENV] = isolation_mode
+    if grant_source:
+        environ[TENANT_GRANT_SOURCE_ENV] = grant_source
+    if not unscoped_is_denied(environ):
+        return None
+    if isolation_mode == ISOLATION_STRICT:
+        return "Strict isolation"
+    return f"TenantGrantSource={grant_source}"
+
+
+def detect_unscoped_denial(stack, region, read_parameter=None):
+    """:func:`unscoped_denial_reason` for a deployed stack, or None.
+
+    Each value is read by the SDK's tenancy operations (``isolation_mode`` and
+    ``grant_source``): from the host contract in Parameter Store, which a
+    Terraform host publishes both in, and otherwise from the stack's parameters.
+
+    A value that cannot be read is treated as the default, which leaves every cell
+    judged as on an unrestricted stack: a refusal the harness cannot attribute is
+    then reported as a failure, never skipped.
+    """
+    if read_parameter is None:
+        try:
+            from idp_sdk import IDPClient
+
+            tenancy = IDPClient(stack_name=stack, region=region).tenancy
+        except Exception as exc:  # noqa: BLE001 - reported, judged as the default
+            print(
+                f"WARN: could not read the tenant mode ({exc}); judging cells as unrestricted"
+            )
+            return None
+        readers = {
+            "TenantIsolationMode": tenancy.isolation_mode,
+            "TenantGrantSource": tenancy.grant_source,
+        }
+
+        def read_parameter(key):
+            return readers[key]()
+
+    values = {}
+    for key in ("TenantIsolationMode", "TenantGrantSource"):
+        try:
+            values[key] = read_parameter(key)
+        except Exception as exc:  # noqa: BLE001 - reported, judged as the default
+            print(f"WARN: could not read {key} ({exc}); judging cells as unrestricted")
+            values[key] = None
+    return unscoped_denial_reason(
+        values["TenantIsolationMode"], values["TenantGrantSource"]
+    )
+
+
+def unscoped_denial_skip(ctx, role, res, admits) -> Optional[Verdict]:
+    """A SKIP for a cell this stack's tenant rule decides, or None to judge it.
+
+    On a stack where an unscoped non-admin is refused every profile
+    (``ctx["unscoped_denied"]``), a non-Admin cell whose policy admits the role
+    (``admits``: the role is allowed, or the operation declares it object-scoped)
+    and whose call was refused by anything other than the group floor did not
+    reach the control the cell tests: the scope check may have refused first. It is
+    reported as skipped, never as a pass, and whichever way the cell expected.
+
+    Everything else is judged as usual: a call that was not refused (the group
+    floor admitted the caller and nothing refused it), a refusal by the group floor
+    (the floor runs before any resolver, so the tenant rule cannot produce it), an
+    inconclusive call, an Admin cell, and every cell on another stack.
+    """
+    reason = ctx.get("unscoped_denied")
+    if not reason or role == ADMIN_ROLE or not admits:
+        return None
+    st, et, ib, _ = res
+    if inconclusive(st, et) or not _denied(st, et, ib):
+        return None
+    if res.authz_control == CONTROL_GROUP_FLOOR:
+        return None
+    return Verdict(
+        False,
+        f"skipped: {reason} - an unscoped {role} is refused every configuration "
+        f"profile, so this refusal ({st}/{et}/{ib}, "
+        f"control={res.authz_control or 'unattributed'}) does not show which "
+        f"control answered; run against a stack without it to evaluate this cell",
+        "SKIP",
+        cell="skip(tenant)",
+    )
+
+
+# ----------------------------------------------------------------------------
 # Matrices
 # ----------------------------------------------------------------------------
 def resolve_execution_arn(ctx, tokens):
@@ -2766,9 +2879,11 @@ def run_group_matrix(ops, ctx, tokens, results, skip_fields=frozenset()):
                 continue
             res = call(ctx["api_base"], field, o["args"], tokens[role])
             st, et, ib, rid = res
-            if role in object_scoped:
+            admits = role in object_scoped or allowed == ANY or role_allowed
+            verdict = unscoped_denial_skip(ctx, role, res, admits)
+            if verdict is None and role in object_scoped:
                 verdict = classify_object_scoped(role, st, et, ib, res.authz_control)
-            else:
+            elif verdict is None:
                 verdict = classify(role, allowed, st, et, ib, res.authz_control)
             cells.append(f"{role[:2]}={verdict.cell or verdict.detail}")
             _record(
@@ -3038,7 +3153,25 @@ def run_profile_create_suite(ctx, tokens, results):
         return allowed
 
     created = f"sectest-rbac-create-{uuid.uuid4().hex[:8]}"
-    if expect(
+    reason = ctx.get("unscoped_denied")
+    if reason:
+        # The unscoped Author is refused every profile here, so neither of its arms
+        # can show the create rule answering: the create would be refused and the
+        # stack-managed name refused whatever the rule says. Not called, so nothing
+        # is created either.
+        for principal in ("author(create)", "author(stack-managed-name)"):
+            _record(
+                results,
+                field,
+                principal,
+                "SKIP",
+                False,
+                f"skipped: {reason} - the unscoped Author is refused every "
+                "configuration profile, so this arm cannot exercise the create rule",
+                outcome="SKIP",
+            )
+        print(f"  SKIP unscoped Author arms (skipped: {reason})")
+    elif expect(
         "author(create)",
         save_as(tokens["Author"], created),
         True,
@@ -3057,7 +3190,8 @@ def run_profile_create_suite(ctx, tokens, results):
 
     managed_absent = _MANAGED_PROFILE_NAME not in admin_names
     if (
-        expect(
+        not reason
+        and expect(
             "author(stack-managed-name)",
             save_as(tokens["Author"], _MANAGED_PROFILE_NAME),
             False,
@@ -3709,7 +3843,14 @@ def main():
 
     ops, known_gaps = load_expectations()
     ctx = resolve_stack(args.stack_name, args.region)
+    ctx["unscoped_denied"] = detect_unscoped_denial(args.stack_name, args.region)
     print(f"Stack: {args.stack_name} ({args.region})")
+    if ctx["unscoped_denied"]:
+        print(
+            f"NOTE: {ctx['unscoped_denied']}: the role users are unscoped, so a "
+            "non-Admin cell refused by anything but the group floor is reported as "
+            "skipped, never as a pass or a failure"
+        )
     print(f"UI user pool: {ctx['user_pool']}  client: {ctx['client']}")
     print(f"API base: {ctx['api_base']}")
     print(f"UsersTable: {ctx['users_table']}  circuit_breaker={ctx['circuit_breaker']}")

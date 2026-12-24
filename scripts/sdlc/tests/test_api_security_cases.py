@@ -1736,11 +1736,11 @@ class _FakeReviewApi:
         return _FORBIDDEN
 
 
-def _run_review(api, seed=True, call=True):
+def _run_review(api, seed=True, call=True, ctx=None):
     rec = _Recorder()
     results = []
     sec.run_review_queue_idor_suite(
-        CTX,
+        CTX if ctx is None else ctx,
         rec,
         results,
         seed_fn=api.seed if seed else None,
@@ -1914,6 +1914,29 @@ class TestReviewQueueIdorSuite:
         assert not [c for c in api.calls if c[1] != "A"]
         assert harness.hard_failures(results) == rec.rows
         assert len(api.cleaned) == 1
+
+    def test_a_claimer_refused_under_strict_isolation_is_skipped(self):
+        """#3027: the seeded claimer is unscoped, so on a stack that refuses an
+        unscoped non-admin every profile it is refused its own item. That is
+        reported as skipped with the reason, and no leak check runs."""
+        api = _FakeReviewApi(status={("getReviewItem", "A"): _FORBIDDEN})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["SKIP"]
+        assert "skipped: Strict isolation" in rec.rows[0]["detail"]
+        assert not [c for c in api.calls if c[1] != "A"]
+        assert harness.hard_failures(results) == []
+        assert len(api.cleaned) == 1
+
+    def test_a_timed_out_claimer_under_strict_isolation_is_still_an_error(self):
+        api = _FakeReviewApi(status={("getReviewItem", "A"): (0, "<request error: x>")})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, _ = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["ERROR"]
 
     def test_a_missing_table_output_is_a_skip_and_cleans_nothing(self):
         api = _FakeReviewApi(no_table=True)

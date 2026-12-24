@@ -1057,6 +1057,24 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
             why
             or f"claimer preview {st}, Home > Tasks {w_st}, item listed: {bool(work and key in work)}"
         )
+        reason = ctx.get("unscoped_denied")
+        if reason and not why and st in (401, 403):
+            # The seeded Annotators carry no allowedConfigVersions, and this stack
+            # refuses an unscoped non-admin every profile, so the claimer is
+            # refused its own item and no leak check could prove anything.
+            record(
+                results,
+                "getReviewItem",
+                "review-claimer(positive control)",
+                "SKIP",
+                False,
+                f"{SEC_REVIEW_IDOR}: skipped: {reason} - the unscoped claimer is "
+                f"refused its own item ({detail}), so the leak checks would prove "
+                "nothing and none were run",
+                outcome="SKIP",
+            )
+            print(f"  Claimer getReviewItem -> {st} (SKIP: {reason})")
+            return
         record(
             results,
             "getReviewItem",
