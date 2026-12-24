@@ -590,7 +590,7 @@ const terraformMessages = defineMessages<{
     defaultMessage:
       "{featureId} is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module (its catalog entry does not list ssm in hostValueSources). It can be installed on this host once a release of it reads host values from Parameter Store.",
     description:
-      'Body of the Not yet available for Terraform deployments notice, on a host deployed with Terraform. {featureId} is the extension ID, such as pii-anonymizer; ssm and hostValueSources are a value and a field name of the catalog, kept as written.',
+      'Body of the Not yet available for Terraform deployments notice, on a host deployed with Terraform. {featureId} is the extension ID, such as my-extension; ssm and hostValueSources are a value and a field name of the catalog, kept as written.',
   },
   unavailableHeader: {
     id: 'featurePage.terraform.unavailableHeader',

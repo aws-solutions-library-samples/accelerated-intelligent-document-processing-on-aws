@@ -25,12 +25,16 @@ import { configSchemaMessages } from '../config-schema-messages.generated';
 import { localizeConfigSchema } from '../localize-config-schema';
 import en from '../../../i18n/en.json';
 import frCA from '../../../i18n/fr-CA.json';
-
-const flatten = (catalog: Record<string, { message: string }>): Record<string, string> =>
-  Object.fromEntries(Object.entries(catalog).map(([id, entry]) => [id, entry.message]));
+import ko from '../../../i18n/ko.json';
 
 const schema = readConfigSchema() as Record<string, unknown>;
-const fr = createIntl({ locale: 'fr-CA', defaultLocale: 'en', messages: flatten(frCA), onError: () => undefined });
+// A fixture catalog that translates every schema message as "FR <English>", so these tests
+// hold the mechanism and not the content of fr-CA.json: a missing translation shows English
+// and never fails a job (.claude/skills/ui-i18n/SKILL.md).
+const FIXTURE: Record<string, string> = Object.fromEntries(
+  Object.values(configSchemaMessages).map((d) => [String(d.id), `FR ${String(d.defaultMessage)}`]),
+);
+const fr = createIntl({ locale: 'fr-CA', defaultLocale: 'en', messages: FIXTURE, onError: () => undefined });
 const english = createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
 
 const property = (root: Record<string, unknown>, ...path: string[]): Record<string, unknown> =>
@@ -66,25 +70,24 @@ describe('the configuration schema messages', () => {
 });
 
 describe('localizeConfigSchema', () => {
-  it('shows the French (Canada) text of the settings new in 0.7.0', () => {
+  it('shows the translated text of the settings new in 0.7.0: labels, help text, headings and options', () => {
     const localized = localizeConfigSchema(schema, fr);
     for (const path of [['use_aws_blueprints'], ['blueprint_service'], ['model_routing', 'require_lambda_hook']]) {
       const source = property(schema, ...path);
       const translated = property(localized, ...path);
-      expect(translated.title, path.join('.')).not.toBe(source.title);
-      expect(translated.description, path.join('.')).not.toBe(source.description);
+      expect(translated.title, path.join('.')).toBe(`FR ${String(source.title)}`);
+      expect(translated.description, path.join('.')).toBe(`FR ${String(source.description)}`);
     }
-    expect(property(localized, 'model_routing').sectionLabel).not.toBe(property(schema, 'model_routing').sectionLabel);
+    expect(property(localized, 'model_routing').sectionLabel).toBe(`FR ${String(property(schema, 'model_routing').sectionLabel)}`);
     const service = property(localized, 'blueprint_service').enumLabels as Record<string, string>;
-    expect(service['textract-insights']).toBe('Amazon Textract Insights');
-    expect(service['bedrock-data-automation']).not.toBe(
-      (property(schema, 'blueprint_service').enumLabels as Record<string, string>)['bedrock-data-automation'],
-    );
+    expect(service['textract-insights']).toBe('FR Amazon Textract Insights');
   });
 
-  it('translates every schema text the French catalog holds, and the catalog holds them all', () => {
-    const untranslated = Object.keys(configSchemaMessages).filter((id) => !(id in frCA));
-    expect(untranslated).toEqual([]);
+  it('leaves no schema translation in a catalog for a text the schema no longer has', () => {
+    for (const catalog of [frCA, ko]) {
+      const orphans = Object.keys(catalog).filter((id) => id.startsWith('configSchema.') && !(id in configSchemaMessages));
+      expect(orphans).toEqual([]);
+    }
   });
 
   it('keeps the English of a setting whose text differs from the catalogued English, or that the build does not know', () => {
@@ -106,7 +109,7 @@ describe('localizeConfigSchema', () => {
     expect(label).toBeDefined();
     const path = label!.path;
     expect(property(schema, ...path).title).toBeUndefined();
-    expect(property(localizeConfigSchema(schema, fr), ...path).title).toBe(flatten(frCA)[label!.id]);
+    expect(property(localizeConfigSchema(schema, fr), ...path).title).toBe(`FR ${label!.english}`);
   });
 
   it('returns the schema untouched under English', () => {
