@@ -144,6 +144,9 @@ class FakeEmbedder:
     model_id = "us.cohere.embed-v4:0"
 
     def __init__(self, fail_after: Optional[int] = None):
+        import threading
+
+        self._lock = threading.Lock()
         self.metering: Dict[str, Any] = {}
         self.calls = 0
         self.fail_after = fail_after
@@ -163,13 +166,14 @@ class FakeEmbedder:
         return [x / n for x in vec]
 
     def _count(self) -> None:
-        self.calls += 1
-        if self.fail_after is not None and self.calls > self.fail_after:
-            raise RuntimeError("throttled")
-        key = "SectionVectors/bedrock/us.cohere.embed-v4:0"
-        units = self.metering.setdefault(key, {"requests": 0, "inputTokens": 0})
-        units["requests"] += 1
-        units["inputTokens"] += 1000
+        with self._lock:
+            self.calls += 1
+            if self.fail_after is not None and self.calls > self.fail_after:
+                raise RuntimeError("throttled")
+            key = "SectionVectors/bedrock/us.cohere.embed-v4:0"
+            units = self.metering.setdefault(key, {"requests": 0, "inputTokens": 0})
+            units["requests"] += 1
+            units["inputTokens"] += 1000
 
     def embed(self, *, text=None, image_bytes=None, input_type) -> List[float]:
         self._count()

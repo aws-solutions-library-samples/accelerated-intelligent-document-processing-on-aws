@@ -52,7 +52,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 if TYPE_CHECKING:
@@ -81,6 +83,8 @@ NEVER_EXPIRES = 9_999_999_999
 #: created; the root template's ``SectionVectorIndex`` declares the same list.
 NON_FILTERABLE_KEYS = ("document_id", "page_ids")
 
+#: Sections embedded at once. Each is one Bedrock call per embedded page.
+EMBED_WORKERS = 8
 #: Vectors per PutVectors or DeleteVectors call (the service limit).
 BATCH_SIZE = 500
 #: Results per QueryVectors page (the service limit).
@@ -223,6 +227,7 @@ class SectionEmbedder:
         self.region = region or os.environ.get("AWS_REGION")
         self.model_id = model_id(self.region)
         self._bedrock = bedrock_client
+        self._lock = threading.Lock()
         self.metering: Dict[str, Any] = {}
 
     @property
@@ -231,11 +236,12 @@ class SectionEmbedder:
 
     @property
     def bedrock(self) -> Any:
-        if self._bedrock is None:
-            from idp_common.bedrock.client import BedrockClient
+        with self._lock:
+            if self._bedrock is None:
+                from idp_common.bedrock.client import BedrockClient
 
-            self._bedrock = BedrockClient(region=self.region, metrics_enabled=False)
-        return self._bedrock
+                self._bedrock = BedrockClient(region=self.region, metrics_enabled=False)
+            return self._bedrock
 
     def _meter(self, input_tokens: Optional[int]) -> None:
         from idp_common import utils
@@ -246,7 +252,8 @@ class SectionEmbedder:
             units["inputTokens"] = input_tokens
             units["totalTokens"] = input_tokens
         key = embedding_metering_key(METERING_CONTEXT, self.model_id)
-        self.metering = utils.merge_metering_data(self.metering, {key: units})
+        with self._lock:
+            self.metering = utils.merge_metering_data(self.metering, {key: units})
 
     def embed(
         self,
@@ -364,15 +371,28 @@ def build_section_records(
     embedder: SectionEmbedder,
     expires_at: int,
 ) -> List[Dict[str, Any]]:
-    """One PutVectors record per section of ``document`` that has an image."""
-    records: List[Dict[str, Any]] = []
+    """One PutVectors record per section of ``document`` that has an image.
+
+    Sections are embedded :data:`EMBED_WORKERS` at a time. The first failure is
+    raised once every started call has finished, so the metering of every call that
+    was made is in ``embedder.metering``.
+    """
     object_key = document.input_key or document.id
     doc = document_hash(object_key)
-    for section in document.sections or []:
-        page_ids = [str(p) for p in (section.page_ids or [])]
-        if not page_ids:
-            continue
-        vector = embedder.embed_section(document, page_ids, cfg)
+    sections = [
+        (section, [str(p) for p in (section.page_ids or [])])
+        for section in document.sections or []
+    ]
+    sections = [(section, page_ids) for section, page_ids in sections if page_ids]
+    with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as pool:
+        futures = [
+            pool.submit(embedder.embed_section, document, page_ids, cfg)
+            for _, page_ids in sections
+        ]
+    # Leaving the block waited for every call; .result() re-raises the first error.
+    vectors = [future.result() for future in futures]
+    records: List[Dict[str, Any]] = []
+    for (section, page_ids), vector in zip(sections, vectors):
         if vector is None:
             logger.warning(
                 "Section vectors: section %s of %s has no page image; not stored",
