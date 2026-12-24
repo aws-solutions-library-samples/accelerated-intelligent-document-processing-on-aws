@@ -2621,13 +2621,20 @@ result = client.config.bootstrap(
 
 ### config.delete()
 
-Delete a configuration profile, together with its revision history.
+Delete a configuration profile, together with its revision history and the Blueprint
+mode project it owns. The project handling is the Web UI's delete's: a Bedrock Data Automation or Textract
+Insights project the profile links is deleted when this deployment created it for that
+profile and no other profile links it, and then the blueprints this stack created for it
+that no other project uses. Unlike the Web UI, it does not refuse a stack-managed profile, or a profile a configuration prefix mapping or attribute mapping still names.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to delete
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigDeleteResult` with `success`, `deleted_version`, and `error`
+**Returns:** `ConfigDeleteResult` with `success`, `deleted_version` and `error`, and for
+the linked project `message` (what happened to it, as the Web UI words it, or `None` when
+the profile links none), `project_arn`, `project_deleted`, `blueprints_deleted` and
+`blueprints_kept` (blueprint ARNs)
 
 ```python
 result = client.config.delete("old-profile")
@@ -2692,8 +2699,11 @@ as `bda_orphaned_blueprint_arns`.
 sync, with a direction that is not one. It deletes every blueprint carrying the stack's
 name prefix that the named profile's classes do not account for, **account-wide**, which
 is what makes it the only thing that can reach a blueprint no project-scoped read can
-see. Because the scope is the account and the survivors are decided by the profile you
-name, naming the wrong profile deletes live blueprints. It reports
+see. A blueprint that another project uses (one a profile links, or one this deployment
+created and still records) is kept, and when that cannot be read nothing is deleted and
+`success` is False. Because the scope is the account and the survivors are otherwise
+decided by the profile you name, naming the wrong profile can still delete blueprints you
+wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
 processes no classes. It returns `success=False` without deleting anything unless the
 profile **exists** — a name that is not a profile is refused, and so is having none at

@@ -292,6 +292,34 @@ class ConfigDeleteResult(BaseModel):
         description="The configuration profile that was deleted"
     )
     error: Optional[str] = Field(default=None, description="Error message if failed")
+    message: Optional[str] = Field(
+        default=None,
+        description=(
+            "What happened to the profile's linked Blueprint mode project, as the "
+            "web UI reports it; None when the profile links none"
+        ),
+    )
+    project_arn: Optional[str] = Field(
+        default=None,
+        description="The Bedrock Data Automation or Textract Insights project the profile linked",
+    )
+    project_deleted: bool = Field(
+        default=False,
+        description=(
+            "Whether that project was deleted: only when this deployment created it "
+            "for the profile and no other profile links it"
+        ),
+    )
+    blueprints_deleted: List[str] = Field(
+        default_factory=list, description="ARNs of the project's blueprints deleted"
+    )
+    blueprints_kept: List[str] = Field(
+        default_factory=list,
+        description=(
+            "ARNs of the project's blueprints left in place: not created by this "
+            "stack, used by another project, or not deleted"
+        ),
+    )
 
 
 class ConfigBootstrapResult(BaseModel):

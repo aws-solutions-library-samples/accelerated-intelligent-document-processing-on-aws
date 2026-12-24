@@ -79,7 +79,7 @@ The Agent Analysis feature implements a security-first design:
 - **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
 - **Table Descriptions From the Active Profile**: The agent describes the document classes, tables and attribute names of the active configuration profile, whatever the user's scope. The description holds no document data, and the rows a query returns stay limited as above
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
-- **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
+- **Session Management**: The agent's Code Interpreter session is stopped when the agent's answer ends, whether it succeeded or failed, rather than left to its timeout; the next question starts a new one
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
 - **Audit Trail**: Comprehensive logging and monitoring for security reviews
 
@@ -112,7 +112,34 @@ and AWS endpoints other than those listed were not tested; another region may di
 
 To re-measure, run `make stacktest-sandbox-network` (it needs no stack, and creates
 and deletes its own bucket). It prints a pass/fail table against the posture above
-and exits 1 if the posture has changed.
+and exits 1 if the posture has changed. That table describes the session itself, as
+measured by fixed code that runs without the guard described next.
+
+#### What the agent's code can do in a session
+
+The analytics agent's Python runs only after two layers:
+
+1. **A check on the code's text.** Before the code is sent, the solution reads it and
+   refuses code that imports anything outside a list of data, charting and
+   standard-library computation modules, reads or writes any file other than a
+   literal file name in the working directory, or uses dynamic lookup, evaluation,
+   type annotations that are not plain type names, or the functions that evaluate
+   annotations. Refused code is returned to the agent with the reason, so it can
+   rewrite it.
+2. **A guard in the session's Python process.** Every call the agent makes starts by
+   installing an audit hook in the session's Python process, which then refuses,
+   whatever the code says: starting a process or running a shell command, opening a
+   socket or resolving a host name (so the code has no network access at all,
+   including to Amazon S3 and the instance metadata address), loading native code
+   through `ctypes`, reading `/proc`, `/sys` and `/dev`, writing outside the working
+   and temporary directories, and writing a file Python would import. The data and
+   charting libraries are loaded before the hook is added, so charts, tables and
+   statistics work as before. If the guard cannot be installed, the code does not
+   run.
+
+The text check reads only text, and the guard works inside the process the code runs
+in, so neither is an isolation boundary on its own. The boundary is the Code
+Interpreter session, which holds no credentials, as measured above.
 
 ### Data Flow
 
@@ -180,8 +207,11 @@ The analytics agent has access to four specialized tools:
   changes a pandas or matplotlib setting that loads code by name is returned to the
   agent with an error instead of being run
 - **What the check is**: a check on the code's text, not a sandbox boundary. A
-  construction it does not recognise still runs, and what running code can reach is
-  set by the Code Interpreter session (see
+  construction it does not recognise still runs. While the code runs, a guard in the
+  session's Python process refuses processes, network access, native code and files
+  outside the working directory whatever the code says (see
+  [What the agent's code can do in a session](#what-the-agents-code-can-do-in-a-session)),
+  and the session itself is set by the Code Interpreter (see
   [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)).
   The session holds only the result of the caller's own query
 - **Output**: JSON-formatted charts and tables for web display

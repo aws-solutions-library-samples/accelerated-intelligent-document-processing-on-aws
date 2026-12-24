@@ -908,11 +908,15 @@ A Terraform deployment does not need any of this: its module waits before it del
 the roles (see
 [Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)).
 
-### Monaco editor CDN egress (browser-only consideration)
+### Monaco editor (served with the web UI)
 
-`cdn.jsdelivr.net` is the second host the **browser** — never a Lambda — must be able to reach. `@monaco-editor/react` does not bundle the editor: it fetches `https://cdn.jsdelivr.net/npm/monaco-editor@<version>/min/vs` on first use, and it is the one cross-origin script source the CSP allows (`script-src`). With no browser route to it, the six surfaces built on Monaco render **blank** while the rest of the UI works normally — Configuration, Pricing, Model limits, the JSON-schema preview, the page-text editor, and the document viewer's markdown/JSON pane. The browser console shows a failed request to `cdn.jsdelivr.net`, not a CSP violation.
-
-A genuinely air-gapped deployment therefore either allows that host through the corporate proxy or self-hosts Monaco out of the Web UI bucket (`loader.config({ paths: { vs: ... } })`), which would also let the CDN source be dropped from the CSP.
+The code editor behind six surfaces (Configuration, Pricing, Model limits, the
+JSON-schema preview, the page-text editor, and the document viewer's markdown/JSON
+pane) is served from the web UI's own origin, like the rest of the UI: the UI build
+copies the Monaco editor package into `monaco/vs/` beside `index.html`, and the
+editor loads from there. So the browser needs no route to a public content delivery
+network for it, and the content security policy names no third-party script or
+style source.
 
 ### WorkSpaces option (testing)
 

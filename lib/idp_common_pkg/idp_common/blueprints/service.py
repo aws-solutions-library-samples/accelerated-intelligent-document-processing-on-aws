@@ -3187,8 +3187,24 @@ class BlueprintService:
 
         try:
             # Get all blueprints with our prefix from BDA (account-wide, not project-specific)
+            # `<stack>-`, as the blueprints are named (and as the profile delete
+            # lists them): the bare stack name also matches another stack whose
+            # name starts with this one's. Strict, so a listing that failed is
+            # reported as a failed cleanup rather than as no orphans (#3030).
+            if not self.blueprint_name_prefix:
+                return {
+                    "success": False,
+                    "message": (
+                        "The stack name is not known, so this stack's blueprints "
+                        "cannot be told apart; no blueprint was deleted"
+                    ),
+                    "deleted_count": 0,
+                    "failed_count": 0,
+                    "details": [],
+                }
+            # A failed listing raises into the "Cleanup failed" answer below.
             all_bda_blueprints = self.blueprint_creator.list_all_blueprints_with_prefix(
-                self.blueprint_name_prefix
+                f"{self.blueprint_name_prefix}-", strict=True
             )
 
             if not all_bda_blueprints:
@@ -3235,6 +3251,43 @@ class BlueprintService:
                         break
                 if is_orphaned:
                     orphaned_blueprints.append(blueprint)
+
+            # A blueprint another project associates is not an orphan, whatever the
+            # named profile's classes say: another profile's project, or one this
+            # deployment created and still tracks (#3030). The same rule the
+            # profile delete applies, read the same way; when it cannot be read,
+            # nothing is deleted. This listing found no BDA blueprint at all until
+            # #3030 corrected its parameter, so the rule arrives with it.
+            if orphaned_blueprints:
+                from idp_common.blueprints.profile_delete import (
+                    blueprints_in_use_elsewhere,
+                )
+
+                try:
+                    in_use = blueprints_in_use_elsewhere(
+                        self.config_manager,
+                        self.dataAutomationProjectArn,
+                        region=getattr(self, "region", None),
+                    )
+                except Exception as e:  # noqa: BLE001 - fail closed
+                    logger.warning(
+                        f"Could not read which blueprints the other projects use: {e}"
+                    )
+                    return {
+                        "success": False,
+                        "message": (
+                            "Could not read which blueprints the other projects "
+                            "use, so no blueprint was deleted"
+                        ),
+                        "deleted_count": 0,
+                        "failed_count": 0,
+                        "details": [],
+                    }
+                orphaned_blueprints = [
+                    bp
+                    for bp in orphaned_blueprints
+                    if bp.get("blueprintArn") not in in_use
+                ]
 
             logger.info(
                 f"Found {len(orphaned_blueprints)} orphaned blueprints to delete"
