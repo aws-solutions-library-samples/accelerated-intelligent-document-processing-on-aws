@@ -3,8 +3,9 @@
 
 """The leaf values of a section result, and the fields a draft changed.
 
-A light module: the standard library and :mod:`idp_common.field_diff` only, so a
-step that compares a reviewer's draft with a section result can import it without
+A light module: the standard library at import, and :mod:`idp_common.field_diff`
+(which loads ``idp_common.evaluation``) when ``changed_fields`` is first called, so
+a step that compares a reviewer's draft with a section result can use it without
 the review-queue service.
 
 A path is written in the grammar of :mod:`idp_common.field_paths`

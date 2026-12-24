@@ -927,6 +927,30 @@ class TestMergeMatchesRows:
         assert merged.positional == ["Lines"]
         assert new["Lines"] == [*_rows(1), {"Id": "r3", "Amount": 30}, *_rows(3)]
 
+    def test_a_list_too_long_to_align_falls_back_and_says_so(self, monkeypatch):
+        """Beyond the alignment cap the rows are paired by position even when both
+        sides hold as many rows, so a removal plus an addition is a guess there."""
+        from idp_common import field_diff
+
+        monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 4)
+        draft = [*_rows(1, 3, 4, 5), {"Id": "r9", "Amount": 9}]
+
+        merged, new = self._merge(_rows(1, 2, 3, 4, 5), draft)
+
+        assert merged.positional == ["Lines"]
+        # By position, as before rows were matched.
+        assert new["Lines"] == draft
+
+    def test_a_long_list_with_one_side_only_changed_is_still_matched(self, monkeypatch):
+        from idp_common import field_diff
+
+        monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 1)
+
+        merged, new = self._merge(_rows(1, 2, 3), _rows(1))
+
+        assert merged == ([], ["Lines[1]", "Lines[2]"], [])
+        assert new["Lines"] == _rows(1, 2, 3)
+
     def test_in_place_edits_are_merged_as_before(self):
         draft = _rows(1, 2, 3)
         draft[1]["Amount"] = 20

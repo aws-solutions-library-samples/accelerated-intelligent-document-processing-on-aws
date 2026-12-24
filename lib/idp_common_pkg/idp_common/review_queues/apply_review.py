@@ -42,7 +42,7 @@ from typing import (
 from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
-from idp_common.field_diff import row_gaps
+from idp_common.field_diff import row_gaps_capped
 from idp_common.field_paths import FieldPathError, set_path
 from idp_common.field_values import _is_under
 from idp_common.run_plan.clearing import recount
@@ -228,8 +228,9 @@ def merge_corrections(base: Any, draft: Any, new: Any) -> MergedCorrections:
     reviewer changed is set on the row of the new result at the same position in
     the base, which the new result has when it holds as many rows as the base.
     When a list's rows cannot be matched that way (the reviewer removed or added
-    rows and changed others between the same two unchanged rows, or the new result
-    holds a different number of rows), its corrections are set by position, leaf by
+    rows and changed others between the same two unchanged rows, the list has too
+    many changed rows to align (``field_diff.MAX_ALIGNMENT_CELLS``), or the new
+    result holds a different number of rows), its corrections are set by position, leaf by
     leaf, as they were before rows were matched, and the list's path is returned
     in ``positional``.
 
@@ -283,18 +284,21 @@ class _Merge:
         self._by_leaf(before, after, path)
 
     def _walk_list(self, before: list, after: list, new: Any, path: str) -> None:
-        gaps = row_gaps(before, after)
+        gaps, capped = row_gaps_capped(before, after)
         edited = [
             (b, a) for gb, ga in gaps if len(gb) == len(ga) for b, a in zip(gb, ga)
         ]
         moved = any(len(gb) != len(ga) for gb, ga in gaps)
-        if not moved:
+        # Too many rows to align: the rows of the one gap are paired by position, a
+        # guess whatever their counts.
+        guessed = capped and any(gb and ga for gb, ga in gaps)
+        if not moved and not guessed:
             # Rows changed in place only, so the base and the draft index every row
             # alike: the corrections go where they always went.
             for b, a in edited:
                 self.walk(before[b], after[a], _child(new, b), f"{path}[{b}]")
             return
-        uneven = any(gb and ga and len(gb) != len(ga) for gb, ga in gaps)
+        uneven = guessed or any(gb and ga and len(gb) != len(ga) for gb, ga in gaps)
         same_rows = isinstance(new, list) and len(new) == len(before)
         if uneven or (edited and not same_rows):
             self._by_leaf(before, after, path)

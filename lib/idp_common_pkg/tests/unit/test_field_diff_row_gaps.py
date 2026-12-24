@@ -10,7 +10,8 @@ not say which row became which (#3042). ``aligned_rows`` is built from them.
 
 import pytest
 
-from idp_common.field_diff import aligned_rows, row_gaps
+from idp_common import field_diff
+from idp_common.field_diff import aligned_rows, row_gaps, row_gaps_capped
 
 pytestmark = pytest.mark.unit
 
@@ -48,3 +49,13 @@ def test_aligned_rows_pairs_each_gap_by_position(before, after):
         expected += [(None, a) for a in gap_a[paired:]]
 
     assert aligned_rows(before, after) == expected
+
+
+def test_rows_too_many_to_align_are_one_gap_and_say_so(monkeypatch):
+    monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 4)
+
+    assert row_gaps_capped([0, 1, 2, 3, 4], [0, 2, 3, 4, 9]) == (
+        [([1, 2, 3, 4], [1, 2, 3, 4])],
+        True,
+    )
+    assert row_gaps_capped([0, 1, 2], [0, 2]) == ([([1], [])], False)

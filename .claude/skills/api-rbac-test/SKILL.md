@@ -24,9 +24,11 @@ complementary layers that share one source of truth:
 > or `TenantGrantSource` `IdpClaim` or `Api`, an unscoped non-admin is refused every
 > profile. The harness reads the mode (`detect_unscoped_denial`, through the SDK's
 > tenancy operations, so a Terraform host's contract counts) and then gives every
-> non-Admin user it signs in, the review-queue IDOR Annotators included, a
-> UsersTable row scoped to `MATRIX_SCOPE` (`["*"]`, every profile) with a `SUB#`
-> pointer (`seed_matrix_scopes`); teardown removes them. The matrix, the
+> non-Admin user it signs in whose scope is not itself under test, the review-queue
+> IDOR Annotators included, `MATRIX_SCOPE` (`["*"]`, every profile): a UsersTable
+> row with a `SUB#` pointer (`seed_matrix_scopes`), or, for the Annotator, on its
+> test-set row. The scoped Author and the scoped Reviewer keep their own scopes.
+> Teardown removes the rows. The matrix, the
 > profile-create arms and the IDOR suite are then judged as on an `Off` stack,
 > except for an operation whose entry declares `strict_refusal:`
 > (`admin_only`: Admin-only under tenant isolation; `unrecorded_object`: the cell's

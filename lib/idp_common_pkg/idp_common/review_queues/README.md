@@ -651,9 +651,11 @@ whose rows cannot be matched that way falls back to the merge by position, leaf 
 leaf, and its path is returned in `positional` and recorded as `positional_paths`
 (with an `event=review_merge_positional` warning): a gap between two unchanged rows
 with a different number of rows on each side (the reviewer removed or added rows and
-changed others next to them, so which row became which is a guess), or a new result
-holding a different number of rows than the base when a row was changed. A list whose
-rows were only changed in place is merged by position, as it always was. Setting a
+changed others next to them, so which row became which is a guess), a list with too
+many rows between its unchanged head and tail to align (`field_diff.MAX_ALIGNMENT_CELLS`,
+`row_gaps_capped`), whose rows are then paired by position whatever their counts, or
+a new result holding a different number of rows than the base when a row was changed.
+A list whose rows were only changed in place is merged by position, as it always was. Setting a
 value changes no list's length, so merging again gives the same result. An alert or a missing
 required field counts as answered when it is on an applied path, under it or over
 it. A base copy that is missing reads as empty; any other read error fails the step.

@@ -584,9 +584,10 @@ def matrix_scope_principals():
 
     Every principal the harness signs in except the Admin, whom no tenant rule
     restricts (and whom ``upload_resolver`` holds to a scope row it finds), the
-    scoped Author, whose own row is the scope under test, and the Annotator, whose
-    test-set row carries it (:func:`_seed_annotator_scope`). The review-queue IDOR
-    users are scoped when that suite seeds them.
+    scoped Author and the scoped Reviewer, whose own rows are the scopes under
+    test, and the Annotator, whose test-set row carries it
+    (:func:`_seed_annotator_scope`). The review-queue IDOR users are scoped when
+    that suite seeds them.
     """
     return [
         p for p in (*MATRIX_PRINCIPALS, USER_B) if p not in (ADMIN_ROLE, ANNOTATOR_ROLE)

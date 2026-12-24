@@ -34,11 +34,14 @@ __all__ = [
     "aligned_rows",
     "diff_field_values",
     "row_gaps",
+    "row_gaps_capped",
 ]
 
 #: The most row comparisons a list alignment makes (rows left after the unchanged
 #: head and tail are set aside, before times after). Beyond it the remaining rows
-#: are paired by position, so an edit history entry costs bounded time.
+#: are one gap, paired by position, so an edit history entry costs bounded time.
+#: :func:`row_gaps_capped` says when that happened, for a caller that writes values
+#: and so cannot take a positional pairing as a match.
 MAX_ALIGNMENT_CELLS = 250_000
 
 _ABSENT = object()
@@ -152,7 +155,17 @@ def row_gaps(before: list, after: list) -> list:
     number on each side is rows changed in place. A gap with a different number on
     each side does not say which row became which: pairing it by position is a
     guess, which an edit history can afford and a step that writes values cannot.
+    Nor can such a step take the one gap left beyond :data:`MAX_ALIGNMENT_CELLS` as
+    rows changed in place, whatever its counts: :func:`row_gaps_capped` says when
+    the rows were not aligned.
     """
+    return row_gaps_capped(before, after)[0]
+
+
+def row_gaps_capped(before: list, after: list) -> tuple:
+    """:func:`row_gaps`, and whether the rows between the unchanged head and tail
+    were too many to align (:data:`MAX_ALIGNMENT_CELLS`), so that they are one gap
+    paired by position rather than matched by content."""
     ids_b = [_row_identity(r) for r in before]
     ids_a = [_row_identity(r) for r in after]
     n, m = len(ids_b), len(ids_a)
@@ -170,7 +183,8 @@ def row_gaps(before: list, after: list) -> list:
     mid_a = list(range(head, m - tail))
 
     matches: list = []
-    if mid_b and mid_a and len(mid_b) * len(mid_a) <= MAX_ALIGNMENT_CELLS:
+    capped = len(mid_b) * len(mid_a) > MAX_ALIGNMENT_CELLS
+    if mid_b and mid_a and not capped:
         rows, cols = len(mid_b), len(mid_a)
         table = [[0] * (cols + 1) for _ in range(rows + 1)]
         for i in range(rows - 1, -1, -1):
@@ -198,4 +212,4 @@ def row_gaps(before: list, after: list) -> list:
         if gap_b or gap_a:
             gaps.append((gap_b, gap_a))
         prev_b, prev_a = b_match, a_match
-    return gaps
+    return gaps, capped

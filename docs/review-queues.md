@@ -262,7 +262,8 @@ it was placed in the queue, and extracts again each section that needs it:
   new result, and a value you changed in another row is set on that row of the new
   result, not on whichever row now sits at its position. When the rows cannot be
   matched that way (you removed or added rows and also changed rows next to them,
-  or the new extraction has a different number of rows), the list's corrections
+  the list is too long to compare row by row, or the new extraction has a
+  different number of rows), the list's corrections
   are set by position, and the section's review record names the list under
   `positional_paths`.
 - **A section that was extracted again is not confirmed by a reviewer**, because
