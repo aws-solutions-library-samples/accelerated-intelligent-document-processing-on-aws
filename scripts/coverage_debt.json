@@ -845,6 +845,7 @@
         "idp_sdk/_core/terraform_deploy.py": 93.19,
         "idp_sdk/_core/terraform_migrate.py": 95.21,
         "idp_sdk/_core/terraform_stack.py": 100.0,
+        "idp_sdk/_core/textract_insights_cleanup.py": 80.81,
         "idp_sdk/_core/ui_api.py": 60.0,
         "idp_sdk/_core/upgrade.py": 89.86,
         "idp_sdk/_core/webui_bundle.py": 96.95,

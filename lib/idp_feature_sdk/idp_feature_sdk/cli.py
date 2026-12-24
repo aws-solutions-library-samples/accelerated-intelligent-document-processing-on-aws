@@ -271,9 +271,14 @@ def build(project_dir: Path) -> None:
     "make_public",
     is_flag=True,
     default=False,
-    help="Upload objects with ACL=public-read. Required for Launch Stack URLs to "
-    "work without additional bucket policy. Your feature bucket's ACL settings "
-    "must permit this.",
+    help="Make this extension's artifacts readable without credentials, through a "
+    "bucket-policy statement scoped to its [<prefix>/]extensions/<featureId>/ "
+    "prefix (no object ACLs). Required for Launch Stack URLs and AWS Marketplace "
+    "listings. A bucket this command creates is set up for it; an existing "
+    "--bucket-basename bucket whose Block Public Access blocks public policies "
+    "is refused before anything is uploaded, and is never changed. The grant "
+    "stays until its IdpPublicRead<hash> statement is removed from the bucket "
+    "policy: a later publish without --public does not withdraw it.",
 )
 @click.option(
     "--register-with-simulator",
@@ -370,8 +375,10 @@ def publish(
     "appended automatically (auto-generated as "
     "idp-accelerator-artifacts-<account>-<region> and created if not "
     "provided). Matches `idp-cli` / `publish`. Private by default; pass "
-    "--public to grant public read on the `packs/*`/`host/*` prefixes for "
-    "CROSS-ACCOUNT deploys. Without --public the bucket is left untouched.",
+    "--public to grant public read on the pack's "
+    "[<prefix>/]extensions/<featureId>/ prefix (and `host/*` on the default "
+    "artifacts bucket) for CROSS-ACCOUNT deploys. Without --public the bucket "
+    "is left untouched.",
 )
 @click.option(
     "--prefix",
@@ -394,13 +401,14 @@ def publish(
     "make_public",
     is_flag=True,
     default=False,
-    help="Make the published artifacts world-readable on the `packs/*` and "
-    "`host/*` prefixes (relaxes BlockPublicPolicy/RestrictPublicBuckets and "
-    "applies a public-read bucket policy). ONLY needed to share artifacts for "
-    "CROSS-ACCOUNT / Quick-Create pack deploys, where the deploying account "
-    "fetches the wrapper template via anonymous HTTPS. Default: private "
-    "(same-account). A pre-existing bucket's Block Public Access settings are "
-    "never weakened unless this flag is set.",
+    help="Make the pack's artifacts, wrapper included, readable without "
+    "credentials, through a bucket-policy statement scoped to its "
+    "[<prefix>/]extensions/<featureId>/ prefix (no object ACLs); on the default "
+    "artifacts bucket also `host/*`. ONLY needed for CROSS-ACCOUNT / "
+    "Quick-Create pack deploys, where the deploying account fetches the wrapper "
+    "template via anonymous HTTPS. Default: private (same-account). An existing "
+    "--bucket-basename bucket's Block Public Access is never changed; one that "
+    "blocks public policies is refused.",
 )
 @image_build_options
 def publish_pack_cmd(
@@ -570,12 +578,13 @@ def publish_pack_cmd(
     "make_public",
     is_flag=True,
     default=False,
-    help="Make the auto-created artifacts bucket world-readable on the "
-    "`packs/*` and `host/*` prefixes (disables Block Public Access for "
-    "bucket policies). ONLY needed to share published artifacts for "
-    "CROSS-ACCOUNT pack deploys. Default: private (same-account). A "
-    "pre-existing bucket's Block Public Access settings are never "
-    "weakened unless this flag is set.",
+    help="Make the published artifacts readable without credentials: the "
+    "pack's [<prefix>/]extensions/<featureId>/ prefix and, with --build "
+    "accelerator|all, the --host-artifacts-prefix, through bucket-policy "
+    "statements (no object ACLs). ONLY needed to share published artifacts for CROSS-ACCOUNT pack "
+    "deploys. Default: private (same-account). An existing --bucket-basename "
+    "bucket's Block Public Access is never changed; one that blocks public "
+    "policies is refused.",
 )
 @click.option(
     "--terraform",
@@ -753,6 +762,7 @@ def deploy_pack_cmd(
                     artifacts_prefix=host_artifacts_prefix,
                     region=region,
                     console=console,
+                    make_public=make_public,
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")
@@ -972,8 +982,9 @@ def terraform_deploy_options(command):
     "make_public",
     is_flag=True,
     default=False,
-    help="Upload artifacts with ACL=public-read (used with --from-code; see "
-    "`publish`).",
+    help="Make the published artifacts readable without credentials, through a "
+    "bucket-policy statement scoped to the extension's prefix (used with "
+    "--from-code; see `publish`).",
 )
 @click.option(
     "--wait",

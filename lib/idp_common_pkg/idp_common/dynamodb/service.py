@@ -752,6 +752,7 @@ class DocumentDynamoDBService:
         self,
         dynamodb_client: Optional[DynamoDBClient] = None,
         table_name: Optional[str] = None,
+        client_config: Optional[Any] = None,
     ):
         """
         Initialize the DocumentDynamoDBService.
@@ -759,8 +760,12 @@ class DocumentDynamoDBService:
         Args:
             dynamodb_client: Optional DynamoDBClient instance. If not provided, a new one will be created.
             table_name: Optional DynamoDB table name. Used only if dynamodb_client is not provided.
+            client_config: Optional botocore ``Config`` for the client created
+                when ``dynamodb_client`` is not provided (see ``DynamoDBClient``).
         """
-        self.client = dynamodb_client or DynamoDBClient(table_name=table_name)
+        self.client = dynamodb_client or DynamoDBClient(
+            table_name=table_name, config=client_config
+        )
 
     def _generate_shard_info(self, queued_time: str) -> tuple[str, str]:
         """

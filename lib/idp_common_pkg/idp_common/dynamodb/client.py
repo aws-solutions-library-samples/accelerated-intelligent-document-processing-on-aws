@@ -141,13 +141,21 @@ class DynamoDBClient:
     for document CRUD operations without going through AppSync.
     """
 
-    def __init__(self, table_name: Optional[str] = None, region: Optional[str] = None):
+    def __init__(
+        self,
+        table_name: Optional[str] = None,
+        region: Optional[str] = None,
+        config: Optional[Any] = None,
+    ):
         """
         Initialize the DynamoDB client.
 
         Args:
             table_name: Optional DynamoDB table name. If not provided, will be read from TRACKING_TABLE env var.
             region: Optional AWS region. If not provided, will be read from AWS_REGION env var.
+            config: Optional botocore ``Config`` for the resource, such as one
+                with timeouts for a caller that must finish inside a short Lambda
+                timeout. Defaults to ``DYNAMODB_RETRY_CONFIG``.
         """
         self.table_name = table_name or os.environ.get("TRACKING_TABLE")
         self.region = (
@@ -167,7 +175,9 @@ class DynamoDBClient:
 
         try:
             self.dynamodb = boto3.resource(
-                "dynamodb", region_name=self.region, config=DYNAMODB_RETRY_CONFIG
+                "dynamodb",
+                region_name=self.region,
+                config=config if config is not None else DYNAMODB_RETRY_CONFIG,
             )
             self.table = self.dynamodb.Table(self.table_name)  # type: ignore[attr-defined]
         except Exception as e:

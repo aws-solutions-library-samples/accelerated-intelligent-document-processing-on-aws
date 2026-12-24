@@ -11744,7 +11744,7 @@ Resources:
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for this functions as it is called sychronously"
+    # checkov:skip=CKV_AWS_116: "DLQ not required: the workflow tracker calls this synchronously, and asynchronously only when short of time; the handler answers the failures it catches with a status code rather than an error, so those leave nothing for a DLQ, and a timeout or crash is logged by the function itself"
     Properties:
       PackageType: Image
       ImageUri: !Sub

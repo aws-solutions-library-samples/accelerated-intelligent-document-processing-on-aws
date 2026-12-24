@@ -180,6 +180,43 @@ def test_a_failed_state_read_keeps_the_crawler_waited_for():
     assert Throttled.reads >= 4
 
 
+def test_a_failed_first_state_read_is_retried_and_the_crawler_stopped():
+    """The read that decides whether to stop a crawler can fail too: the crawler is
+    read again during the wait, stopped once it reads RUNNING, and waited for to
+    READY, rather than reported and left running (#2981)."""
+
+    class FirstReadThrottled(FakeGlue):
+        reads = 0
+
+        def get_crawler(self, Name: str):  # noqa: N803
+            FirstReadThrottled.reads += 1
+            if FirstReadThrottled.reads == 1:
+                raise _ClientError("ThrottlingException")
+            return super().get_crawler(Name)
+
+    glue = FirstReadThrottled({"c": "RUNNING"}, polls_to_stop=1)
+    assert stop_crawlers(glue, ["c"], sleep=_no_sleep) == []
+    assert glue.stops == ["c"]
+    assert glue.states["c"] == "READY"
+
+
+def test_a_crawler_never_readable_is_reported_at_the_deadline():
+    """A crawler whose state cannot be read at all is waited for until the
+    deadline and reported then, never stopped blind."""
+
+    class Unreadable(FakeGlue):
+        def get_crawler(self, Name: str):  # noqa: N803
+            raise _ClientError("ThrottlingException")
+
+    ticks = iter(range(0, 10_000, 100))
+    glue = Unreadable({"c": "RUNNING"})
+    findings = stop_crawlers(
+        glue, ["c"], wait_seconds=300, sleep=_no_sleep, clock=lambda: next(ticks)
+    )
+    assert glue.stops == []
+    assert len(findings) == 1 and "state unreadable" in findings[0]
+
+
 def test_an_unreadable_nested_stack_does_not_stop_the_parents_crawler():
     from idp_sdk._core.glue_crawlers import stop_stack_crawlers
 
@@ -277,6 +314,40 @@ def test_without_a_findings_list_an_unreadable_stack_raises():
 
     with pytest.raises(_ClientError):
         stack_crawlers(Cfn(), "S1")
+
+
+def test_a_permanent_first_read_failure_is_reported_without_waiting():
+    """A refusal that waiting cannot change (no `glue:GetCrawler`, say) is a
+    finding at once, so the delete is not held for the whole budget (#2981)."""
+
+    class Denied(FakeGlue):
+        def get_crawler(self, Name: str):  # noqa: N803
+            self.calls.append(f"get:{Name}")
+            raise _ClientError("AccessDeniedException")
+
+    slept: List[float] = []
+    glue = Denied({"c": "RUNNING"})
+    findings = stop_crawlers(glue, ["c"], sleep=slept.append)
+    assert len(findings) == 1 and "AccessDeniedException" in findings[0]
+    assert glue.calls == ["get:c"]
+    assert glue.stops == []
+    assert slept == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "transient"),
+    [
+        (_ClientError("ThrottlingException"), True),
+        (_ClientError("InternalServiceException"), True),
+        (_ClientError("AccessDeniedException"), False),
+        (_ClientError("EntityNotFoundException"), False),
+        (Exception("Read timeout on endpoint URL"), True),
+        (Exception("An error occurred (ThrottlingException): slow down"), True),
+        (Exception("An error occurred (AccessDeniedException): no"), False),
+    ],
+)
+def test_which_read_failures_are_worth_waiting_on(exc, transient):
+    assert glue_crawlers._read_is_transient(exc) is transient
 
 
 #: A ``terraform show -json`` state holding the module's crawler, an awscc crawler
