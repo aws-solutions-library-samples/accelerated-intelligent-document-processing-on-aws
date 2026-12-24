@@ -204,6 +204,12 @@ describe('SectionEditor structure edits', () => {
     expect(lineItems(ctx().data)).toEqual([{ Description: null, Amount: null }]);
   });
 
+  it('offers the controls on an empty section even when the document opened filtered', async () => {
+    await setup({ defaultFilter: 'confidence-alerts' }, { document_class: { type: 'Invoice' }, inference_result: {} });
+    expect(screen.queryByText('Add field')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('are shown when Show Fields is set to All fields');
+  });
+
   it('fills in a section that has no inference_result at all', async () => {
     const { ctx } = await setup({}, { document_class: { type: 'Invoice' } });
     act(() => button('Add the fields of Document Data')!.click());

@@ -23,7 +23,8 @@
  * - **Confidence and boxes follow their row.** `explainability_info` is positional,
  *   so removing an item removes the same item there too; otherwise every row after
  *   it would show the confidence and bounding box of the row before it. An added
- *   item has no entry, so it shows neither.
+ *   item has no entry (one a removed row left past the end of the list is dropped), so
+ *   it shows neither.
  */
 
 import { derefLocal } from '../../utils/idpSchemaExtensions';
@@ -217,10 +218,24 @@ export const addListItem = (data: Json, root: Json, path: ValuePath): Json => {
   const node = schemaAt(root, path);
   const itemSchema = node?.items && typeof node.items === 'object' && !Array.isArray(node.items) ? resolve(node.items, root) : null;
   const item = emptyValueFor(itemSchema, root);
-  return {
+  let length = 0;
+  const next: Json = {
     ...data,
-    [key]: updateAt(data[key] ?? {}, path, (list) => (Array.isArray(list) ? [...list, item] : list)),
+    [key]: updateAt(data[key] ?? {}, path, (list) => {
+      if (!Array.isArray(list)) return list;
+      length = list.length;
+      return [...list, item];
+    }),
   };
+  // Entries past the end of the list (a row removed in the JSON Editor tab leaves its
+  // entry behind) would give the new item a confidence and a box it does not have.
+  if (data.explainability_info === undefined) return next;
+  const trim = (info: unknown): unknown =>
+    updateAt(info, path, (entries) => (Array.isArray(entries) && entries.length > length ? entries.slice(0, length) : entries));
+  const info = data.explainability_info;
+  if (Array.isArray(info) && info.length > 0) next.explainability_info = [trim(info[0]), ...info.slice(1)];
+  else if (isPlainObject(info)) next.explainability_info = trim(info);
+  return next;
 };
 
 /** The section result with item `index` of the list at `path` removed, and its explainability entry. */

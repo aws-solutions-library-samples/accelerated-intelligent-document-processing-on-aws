@@ -1049,7 +1049,8 @@ const SectionEditor = ({
       baselineChanges={baselineChanges}
       collapsedPaths={collapsedPaths}
       onToggleCollapse={handleToggleCollapse}
-      filterMode={filterMode}
+      // A section with no fields has nothing to filter, and its Show Fields menu is disabled.
+      filterMode={hasFieldValues ? filterMode : 'none'}
       displayPath={[]}
       valueLabel={valueLabels}
       structureEditing={structureEditing}
@@ -1058,7 +1059,7 @@ const SectionEditor = ({
   // Why the structure controls are not shown: a Show Fields filter hides them, or the
   // section's class schema cannot be read.
   let structureNote: React.ReactNode = null;
-  if (structureEditing && filterMode !== 'none') {
+  if (structureEditing && filterMode !== 'none' && hasFieldValues) {
     structureNote = (
       <Box variant="small" color="text-body-secondary">
         <FormattedMessage {...messages.structureFiltered} />

@@ -229,4 +229,14 @@ describe('structure edits', () => {
     expect(next.inference_result).toEqual({ Rows: [{ Tags: [null, null] }] });
     expect(introducedViolations(schema, { Rows: [] }, next.inference_result)).toEqual([]);
   });
+
+  it('gives an added item no confidence entry, even one a removed row left behind', () => {
+    const data = {
+      inference_result: { LineItems: [{ Description: 'A', Amount: 1 }] },
+      // Two entries for one row: the JSON Editor tab removed the second row only.
+      explainability_info: [{ LineItems: [{ Description: { confidence: 0.1 } }, { Description: { confidence: 0.9 } }] }],
+    };
+    const next = addListItem(data, INVOICE, ['LineItems']);
+    expect((next.explainability_info as Record<string, unknown>[])[0]).toEqual({ LineItems: [{ Description: { confidence: 0.1 } }] });
+  });
 });
