@@ -46,7 +46,9 @@ from dataclasses import dataclass
 #: runner's address: the monthly data allowance used up, and the request rate
 #: exceeded. Docker and BuildKit print them verbatim in the job log. Docker Hub's
 #: pull limit ("You have reached your unauthenticated pull rate limit") is not one
-#: of them: no job here pulls from Docker Hub, so seeing it means something changed.
+#: of them. The smoke job's one Docker Hub pull is the BuildKit image, which the
+#: BUILDKIT_IMAGE and IDP_REGISTRY_MIRRORS repository variables can move to a
+#: mirror, so a refusal there is left for a person to fix in that configuration.
 REGISTRY_LIMIT_MARKERS = (
     "toomanyrequests: Data limit exceeded",
     "toomanyrequests: Rate exceeded",

@@ -9,10 +9,9 @@ name: Rerun Registry-Limited Jobs
 # share addresses with every other GitHub customer, and a pull from one whose
 # address has used it up fails with "Data limit exceeded", or from a busy one with
 # "Rate exceeded", whatever the change. Retrying on the same runner cannot help,
-# and a rerun, on a new runner, passes. The
-# "Image Build Smoke" job is the one still exposed: its arm64 Lambda base images
-# exist on ECR Public only, and a fork pull request has no credentials to pull
-# them authenticated. ("DMN Engine Build and Tests" no longer pulls an image.)
+# and a rerun, on a new runner, passes. The "Image Build Smoke" job is the one
+# still exposed: its arm64 Lambda base images exist on ECR Public only, and a
+# fork pull request has no credentials to pull them authenticated. ("DMN Engine Build and Tests" no longer pulls an image.)
 #
 # What scripts/sdlc/rerun_registry_limited_jobs.py decides, and its bounds: it
 # reruns the failed jobs only when every failed job is one that pulls from ECR
@@ -62,7 +61,7 @@ jobs:
           sparse-checkout: scripts/sdlc/rerun_registry_limited_jobs.py
           sparse-checkout-cone-mode: false
 
-      - name: Rerun the run if ECR Public's data limit is its only failure
+      - name: Rerun the run if an ECR Public pull limit is its only failure
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}

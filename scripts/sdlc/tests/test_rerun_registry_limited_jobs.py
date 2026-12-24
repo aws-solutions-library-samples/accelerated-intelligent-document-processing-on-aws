@@ -138,7 +138,7 @@ def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
 @pytest.mark.parametrize(
     "log",
     [
-        # Docker Hub's pull limit: no job here pulls from Docker Hub.
+        # Docker Hub's pull limit, which the mirror variables address instead.
         b"toomanyrequests: You have reached your unauthenticated pull rate limit\n",
         # An AWS API throttle, which is not a registry refusal of the runner.
         b"botocore.exceptions.ClientError: (ThrottlingException) Rate exceeded\n",
@@ -249,6 +249,7 @@ def evaluate_job_condition(condition: str, workflow_run: dict) -> bool:
     expression fails here until this evaluator is taught the new form, rather than
     being evaluated wrongly.
     """
+    assert "||" not in condition and "!" not in condition, condition
     terms = [term.strip() for term in condition.split("&&")]
     prefix = "github.event.workflow_run."
     result = True
