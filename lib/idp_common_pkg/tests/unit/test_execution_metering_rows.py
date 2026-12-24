@@ -98,7 +98,7 @@ class TestMeteringRowsCarryTheExecution:
         _, first, _ = _write(_doc(ARN), execution_status="SUCCEEDED")
         _, second, _ = _write(_doc(ARN), execution_status="SUCCEEDED")
 
-        assert first.endswith("/batch_doc.pdf_exec_run-one_results.parquet")
+        assert first.endswith("/batch~2Fdoc.pdf_exec_run-one_results.parquet")
         assert first == second
 
     def test_without_an_execution_the_columns_are_null_and_names_stay_unique(self):
