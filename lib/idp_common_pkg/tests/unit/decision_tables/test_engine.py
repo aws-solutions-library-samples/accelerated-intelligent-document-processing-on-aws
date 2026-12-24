@@ -107,10 +107,17 @@ class TestFloatThresholds:
     """A float on a rule's threshold routes the way the rule reads (#2628)."""
 
     @staticmethod
-    def _one_input(entry):
+    def _one_input(entry, *, quantifier="", allowed_values=""):
         return _table(
             [_rule("r", [entry], ['"queue"'])],
-            inputs=[TableInput(id="i1", expression="confidence")],
+            inputs=[
+                TableInput(
+                    id="i1",
+                    expression="confidence",
+                    quantifier=quantifier,
+                    allowed_values=allowed_values,
+                )
+            ],
             outputs=[TableOutput(id="o1", name="outcome", default='"none"')],
         )
 
@@ -121,6 +128,23 @@ class TestFloatThresholds:
 
     def test_a_value_equal_to_the_literal_matches(self):
         result = evaluate(self._one_input("= 0.1"), {"confidence": 0.1})
+        assert result.matched_rule_id == "r"
+
+    def test_a_value_on_an_open_bound_does_not_match(self):
+        result = evaluate(self._one_input("(0.8..1]"), {"confidence": 0.8})
+        assert result.default_used is True
+
+    def test_any_reads_each_element_as_written(self):
+        above = self._one_input("> 0.8", quantifier="any")
+        equal = self._one_input("= 0.1", quantifier="any")
+
+        assert evaluate(above, {"confidence": [0.5, 0.8]}).default_used is True
+        assert evaluate(equal, {"confidence": [0.7, 0.1]}).matched_rule_id == "r"
+
+    def test_an_allowed_value_is_read_as_written(self):
+        result = evaluate(
+            self._one_input("-", allowed_values="0.1, 0.5"), {"confidence": 0.1}
+        )
         assert result.matched_rule_id == "r"
 
 
