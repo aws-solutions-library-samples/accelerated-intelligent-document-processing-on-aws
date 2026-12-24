@@ -1418,11 +1418,15 @@ def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
     """
     index, table, run_ids, install, clock, dispatched, aborted = timed_runs
     real_wait = index.wait
-    monkeypatch.setattr(
-        index,
-        "wait",
-        lambda futures, timeout=None: real_wait(futures, timeout=_REAL_WAIT_SECONDS),
-    )
+    # (timeout the module computed, the fake time it computed it from: this thread's
+    # last read, since the invokes already running advance the clock before the wait)
+    asked = []
+
+    def real_seconds_wait(futures, timeout=None):
+        asked.append((timeout, clock.last_read()))
+        return real_wait(futures, timeout=_REAL_WAIT_SECONDS)
+
+    monkeypatch.setattr(index, "wait", real_seconds_wait)
     stub = install(lambda call, n: 0)
     recording = stub.recording
     get_item = recording.get_item
@@ -1451,6 +1455,18 @@ def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
     pause_starts = (
         started + index.ABORT_WAIT_BUDGET_SECONDS - index.METRICS_START_PAUSE_SECONDS
     )
+    # The asynchronous group is empty here (15 batches, all within the concurrency),
+    # so every invoke's thread read the clock when it chose; a None would mean one
+    # did not, and the bound below could not be checked for it.
+    assert all(at is not None for _, at in starts), starts
+    # The grace the module computed for the wait, which the real allowance above
+    # replaces: until the pause, plus the connect bound.
+    assert [timeout for timeout, _ in asked] == [
+        pytest.approx(
+            max(0.0, pause_starts - now) + index.ABORT_INVOKE_CONNECT_TIMEOUT_SECONDS
+        )
+        for _, now in asked
+    ], asked
     sync = [at for kind, at in starts if kind == "RequestResponse"]
     late = [at for kind, at in starts if kind == "Event"]
     assert set(kind for kind, _ in starts) <= {"RequestResponse", "Event"}
