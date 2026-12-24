@@ -695,7 +695,8 @@ def _install(
     # The BDA sweep paces its deletes; nothing here is waiting on AWS.
     monkeypatch.setattr(cbd.time, "sleep", lambda *_a, **_k: None)
 
-    # Only the diagnostics sweep reads SOURCE_BUCKET as its target store. For the
+    # Only the diagnostics and Lambda ENI sweeps read SOURCE_BUCKET as their
+    # target store. For the
     # stack sweep an unset value keeps the retention-marker read out of the way,
     # which is a separate handler and a separate claim.
     if sweep in ("cleanup_stale_ci_diagnostics", "cleanup_stale_lambda_enis"):

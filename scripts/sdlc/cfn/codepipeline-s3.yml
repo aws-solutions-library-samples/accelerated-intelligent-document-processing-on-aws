@@ -1208,9 +1208,11 @@ Resources:
             Action:
               - 's3:ListAllMyBuckets'
             Resource: '*'
-          # The two prefixes the harness owns and prunes itself: retention
+          # The three prefixes the harness owns and prunes itself: retention
           # markers (deleted when their stack is reaped, so a dead marker cannot
-          # hold a retention slot) and expired diagnostics bundles.
+          # hold a retention slot), expired diagnostics bundles, and the records
+          # of Lambda ENIs a teardown handed to a later run (deleted once every
+          # recorded interface is gone).
           #
           # Warning: Whether this is the effective permission depends on a parameter.
           # The `S3Access` policy on this same role grants `s3:*` on the
@@ -1228,6 +1230,7 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-retained/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-diagnostics/*'
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-lambda-enis/*'
 
   CodeBuildLogsPolicy:
     Type: 'AWS::IAM::Policy'

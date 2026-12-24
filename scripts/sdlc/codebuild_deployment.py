@@ -648,8 +648,9 @@ STARTUP_SWEEPS = (
         why=(
             "Reported in the table, not fatal. What an inert sweep leaves is the "
             "detached Lambda network interfaces earlier runs recorded (the "
-            "weekly Terraform VPC run left one per subnet), each holding one private address in a subnet of the pipeline's "
-            "persistent test VPC and a reference to its security group. That VPC "
+            "weekly Terraform VPC run left one per subnet), each holding one "
+            "private address in a subnet of the pipeline's persistent test VPC "
+            "and a reference to its security group. That VPC "
             "is never deleted, so no delete is blocked by them; what they "
             "approach is the subnets' free addresses, about 187 in each of two "
             "/24 subnets on 2026-12-24, which a leak of one address per subnet a "

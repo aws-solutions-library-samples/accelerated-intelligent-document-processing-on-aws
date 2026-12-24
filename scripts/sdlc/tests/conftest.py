@@ -49,7 +49,8 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: not only the names listed here. A schedule's variables live in the GitLab
 #: project's settings, outside this tree, and a list could only ever name the
 #: ones some rule in .gitlab-ci.yml happens to read: the weekly Terraform VPC
-#: schedule's `IDP_TERRAFORM_VPC` is read by the drivers alone, so it was missing
+#: schedule's `IDP_TERRAFORM_VPC` is read by no `rules:` expression (only by the
+#: drivers and inline job script), so it was missing
 #: from the list and failed the tests that read it in that schedule's first run.
 #: The list still names each selector the CI configuration reads, and is the only
 #: route for one outside the prefix. test_ci_run_selectors.py derives the
@@ -57,7 +58,6 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: and fails on one neither the prefix nor the list covers.
 CI_RUN_SELECTORS = (
     "CI_PIPELINE_SOURCE",
-    "CI_PIPELINE_SCHEDULE_DESCRIPTION",
     "IDP_TEST_REGION",
     "IDP_RUN_PROBES",
     "IDP_IAC",
