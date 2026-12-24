@@ -553,6 +553,53 @@ def _write_terminal_status_alone(
     return document
 
 
+def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> None:
+    """Start SaveReportingData without waiting for its answer, for an invocation
+    with too little time left to wait. Never raises.
+
+    An asynchronous invoke returns once Lambda has accepted the request. Its
+    payload limit is far below a synchronous invoke's, so a request that is too
+    large for it is sent synchronously with the shortest read timeout instead:
+    Lambda runs the function once it has accepted the request whether or not the
+    caller is still reading. No answer comes back either way, so the usage marker
+    is not written, as for a read that timed out.
+    """
+    what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
+    client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
+    try:
+        try:
+            client.invoke(
+                FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                InvocationType="Event",
+                Payload=request,
+            )
+        except ClientError as e:
+            if (
+                e.response.get("Error", {}).get("Code")
+                != "RequestEntityTooLargeException"
+            ):
+                raise
+            logger.warning(
+                f"The {len(request)}-byte request for {what} is too large to "
+                "invoke asynchronously; sending it synchronously without waiting"
+            )
+            try:
+                client.invoke(
+                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                    InvocationType="RequestResponse",
+                    Payload=request,
+                )
+            except ReadTimeoutError:
+                pass
+        logger.warning(
+            f"Saving {what} without waiting for the answer: less than "
+            f"{REPORTING_RESERVE_MS} ms plus {REPORTING_MIN_READ_SECONDS} s of the "
+            "invocation left"
+        )
+    except Exception as e:
+        logger.error(f"{what[0].upper()}{what[1:]} was not saved: {e}")
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -810,27 +857,7 @@ def update_document_completion(
             except Exception as e:
                 logger.error(f"Error building the SaveReportingData request: {e}")
         if reporting_request is not None and read_timeout_s is None:
-            # Too little time is left to wait for the answer before the work
-            # below needs it, so the save is handed over asynchronously: Lambda
-            # accepts it at once and runs it. No answer comes back, so the usage
-            # marker is not written, as for a read that timed out.
-            try:
-                _reporting_lambda_client(REPORTING_MIN_READ_SECONDS).invoke(
-                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
-                    InvocationType="Event",
-                    Payload=reporting_request,
-                )
-                logger.warning(
-                    f"Saving reporting data ({', '.join(data_to_save)}) for "
-                    f"{object_key} asynchronously: less than {REPORTING_RESERVE_MS} "
-                    f"ms plus {REPORTING_MIN_READ_SECONDS} s of the invocation left"
-                )
-            except Exception as e:
-                logger.error(
-                    f"Reporting data ({', '.join(data_to_save)}) for {object_key} "
-                    f"was not saved: the asynchronous SaveReportingData call "
-                    f"failed: {e}"
-                )
+            _hand_over_reporting(reporting_request, data_to_save, object_key)
         elif reporting_request is not None:
             try:
                 logger.info(

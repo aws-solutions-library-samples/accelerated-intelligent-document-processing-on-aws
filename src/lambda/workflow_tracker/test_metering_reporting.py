@@ -299,3 +299,34 @@ class TestReportingReadTimeout:
         messages = [r.getMessage() for r in caplog.records]
         assert any("may still complete the save" in m for m in messages)
         assert not any("Error invoking SaveReportingData" in m for m in messages)
+
+
+@pytest.mark.unit
+class TestReportingHandOverTooLarge:
+    def test_a_request_too_large_to_invoke_asynchronously_is_sent_synchronously(
+        self, tracker, monkeypatch
+    ):
+        """The asynchronous payload limit is far below the synchronous one, so a
+        large document's report is sent synchronously without waiting."""
+        from botocore.exceptions import ClientError, ReadTimeoutError
+
+        module = tracker["module"]
+        calls = []
+
+        def _invoke(**kw):
+            calls.append(kw["InvocationType"])
+            if kw["InvocationType"] == "Event":
+                raise ClientError(
+                    {"Error": {"Code": "RequestEntityTooLargeException"}}, "Invoke"
+                )
+            raise ReadTimeoutError(endpoint_url="https://lambda.example")
+
+        module.lambda_client.invoke.side_effect = _invoke
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        left = module.REPORTING_RESERVE_MS + 1000
+        result = module.handler(_event(_reprocessed_output()), _Context(left))
+        assert calls == ["Event", "RequestResponse"]
+        marker.assert_not_called()
+        assert result["statusCode"] == 200
+        module.decrement_counter.assert_called_once()
