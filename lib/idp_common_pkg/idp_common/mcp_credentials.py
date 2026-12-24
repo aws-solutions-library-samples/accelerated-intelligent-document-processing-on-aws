@@ -1227,12 +1227,12 @@ EXPIRY_MESSAGE_KEY = "mcp.credentialExpiring"
 
 def expiry_notice(row: Mapping[str, Any]) -> Dict[str, Any]:
     """The Inbox notice that a credential expires soon: its English title and body,
-    and the message key and arguments the web UI words it with instead."""
+    and the message key and arguments the web UI words it with instead. The caller
+    passes ``type_id`` itself, so the notification catalogue's producer check sees it."""
     name = str(row.get("name"))
     client_id = str(row["clientId"])
     expires_at = str(row["expiresAt"])
     return {
-        "type_id": "mcp.credential_expiring",
         "title": f"MCP credential {name} expires soon",
         "body": (
             f"The MCP credential {name} ({client_id}) expires on {expires_at}. "
@@ -1299,6 +1299,7 @@ def sweep(
         ):
             if services.notify and row.get("createdBy"):
                 services.notify(
+                    type_id="mcp.credential_expiring",
                     **expiry_notice(row),
                     users=[str(row["createdBy"])],
                     dedupe_key=f"mcp-credential-expiry:{row['clientId']}",

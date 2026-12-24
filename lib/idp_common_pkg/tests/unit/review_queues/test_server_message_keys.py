@@ -133,7 +133,9 @@ SENDS = [
     lambda: testset_docs.notify_reminder(dict(_DOC)),
     # Not a review notice, but on the same fixture so the web UI words it too.
     lambda: notifications.notify(
-        **mcp_credentials.expiry_notice(_MCP_ROW), users=["owner@example.com"]
+        type_id="mcp.credential_expiring",
+        **mcp_credentials.expiry_notice(_MCP_ROW),
+        users=["owner@example.com"],
     ),
 ]
 
