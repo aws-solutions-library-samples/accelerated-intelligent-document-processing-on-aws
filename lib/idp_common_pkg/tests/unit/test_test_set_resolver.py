@@ -3675,13 +3675,26 @@ class TestTestSetResolver:
             for path in sorted(lambdas.glob("*/*.py"))
             if not path.name.startswith("test_") and path.name != "conftest.py"
         ]
+        declared = set()
         for source in sources:
+            text = source.read_text(encoding="utf-8")
+            declared.update(
+                f"{source.parent.name}.{name}"
+                for name in re.findall(
+                    r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*[:=]", text, re.MULTILINE
+                )
+            )
             for name, value in re.findall(
                 r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*=\s*(\d+(?:\.\d+)?)\s*(?:#.*)?$",
-                source.read_text(encoding="utf-8"),
+                text,
                 re.MULTILINE,
             ):
                 budgets[f"{source.parent.name}.{name}"] = float(value)
+        # A budget assigned anything but a number literal cannot be read here, and
+        # would otherwise be skipped while this passed.
+        assert declared == set(budgets), (
+            f"budgets this scan cannot read: {sorted(declared - set(budgets))}"
+        )
         # Non-vacuous: the budgets this test exists for are among those found.
         for expected in (
             "test_set_resolver.SAMPLING_TIME_BUDGET_SECONDS",
