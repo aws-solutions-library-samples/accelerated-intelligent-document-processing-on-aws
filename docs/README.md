@@ -92,6 +92,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Evaluation Enhanced Reporting](./evaluation-enhanced-reporting.md) - Advanced evaluation reports with field-level comparisons
 - [Test Studio](./test-studio.md) - Interactive testing with curated datasets
 - [Creating Custom Test Sets](./creating-custom-test-sets.md) - End-to-end workflow for building a test set with ground truth from scratch
+- [Measure, Tune, Re-measure](./measure-tune-remeasure.md) - Scoring a configuration on your own documents, changing one setting, and telling a real difference from run-to-run variation
 - [MLflow Experiment Tracking](./mlflow-integration.md) - Optional logging of test-run metrics and configuration to Amazon SageMaker with MLflow
 - [Configuration Guidance](./benchmarking/config-guidance.md) - Measured guidance for choosing configuration options, from the benchmark suite
 
@@ -135,6 +136,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Monitoring](./monitoring.md) - Monitoring and logging capabilities
 - [Reporting Database](./reporting-database.md) - Analytics database for evaluation metrics and metering data
 - [Reporting SQL Layer](./reporting-sql-layer.md) - Athena rollup tables over the raw metering data for cost and volume questions across wide time ranges
+- [AWS Context](./aws-context.md) - Connecting the reporting database to AWS Context, for principals entitled to the whole database
 - [Data-Mart Migration Runbook](./data-mart-migration-runbook.md) - Operating the state machine that repopulates the per-document rollup tables
 - [Capacity Planning](./capacity-planning.md) - Performance optimization and resource scaling guidance
 - [Circuit Breaker](./circuit-breaker.md) - Automatic protection from cascading failures during Bedrock outages
