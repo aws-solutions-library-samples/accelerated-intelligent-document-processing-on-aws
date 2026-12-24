@@ -770,12 +770,65 @@ def list_users(event):
         scan_kwargs["ExclusiveStartKey"] = last_key
 
     users = [user_response_from_item(item) for item in items]
+    _mark_annotator_members(users, items)
 
     # Sort by creation date (newest first)
     users.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
 
     logger.info(f"Found {len(users)} users")
     return {"users": users}
+
+
+def _annotator_group_members():
+    """The Cognito subs and lower-cased emails of the Annotator group's members.
+
+    ``None`` when the group cannot be listed, so a caller can tell "nobody" from
+    "unknown".
+    """
+    subs, emails = set(), set()
+    kwargs = {"UserPoolId": USER_POOL_ID, "GroupName": ANNOTATOR_GROUP}
+    try:
+        while True:
+            response = cognito.list_users_in_group(**kwargs)
+            for member in response.get("Users", []):
+                attributes = {
+                    a.get("Name"): a.get("Value") for a in member.get("Attributes", [])
+                }
+                if attributes.get("sub"):
+                    subs.add(attributes["sub"])
+                if attributes.get("email"):
+                    emails.add(attributes["email"].lower())
+            token = response.get("NextToken")
+            if not isinstance(token, str) or not token:
+                return subs, emails
+            kwargs["NextToken"] = token
+    except Exception as e:  # noqa: BLE001 - reported as unknown, never as "no"
+        logger.warning(
+            f"Could not list the {ANNOTATOR_GROUP} group: {e}", exc_info=True
+        )
+        return None
+
+
+def _mark_annotator_members(users, items):
+    """Set ``isAnnotator`` on each listed user: whether they hold the Annotator role,
+    as their persona or through the Annotator group whatever their persona.
+
+    ``persona`` is the highest role a user holds, so a Reviewer who is also an
+    Annotator reads as a Reviewer, and the test sets they are scoped to were hidden
+    from User Management (#2896). Left out when the group cannot be listed, so the
+    page falls back to the persona, or to a scope already granted, rather than
+    reading a failure as "not an Annotator".
+    """
+    members = _annotator_group_members()
+    if members is None:
+        return
+    subs, emails = members
+    for user, item in zip(users, items):
+        # The sub when the row records one, since an address can be shared or
+        # change; the email only for a row the sub back-fill has not reached.
+        sub = str(item.get(USERS_TABLE_SUB_ATTRIBUTE) or "").strip()
+        member = sub in subs if sub else str(item.get("email", "")).lower() in emails
+        user["isAnnotator"] = item.get("persona") == "Annotator" or member
 
 
 def sync_cognito_users_to_dynamodb():

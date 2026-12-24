@@ -11,7 +11,7 @@ The GenAIIDP solution includes a built-in evaluation framework to assess the acc
 
 - Compare processing outputs against baseline (ground truth) data
 - Generate detailed evaluation reports using configurable methods and thresholds
-- Track and improve processing accuracy over time
+- Track and improve processing accuracy over time ([Measure, Tune, Re-measure](./measure-tune-remeasure.md) is the step-by-step loop)
 
 ## What to expect
 
