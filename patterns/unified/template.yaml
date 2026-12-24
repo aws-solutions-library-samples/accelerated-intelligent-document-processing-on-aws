@@ -2561,7 +2561,7 @@ Resources:
                         description: "Run the correction pass on sharded sections. Default: off."
                         default: false
                         order: 1
-                      model:
+                      model_id:
                         type: string
                         description: "Bedrock model for the correction agent. Select blank to use the extraction model."
                         order: 2

@@ -10053,7 +10053,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         from idp_common.extraction import correction_pass as cp
 
         cfg = self.config.extraction.agentic.correction_pass
-        model = (cfg.model or "").strip() or model_id
+        model = (cfg.model_id or "").strip() or model_id
         started = time.time()
         outcome = cp.CorrectionOutcome(status="skipped", model=model)
         self._correction_outcome = outcome

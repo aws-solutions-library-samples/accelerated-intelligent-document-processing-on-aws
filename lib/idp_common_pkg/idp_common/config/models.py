@@ -514,10 +514,11 @@ class CorrectionPassConfig(BaseModel):
         "of cell accuracy over two runs, for 42 to 53% more Bedrock cost and a "
         "median of 72 to 77 s more per document.",
     )
-    model: Optional[str] = Field(
-        default=None,
+    model_id: str = Field(
+        default="",
         description="Bedrock model for the correction agent. Empty = the "
-        "extraction model.",
+        "extraction model. Named model_id rather than model so that a misplaced "
+        "extraction.agentic.model is still pointed at extraction.model.",
     )
 
 

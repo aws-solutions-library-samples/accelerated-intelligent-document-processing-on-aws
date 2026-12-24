@@ -60,7 +60,7 @@ def _c(path: str, value: Any) -> Correction:
 class TestApplyingCorrections:
     def test_off_by_default(self):
         assert AgenticConfig().correction_pass.enabled is False
-        assert IDPConfig().extraction.agentic.correction_pass.model is None
+        assert IDPConfig().extraction.agentic.correction_pass.model_id == ""
 
     def test_empty_paths_lists_nulls_empty_strings_and_empty_lists(self):
         assert empty_paths({"a": None, "b": "", "c": [], "d": [{"e": None}]}) == [
