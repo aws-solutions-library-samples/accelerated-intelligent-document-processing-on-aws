@@ -326,12 +326,18 @@ def test_delete_stack_deletes_the_projects_after_the_stack_is_gone(monkeypatch):
     assert set(textract.projects) == {"arn:other"}
 
 
-def test_a_failed_stack_delete_deletes_no_project(monkeypatch):
+def test_a_failed_stack_delete_deletes_no_project(monkeypatch, caplog):
     rows, textract = _world()
     deployer, _events = _deployer(
         monkeypatch, delete_status="DELETE_FAILED", textract=textract, rows=rows
     )
-    deployer.delete_stack(STACK, wait=True)
+    with caplog.at_level("WARNING"):
+        deployer.delete_stack(STACK, wait=True)
+    # The record may be gone with the table, so the projects are named now.
+    named = [
+        r.getMessage() for r in caplog.records if "DELETE_FAILED" in r.getMessage()
+    ]
+    assert len(named) == 1 and "S1-default" in named[0] and "S1-v2" in named[0]
     assert {"arn:p1", "arn:p2"} <= set(textract.projects)
     assert not any(c.startswith("delete_") for c in textract.calls)
 

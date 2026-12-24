@@ -1151,6 +1151,15 @@ class StackDeployer:
                         ti_cleanup.delete_owned_projects(
                             textract, stack_name, ti_projects
                         )
+                elif ti_projects:
+                    # A failed delete may already have removed the table that
+                    # records them, so name them now or the record is lost.
+                    logger.warning(
+                        f"The delete ended {result.get('status')}, so the "
+                        f"{len(ti_projects)} Amazon Textract Insights project(s) of "
+                        f"{stack_name} and their blueprints are left in place: "
+                        + ", ".join(p.name for p in ti_projects)
+                    )
             elif ti_projects:
                 logger.warning(
                     f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
