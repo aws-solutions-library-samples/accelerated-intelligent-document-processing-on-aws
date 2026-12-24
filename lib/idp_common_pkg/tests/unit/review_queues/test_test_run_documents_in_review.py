@@ -28,7 +28,7 @@ from botocore.exceptions import ClientError
 from idp_common.review_queues import routing
 from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.models import CallerContext, QueueRef, ReviewItemRecord
-from idp_common.review_queues.queue_defs import QueueDefinition
+from idp_common.review_queues.queue_defs import QueueDefinition, QueuesView
 from idp_common.review_queues.service import (
     CLAIM_NEXT_TIER_PEEK,
     ReviewQueueService,
@@ -312,6 +312,66 @@ class TestListingsLeaveOutARunsItems:
         _seed(service, "plain.pdf", owner=REVIEWER)
         page = service.list_my_work(REVIEWER, limit=10, cursor=None)
         assert _keys(page) == ["plain.pdf"]
+
+    def test_a_held_one_is_withdrawn_so_it_leaves_the_claim_count(self, service):
+        """A claim the holder can no longer see would never expire; the holder's
+        own listing withdraws it, which releases the claim and its count."""
+        _seed(service, RUN_KEY, owner=REVIEWER)
+        _seed(service, "plain.pdf", owner=REVIEWER)
+
+        mine = service.get_my_queues(REVIEWER, item_limit=10)
+
+        assert mine.my_claim_count == 1
+        record = service.store.get_item(RUN_KEY)
+        assert (record.state, record.withdrawn_reason) == (
+            "WITHDRAWN",
+            "test_run_document",
+        )
+        assert service.store.get_item("plain.pdf").state == "CLAIMED"
+
+    def test_a_reviewer_at_the_cap_holding_one_can_claim_again(
+        self, service, monkeypatch
+    ):
+        """At the cap, the claim withdraws the held run's item and goes through;
+        recounting alone would not free the slot, since the item is still held."""
+        monkeypatch.setattr(QueuesView, "max_claims_per_reviewer", 2)
+        _seed(service, RUN_KEY, owner=REVIEWER)
+        _seed(service, "held.pdf", owner=REVIEWER)
+        _seed(service, "next.pdf")
+        service.store.client.put_item(
+            {"PK": f"R#{REVIEWER.reviewer_key}", "SK": "COUNTER", "ActiveClaims": 2}
+        )
+
+        claimed = service.claim(REVIEWER, "next.pdf", CYCLE)
+
+        assert claimed.object_key == "next.pdf"
+        assert service.store.get_item(RUN_KEY).state == "WITHDRAWN"
+        assert service.store.get_item("held.pdf").state == "CLAIMED"
+
+    def test_every_queue_fills_its_page_past_them(self, service):
+        """The all-queues listing (and so My Queues) reads past a run's items at
+        the head of a queue rather than returning a short page."""
+        for n in range(4):
+            _seed(service, f"{RUN}/doc-{n}.pdf")
+        _seed(service, "plain.pdf")
+        _seed(service, "other.pdf")
+        merged = service.list_queue_items(
+            REVIEWER, None, claimable=False, limit=2, cursor=None
+        )
+        mine = service.get_my_queues(REVIEWER, item_limit=2)
+        assert _keys(merged) == ["other.pdf", "plain.pdf"]
+        assert _keys(mine.items) == ["other.pdf", "plain.pdf"]
+
+    def test_my_work_withdraws_a_held_one_too(self, service):
+        _seed(service, RUN_KEY, owner=REVIEWER)
+        service.list_my_work(REVIEWER, limit=10, cursor=None)
+        assert service.store.get_item(RUN_KEY).state == "WITHDRAWN"
+
+    def test_an_annotators_held_one_is_left_alone(self, service):
+        _seed(service, RUN_KEY, owner=ANNOTATOR)
+        page = service.list_my_work(ANNOTATOR, limit=10, cursor=None)
+        assert _keys(page) == [RUN_KEY]
+        assert service.store.get_item(RUN_KEY).state == "CLAIMED"
 
     def test_claim_next_never_claims_one_for_a_reviewer(self, service):
         _seed(service, RUN_KEY)  # the oldest

@@ -73,6 +73,7 @@ from .routing import (
     place_for_review,
     queue_definitions,
     row_history_ttl,
+    withdraw_test_run_item,
 )
 from .routing_dmn import (
     KIND_QUEUE,
@@ -693,6 +694,14 @@ def decide(
     # The run's folder last, so a document whose review is off never pays for the
     # run-record read.
     if is_test_studio_document(document):
+        withdraw_test_run_item(
+            item,
+            store,
+            s3=s3,
+            output_bucket=out_bucket,
+            document_service=document_service,
+            now=now,
+        )
         return _done(CONTINUE, REASON_TEST_STUDIO)
 
     table = routing_table(config)

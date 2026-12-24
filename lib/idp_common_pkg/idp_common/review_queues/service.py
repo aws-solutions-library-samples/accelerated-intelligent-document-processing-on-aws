@@ -449,6 +449,13 @@ REVIEW_OWNER_EMAIL_ATTRIBUTE = "HITLReviewOwnerEmail"
 REVIEW_OWNER_ATTRIBUTES = ("HITLReviewOwner", REVIEW_OWNER_EMAIL_ATTRIBUTE)
 
 
+#: The ``withdrawn_reason`` of an item of a Test Studio run's document, which no
+#: route places any more: routing withdraws one when the document runs again, and
+#: the holder's own listings withdraw one they hold, so it does not stay counted
+#: against a claim cap that nobody without Test Studio can see it under.
+WITHDRAWN_TEST_RUN_DOCUMENT = "test_run_document"
+
+
 class ReviewQueueService:
     """Operations behind the review-queue API, the tracker and the sweeper."""
 
@@ -677,6 +684,52 @@ class ReviewQueueService:
         if withheld is None:
             return list(records)
         return [r for r in records if not withheld(r)]
+
+    def _withdraw_held_test_run_items(
+        self, caller: CallerContext, owned: Sequence[ReviewItemRecord]
+    ) -> list[ReviewItemRecord]:
+        """See :meth:`_withdraw_held_test_run_items_counted`."""
+        return self._withdraw_held_test_run_items_counted(caller, owned)[0]
+
+    def _withdraw_held_test_run_items_counted(
+        self, caller: CallerContext, owned: Sequence[ReviewItemRecord]
+    ) -> tuple[list[ReviewItemRecord], int]:
+        """``owned`` (the caller's own items) less those of a Test Studio run's
+        documents the caller is not shown, each of which is withdrawn.
+
+        Such an item was placed before routing read the run's folder. Its holder
+        can no longer see it or name it, and a claim does not expire, so left alone
+        it would stay counted against their claim cap; withdrawing it releases the
+        claim, and the counter is decremented in the same conditional write
+        (:meth:`withdraw`). An item being finalized is left to finish. A failed
+        withdrawal is logged and the item is still left out. Also returns how many
+        were withdrawn.
+        """
+        withheld = self._test_run_item_filter(caller) if owned else None
+        if withheld is None:
+            return list(owned), 0
+        kept: list[ReviewItemRecord] = []
+        withdrawn = 0
+        for record in owned:
+            if not withheld(record):
+                kept.append(record)
+                continue
+            if record.state == QueueItemState.FINALIZING.value:
+                continue
+            try:
+                if self.withdraw(record.doc_key, WITHDRAWN_TEST_RUN_DOCUMENT):
+                    withdrawn += 1
+            except Exception:  # noqa: BLE001 - the listing still answers
+                logger.warning("event=review_test_run_withdraw_failed", exc_info=True)
+        return kept, withdrawn
+
+    def _release_hidden_claims(self, caller: CallerContext) -> bool:
+        """Withdraw every item the caller holds that they are not shown, as a run's
+        item; True when one was. Asked when a claim meets the cap."""
+        if self._test_run_item_filter(caller) is None:
+            return False
+        owned = self.store.all_owned(caller.reviewer_key)
+        return self._withdraw_held_test_run_items_counted(caller, owned)[1] > 0
 
     def _views(
         self,
@@ -973,11 +1026,14 @@ class ReviewQueueService:
         # item (one projected pass per queue); Admins and unscoped callers keep the
         # cheap whole-queue counts.
         scoped = not caller.is_admin and bool(normalize_scope(caller.allowed_versions))
-        owned = [
-            r
-            for r in self.store.all_owned(caller.reviewer_key)
-            if self._sees(caller, r)
-        ]
+        owned = self._withdraw_held_test_run_items(
+            caller,
+            [
+                r
+                for r in self.store.all_owned(caller.reviewer_key)
+                if self._sees(caller, r)
+            ],
+        )
         mine_by_queue: dict[str, int] = {}
         for r in owned:
             mine_by_queue[r.ref.partition] = mine_by_queue.get(r.ref.partition, 0) + 1
@@ -1167,6 +1223,9 @@ class ReviewQueueService:
         # F (or from its start, or is skipped), so the cursor has one size whatever
         # the number of queues. A queue whose priority changes during a paging
         # session may skip or repeat its items within that session.
+        # A run's items the caller is not shown are left out of each queue's read,
+        # which is then settled up to the last item read, as for the scope.
+        withheld = self._test_run_item_filter(caller)
         candidates: list[tuple[tuple[int, int, str, str], ReviewItemRecord]] = []
         cut: Optional[tuple[int, int, str, str]] = None
         for r, priority in refs:
@@ -1176,7 +1235,15 @@ class ReviewQueueService:
             if after is _SKIP:
                 continue
             items, resume = self._queue_page(
-                caller, r, open_only=claimable, limit=limit, after=after, max_pages=1
+                caller,
+                r,
+                open_only=claimable,
+                limit=limit,
+                after=after,
+                # A run's items the caller is not shown are read past, so a queue
+                # whose head holds them still contributes a page.
+                max_pages=1 if withheld is None else LIST_MAX_PAGES,
+                withheld=withheld,
             )
             for item in items:
                 candidates.append(
@@ -1211,7 +1278,8 @@ class ReviewQueueService:
                 listing=listing,
             )
         return ReviewItemPage(
-            items=self._views([c[1] for c in taken], caller), next_token=token
+            items=self._views([c[1] for c in taken], caller, filtered=True),
+            next_token=token,
         )
 
     def list_my_work(
@@ -1228,6 +1296,8 @@ class ReviewQueueService:
         items, lek = self.store.query_owner(
             caller.reviewer_key, limit=limit, after=after
         )
+        # Before the counter is repaired, so a withdrawn claim is not counted.
+        items = self._withdraw_held_test_run_items(caller, items)
         if not cursor:
             self.repair_counter(caller.reviewer_key)
         token = None
@@ -1239,7 +1309,9 @@ class ReviewQueueService:
             )
         # The caller's own items, within their scope as it is now.
         return ReviewItemPage(
-            items=self._views([i for i in items if self._sees(caller, i)], caller),
+            items=self._views(
+                [i for i in items if self._sees(caller, i)], caller, filtered=True
+            ),
             next_token=token,
         )
 
@@ -1484,7 +1556,12 @@ class ReviewQueueService:
             self._write(old, new, condition=condition, values=values, extra_txn=extra)
         except DynamoDBTransactionCanceledError as exc:
             if exc.reason_code(1) == "ConditionalCheckFailed":
-                if retry_cap and self.repair_counter(caller.reviewer_key):
+                # At the cap: a claim the caller holds on a run's item they are
+                # not shown is withdrawn first, then the counter is repaired.
+                if retry_cap and (
+                    self._release_hidden_claims(caller)
+                    or self.repair_counter(caller.reviewer_key)
+                ):
                     return self._claim(caller, object_key, cycle_id, retry_cap=False)
                 raise ReviewConflict(
                     "CAP_REACHED",

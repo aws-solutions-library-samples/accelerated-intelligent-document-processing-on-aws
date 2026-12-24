@@ -647,6 +647,42 @@ class TestWhenNothingIsRouted:
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item("set/a.pdf") is None
 
+    @pytest.mark.parametrize("state", ["OPEN", "CLAIMED"])
+    def test_a_runs_document_withdraws_its_leftover_item(
+        self, store, s3, monkeypatch, state
+    ):
+        """An item placed before routing read the run's folder is withdrawn when
+        the document runs again, and nothing new is placed."""
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        more = {}
+        if state == "CLAIMED":
+            more = dict(
+                owner_key="rev@example.com",
+                owner_email="rev@example.com",
+                claimed_at_ms=1,
+                lease_expires_at_ms=int(NOW.timestamp() * 1000) + 3_600_000,
+            )
+        _seed(store, key, state=state, **more)
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert (decision.decision, decision.reason) == ("continue", "test_studio")
+        assert store.get_item(key).state == "WITHDRAWN"
+        assert store.get_item(key).withdrawn_reason == "test_run_document"
+
+    def test_a_runs_finalizing_item_is_left_to_finish(self, store, s3, monkeypatch):
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        _seed(store, key, state="FINALIZING")
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert decision.reason == "test_studio"
+        assert store.get_item(key).state == "FINALIZING"
+
     def test_a_clean_document_supersedes_an_open_review_of_an_earlier_run(
         self, store, s3
     ):

@@ -667,6 +667,14 @@ def route_for_review(
     # routing read its folder; nothing new is placed for it. The answer is
     # memoised for this process, so this costs no further read.
     if is_test_studio_document(document):
+        withdraw_test_run_item(
+            item,
+            store,
+            s3=s3,
+            output_bucket=out_bucket,
+            document_service=document_service,
+            now=now,
+        )
         return ReviewDecision(mode="queues", hold=False)
 
     # A production document that raised confidence alerts goes to the Default
@@ -704,6 +712,38 @@ def route_for_review(
         s3=s3,
         output_bucket=out_bucket,
         now=now,
+    )
+
+
+def withdraw_test_run_item(
+    item: Optional[ReviewItemRecord],
+    store: Any,
+    *,
+    s3: Any,
+    output_bucket: str,
+    document_service: Any,
+    now: datetime,
+) -> None:
+    """Withdraw a Test Studio run's document's leftover live item, if it has one.
+
+    No route places such an item any more; one placed before routing read the
+    run's folder is withdrawn when the document runs again. An item being
+    finalized is left to finish.
+    """
+    if item is None or item.state == QueueItemState.FINALIZING.value:
+        return
+    if item.state not in {s.value for s in LIVE_ITEM_STATES}:
+        return
+    from .service import WITHDRAWN_TEST_RUN_DOCUMENT
+
+    _withdraw(
+        item,
+        store,
+        s3,
+        output_bucket,
+        document_service,
+        WITHDRAWN_TEST_RUN_DOCUMENT,
+        now,
     )
 
 
