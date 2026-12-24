@@ -299,7 +299,7 @@ def handler(event, _context):  # noqa: ANN001
         tracking_table=lambda: _dynamodb.Table(TRACKING_TABLE),
         caller_groups=None
         if forwarded_identity is None
-        else forwarded_identity["claims"]["cognito:groups"],
+        else groups_from_claim(forwarded_identity["claims"].get("cognito:groups")),
     )
 
     # Fire-and-forget invoke of the processor.

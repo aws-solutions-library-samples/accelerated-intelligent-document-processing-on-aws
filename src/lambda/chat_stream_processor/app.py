@@ -405,7 +405,9 @@ async def chat_document(
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
     _check_chat_model_or_400(
-        body.modelId, body.s3Uri, identity["claims"]["cognito:groups"]
+        body.modelId,
+        body.s3Uri,
+        groups_from_claim(identity["claims"].get("cognito:groups")),
     )
 
     q: "queue.Queue" = queue.Queue()

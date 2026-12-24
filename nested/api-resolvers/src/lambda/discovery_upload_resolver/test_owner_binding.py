@@ -68,7 +68,9 @@ def index(monkeypatch):
     monkeypatch.setattr(
         module, "resolve_allowed_config_versions", mock.MagicMock(return_value=None)
     )
-    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
+    monkeypatch.setattr(
+        module, "_profile_write_refusal", lambda version, creator_scope=None: None
+    )
     monkeypatch.setattr(module, "_active_version", lambda: "production")
     monkeypatch.setattr(module, "_refuse_multi_doc_if_hook_only", lambda version: None)
     monkeypatch.setattr(module, "_refuse_multi_doc_analysis_hook", lambda version: None)
