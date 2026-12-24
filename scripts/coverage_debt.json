@@ -675,6 +675,7 @@
         "resolve_oidc_client_secret/index.py": 100.0,
         "review_queue_sweeper/index.py": 100.0,
         "save_reporting_data/index.py": 95.65,
+        "section_vector_sweep/index.py": 100.0,
         "start_codebuild/__init__.py": 100.0,
         "start_codebuild/index.py": 66.49,
         "start_codebuild/log_sanitizer.py": 28.0,
