@@ -21,9 +21,10 @@ fails on the two shapes the defect took:
   directly as a condition.
 
 What it does not catch is a raw read assigned to a name and tested later, which
-would need data-flow analysis; an attribute read on a validated ``IDPConfig``
-(``config.use_aws_blueprints``) is not flagged either, because the model already
-holds a bool there.
+would need data-flow analysis. An attribute read on a validated ``IDPConfig``
+(``config.use_aws_blueprints``) used directly as a condition is not flagged,
+because the model already holds a bool there; wrapped in ``bool()`` it is,
+because that shape is matched by the flag's name alone.
 """
 
 from __future__ import annotations

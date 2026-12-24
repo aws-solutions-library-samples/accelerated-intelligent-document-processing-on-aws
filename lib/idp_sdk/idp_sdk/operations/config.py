@@ -935,6 +935,11 @@ class ConfigOperation:
                         "Config", version=config_version
                     )
                 except Exception as e:  # noqa: BLE001 - any failure refuses
+                    logger.warning(
+                        f"Refusing upload to configuration profile "
+                        f"'{config_version}': could not read it: {e}",
+                        exc_info=True,
+                    )
                     return ConfigUploadResult(
                         success=False,
                         error=(
