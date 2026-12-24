@@ -6,6 +6,7 @@ query GetReviewQueueReferences($queueId: String!, $limit: Int, $nextToken: Strin
       published
       ruleId
       ruleLabel
+      reviewRoutingEnabled
     }
     nextToken
   }

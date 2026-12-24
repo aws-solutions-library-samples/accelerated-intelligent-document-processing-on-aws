@@ -1,5 +1,6 @@
+import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { SchemaValidationError } from '../types/common';
-import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE } from '../constants/schemaConstants';
+import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY } from '../constants/schemaConstants';
 
 /**
  * Client-side PREFLIGHT for the class-level `x-aws-idp-*` rules the BACKEND
@@ -11,12 +12,14 @@ import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE } from '../constants
  * worked. The rejection arrived later, from the server, on a config the user had
  * been told was a problem.
  *
- * Not a second source of truth: `IDPConfig` stays authoritative and these mirror
- * `validate_instance_array` in `idp_common/config/models.py`. Keep the two in
- * step — and note the asymmetry: being **stricter** than the backend is the
- * dangerous direction, because this gate blocks Save, so a schema the pipeline
- * would have accepted becomes one the user cannot store at all. Both checks below
- * therefore reproduce the backend's leniency deliberately.
+ * Not a second source of truth: `IDPConfig` stays authoritative, and these mirror
+ * `validate_instance_array` and `validate_row_keys` in
+ * `idp_common/config/models.py`. Keep them in step — and note the asymmetry: being
+ * **stricter** than the backend is the dangerous direction, because this gate
+ * blocks Save, so a schema the pipeline would have accepted becomes one the user
+ * cannot store at all. The checks below therefore refuse only what the backend
+ * refuses, and stay lenient where the backend has more to resolve against (a row
+ * class the editor cannot find).
  *
  * It lives here rather than in `useSchemaValidation` so the inspector's inline
  * warning and the save gate are literally the same predicate. They used to be two
@@ -102,10 +105,179 @@ export const designationProblem = (cls: unknown, designated: string): string | n
   return null;
 };
 
-export const validateIdpClassExtensions = (schema: unknown): SchemaValidationError[] => {
+const rowKeyMessages = defineMessages<{
+  notAList: { readonly field: string };
+  notFieldNames: { readonly field: string };
+  unknownFields: { readonly field: string; readonly fields: string; readonly available: string };
+  nested: { readonly field: string };
+  notObjects: { readonly field: string };
+  multiInstance: NoMessageValues;
+}>({
+  nested: {
+    id: 'schemaBuilder.rowKey.validation.nested',
+    defaultMessage:
+      'A row key is set inside "{field}". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.',
+    description:
+      'Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name.',
+  },
+  notObjects: {
+    id: 'schemaBuilder.rowKey.validation.notObjects',
+    defaultMessage: 'Row key is set on "{field}", whose rows are not objects with fields. Remove the row key or make each row an object.',
+    description:
+      'Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name.',
+  },
+  multiInstance: {
+    id: 'schemaBuilder.rowKey.validation.multiInstance',
+    defaultMessage:
+      'A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.',
+    description: 'Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections.',
+  },
+  notAList: {
+    id: 'schemaBuilder.rowKey.validation.notAList',
+    defaultMessage: 'Row key is set on "{field}", which is not a list. A row key names the field that identifies a row of a list.',
+    description:
+      'Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name.',
+  },
+  notFieldNames: {
+    id: 'schemaBuilder.rowKey.validation.notFieldNames',
+    defaultMessage: 'The row key of "{field}" must be a field name or a list of field names.',
+    description:
+      'Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name.',
+  },
+  unknownFields: {
+    id: 'schemaBuilder.rowKey.validation.unknownFields',
+    defaultMessage: 'The row key of "{field}" names {fields}, which its rows do not have. Available: {available}.',
+    description:
+      'Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names.',
+  },
+});
+
+let englishIntl: IntlShape | null = null;
+/** English formatting for callers without an IntlProvider, which is how the save gate runs. */
+const english = (): IntlShape => {
+  englishIntl ??= createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
+  return englishIntl;
+};
+
+/**
+ * Item field names of a list, through a local `$ref` or a designer class reference.
+ * `'not-objects'` when the rows are resolved and are not objects with fields, which
+ * the backend refuses; `null` only for a `$ref` the editor cannot resolve here.
+ */
+export const rowFields = (
+  spec: Record<string, unknown>,
+  defsRoot: Record<string, unknown>,
+  classes: readonly unknown[],
+): string[] | 'not-objects' | null => {
+  const items = spec.items;
+  if (!items || typeof items !== 'object') return 'not-objects';
+  const resolved = derefLocal(items, defsRoot);
+  if (resolved.properties && typeof resolved.properties === 'object') return Object.keys(resolved.properties as object);
+  const ref = (items as Record<string, unknown>).$ref;
+  if (typeof ref !== 'string') return 'not-objects';
+  const name = ref.replace('#/$defs/', '');
+  const target = classes.find((c) => c && typeof c === 'object' && (c as Record<string, unknown>).name === name);
+  if (!target) return null;
+  return Object.keys(readShape(target as Record<string, unknown>).properties);
+};
+
+/**
+ * Why each `x-aws-idp-row-key` on this class would be rejected, mirroring
+ * `IDPConfig.validate_row_keys` (#2857). Lenient where the backend could not judge
+ * from what is here either: rows whose fields cannot be resolved are not reported.
+ */
+const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[], intl: IntlShape): SchemaValidationError[] => {
+  const errors: SchemaValidationError[] = [];
+  const { properties, defsRoot } = readShape(cls);
+  const isDocumentClass = Boolean(cls['x-aws-idp-document-type']);
+  let keyed = false;
+  for (const [field, raw] of Object.entries(properties)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const spec = derefLocal(raw, defsRoot);
+    // Anywhere below the property itself is a nested list, which the merge does not read.
+    const { [X_AWS_IDP_ROW_KEY]: _own, ...below } = spec;
+    if (hasRowKey(below)) {
+      errors.push({ path: `/attributes/properties/${field}`, message: intl.formatMessage(rowKeyMessages.nested, { field }) });
+    }
+    if (!(X_AWS_IDP_ROW_KEY in spec)) continue;
+    keyed = true;
+    if (!isDocumentClass) {
+      // A class that is not a document type is a row class, so its lists are nested.
+      errors.push({
+        path: `/attributes/properties/${field}/${X_AWS_IDP_ROW_KEY}`,
+        message: intl.formatMessage(rowKeyMessages.nested, { field }),
+      });
+      continue;
+    }
+    const declared = spec[X_AWS_IDP_ROW_KEY];
+    const path = `/attributes/properties/${field}/${X_AWS_IDP_ROW_KEY}`;
+    const names = typeof declared === 'string' ? [declared] : declared;
+    if (!Array.isArray(names) || names.length === 0 || !names.every((n) => typeof n === 'string' && n.length > 0)) {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notFieldNames, { field }) });
+      continue;
+    }
+    if (spec.type !== 'array') {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notAList, { field }) });
+      continue;
+    }
+    const available = rowFields(spec, defsRoot, classes);
+    if (available === null) continue;
+    if (available === 'not-objects') {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notObjects, { field }) });
+      continue;
+    }
+    const unknown = (names as string[]).filter((n) => !available.includes(n));
+    if (unknown.length > 0) {
+      errors.push({
+        path,
+        message: intl.formatMessage(rowKeyMessages.unknownFields, {
+          field,
+          fields: unknown.join(', '),
+          available: [...available].sort().join(', '),
+        }),
+      });
+    }
+  }
+  // A `$defs` entry: its own key is read only when a top-level property references
+  // it directly, and a key anywhere inside it is nested. Mirrors the backend's walk.
+  const defs = defsRoot.$defs;
+  if (defs && typeof defs === 'object') {
+    const topRefs = new Set(
+      Object.values(properties)
+        .map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>).$ref : undefined))
+        .filter((r): r is string => typeof r === 'string')
+        .map((r) => r.split('/').pop() as string),
+    );
+    for (const [name, def] of Object.entries(defs as Record<string, unknown>)) {
+      if (!def || typeof def !== 'object') continue;
+      const { [X_AWS_IDP_ROW_KEY]: own, ...inside } = def as Record<string, unknown>;
+      if ((own !== undefined && !topRefs.has(name)) || hasRowKey(inside)) {
+        errors.push({ path: `/$defs/${name}`, message: intl.formatMessage(rowKeyMessages.nested, { field: name }) });
+      }
+    }
+  }
+  if (keyed && isDocumentClass && isTruthyFlag(cls[X_AWS_IDP_MULTI_INSTANCE])) {
+    errors.push({ path: `/${X_AWS_IDP_MULTI_INSTANCE}`, message: intl.formatMessage(rowKeyMessages.multiInstance) });
+  }
+  return errors;
+};
+
+/** Whether a row key appears anywhere inside a schema node. */
+const hasRowKey = (node: unknown): boolean => {
+  if (Array.isArray(node)) return node.some(hasRowKey);
+  if (!node || typeof node !== 'object') return false;
+  const obj = node as Record<string, unknown>;
+  return X_AWS_IDP_ROW_KEY in obj || Object.values(obj).some(hasRowKey);
+};
+
+export const validateIdpClassExtensions = (
+  schema: unknown,
+  classes: readonly unknown[] = [],
+  intl: IntlShape = english(),
+): SchemaValidationError[] => {
   if (!schema || typeof schema !== 'object') return [];
   const cls = schema as Record<string, unknown>;
-  const errors: SchemaValidationError[] = [];
+  const errors: SchemaValidationError[] = rowKeyErrors(cls, classes, intl);
   const { properties } = readShape(cls);
 
   const designated = cls[X_AWS_IDP_INSTANCE_ARRAY];
@@ -115,7 +287,8 @@ export const validateIdpClassExtensions = (schema: unknown): SchemaValidationErr
   // runtime and never stored, but rejecting a schema the pipeline itself emits
   // would be a nasty trap for anyone who round-trips one.
   const isWrapper = multi && Object.keys(properties).length === 1 && 'instances' in properties;
-  if (isWrapper) return [];
+  // The row-key errors still stand: the backend refuses them on a wrapper too.
+  if (isWrapper) return errors;
 
   const hasDesignation = designated !== undefined && designated !== null && designated !== '';
 

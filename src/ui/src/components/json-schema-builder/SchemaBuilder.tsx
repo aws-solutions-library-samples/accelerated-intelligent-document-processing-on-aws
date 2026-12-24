@@ -182,7 +182,7 @@ const SchemaBuilder = ({
       let allValid = true;
 
       debouncedClasses.forEach((cls) => {
-        const result = validateSchema(cls);
+        const result = validateSchema(cls, debouncedClasses);
         if (!result.valid) {
           allValid = false;
           allErrors.push(...result.errors.map((err: ValidationError) => ({ ...err, className: cls.name })));

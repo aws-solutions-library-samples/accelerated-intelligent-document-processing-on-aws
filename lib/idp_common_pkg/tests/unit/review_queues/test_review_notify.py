@@ -188,8 +188,8 @@ class TestNotices:
             review_notify.task_reminder(_item())
             review_notify.task_reminder(_item(doc_key=CASE_KEY, case=case_subject()))
         document, case = (c.kwargs["body"] for c in sent.call_args_list)
-        assert document.endswith("Annotate and complete it from My Work › Tasks.")
-        assert case.endswith("still open. Answer it from My Work › Tasks.")
+        assert document.endswith("Annotate and complete it from Home › Tasks.")
+        assert case.endswith("still open. Answer it from Home › Tasks.")
 
     def test_a_case_item_link_is_an_internal_route_to_its_page(self):
         link = case_item_link(CASE_KEY)
