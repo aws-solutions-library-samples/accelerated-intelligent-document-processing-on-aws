@@ -9087,6 +9087,46 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.catalog.availableIn": {
+    "message": "Disponible dans {regions}. Déployez l’accélérateur dans l’une de ces régions pour l’installer.",
+    "sourceHash": "1a664ed4ab93480b"
+  },
+  "featurePage.catalog.availableToInstall": {
+    "message": "Prête à installer",
+    "sourceHash": "887cf5fe4b28e3a4"
+  },
+  "featurePage.catalog.description": {
+    "message": "Modules complémentaires installables qui enrichissent IDP Accelerator. Ouvrez une extension pour l’installer ou la mettre à jour.",
+    "sourceHash": "288174e9c13cf79e"
+  },
+  "featurePage.catalog.empty": {
+    "message": "Aucune extension n’est disponible dans ce déploiement.",
+    "sourceHash": "14aa054f0d18dd37"
+  },
+  "featurePage.catalog.installed": {
+    "message": "Installée",
+    "sourceHash": "f8b32f4e92bd84ce"
+  },
+  "featurePage.catalog.notInRegion": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.catalog.notPublished": {
+    "message": "Cette extension n’est pas publiée pour installation dans cette région.",
+    "sourceHash": "91fef375dd588e52"
+  },
+  "featurePage.catalog.subscriptionRequired": {
+    "message": "Abonnement requis",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.catalog.title": {
+    "message": "Catalogue des extensions",
+    "sourceHash": "8177bc79567033f0"
+  },
+  "featurePage.catalog.updateAvailable": {
+    "message": "Mise à jour disponible",
+    "sourceHash": "ff8b555d818f0b25"
+  },
   "featurePage.cloudformation.cliDescription": {
     "message": "La même action avec idp-feature-cli, avec toutes les valeurs que cet hôte connaît. Exécutez-la avec des identifiants AWS de ce compte qui permettent de créer l’extension, y compris ses rôles IAM. Si le modèle de l’extension a un paramètre sans valeur par défaut, ajoutez-le avec --parameters Name=value, sinon CloudFormation refuse de créer la pile.",
     "sourceHash": "0cc3bdca088119cb"
@@ -9131,6 +9171,158 @@
     "message": "{action, select, install {Installer {name}} other {Mettre à jour {name}}}",
     "sourceHash": "b232289b7bd28bc9"
   },
+  "featurePage.entitlement.mismatch": {
+    "message": "Cette extension vérifie son abonnement auprès de {declared}, mais le catalogue de cette pile l’inscrit comme {inCatalog}. L’hôte suit l’extension; mettez à jour l’entrée du catalogue (licenseMode) pour qu’elle concorde.",
+    "sourceHash": "fe84015239149fdb"
+  },
+  "featurePage.entitlement.mismatchLiveVsSimulated": {
+    "message": "Cette extension exige un véritable abonnement AWS Marketplace, mais le catalogue de cette pile l’inscrit pour le développement avec simulateur. L’hôte vérifie le véritable AWS Marketplace pour suivre l’extension; mettez à jour l’entrée du catalogue (licenseMode) pour qu’elle concorde.",
+    "sourceHash": "2e33d3b829705b59"
+  },
+  "featurePage.entitlement.reasonAdvisory": {
+    "message": "La vérification de l’abonnement AWS Marketplace n’a pas pu être effectuée; l’accès a donc été autorisé plutôt que de bloquer un abonnement que vous détenez peut-être. Soit il manque à l’hôte l’autorisation aws-marketplace:SearchAgreements, soit il appelle l’Agreement API dans une région qui ne l’héberge pas (MarketplaceAgreementRegion doit être us-east-1). Les journaux CloudWatch du résolveur indiquent laquelle de ces causes s’applique.",
+    "sourceHash": "5d20801fb7a6f05d"
+  },
+  "featurePage.entitlement.reasonAuto": {
+    "message": "Les vérifications d’abonnement sont désactivées pour ce déploiement (FeaturePlatformSubscriptionMode=auto); chaque extension est donc traitée comme si elle était abonnée.",
+    "sourceHash": "d6084361ce1c211f"
+  },
+  "featurePage.entitlement.reasonOther": {
+    "message": "L’état de l’abonnement de cette extension n’a pas été vérifié.",
+    "sourceHash": "3fbfdbf062bbda31"
+  },
+  "featurePage.entitlement.reasonSimulated": {
+    "message": "Ce déploiement est dirigé vers un simulateur de marketplace ou un point de terminaison de droits d’accès personnalisé (FeaturePlatformSimulatorEndpoint), et non vers le véritable AWS Marketplace; l’abonnement affiché ici est donc simulé. C’est normal en développement, mais pas en production.",
+    "sourceHash": "db977b48097e9ae1"
+  },
+  "featurePage.entitlement.sourceAdvisory": {
+    "message": "non confirmé",
+    "sourceHash": "c78a686d7cf52249"
+  },
+  "featurePage.entitlement.sourceAuto": {
+    "message": "vérifications désactivées",
+    "sourceHash": "b2c699852056d1c0"
+  },
+  "featurePage.entitlement.sourceMarketplaceLive": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.entitlement.sourceNone": {
+    "message": "non vérifié",
+    "sourceHash": "62849b956e0e29ae"
+  },
+  "featurePage.entitlement.sourceOss": {
+    "message": "code source ouvert",
+    "sourceHash": "1ae64990e804a162"
+  },
+  "featurePage.entitlement.sourceSimulated": {
+    "message": "simulateur de Marketplace",
+    "sourceHash": "f2f27fcb127caed1"
+  },
+  "featurePage.entitlement.sourceUnknown": {
+    "message": "inconnu",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.entitlement.unknownAuthority": {
+    "message": "une autorité inconnue",
+    "sourceHash": "8ea24e1dd7337718"
+  },
+  "featurePage.entitlement.unknownMode": {
+    "message": "inconnu",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.help.awsMarketplace": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.help.docsDeveloperGuide": {
+    "message": "Guide du développeur — créer une extension",
+    "sourceHash": "d492d9d018066fa6"
+  },
+  "featurePage.help.docsFeaturePlatform": {
+    "message": "Feature Platform",
+    "sourceHash": "9460740ace605fda"
+  },
+  "featurePage.help.installedVersion": {
+    "message": "Version installée : v{version}",
+    "sourceHash": "7b91d5fb19189fd3"
+  },
+  "featurePage.help.intro": {
+    "message": "Les extensions sont des modules complémentaires installables qui enrichissent IDP Accelerator. Chacune s’exécute dans sa propre pile CloudFormation dans ce compte et apparaît ici une fois installée.",
+    "sourceHash": "fcd3b8433a0b3178"
+  },
+  "featurePage.help.kindMarketplace": {
+    "message": "<b>AWS Marketplace</b> — extensions payantes offertes au moyen d’un abonnement AWS Marketplace. Abonnez-vous sur la fiche, puis installez l’extension dans cette pile.",
+    "sourceHash": "ddd82720f77b5538"
+  },
+  "featurePage.help.kindOss": {
+    "message": "<b>Code source ouvert</b> — fournies avec l’accélérateur et installables directement, sans frais supplémentaires au-delà des ressources AWS qu’elles créent.",
+    "sourceHash": "619863257bdd4fb0"
+  },
+  "featurePage.help.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.help.lifecycle": {
+    "message": "Cycle de vie",
+    "sourceHash": "46459b1fa9194f6a"
+  },
+  "featurePage.help.navigationNote": {
+    "message": "La plupart des extensions apparaissent dans la navigation; ouvrez <b>Parcourir le catalogue</b> pour voir le catalogue complet, y compris les exemples de référence qui n’ont pas d’entrée de navigation avant d’être installés. Depuis la page d’une extension, un administrateur peut s’y abonner, l’installer ou la mettre à jour, ou ouvrir sa documentation. Les extensions Marketplace sont publiées par région — une extension qui n’est pas offerte dans la région de cette pile l’indique sur sa page au lieu de proposer une installation.",
+    "sourceHash": "8724b9381f286a4d"
+  },
+  "featurePage.help.notInRegion": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.help.notInstalled": {
+    "message": "Non installée",
+    "sourceHash": "d177cdc09a4ea3f3"
+  },
+  "featurePage.help.openSource": {
+    "message": "Code source ouvert",
+    "sourceHash": "67a0d2e0dab41fca"
+  },
+  "featurePage.help.ready": {
+    "message": "Prête",
+    "sourceHash": "5fa7aac5375c5815"
+  },
+  "featurePage.help.requiresSubscription": {
+    "message": "Nécessite un abonnement AWS Marketplace.",
+    "sourceHash": "5ee699c1f3e41693"
+  },
+  "featurePage.help.selectedExtension": {
+    "message": "Extension sélectionnée",
+    "sourceHash": "810f2ed9cbf53a27"
+  },
+  "featurePage.help.stepInstall": {
+    "message": "<b>Installer</b> — lancer la pile CloudFormation de l’extension dans ce compte. L’extension s’enregistre auprès de cette interface une fois déployée.",
+    "sourceHash": "8bb4da968a675587"
+  },
+  "featurePage.help.stepReady": {
+    "message": "<b>Prête</b> — installée et à jour; la page de l’extension est en service.",
+    "sourceHash": "775f7e8f554d5c2f"
+  },
+  "featurePage.help.stepSubscribe": {
+    "message": "<b>S’abonner</b> — pour une extension Marketplace, souscrivez un abonnement AWS Marketplace avant l’installation. Vous acceptez les prix, les conditions de licence du vendeur et l’AWS Customer Agreement sur la fiche.",
+    "sourceHash": "73fb9817807aa0a0"
+  },
+  "featurePage.help.stepUpdate": {
+    "message": "<b>Mettre à jour</b> — une version plus récente est disponible. La mise à jour relance la même pile CloudFormation; l’extension est donc mise à niveau sur place plutôt qu’installée une deuxième fois.",
+    "sourceHash": "1dbb3ba3503cdbbe"
+  },
+  "featurePage.help.title": {
+    "message": "Extensions",
+    "sourceHash": "fe3436af86b47d22"
+  },
+  "featurePage.help.twoKinds": {
+    "message": "Deux types",
+    "sourceHash": "57eac63037ad1487"
+  },
+  "featurePage.help.updateAvailable": {
+    "message": "Mise à jour disponible",
+    "sourceHash": "ff8b555d818f0b25"
+  },
   "featurePage.landing.update": {
     "message": "Mettre à jour",
     "sourceHash": "c1c1009d3f37ec05"
@@ -9142,6 +9334,226 @@
   "featurePage.landing.updateWithTerraform": {
     "message": "Mettre à jour avec Terraform",
     "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.loader.loadError": {
+    "message": "Échec du chargement de la fonctionnalité",
+    "sourceHash": "869fd7db29a218fd"
+  },
+  "featurePage.loader.loading": {
+    "message": "Chargement de la fonctionnalité…",
+    "sourceHash": "a23040cf90828426"
+  },
+  "featurePage.state.activeHeader": {
+    "message": "Abonnement actif ({source})",
+    "sourceHash": "52f7f8d1a1410c7c"
+  },
+  "featurePage.state.activeHeaderExpires": {
+    "message": "Abonnement actif ({source}) · expire le {expires}",
+    "sourceHash": "70ffff35e9c0cb58"
+  },
+  "featurePage.state.activeIcon": {
+    "message": "Abonnement actif",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.afterSubscribing": {
+    "message": "Une fois l’abonnement actif, un administrateur peut installer l’extension dans cette pile IDP.",
+    "sourceHash": "08916d4621c4ed9a"
+  },
+  "featurePage.state.askAdminToUpdate": {
+    "message": "Demandez à votre administrateur d’installer la mise à jour.",
+    "sourceHash": "2eb84598441be8d4"
+  },
+  "featurePage.state.awaitingBodyActive": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> est actif, mais la pile de la fonctionnalité n’a pas encore été installée dans cette pile IDP. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "f2e4cc8e69f3bbeb"
+  },
+  "featurePage.state.awaitingBodyOss": {
+    "message": "<b>{name}</b> est disponible, mais n’a pas encore été installée dans cette pile IDP. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "9fff469260b7363f"
+  },
+  "featurePage.state.awaitingBodyUnverified": {
+    "message": "<b>{name}</b> n’a pas encore été installée dans cette pile IDP, et l’hôte n’a pas pu confirmer d’abonnement AWS Marketplace pour celle-ci. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "d1f72a5c53290e7c"
+  },
+  "featurePage.state.awaitingHeader": {
+    "message": "En attente d’installation",
+    "sourceHash": "a1c381eaca153490"
+  },
+  "featurePage.state.cancelError": {
+    "message": "Échec de l’annulation de l’abonnement",
+    "sourceHash": "2b41749fceaabee9"
+  },
+  "featurePage.state.cancelSubscription": {
+    "message": "Annuler l’abonnement",
+    "sourceHash": "882e0c8305ed02a4"
+  },
+  "featurePage.state.checkingSubscription": {
+    "message": "Vérification de l’abonnement…",
+    "sourceHash": "dae829dc2e42f25c"
+  },
+  "featurePage.state.expiredBody": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> a expiré. La fonctionnalité est affichée en lecture seule. Renouvelez-le sur AWS Marketplace pour rétablir l’accès complet.",
+    "sourceHash": "92607ef14f4891b0"
+  },
+  "featurePage.state.expiredHeader": {
+    "message": "Abonnement expiré",
+    "sourceHash": "cb2e30cd114e6786"
+  },
+  "featurePage.state.infoIcon": {
+    "message": "Information",
+    "sourceHash": "170322a32f3c35b2"
+  },
+  "featurePage.state.installBodyActive": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> est actif. Installez la pile de la fonctionnalité dans ce compte pour commencer à l’utiliser.",
+    "sourceHash": "6c8fa46cad98488e"
+  },
+  "featurePage.state.installBodyOss": {
+    "message": "<b>{name}</b> est disponible pour installation. Installez la pile de la fonctionnalité dans ce compte pour commencer à l’utiliser.",
+    "sourceHash": "b8d0d2b07924737c"
+  },
+  "featurePage.state.installBodyUnverified": {
+    "message": "L’hôte n’a pas pu confirmer d’abonnement AWS Marketplace pour <b>{name}</b>, mais autorise quand même l’installation. L’extension effectue sa propre vérification d’abonnement à l’exécution; elle pourrait donc refuser de fonctionner tant que vous ne vous serez pas abonné.",
+    "sourceHash": "e4bd8e64e051e533"
+  },
+  "featurePage.state.installDescriptionActive": {
+    "message": "Votre abonnement est actif. Installez la pile de la fonctionnalité pour la débloquer.",
+    "sourceHash": "444e63e3409b2265"
+  },
+  "featurePage.state.installDescriptionOss": {
+    "message": "Installez cette extension pour l’ajouter à votre pile IDP.",
+    "sourceHash": "94059474fa3b6104"
+  },
+  "featurePage.state.installDescriptionUnverified": {
+    "message": "Votre abonnement n’a pas pu être confirmé. Vous pouvez quand même installer la pile de la fonctionnalité.",
+    "sourceHash": "2cb4a8f11bfca276"
+  },
+  "featurePage.state.installableIn": {
+    "message": "Elle peut être installée dans <b>{regions}</b>. Pour l’utiliser, déployez IDP Accelerator dans l’une de ces régions.",
+    "sourceHash": "3238ff91f239281a"
+  },
+  "featurePage.state.launchError": {
+    "message": "Échec de la création de l’URL de lancement",
+    "sourceHash": "18e391bf502bed25"
+  },
+  "featurePage.state.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.state.listingHint": {
+    "message": "Cliquez sur <b>Voir sur AWS Marketplace</b> pour accepter les prix, le CLUF du vendeur et l’AWS Customer Agreement. Un véritable abonnement AWS Marketplace ne peut être créé que là.",
+    "sourceHash": "af2f130aec2960e8"
+  },
+  "featurePage.state.manageSubscription": {
+    "message": "Gérer l’abonnement",
+    "sourceHash": "9041c6aa2c3d4670"
+  },
+  "featurePage.state.noListingUrl": {
+    "message": "Cette pile n’a aucune URL de fiche AWS Marketplace enregistrée pour <b>{name}</b>; il n’y a donc aucun lien à proposer ici. Ajoutez <b>marketplaceListingUrl</b> à son entrée dans <b>config_library/extensions-marketplace.yaml</b> et republiez.",
+    "sourceHash": "daa09d629b67ee38"
+  },
+  "featurePage.state.noRegions": {
+    "message": "Aucune région n’est actuellement publiée pour cette extension.",
+    "sourceHash": "341b5e8d4183b417"
+  },
+  "featurePage.state.noSubscriptionYet": {
+    "message": "Vous n’avez pas encore d’abonnement actif à <b>{name}</b>.",
+    "sourceHash": "6902f87ec0d1152c"
+  },
+  "featurePage.state.notInRegionHeader": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.state.notInRegionNamed": {
+    "message": "<b>{name}</b> n’est pas disponible dans {region}.",
+    "sourceHash": "1ac8ae3f03b2763d"
+  },
+  "featurePage.state.notInRegionUnnamed": {
+    "message": "<b>{name}</b> n’est pas disponible dans cette région.",
+    "sourceHash": "90ccba9b22b1906c"
+  },
+  "featurePage.state.notInstalledDescription": {
+    "message": "Cette fonctionnalité n’a pas encore été installée.",
+    "sourceHash": "fae1c92054a2b937"
+  },
+  "featurePage.state.opensInNewTab": {
+    "message": "S’ouvre dans un nouvel onglet",
+    "sourceHash": "369d2f944cfd922a"
+  },
+  "featurePage.state.readyToInstall": {
+    "message": "Prête à installer",
+    "sourceHash": "bda18b9e55aad1b4"
+  },
+  "featurePage.state.renew": {
+    "message": "Renouveler",
+    "sourceHash": "90c1689b0b74f032"
+  },
+  "featurePage.state.subscribe": {
+    "message": "S’abonner",
+    "sourceHash": "cc0e38da9c41790b"
+  },
+  "featurePage.state.subscribeError": {
+    "message": "Échec de l’abonnement",
+    "sourceHash": "9308a6ca999cbf95"
+  },
+  "featurePage.state.subscribeHint": {
+    "message": "Cliquez sur <b>S’abonner</b> pour ouvrir la fiche AWS Marketplace dans un nouvel onglet, où vous acceptez les prix, le CLUF du vendeur et l’AWS Customer Agreement.",
+    "sourceHash": "b1f1b7a0d12a22f9"
+  },
+  "featurePage.state.subscriptionActive": {
+    "message": "Abonnement actif",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.subscriptionNotVerified": {
+    "message": "Abonnement non vérifié",
+    "sourceHash": "2a66196fea3b9110"
+  },
+  "featurePage.state.subscriptionRequiredDescription": {
+    "message": "Cette fonctionnalité nécessite un abonnement AWS Marketplace actif.",
+    "sourceHash": "7b4ef6b7a67b59d5"
+  },
+  "featurePage.state.subscriptionRequiredHeader": {
+    "message": "Abonnement requis",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.state.unverifiedBody": {
+    "message": "L’accès à <b>{name}</b> est autorisé sans abonnement AWS Marketplace confirmé.",
+    "sourceHash": "a775b2a66ce2bf97"
+  },
+  "featurePage.state.unverifiedHeader": {
+    "message": "Accès autorisé sans abonnement vérifié · source : {source}",
+    "sourceHash": "79ed2f349db8d5ac"
+  },
+  "featurePage.state.upToDate": {
+    "message": "v{version} — à jour",
+    "sourceHash": "dd3fa90087edf230"
+  },
+  "featurePage.state.upToDateIcon": {
+    "message": "Active",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "featurePage.state.updateBody": {
+    "message": "Vous utilisez la version <b>v{installed}</b>. La version <b>v{latest}</b> est disponible.",
+    "sourceHash": "40c1a0a9d685cdce"
+  },
+  "featurePage.state.updateButton": {
+    "message": "Mettre à jour",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.state.updateHeader": {
+    "message": "Mise à jour disponible : v{version}",
+    "sourceHash": "72a02a8c458a40f4"
+  },
+  "featurePage.state.viewOnMarketplace": {
+    "message": "Voir sur AWS Marketplace",
+    "sourceHash": "57d7060c44608c51"
+  },
+  "featurePage.state.viewSubscriptionOnMarketplace": {
+    "message": "Voir l’abonnement sur AWS Marketplace",
+    "sourceHash": "93ce1db0b468e144"
+  },
+  "featurePage.state.warningIcon": {
+    "message": "Avertissement",
+    "sourceHash": "e981ddae45d8f4ca"
   },
   "featurePage.terraform.actionLabel": {
     "message": "Action",

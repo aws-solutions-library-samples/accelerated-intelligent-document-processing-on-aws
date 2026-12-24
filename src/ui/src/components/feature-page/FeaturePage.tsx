@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
+import { useIntl } from 'react-intl';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 
 import useInstalledFeatures from '../../hooks/use-installed-features';
@@ -107,6 +108,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const { subscribe, loading: subscribing, error: subscribeError } = useSubscribeFeature();
   const { unsubscribe, loading: cancelling, error: cancelError } = useUnsubscribeFeature();
   const locale = useOptionalLocale()?.locale ?? DEFAULT_LOCALE;
+  const intl = useIntl();
   // The action of the open Terraform dialog (a Terraform host only), or null.
   const [terraformAction, setTerraformAction] = useState<ExtensionTerraformAction | null>(null);
   // The open CloudFormation dialog (a CloudFormation host only): the action and
@@ -469,10 +471,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
           source={entitlementSource}
-          reason={unverifiedReason(entitlementSource)}
+          reason={unverifiedReason(entitlementSource, intl)}
           // Appended to the existing banner rather than added as another one —
           // the contradictory-banner stack is what the previous change removed.
-          mismatchNote={licenseModeMismatchNote(entitlement)}
+          mismatchNote={licenseModeMismatchNote(entitlement, intl)}
           marketplaceUrl={marketplaceUrl}
           canCancel={canCancelSubscription}
           onCancel={canCancelSubscription ? handleCancel : undefined}
@@ -485,7 +487,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         entitlement.source !== 'auto' && (
           <ActiveSubscriptionBanner
             entitlement={entitlement}
-            mismatchNote={licenseModeMismatchNote(entitlement)}
+            mismatchNote={licenseModeMismatchNote(entitlement, intl)}
             canCancel={canCancelSubscription}
             onCancel={canCancelSubscription ? handleCancel : undefined}
             cancelling={cancelling}
