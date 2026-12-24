@@ -35,7 +35,8 @@ UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
 #: remove raises the value in ``template.yaml`` and here together;
 #: ``test_template_transform_format.py`` holds the two equal.
 TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
-SUPPORTED_TRANSFORM_FORMAT = 2
+#: 3: section vector search (#2176) added resources both transforms remove.
+SUPPORTED_TRANSFORM_FORMAT = 3
 
 
 class TemplateFormatError(ValueError):

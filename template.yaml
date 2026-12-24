@@ -1820,7 +1820,7 @@ Metadata:
   # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
   # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
   # template changes what either transform has to remove or rewrite.
-  IdpTransformFormat: 2
+  IdpTransformFormat: 3
   cfn-lint:
     config:
       ignore_checks:
