@@ -137,7 +137,53 @@ class TestNormalizeDetectedSections:
 
     def test_the_number_of_sections_is_bounded(self):
         reply = [
-            {"start": 1, "end": 1, "type": "Letter"}
-            for _ in range(MAX_AUTO_DETECTED_SECTIONS + 5)
+            {"start": page, "end": page, "type": "Letter"}
+            for page in range(1, MAX_AUTO_DETECTED_SECTIONS + 6)
         ]
         assert len(normalize_detected_sections(reply)) == MAX_AUTO_DETECTED_SECTIONS
+
+
+class TestSectionsAreAPageMapOfTheDocument:
+    """Sections come back in page order and never overlap, so a reply can name at
+    most one label per page however many entries the model writes."""
+
+    def test_repeated_and_overlapping_sections_are_dropped(self):
+        reply = [
+            {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
+            {"start": 1, "end": 1, "type": "Page-one-text-part-2"},
+            {"start": 1, "end": 3, "type": "Overlaps"},
+            {"start": 2, "end": 2, "type": "Letter"},
+            {"start": 2, "end": 3, "type": "Overlaps-too"},
+        ]
+        assert normalize_detected_sections(reply, page_count=3) == [
+            {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
+            {"start": 2, "end": 2, "type": "Letter"},
+        ]
+
+    def test_out_of_order_sections_are_returned_in_page_order(self):
+        reply = [
+            {"start": 3, "end": 4, "type": "Invoice"},
+            {"start": 1, "end": 2, "type": "Letter"},
+        ]
+        assert normalize_detected_sections(reply, page_count=4) == [
+            {"start": 1, "end": 2, "type": "Letter"},
+            {"start": 3, "end": 4, "type": "Invoice"},
+        ]
+
+    def test_a_reply_names_no_more_labels_than_the_document_has_pages(self, service):
+        reply = [
+            {"start": 1 + i % 3, "end": 1 + i % 3, "type": f"Chunk-{i}"}
+            for i in range(300)
+        ]
+        result = _detect(service, reply, file_bytes=_pdf(3))
+        assert [s["start"] for s in result] == [1, 2, 3]
+
+    def test_an_entry_without_a_start_does_not_stop_the_others(self):
+        reply = [
+            {"end": 1, "type": "No-start"},
+            "not a dict",
+            {"start": 1, "end": 1, "type": "Letter"},
+        ]
+        assert normalize_detected_sections(reply, page_count=1) == [
+            {"start": 1, "end": 1, "type": "Letter"}
+        ]

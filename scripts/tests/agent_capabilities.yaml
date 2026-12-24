@@ -389,7 +389,7 @@ roles:
     template: nested/api-resolvers/template.yaml
     object_access:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
-         uses: "auto_detect_sections reads the uploaded document
+         uses: "auto_detect_sections reads the caller's own uploaded document
            (discovery_upload_resolver/index.py, handle_auto_detect_sections)"}
       - {kind: write, bucket: DiscoveryBucket, key: /*,
          uses: "presigned POST and PUT uploads of discovery documents, signed with this
@@ -961,7 +961,10 @@ entries:
       returned (normalize_detected_sections): each entry keeps only a page range
       within the document's pages and a label reduced to the class-name
       characters and cut to 64 of them; any other key is dropped, as is any entry
-      without a usable range or label, and the number of entries is bounded. The
+      without a usable range or label, and entries are returned in page order and
+      never overlap, so there is at most one per page. The resolver reads only a
+      discovery-bucket key in the caller's own upload areas (keyed by the
+      uploader's Cognito sub, _assert_own_discovery_object). The
       Discovery panel renders the labels as React text. The user submits each label, as shown or edited, with
       the upload, and class discovery places it in its prompt as the class name to
       use, reduced to the class-name characters, or as submitted when nothing of
@@ -1045,8 +1048,9 @@ entries:
       retry loads that checkpoint back into the agent with a resume instruction,
       so the model's own earlier output can re-enter its context. The prompt is
       built by the same code as traditional extraction: it can include few-shot
-      example images read from an S3 location or configuration-bucket key the
-      configuration names (few_shot_example_builder.py), and, when the
+      example images read from a Configuration-bucket key or folder the
+      configuration names, and from no other bucket
+      (few_shot_example_builder.py, _get_image_files_from_path), and, when the
       configuration names a custom prompt Lambda (a GENAIIDP-* function), the
       system prompt and task content that Lambda returns
       (extraction/service.py, _build_extraction_content). That Lambda content

@@ -85,12 +85,28 @@ def normalize_detected_sections(
       :data:`MAX_DISCOVERED_CLASS_NAME_CHARS` characters.
 
     Any other key the model wrote is dropped, and an entry that is not a dict, has
-    no usable page range, or has no usable label is dropped whole. At most
-    :data:`MAX_AUTO_DETECTED_SECTIONS` entries are returned. What reaches the
-    caller is therefore a page map, never free text from the document.
+    no usable page range, or has no usable label is dropped whole. The entries are
+    returned in page order and never overlap: an entry that starts on or before the
+    last page of the one kept before it is dropped, so there are at most as many
+    entries as pages, and never more than :data:`MAX_AUTO_DETECTED_SECTIONS`. What
+    reaches the caller is therefore a page map of the document, one short label
+    per section, never free text from the document, whatever the prompt asked for.
     """
     last_page = page_count if page_count and page_count > 0 else MAX_AUTO_DETECT_PAGE
+    if isinstance(sections, list):
+        # Page order, so the overlap rule below keeps the earliest section of a run.
+        # Entries without a usable start sort last and are dropped below.
+        def _start_page(section: Any) -> int:
+            start = (
+                _as_page_number(section.get("start"))
+                if isinstance(section, dict)
+                else None
+            )
+            return start if start is not None else last_page + 1
+
+        sections = sorted(sections, key=_start_page)
     detected = []
+    covered_through = 0
     for section in sections:
         if len(detected) >= MAX_AUTO_DETECTED_SECTIONS:
             break
@@ -100,6 +116,8 @@ def normalize_detected_sections(
         end = _as_page_number(section.get("end"))
         if start is None or end is None or start > end or end > last_page:
             continue
+        if start <= covered_through:
+            continue
         raw_type = section.get("type")
         if not isinstance(raw_type, str):
             continue
@@ -108,6 +126,7 @@ def normalize_detected_sections(
         if not label:
             continue
         detected.append({"start": start, "end": end, "type": label})
+        covered_through = end
     return detected
 
 
