@@ -39,6 +39,7 @@ import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../
 import DeleteInboxMessagesModal from './DeleteInboxMessagesModal';
 import InboxMessageModal from './InboxMessageModal';
 import { messageCategory } from './message-category';
+import { localizeInboxMessage } from './server-messages';
 import { INBOX_SEVERITIES, severityLabel, severityRank } from './severity';
 
 const client = generateClient();
@@ -391,7 +392,10 @@ const InboxMessagesTable = (): React.JSX.Element => {
   const paginationLabels = usePaginationLabels();
   const { unreadCount, changeToken, beginUnreadSync, markMessages, markAllRead, deleteMessages, clearRead } = useInbox();
   const { locale } = useFormatters();
-  const [items, setItems] = useState<InboxMessage[]>([]);
+  const [stored, setItems] = useState<InboxMessage[]>([]);
+  // Server messages in the reader's language (server-messages.ts); sorting, filtering and
+  // every label below read these.
+  const items = useMemo(() => stored.map((m) => localizeInboxMessage(m, intl)), [stored, intl]);
   const [loading, setLoading] = useState(true);
   // What the last read threw, worded at render: loadAll never reads `intl`.
   const [loadError, setLoadError] = useState<{ readonly cause: unknown } | null>(null);

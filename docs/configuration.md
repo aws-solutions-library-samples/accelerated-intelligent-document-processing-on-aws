@@ -773,6 +773,7 @@ Key parameters that can be configured during CloudFormation deployment:
 ### General Parameters
 - `AdminEmail`: Administrator email for web UI access
 - `AllowedSignUpEmailDomain`: Optional domain(s) allowed for web UI user signup
+- `CognitoEmailSesIdentityArn` and `CognitoEmailFromAddress`: Optional Amazon SES identity (and From address) that the user pool sends invitation, verification and password-reset emails through instead of Cognito's default email and its low daily quota (default: empty, Cognito's email). See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)
 - `MaxConcurrentWorkflows`: Control concurrent document processing (default: 100)
 - `DataRetentionInDays`: Set retention period for documents and tracking records (default: 365 days)
 - `ErrorThreshold`: Number of workflow errors that trigger alerts (default: 1)

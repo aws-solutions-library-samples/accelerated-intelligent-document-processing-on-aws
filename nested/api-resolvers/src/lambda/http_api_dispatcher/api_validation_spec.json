@@ -1858,7 +1858,15 @@
       ]
     },
     "listAnnotators": {
-      "args": []
+      "args": [
+        {
+          "elem_non_null": true,
+          "is_list": true,
+          "name": "items",
+          "non_null": false,
+          "type": "ReviewItemRefInput"
+        }
+      ]
     },
     "listAvailableAgents": {
       "args": []
@@ -5469,6 +5477,22 @@
         "is_list": false,
         "name": "licenseMode",
         "non_null": false,
+        "type": "String"
+      }
+    ],
+    "ReviewItemRefInput": [
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "objectKey",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "cycleId",
+        "non_null": true,
         "type": "String"
       }
     ],
