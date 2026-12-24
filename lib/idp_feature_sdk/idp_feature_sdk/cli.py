@@ -9,7 +9,7 @@ import json
 import sys
 from importlib.resources import files
 from pathlib import Path
-from typing import NoReturn, Optional
+from typing import Any, NoReturn, Optional
 
 import click
 from rich.console import Console
@@ -1245,7 +1245,10 @@ def deploy_cmd(
                 manifest=load_manifest(from_code),
                 console=console,
                 control_endpoint=simulator_auth.control_endpoint_from_env()
-                or _host_stack_value(host, simulator_auth.CONTROL_ENDPOINT_HOST_KEY),
+                or _host_stack_value(host, simulator_auth.CONTROL_ENDPOINT_HOST_KEY)
+                or _published_control_endpoint(
+                    boto3.client("ssm", region_name=region), host_stack_name
+                ),
             )
     else:
         # Deploy an already-published template — no publish, no SAM/Docker.
@@ -1727,6 +1730,25 @@ def _host_stack_value(host: dict, key: str) -> Optional[str]:
     return None
 
 
+def _published_control_endpoint(ssm: Any, host_stack_name: str) -> Optional[str]:
+    """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``, or None.
+
+    Host contract revision 4 publishes it when the host's parameter is set. Its
+    absence, or a read this identity may not make, means "no control endpoint":
+    the seed then calls the public endpoint unsigned, as before.
+    """
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    name = host_values.parameter_name(
+        host_stack_name, host_values.SIMULATOR_CONTROL_ENDPOINT_NAME
+    )
+    try:
+        value = ssm.get_parameter(Name=name)["Parameter"]["Value"]
+    except (ClientError, BotoCoreError, KeyError):
+        return None
+    return (value or "").strip().rstrip("/") or None
+
+
 def _seed_simulator_product(
     *,
     simulator_endpoint: str,
@@ -1803,8 +1825,8 @@ def _seed_simulator_product(
             console.log(
                 f"[yellow]![/yellow] The simulator control endpoint {base} refused "
                 "the signed request (HTTP 403). The AWS identity running this "
-                "command needs lambda:InvokeFunctionUrl on the control endpoint's "
-                "function. Skipping the product seed."
+                "command needs lambda:InvokeFunctionUrl and lambda:InvokeFunction "
+                "on the control endpoint's function. Skipping the product seed."
             )
             return True
         try:
@@ -1819,7 +1841,8 @@ def _seed_simulator_product(
             f"{simulator_auth.CONTROL_ENDPOINT_ENV} (or the host's "
             f"{simulator_auth.CONTROL_ENDPOINT_HOST_KEY} parameter) to that "
             "endpoint, a Lambda function URL, and re-run; the AWS identity running "
-            "this command needs lambda:InvokeFunctionUrl on it."
+            "this command needs lambda:InvokeFunctionUrl and "
+            "lambda:InvokeFunction on its function."
         )
         return True
 

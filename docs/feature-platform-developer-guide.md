@@ -2435,7 +2435,10 @@ with (the usual environment, profile and role chain):
 
 - `deploy --from-code` seeds the feature's product through the control endpoint
   named by `IDP_SIMULATOR_CONTROL_ENDPOINT`, or else by the host's
-  `FeaturePlatformSimulatorControlEndpoint` parameter. With neither set it calls
+  `FeaturePlatformSimulatorControlEndpoint` parameter, or else by the host's
+  `/idp/<host>/FeaturePlatformSimulatorControlEndpoint` value (contract revision
+  4, read with `ssm:GetParameter`; a read that is refused counts as unset). With
+  none of them set it calls
   `FeaturePlatformSimulatorEndpoint` unsigned, as before, and when that endpoint
   refuses with `ControlPlaneNotServedHere` it prints which of the two to set.
 - `publish --register-with-simulator <url>` signs when `<url>` is a function URL,

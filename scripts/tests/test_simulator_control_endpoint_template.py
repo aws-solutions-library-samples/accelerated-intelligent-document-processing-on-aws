@@ -100,6 +100,8 @@ def test_no_other_statement_grants_lambda_invoke(fp: dict) -> None:
     role = fp["Resources"]["FeaturePlatformLambdaRole"]["Properties"]
     text = yaml.safe_dump(role["Policies"])
     assert text.count("lambda:InvokeFunctionUrl") == 1
+    assert text.count("lambda:InvokeFunction\n") == 1
+    assert text.count("lambda:Invoke") == 2
 
 
 def test_the_unsubscribe_function_receives_the_control_endpoint(fp: dict) -> None:

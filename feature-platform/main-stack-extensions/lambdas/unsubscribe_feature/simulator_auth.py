@@ -55,6 +55,9 @@ CONTROL_REFUSAL_TYPE = "ControlPlaneNotServedHere"
 #: The SigV4 signing name of a Lambda function URL.
 SIGV4_SERVICE = "lambda"
 
+#: ``<url-id>.lambda-url.<region>.on.aws``, the function URL host in the ``aws`` and
+#: ``aws-us-gov`` partitions. A partition whose function URLs use another domain is
+#: not recognised, so a request there is never signed.
 _FUNCTION_URL_HOST = re.compile(r"^[a-z0-9]+\.lambda-url\.([a-z0-9-]+)\.on\.aws$")
 
 

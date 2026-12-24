@@ -210,8 +210,11 @@ def _post_json(
             raise UnsubscribeError(
                 "The simulator control endpoint refused the signed request (403). "
                 "This function's role needs lambda:InvokeFunctionUrl and "
-                "lambda:InvokeFunction on the endpoint's function: set "
-                "FeaturePlatformSimulatorControlFunctionArn on the stack."
+                "lambda:InvokeFunction on the endpoint's function: check that "
+                "FeaturePlatformSimulatorControlFunctionArn names the function "
+                "behind the URL (with its alias qualifier when the URL is on an "
+                "alias), and, for a function in another account, that its "
+                "resource policy allows this role."
             ) from exc
         raise UnsubscribeError(
             f"Simulator admin API returned {exc.code}: {detail}"
