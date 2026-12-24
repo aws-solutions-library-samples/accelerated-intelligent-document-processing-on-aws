@@ -130,10 +130,10 @@ the specific threats they address.
 | **S3 bucket policy** | Only CloudFront OAC can read UI bucket |
 
 > **CSP caveat (UI.T01/UI.T07).** `script-src` is
-> `'self' https://cdn.jsdelivr.net/npm/`, with neither `'unsafe-inline'` nor
-> `'unsafe-eval'`, so inline script and string evaluation do not run. The last
-> entry is the CDN `@monaco-editor/react` loads Monaco from at runtime, and it
-> admits any package jsDelivr serves from npm. Same-origin script, including
+> `'self'`, with neither `'unsafe-inline'` nor
+> `'unsafe-eval'`, so inline script and string evaluation do not run. The Monaco
+> editor is served from the same origin (`monaco/vs/`, copied in by the UI build),
+> so no third-party script source is listed. Same-origin script, including
 > installed feature bundles, is admitted by `'self'`, and `style-src` keeps
 > `'unsafe-inline'` for Monaco's runtime styles, so the CSP is defence in depth and
 > React escaping remains the control of record for XSS. The same policy is emitted

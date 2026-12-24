@@ -1840,6 +1840,52 @@ def test_a_dead_run_is_destroyed_from_its_saved_configuration(cbd, monkeypatch):
     assert outcome["timed_out"] is True and outcome["findings"]
 
 
+@pytest.mark.parametrize(
+    ("tfvars", "extra"),
+    [
+        ('deploy_in_vpc            = "true"\n', True),
+        ('api_gateway_visibility = "PRIVATE"\n', True),
+        ('deploy_in_vpc = "false"\n', False),
+        ("", False),
+    ],
+)
+def test_a_dead_vpc_run_gets_time_for_the_eni_release_waits(
+    cbd, monkeypatch, tfvars, extra
+):
+    """Issue 3044: a VPC deployment's destroy waits 25 minutes at its end before
+    deleting the functions' roles, so the 30-minute bound would kill every reap
+    of one."""
+    s3 = _FakeS3(
+        {
+            "terraform-runs/stk/main.tf": b"# main",
+            "terraform-runs/stk/terraform.tfvars": tfvars.encode(),
+            "terraform-runs/stk/terraform.tfstate": b"{}",
+            "terraform-runs/stk/run.json": json.dumps(
+                {"module_url": MODULE_URL, "role_arn": TF_ROLE_ARN}
+            ).encode(),
+        }
+    )
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, *a, **k: _Result(cmd, 0))
+    seen = {}
+
+    def _cleanup(result, terraform, iam=True, delete_timeout=None):
+        seen["timeout"] = delete_timeout
+        return []
+
+    monkeypatch.setattr(cbd, "cleanup_terraform_deployment", _cleanup)
+    keys = [k for k in s3.objects if isinstance(k, str)]
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    base = cbd.TERRAFORM_REAP_TIMEOUT_SECONDS
+    if extra:
+        assert seen["timeout"] >= base + 25 * 60
+        # Still bounded, well under a build's budget.
+        assert seen["timeout"] <= 90 * 60
+    else:
+        assert seen["timeout"] == base
+
+
 def test_a_dead_run_without_its_configuration_is_a_finding(cbd):
     s3 = _FakeS3({"terraform-runs/stk/terraform.tfstate": b"{}"})
     outcome = cbd._reap_terraform_run(
@@ -2061,3 +2107,22 @@ def test_retained_iam_roles_of_the_run_are_swept_and_no_others(cbd):
     assert cbd.retained_iam_roles("idp-1113-051052", retained) == [
         "idp-1113-051052-DOCUMENTKB-StartIngestionJob-891d5ee"
     ]
+
+
+def test_the_vpc_run_keeps_back_time_for_the_eni_release_wait(cbd):
+    """Issue 3044: the weekly Terraform VPC run's destroy waits for Lambda to
+    release the network interfaces, so the build keeps that much more back for
+    its teardown, and the parity join waits that much less."""
+    base = cbd.TERRAFORM_TEARDOWN_RESERVE_SECONDS
+    assert cbd.terraform_teardown_reserve_seconds({}) == base
+    vpc = {cbd.TERRAFORM_VPC_VARIABLE: "true"}
+    assert (
+        cbd.terraform_teardown_reserve_seconds(vpc)
+        == base + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )
+    assert cbd.TERRAFORM_ENI_RELEASE_SECONDS >= 25 * 60
+    assert cbd.TERRAFORM_REAP_VPC_EXTRA_SECONDS > cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    # The no-CloudFormation run always deploys into the VPC.
+    assert cbd.TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS >= (
+        80 * 60 + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )

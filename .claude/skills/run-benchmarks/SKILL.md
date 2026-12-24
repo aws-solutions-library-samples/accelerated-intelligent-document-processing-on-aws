@@ -127,12 +127,14 @@ benchmarks at once, each with `--concurrency` Test Studio runs.
 - **Blueprint mode.** A value with `sync_blueprints: true` (EX-16) creates its
   profile's Blueprint mode project after the upload. Each run's profile gets its own
   Bedrock Data Automation or Textract Insights project and blueprints, which live
-  outside the stack, so deleting the stack leaves them. `idp-cli config-delete` of the
-  `bench-ex-16-*` profiles did not delete them when measured on the 0.7.1 development
-  build: record each profile's `BdaProjectArn` from the configuration table first,
-  then delete the projects, then each blueprint's versions and the blueprint. Leave
-  `hitl.enabled: false` in the values: with review on, Blueprint mode held every
-  Test Studio document for review and the run never finished.
+  outside the stack, so deleting the stack leaves them. Delete the `bench-ex-16-*`
+  profiles with `idp-cli config-delete` before the stack (it refuses the active profile,
+  so activate another first if one of them is active): it deletes each profile's own
+  project and the blueprints the stack created for it, and prints any it left in place
+  (#3030; builds before that fix deleted neither, and a project from one of those runs
+  has to be deleted by hand). The values keep `hitl.enabled: false`, as measured;
+  builds before #3029 held every Blueprint mode Test Studio document for review with
+  it on.
 
 ## Release-cycle audit trail — "prev published release vs current develop"
 

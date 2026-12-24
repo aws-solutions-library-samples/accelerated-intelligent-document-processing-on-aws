@@ -12,6 +12,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
+from idp_common.blueprints.profile_delete import delete_profile
 from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.admin_settings import (
     admin_only_setting_changes,
@@ -2989,57 +2990,6 @@ def handle_set_active_version(manager, version):
         }
 
 
-def _cleanup_linked_bda_project(manager, version):
-    """Delete the profile's linked BDA project if the profile owns it.
-
-    Returns the sentence the delete response appends: what happened to the
-    linked project, or "" when there is none. A project the profile does not own
-    (see ``ConfigurationManager.bda_project_owned_by``), or whose ownership
-    cannot be read, is left in place. A delete that fails is reported as a
-    warning, never as deleted.
-    """
-    try:
-        bda_arn = manager.get_bda_project_arn(version, raise_errors=True)
-    except Exception as e:  # noqa: BLE001 - the profile delete still proceeds
-        logger.warning(f"Error checking BDA project for version {version}: {e}")
-        return (
-            " Warning: could not read whether a BDA project is linked to this "
-            "profile, so none was deleted."
-        )
-    if not bda_arn:
-        return ""
-    try:
-        owned = manager.bda_project_owned_by(version, bda_arn)
-    except Exception as e:  # noqa: BLE001 - fail closed: keep the project
-        logger.warning(
-            f"Could not confirm that BDA project {bda_arn} belongs to profile "
-            f"'{version}', so it was left in place: {e}"
-        )
-        owned = False
-    if not owned:
-        logger.info(
-            f"Leaving linked BDA project {bda_arn} in place: profile '{version}' "
-            f"did not create it, or another profile links it"
-        )
-        return (
-            f" Linked BDA project left in place, because it was not created for "
-            f"this profile or another profile links it: {bda_arn}"
-        )
-    logger.info(f"Attempting to delete linked BDA project: {bda_arn}")
-    try:
-        from idp_common.blueprints.service import BlueprintService
-
-        bda_service = BlueprintService(dataAutomationProjectArn=bda_arn)
-        deleted = bda_service.delete_project(bda_arn)
-    except Exception as e:  # noqa: BLE001 - reported as a warning below
-        logger.warning(f"Failed to delete BDA project {bda_arn}: {e}")
-        deleted = False
-    if not deleted:
-        return f" Warning: Failed to delete linked BDA project: {bda_arn}"
-    logger.info(f"Successfully deleted BDA project: {bda_arn}")
-    return f" Linked BDA project deleted: {bda_arn}"
-
-
 def handle_delete_config_version(manager, version, delete_bda_project=True):
     """
     Handle the deleteConfigVersion GraphQL mutation.
@@ -3137,21 +3087,17 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
                 },
             }
 
-        # A linked BDA project is deleted with the profile only when this
-        # deployment created it for this profile and no other profile links it.
-        # BdaProjectArn alone can name any project in the account and Region
-        # (syncBdaIdp links an explicit ARN), so a project that is merely linked
-        # is unlinked with the profile and left in place.
-        bda_cleanup_message = ""
-        if delete_bda_project:
-            bda_cleanup_message = _cleanup_linked_bda_project(manager, version)
-
-        # Delete the version
-        manager.delete_configuration("Config", version)
+        # The profile, then the Blueprint mode project it owns and that project's
+        # blueprints (idp_common.blueprints.profile_delete, which the SDK's
+        # config.delete and idp-cli config-delete call too). A project that is
+        # merely linked is unlinked with the profile and left in place.
+        outcome = delete_profile(
+            manager, version, delete_linked_project=delete_bda_project
+        )
 
         return {
             "success": True,
-            "message": f"Configuration version {version} deleted successfully.{bda_cleanup_message}",
+            "message": f"Configuration version {version} deleted successfully.{outcome.message}",
         }
 
     except Exception as e:

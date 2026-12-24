@@ -7155,6 +7155,11 @@ def config_delete(
     Removes the specified configuration profile, and its revision history, from
     the stack. Cannot delete the 'default' profile or the currently active one.
 
+    A Bedrock Data Automation or Textract Insights project the profile links is
+    deleted with it, as the Web UI deletes it: only when this deployment created
+    it for the profile and no other profile links it. Its blueprints go with it
+    when this stack created them and no other project uses them.
+
     Unlike the Web UI, this can delete a **stack-managed** profile. That is
     deliberate: an extension that installed profiles and was then uninstalled can
     leave managed profiles behind, and the UI refuses them because normally the
@@ -7207,6 +7212,14 @@ def config_delete(
         console.print(
             f"[green]✓ Successfully deleted configuration profile: {escape(str(config_version))}[/green]"
         )
+        # What happened to the profile's Blueprint mode project and its
+        # blueprints, worded as the web UI reports it.
+        message = getattr(result, "message", None)
+        if isinstance(message, str) and message:
+            if "Warning" in message:
+                console.print(f"[yellow]{escape(message)}[/yellow]")
+            else:
+                console.print(f"[green]{escape(message)}[/green]")
 
     except Exception as e:
         logger.error(f"Error deleting config profile: {e}", exc_info=True)

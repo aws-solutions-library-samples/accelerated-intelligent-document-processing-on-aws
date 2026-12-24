@@ -158,3 +158,40 @@ def test_the_review_job_is_the_only_job_naming_the_review_role() -> None:
     assert naming == ["ai_mr_review", "ai_review_gate", "edge_sweep"]
     for name in naming:
         assert jobs[name]["variables"]["REVIEW_ROLE_NAME"] == "idp-sdlc-GitLabReview"
+
+
+@pytest.mark.unit
+def test_gitlab_role_may_assume_itself_for_the_reviewer_s_renewal(vendor: dict) -> None:
+    """``ai_mr_review._renew_source`` assumes the job's own role again before each
+    renewal of the review role's session, because the runner's session ends an
+    hour after it is minted. That needs the self-assume on both sides: the trust
+    policy (AssumeRole and TagSession, for the transitive project tags) and the
+    identity policy. Without either, a long edge sweep stops about 90 minutes in."""
+    role = vendor["Resources"]["GitLabRole"]["Properties"]
+    own_arn = {
+        "!Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppId}-${EnvId}-GitLab"
+    }
+    account_root = {"!Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}
+    self_trust = {
+        statement["Action"]
+        for statement in role["AssumeRolePolicyDocument"]["Statement"]
+        if isinstance(statement, dict)
+        and statement.get("Principal") == {"AWS": account_root}
+        and statement.get("Condition")
+        == {"StringEquals": {"aws:PrincipalArn": own_arn}}
+    }
+    assert self_trust == {"sts:AssumeRole", "sts:TagSession"}
+    identity = [
+        statement
+        for policy in role["Policies"]
+        if policy["PolicyName"] == "SelfAssumeForCredentialRefresh"
+        for statement in policy["PolicyDocument"]["Statement"]
+    ]
+    assert identity == [
+        {
+            "Sid": "SelfReAssumeAndTag",
+            "Effect": "Allow",
+            "Action": ["sts:AssumeRole", "sts:TagSession"],
+            "Resource": own_arn,
+        }
+    ]

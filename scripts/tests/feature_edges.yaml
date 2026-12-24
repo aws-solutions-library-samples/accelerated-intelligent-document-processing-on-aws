@@ -850,6 +850,35 @@ edges:
     tests:
       - scripts/tests/test_rollup_feature_stack_discovery.py
 
+  test-studio-documents-skip-review-routing:
+    between: [test-studio, processing-pipeline, review-queues]
+    summary: >-
+      Review routing never places a Test Studio document in a production review
+      queue, and it recognises one from two markers on the document it is handed.
+      Each processing mode builds that document differently: Pipeline mode keeps
+      the markers from intake, and the Blueprint mode results step rebuilds the
+      document from the job output and copies them from the tracking row. A step
+      that rebuilds the document without them leaves routing with its run-folder
+      check alone (#3029).
+    contract:
+      - kind: shared-record
+        detail: >-
+          Document.submission_source (test-studio) and Document.test_set_id, read
+          by review_queues.routing.is_test_studio_document
+    sides:
+      test-studio:
+        - src/lambda/queue_sender/index.py
+      processing-pipeline:
+        - patterns/unified/src/bda_processresults_function/index.py
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/routing.py
+        - lib/idp_common_pkg/idp_common/review_queues/routing_step.py
+    docs:
+      - docs/review-routing.md#when-a-document-is-held
+      - docs/review-queues.md#limits-and-behaviour-to-know
+    tests:
+      - lib/idp_common_pkg/tests/unit/lambdas/test_bda_processresults_feature_off_parity.py
+
   test-studio-annotation-uses-review-queues:
     between: [test-studio, review-queues]
     summary: >-
