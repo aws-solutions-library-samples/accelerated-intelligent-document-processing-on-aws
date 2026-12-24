@@ -15299,15 +15299,13 @@ Resources:
 
   # Resource permission for the Function URL. Its principal is the account,
   # which delegates to the account's IAM, so the caller's identity policy decides
-  # (CognitoAuthorizedRole's ChatStreamInvoke, which grants both invoke actions).
+  # (CognitoAuthorizedRole's ChatStreamInvoke, below, which grants both invoke
+  # actions). A role-ARN principal is not accepted here.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ChatStreamProcessorFunction
       Action: lambda:InvokeFunctionUrl
-      # Principal is the account: for AuthType=AWS_IAM the actual gate is the
-      # caller's IAM identity policy (CognitoAuthorizedRole's ChatStreamInvoke
-      # grant above). A role-ARN principal is not accepted here.
       Principal: !Ref AWS::AccountId
       FunctionUrlAuthType: AWS_IAM
 
@@ -17223,11 +17221,11 @@ Resources:
         #
         # Both actions are required. The Lambda Developer Guide ("Control access
         # to Lambda function URLs", AWS_IAM auth type) states that a function URL
-        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction, and the
-        # note at the top of that page says new function URLs require both
-        # starting in October 2025. A live check on this stack's URL returned 403
-        # for InvokeFunctionUrl alone and 200 for InvokeFunction alone, so neither
-        # action may be dropped.
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
+        # InvokeFunction is required on this stack's URL (measured: 403 for
+        # InvokeFunctionUrl alone, 200 for InvokeFunction alone). InvokeFunctionUrl
+        # is required because, per the note at the top of that page, new function
+        # URLs require both starting in October 2025. Neither may be dropped.
         # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
