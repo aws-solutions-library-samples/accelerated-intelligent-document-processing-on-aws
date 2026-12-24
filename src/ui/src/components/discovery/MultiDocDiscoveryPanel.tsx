@@ -56,6 +56,7 @@ import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
 import { useIntl } from 'react-intl';
 import useUserRole from '../../hooks/use-user-role';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
@@ -162,6 +163,8 @@ const MultiDocDiscoveryPanel = () => {
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
   const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   // Nothing is offered or said until the role is known: an Admin whose role has not
   // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
   const roleKnown = !roleLoading && !sessionError;
@@ -776,8 +779,13 @@ const MultiDocDiscoveryPanel = () => {
                 loadingText="Loading profiles..."
                 statusType={versionsLoading || !roleKnown ? 'loading' : 'finished'}
               />
-              {isAdmin && (
-                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={starting}>
+              {createAbility.offered && (
+                <Button
+                  iconName="add-plus"
+                  onClick={() => setShowCreateVersionModal(true)}
+                  disabled={starting || !createAbility.enabled}
+                  disabledReason={createAbility.disabledReason}
+                >
                   Create profile
                 </Button>
               )}

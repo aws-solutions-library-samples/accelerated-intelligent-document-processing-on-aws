@@ -144,11 +144,12 @@ class TestAnAuthorCannotChangeRouting:
         assert _stored_routing(stack).max_consecutive_placements == 3
 
     def test_a_save_as_version_of_an_existing_profile_is_refused(self, stack):
-        """Save as is Admin-only at the handler, and the guard holds without it."""
+        """An Author's Save as only creates, and the guard holds without that."""
         result = _save({"routing": _routing(), "saveAsVersion": True}, "Author")
 
         assert result["success"] is False
-        assert result["error"]["type"] == "Unauthorized"
+        assert result["error"]["type"] == "ValidationError"
+        assert "already exists" in result["error"]["message"]
         with pytest.raises(PermissionError, match="only Admins can change routing"):
             stack.handle_update_custom_configuration(
                 {"routing": _routing(), "saveAsVersion": True},

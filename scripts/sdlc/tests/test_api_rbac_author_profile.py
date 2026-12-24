@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT-0
 """The live RBAC matrix drives profile writes against a profile an Author may write.
 
-Writing `default`, a stack-managed profile or a profile that does not exist yet is
-Admin-only, so the YAML's nonexistent `__nope__` profile measured that rule rather
-than the group floor, and the Author cells read "DENIED but allowed". The harness
+Writing `default` or a stack-managed profile is Admin-only, and a write to a
+profile that does not exist yet is a create, decided by the caller's scope
+(#2366), so the YAML's nonexistent `__nope__` profile measured a profile rule
+rather than the group floor (the Author cells once read "DENIED but allowed"). The harness
 creates its own profile as Admin, points the profile-write operations at it, and
 removes it in teardown.
 
@@ -411,14 +412,23 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["success"] is True
         assert _stored(h.AUTHOR_PROFILE)[0] is None
 
-    def test_the_yaml_placeholder_is_still_refused_to_an_author(self, stack):
-        """Why the substitution is needed: `__nope__` does not exist."""
-        with pytest.raises(PermissionError, match="only an Admin can create"):
-            stack.handler(
-                _event(
-                    "updateConfiguration",
-                    {"versionName": "__nope__", "customConfig": "{}"},
-                    "Author",
-                ),
-                None,
-            )
+    def test_the_yaml_placeholder_now_measures_the_create_rule(self, stack):
+        """`__nope__` does not exist, so an Author's save to it is a create.
+
+        An unscoped Author may create a profile (#2366), so the placeholder is no
+        longer refused; with an empty delta the save writes nothing. The
+        substitution stays, so the matrix cell measures the group floor on a
+        profile that exists rather than the create rule, which the profile-create
+        suite measures.
+        """
+        result = stack.handler(
+            _event(
+                "updateConfiguration",
+                {"versionName": "__nope__", "customConfig": "{}"},
+                "Author",
+            ),
+            None,
+        )
+
+        assert result["success"] is True
+        assert _stored("__nope__")[0] is None

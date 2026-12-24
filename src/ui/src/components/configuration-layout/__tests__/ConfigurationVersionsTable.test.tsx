@@ -129,11 +129,30 @@ describe('ConfigurationVersionsTable — create profile action', () => {
     expect(onCreateProfile).toHaveBeenCalled();
   });
 
-  it('hides Create profile from non-admins', () => {
-    // Profile creation writes configuration, so it carries the same Admin gate as
-    // Import and the editor's save-as action.
-    render(<ConfigurationVersionsTable versions={PROFILES} onCreateProfile={vi.fn()} />);
+  it('offers Create profile whenever the page passes a handler, whatever the role', () => {
+    // Who may create a profile is the page's decision (useProfileCreateAbility:
+    // an Admin, or an Author within their scope, #2366), so a non-admin the page
+    // allows is offered it.
+    const onCreateProfile = vi.fn();
+    render(<ConfigurationVersionsTable versions={PROFILES} onCreateProfile={onCreateProfile} />);
+    screen.getByText('Create profile').click();
+    expect(onCreateProfile).toHaveBeenCalled();
+  });
+
+  it('hides Create profile when the page passes no handler', () => {
+    render(<ConfigurationVersionsTable versions={PROFILES} />);
     expect(screen.queryByText('Create profile')).not.toBeInTheDocument();
+  });
+
+  it('shows Create profile disabled, with the reason, for an Author who may create nothing', () => {
+    const onCreateProfile = vi.fn();
+    render(
+      <ConfigurationVersionsTable versions={PROFILES} onCreateProfile={onCreateProfile} createProfileDisabledReason="Ask an Admin." />,
+    );
+    const button = screen.getByText('Create profile').closest('button');
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    button?.click();
+    expect(onCreateProfile).not.toHaveBeenCalled();
   });
 
   it('does not make the destructive Delete action the primary button', () => {
