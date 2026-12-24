@@ -573,3 +573,39 @@ def test_merge_section_shards_reads_the_persisted_answers(
     assert rt.MERGED_INSTANCE_PROBE_KEY not in result.metering
     assert result.instance_probe == expected
     assert captured["meta"].get("instance_probe_lower_bound", False) is lower_bound
+
+
+# --------------------------------------------------------------------------
+# The correction pass after a sharded merge
+# --------------------------------------------------------------------------
+
+
+def test_the_correction_pass_does_not_write_the_probe_back():
+    """The pass re-validates the corrected result through the shard model, which
+    carries the optional probe; the re-dump must not bring it back as null."""
+    from idp_common.extraction.correction_pass import Correction, apply_corrections
+
+    model = _svc()._agentic_shard_model("Statement")
+    merged = {"Account": None, "Transactions": [{"Amount": "1"}]}
+    corrected, outcome = apply_corrections(
+        merged, [Correction(path="Account", value="A-9")], model
+    )
+    assert outcome.status == "applied"
+    assert corrected["Account"] == "A-9"
+    assert INSTANCE_PROBE_FIELD not in corrected
+
+    # A class whose merged result holds a field of that name keeps it.
+    declared = {
+        **SCHEMA,
+        "properties": {
+            **SCHEMA["properties"],
+            INSTANCE_PROBE_FIELD: {"type": "string"},
+        },
+    }
+    plain = _svc(schema=declared)._agentic_shard_model("Statement")
+    corrected, _outcome = apply_corrections(
+        {**merged, INSTANCE_PROBE_FIELD: "kept"},
+        [Correction(path="Account", value="A-9")],
+        plain,
+    )
+    assert corrected[INSTANCE_PROBE_FIELD] == "kept"

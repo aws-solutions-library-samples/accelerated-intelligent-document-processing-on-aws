@@ -1110,8 +1110,9 @@ wire schema dict, so the probe is generated onto the transport model (the same
   shards was probed reports no count. The model is marked rather than the field
   popped unconditionally, so a class that declares a property named
   `IDPDocumentInstanceCount` (for which no probe is added) keeps its field on the
-  sharded path. The correction pass runs after the probe is removed and rejects
-  any correction to it.
+  sharded path. The correction pass runs after the probe is removed, rejects any
+  correction to it, and does not write it back when it re-validates the corrected
+  result through the shard model.
 
 A lower bound answers the question the detector exists for — whether the class
 needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least

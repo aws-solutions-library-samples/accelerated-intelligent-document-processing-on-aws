@@ -348,6 +348,12 @@ def apply_corrections(
             outcome.locations = []
             return merged, outcome
         corrected = validated.model_dump(mode="json")
+        # A sharded section's model carries the optional multi-instance probe
+        # (#772), which the caller removed before the pass. Re-dumping through the
+        # model writes it back as null; keep it out unless the merged result itself
+        # held the field (a class that declares a property of that name).
+        if _probe_field() not in merged:
+            corrected.pop(_probe_field(), None)
     outcome.status = "applied"
     return corrected, outcome
 
