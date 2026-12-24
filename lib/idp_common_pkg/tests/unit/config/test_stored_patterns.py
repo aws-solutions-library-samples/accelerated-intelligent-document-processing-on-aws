@@ -96,7 +96,8 @@ def test_a_pattern_that_does_not_compile_is_a_problem(kind, monkeypatch):
     problem = pattern_problem(BAD[kind])
     assert problem is not None
     assert "not a valid regular expression" in problem
-    assert kind.split(".")[-1] in problem
+    # Named as the running Python names it: re.error is PatternError from 3.13.
+    assert RAISES[kind][1].__name__ in problem
 
 
 def test_nesting_too_deep_to_compile_is_refused_as_too_long_first():
