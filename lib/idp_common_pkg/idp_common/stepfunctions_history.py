@@ -430,7 +430,9 @@ MAP_RUN_STARTED = "MapRunStarted"
 
 #: The child statuses that describe a failure. ``ABORTED`` is left out: it is what a
 #: Map Run does to the children still running once another one has failed, so it
-#: names a casualty rather than a cause.
+#: names a casualty rather than a cause. The same two statuses are also what a
+#: document's own execution ends in when it failed, so callers test a parent
+#: execution's status against this tuple too.
 FAILED_CHILD_STATUSES = ("FAILED", "TIMED_OUT")
 
 #: The task-level failure a DISTRIBUTED Map's own execution records when its Map Run

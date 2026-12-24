@@ -235,9 +235,18 @@ def read_map_results(
     bucket = manifest.get("DestinationBucket") or details["Bucket"]
     files = manifest.get("ResultFiles") or {}
 
+    def entry_key(entry: Any) -> str:
+        if not isinstance(entry, dict) or not entry.get("Key"):
+            raise ValueError(
+                f"Map Run {map_output.get('MapRunArn')} manifest "
+                f"s3://{details['Bucket']}/{details['Key']} lists a result file "
+                f"with no Key: {str(entry)[:200]}"
+            )
+        return entry["Key"]
+
     for status in ("FAILED", "PENDING"):
         for entry in files.get(status) or []:
-            if _read_json_object(bucket, entry["Key"]):
+            if _read_json_object(bucket, entry_key(entry)):
                 raise ValueError(
                     f"Map Run {map_output.get('MapRunArn')} exported {status} child "
                     f"executions in s3://{bucket}/{entry['Key']}; a consumer of its "
@@ -246,7 +255,7 @@ def read_map_results(
 
     outputs: List[Any] = []
     for entry in files.get("SUCCEEDED") or []:
-        for child in _read_json_object(bucket, entry["Key"]):
+        for child in _read_json_object(bucket, entry_key(entry)):
             included = (child.get("OutputDetails") or {}).get("Included", True)
             if not included or "Output" not in child:
                 raise ValueError(

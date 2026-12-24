@@ -1335,6 +1335,8 @@ Resources:
           RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
           RUNS_TABLE: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunsTable, '']
           STATE_BUCKET: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformStateBucket, '']
+          # Not gated on the runner: the key is read only together with
+          # STATE_BUCKET, which is empty when the runner is off.
           STATE_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           RUNNER_CLUSTER: !If [IsExtensionTerraformRunner, !GetAtt ExtensionTerraformRunnerCluster.Arn, '']
           RUNNER_TASK_DEFINITION: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerTaskDefinition, '']

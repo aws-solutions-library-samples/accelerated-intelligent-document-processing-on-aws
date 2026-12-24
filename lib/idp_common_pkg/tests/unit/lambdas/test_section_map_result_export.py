@@ -183,6 +183,20 @@ class TestReadMapResults:
         with pytest.raises(ValueError, match="no output"):
             read_map_results(export)
 
+    @pytest.mark.parametrize("status", ["SUCCEEDED", "FAILED"])
+    def test_a_result_file_with_no_key_is_refused_as_unusable(self, review_env, status):
+        export = _export(review_env, [{"section_id": "1"}])
+        manifest_key = export["ResultWriterDetails"]["Key"]
+        manifest = json.loads(
+            review_env.s3.get_object(Bucket=BUCKET, Key=manifest_key)["Body"].read()
+        )
+        manifest["ResultFiles"][status] = [{"Size": 1}]
+        review_env.s3.put_object(
+            Bucket=BUCKET, Key=manifest_key, Body=json.dumps(manifest)
+        )
+        with pytest.raises(ValueError, match="no Key"):
+            read_map_results(export)
+
     def test_a_manifest_with_no_result_files_is_no_results(self, review_env):
         export = _export(review_env, [], files=0)
         assert read_map_results(export) == []
