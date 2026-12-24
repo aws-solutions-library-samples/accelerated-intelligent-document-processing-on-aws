@@ -79,6 +79,13 @@ describe('Admin-only settings in the configuration editor', () => {
     expect(container.textContent).not.toContain('review queue settings');
   });
 
+  it('are not shown read-only while the role is still loading', () => {
+    Object.assign(role, { isAdmin: false, loading: true });
+    const { container } = renderBuilder();
+
+    expect(container.querySelector('[data-admin-only]')).toBeNull();
+  });
+
   it('are editable for an Admin, with no notice', () => {
     Object.assign(role, { isAdmin: true });
     const { container } = renderBuilder();

@@ -53,9 +53,12 @@ def _controls(node: Any, prefix: str = "", marked: bool = False):
 
 
 def _is_admin_only(path: str) -> bool:
+    """At or under an Admin-only setting, matched as the marking matches."""
+    paths = admin_settings.admin_only_field_paths()
+    parts = path.split(".")
     return any(
-        path == admin or path.startswith(f"{admin}.")
-        for admin in admin_settings.admin_only_field_paths()
+        admin_settings._is_admin_only_path(".".join(parts[:n]), paths)
+        for n in range(1, len(parts) + 1)
     )
 
 

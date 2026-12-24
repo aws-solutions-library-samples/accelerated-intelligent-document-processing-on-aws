@@ -816,7 +816,7 @@ const ConfigBuilder = ({
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
-  const { isAdmin, canWrite } = useUserRole();
+  const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -1252,7 +1252,8 @@ const ConfigBuilder = ({
     } else {
       rendered = renderInputField(key, property, value, currentPath);
     }
-    if (rendered && (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin) {
+    // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
+    if (rendered && (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading) {
       // The server refuses the change anyway; this keeps the editor from offering it.
       return <AdminOnlySetting group={property.type === 'object'}>{rendered}</AdminOnlySetting>;
     }
