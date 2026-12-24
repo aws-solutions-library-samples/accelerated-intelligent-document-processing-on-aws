@@ -907,8 +907,10 @@ bucket and table standing. The DynamoDB time-to-live interval measured in that r
 in [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live).
 
 The `remove-mcp` command automates that destroy and its checks. Its checks are tested
-offline against the plan the live run made, and the live run used the manual
-procedure, so the command itself has not yet been run against a live old deployment.
+offline against a reduction of the plan the live run made, holding one resource of
+each type the plan deleted inside and outside the MCP module, and the live run used the
+manual procedure, so the command itself has not yet been run against a live old
+deployment.
 Not measured: MCP clients calling the new deployment's gateway.
 
 Also measured: Cognito refuses a second resource server with the identifier

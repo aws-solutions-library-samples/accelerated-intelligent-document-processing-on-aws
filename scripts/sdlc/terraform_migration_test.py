@@ -684,10 +684,13 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
     anyway, one of the dataset or gateway stacks, or the MCP integration's own
     resource server. An empty plan is a problem too: the procedure would then have
     destroyed nothing."""
-    # The command's own lists, so this check cannot drift from what `plan`
-    # recreates or from what `remove-mcp` refuses (mcp_destroy_problems).
+    # The command's own type lists, so the types this check allows cannot drift
+    # from what `plan` recreates or from what `remove-mcp` allows. It is a second
+    # implementation of that rule, wider by the dataset stacks
+    # (FEATURE_DESTROY_TARGETS), not mcp_destroy_problems itself.
     from idp_sdk._core.terraform_migrate import (  # noqa: TID251
         MCP_IN_FLIGHT_TYPES,
+        MCP_ONLY_TYPES,
         RECREATE_SAFE_TYPES,
     )
 
@@ -711,11 +714,9 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
             continue
         if tf_type in RECREATE_SAFE_TYPES:
             continue
-        if tf_type == "aws_cloudformation_stack" and (
-            address in FEATURE_DESTROY_TARGETS or address.startswith(mcp_module)
-        ):
+        if tf_type in MCP_ONLY_TYPES and address.startswith(mcp_module):
             continue
-        if tf_type == "aws_cognito_resource_server" and address.startswith(mcp_module):
+        if tf_type == "aws_cloudformation_stack" and address in FEATURE_DESTROY_TARGETS:
             continue
         problems.append(f"{address}: deletes a {tf_type}")
     if not deleted:
@@ -2393,7 +2394,8 @@ class Run:
     def phase_pre_plan_features(self) -> str:
         """The manual form of the guide's MCP and test-dataset procedures (not the
         ``remove-mcp`` command): one targeted destroy of the MCP integration and both
-        dataset stacks in the old directory, checked by the rule ``remove-mcp`` uses, then checks that it removed the gateway and the
+        dataset stacks in the old directory, checked by a second implementation of
+        the rule ``remove-mcp`` applies (``feature_destroy_problems``), then checks that it removed the gateway and the
         resource server and left every dataset record and file as it was."""
         if self.s.variant not in MCP_VARIANTS:
             return f"nothing to do for the {self.s.variant} variant"

@@ -2508,6 +2508,36 @@ class TestRemoveMcp:
         agentcore.get_gateway.assert_not_called()
         op._boto("cognito-idp").describe_resource_server.assert_not_called()
 
+    def test_no_recorded_stack_arn_checks_nothing_and_says_so(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """Without the stack's ARN the account cannot be confirmed, and a lookup in
+        another account answers not-found, so nothing is looked up."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                del res["instances"][0]["attributes"]["id"]
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "was not checked" in result.findings[0]
+        assert "does not record" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
+
+    def test_a_user_pool_in_another_region_checks_nothing(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cognito_resource_server":
+                res["instances"][0]["attributes"]["user_pool_id"] = "eu-west-1_X"
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "eu-west-1" in result.findings[0]
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
+
     def test_a_gateway_stack_with_no_recorded_id_is_a_finding(
         self, tmp_path, fake_tf, monkeypatch
     ):

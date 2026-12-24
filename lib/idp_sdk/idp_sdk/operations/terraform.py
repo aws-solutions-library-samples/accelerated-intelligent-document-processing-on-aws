@@ -1508,17 +1508,27 @@ class GenaiIdpTerraformMigration:
         # The lookups below use this client's credentials and Region, which are not
         # necessarily the old configuration's providers'. In another account or
         # Region every lookup answers "not found", which would read as deleted, so
-        # they run only where the gateway stack was.
+        # they run only when the gateway stack's ARN puts it in this account and
+        # Region and every resource server's pool id is in this Region. With no
+        # stack ARN recorded the account cannot be confirmed, so nothing is looked
+        # up and the result says so.
         account = self._boto("sts").get_caller_identity()["Account"]
         region = self._region()
+        located = [arn.split(":") for arn in parts.stack_arns]
         elsewhere = sorted(
             {
-                f"{p[3]} in {p[4]}"
-                for arn in parts.stack_arns
-                for p in [arn.split(":")]
-                if len(p) > 4 and (p[3], p[4]) != (region, account)
+                f"account {p[4]} in {p[3]}"
+                for p in located
+                if len(p) <= 4 or (p[3], p[4]) != (region, account)
+            }
+            | {
+                f"a user pool in {pool.split('_', 1)[0]}"
+                for pool, _ in parts.resource_servers
+                if pool.split("_", 1)[0] != region
             }
         )
+        if (parts.gateway_ids or parts.resource_servers) and not located:
+            elsewhere.append("an account the old state does not record")
         if elsewhere:
             lookups = [
                 f"`aws bedrock-agentcore-control get-gateway --gateway-identifier {g}`"
@@ -1529,12 +1539,12 @@ class GenaiIdpTerraformMigration:
                 for pool, ident in parts.resource_servers
             ]
             findings.append(
-                f"the old gateway stack is in {', '.join(elsewhere)}, and this "
+                f"the old MCP integration is in {', '.join(elsewhere)}, and this "
                 f"command's credentials and Region are account {account} in "
                 f"{region}, so whether the gateway and the resource server are gone "
                 "was not checked. A second run cannot check either, because the "
                 "destroy has removed them from the old state. With credentials for "
-                "that account and Region, run "
+                "the old deployment's account and Region, run "
                 + (
                     " and ".join(lookups)
                     if lookups
