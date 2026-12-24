@@ -397,7 +397,8 @@ ROLE_SLEEP_LIFECYCLE = "lifecycle {\n  create_before_destroy = true\n}"
 #: provider does not retry), so 10 s left no margin and 20 s clears every
 #: measurement. Changing it updates every role's wait in place on the next apply
 #: after an upgrade, which takes no time and replaces nothing (measured with
-#: hashicorp/time 0.14.2); a wait sleeps again only when it is replaced.
+#: hashicorp/time 0.9.0, the lowest version the module accepts, and 0.14.2,
+#: and pinned by test_upgrade_safety); a wait sleeps again only when replaced.
 ROLE_SLEEP_DURATION = "20s"
 
 

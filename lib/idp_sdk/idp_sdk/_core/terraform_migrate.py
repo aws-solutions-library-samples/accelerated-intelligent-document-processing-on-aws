@@ -3287,6 +3287,21 @@ MCP_RESOURCE_SERVER = "idp-mcp-connector"
 #: beyond RECREATE_SAFE_TYPES: the gateway's one-resource CloudFormation stack and
 #: the resource server, both of which the new deployment replaces with its own.
 MCP_ONLY_TYPES = frozenset({"aws_cloudformation_stack", "aws_cognito_resource_server"})
+#: Types that carry document processing while the old deployment still runs (the
+#: MCP step runs before the freeze): a targeted destroy reaching one outside the
+#: MCP module could drop work in flight, so it is refused even though the
+#: migration recreates the type later. Upstream's MCP integration has none among
+#: its dependents.
+MCP_IN_FLIGHT_TYPES = frozenset(
+    {
+        "aws_sqs_queue",
+        "aws_sqs_queue_policy",
+        "aws_sfn_state_machine",
+        "aws_lambda_event_source_mapping",
+        "aws_cloudwatch_event_rule",
+        "aws_cloudwatch_event_target",
+    }
+)
 #: Upstream's stack holds one custom resource, the AgentCore gateway, whose id is
 #: the stack's output of this name.
 MCP_GATEWAY_OUTPUT = "GatewayId"
@@ -3314,7 +3329,7 @@ class McpParts:
     destroyed so the result can be checked afterwards."""
 
     gateway_ids: List[str] = field(default_factory=list)
-    stacks: List[str] = field(default_factory=list)  # stack ids (ARNs)
+    stacks: int = 0  # gateway stacks found, recorded output or not
     resource_servers: List[Tuple[str, str]] = field(default_factory=list)  # pool, id
 
 
@@ -3329,8 +3344,7 @@ def mcp_parts(state: Dict[str, Any], modules: Iterable[str]) -> McpParts:
         for inst in res.get("instances") or []:
             a = inst.get("attributes") or {}
             if res["type"] == "aws_cloudformation_stack":
-                if a.get("id"):
-                    parts.stacks.append(str(a["id"]))
+                parts.stacks += 1
                 gateway = (a.get("outputs") or {}).get(MCP_GATEWAY_OUTPUT)
                 if gateway:
                     parts.gateway_ids.append(str(gateway))
@@ -3369,6 +3383,13 @@ def mcp_destroy_problems(
         inside = address.startswith(prefixes)
         if not inside:
             outside.append(address)
+        if not inside and tf_type in MCP_IN_FLIGHT_TYPES:
+            problems.append(
+                f"{address}: the destroy would delete a {tf_type} outside the MCP "
+                "module while the old deployment is still processing documents, "
+                "which could drop work in flight"
+            )
+            continue
         if tf_type in RECREATE_SAFE_TYPES or (inside and tf_type in MCP_ONLY_TYPES):
             continue
         problems.append(

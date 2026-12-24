@@ -828,7 +828,14 @@ window from this step, not from the freeze.
    the migration recreates anyway (a function, role, policy, log group, permission,
    SSM parameter, IAM propagation wait, API Gateway resource and the like) or, inside
    the MCP module, the gateway stack and the resource server. A bucket, a table, the
-   user pool, a user or the KMS key in the plan is refused. Without `--apply` it
+   user pool, a user or the KMS key in the plan is refused, and so is a queue, a state
+   machine, an event rule or an event source mapping outside the MCP module, because
+   the old deployment is still processing documents at this step and destroying one
+   could drop work in flight; upstream's MCP integration has none among its
+   dependents. The note lists every address the plan deletes outside the MCP module;
+   read it, because a function the processing path shares would not be refused. If the
+   state records no id for the gateway, the command says so and the gateway has to be
+   looked up by hand (below). Without `--apply` it
    applies nothing and removes the saved plan again.
 
 2. Run it again with `--apply`, then save the state again:
@@ -842,8 +849,9 @@ window from this step, not from the freeze.
    ```
 
    With `--apply` it saves the old state to
-   `old-state-backup-before-remove-mcp-<time>.tfstate` in the old directory, plans and
-   checks the destroy again, applies exactly that plan, and then checks that the
+   `old-state-backup-before-remove-mcp-<time>.tfstate` in the old directory (readable by
+   its owner only; it is what `terraform state push` would restore, and can be deleted
+   once the migration is done), plans and checks the destroy again, applies exactly that plan, and then checks that the
    gateway and the resource server are gone. The gateway check matters because
    upstream's gateway manager answers the delete with success even when deleting the
    gateway failed (it logs the error and reports success), so the stack reaching

@@ -1157,7 +1157,8 @@ The procedure, what each phase checks and how to back out of it are in
 
 Run the phases in this order. Each takes `--stack-name` (the **new** deployment's
 name), `--region`, `--terraform-dir` (the new deployment's root configuration
-directory, default `./idp-terraform/<stack-name>`) and `--json` (the phase's result
+directory, default `./idp-terraform/<stack-name>`; not `remove-mcp`, which runs before
+that directory exists and takes `--old-terraform-dir` instead) and `--json` (the phase's result
 as JSON on stdout; progress and the human-readable report go to stderr). A phase that
 changes something only lists the changes unless given `--apply`, and every phase exits
 1 when it finds something that blocks the next step.

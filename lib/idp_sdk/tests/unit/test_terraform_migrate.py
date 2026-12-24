@@ -2387,6 +2387,19 @@ class TestRemoveMcpChecks:
         problems, _, _ = tm.mcp_destroy_problems(plan, [MCP])
         assert len(problems) == 1 and change["address"] in problems[0]
 
+    @pytest.mark.parametrize(
+        "tf_type", sorted(tm.MCP_IN_FLIGHT_TYPES), ids=sorted(tm.MCP_IN_FLIGHT_TYPES)
+    )
+    def test_processing_resources_outside_the_mcp_module_are_refused(self, tf_type):
+        """The step runs before the freeze, so a queue, state machine, event rule
+        or event source mapping it destroyed could drop documents in flight, though
+        the migration recreates each type later."""
+        change = destroy_change(f"{API}.{tf_type}.x", tf_type)
+        plan = {"resource_changes": LIVE_MCP_DESTROY["resource_changes"] + [change]}
+        problems, _, _ = tm.mcp_destroy_problems(plan, [MCP])
+        assert len(problems) == 1 and "work in flight" in problems[0]
+        assert tf_type in tm.RECREATE_SAFE_TYPES or tf_type == "aws_sqs_queue_policy"
+
     def test_a_plan_that_deletes_nothing_is_refused(self):
         problems, _, _ = tm.mcp_destroy_problems({"resource_changes": []}, [MCP])
         assert problems == ["the targeted destroy deletes nothing"]
@@ -2443,6 +2456,9 @@ class TestRemoveMcp:
         assert not [c for c in fake_tf.calls if c[0] == "apply"]
         assert len(result.changes) == 8
         assert "old web UI has no API" in result.notes[0]
+        # The note names what it destroys outside the module, by address and type.
+        assert f"{API}.aws_lambda_function.http_api_dispatcher" in result.notes[0]
+        assert "aws_ssm_parameter" in result.notes[0]
 
     def test_apply_backs_up_applies_and_checks_the_gateway_is_gone(
         self, tmp_path, fake_tf, monkeypatch
@@ -2466,6 +2482,38 @@ class TestRemoveMcp:
         assert result.ok is False
         assert len(result.findings) == 1 and GATEWAY_ID in result.findings[0]
         assert "delete-gateway" in result.findings[0]
+
+    def test_a_gateway_stack_with_no_recorded_id_is_a_finding(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """With no GatewayId output the gateway cannot be looked up, which is the
+        case the check exists for, so the result says so instead of passing."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                res["instances"][0]["attributes"]["outputs"] = {}
+        fake_tf.pulled[old] = state
+        dry = op.remove_mcp(str(old))
+        assert any("list-gateways" in n for n in dry.notes)
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False
+        assert len(result.findings) == 1 and "list-gateways" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+
+    def test_an_unreadable_resource_server_is_a_finding_not_a_crash(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch, server_left=True)
+        cognito = op._boto("cognito-idp")
+        cognito.describe_resource_server.side_effect = _client_error(
+            "AccessDeniedException"
+        )
+        result = op.remove_mcp(str(old), apply=True)
+        assert (
+            result.ok is False
+            and "cannot read the resource server" in (result.findings[0])
+        )
 
     def test_a_resource_server_left_in_the_pool_is_a_finding(
         self, tmp_path, fake_tf, monkeypatch

@@ -1383,7 +1383,7 @@ it of every object version (the S3 console's **Empty** action does that), then d
 it:
 
 ```bash
-aws s3api delete-bucket --bucket <logging bucket name>
+aws s3api delete-bucket --region us-west-2 --bucket <logging bucket name>
 ```
 
 If that also fails with `BucketNotEmpty`, logs for the last requests were still being
@@ -1892,7 +1892,8 @@ seconds: in December 2026 a new role passed to Lambda was accepted 7.5 to 10.0
 seconds after it was created over 74 trials in two Regions, and up to 14.2 seconds
 in an earlier probe. Modules up to 0.7.0 waited 10 seconds; the first apply after an
 upgrade from one of them updates every role's wait in place, which takes no time and
-replaces nothing (measured with `hashicorp/time` 0.14.2). Modules up to 0.6.17
+replaces nothing (measured with `hashicorp/time` 0.9.0, the lowest version the module
+accepts, and 0.14.2). Modules up to 0.6.17
 called the wait `<role>_iam`. An upgrade from one of those destroys each
 `<role>_iam` and creates the `<role>_iam_wait` in its place, a wait and nothing
 else, because replacing the old sleep in the same plan as removing a

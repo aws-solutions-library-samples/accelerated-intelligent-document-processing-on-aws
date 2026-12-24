@@ -991,13 +991,26 @@ class GenaiIdpTerraformMigration:
             changes = [f"destroy {a}" for a in deleted]
             notes: List[str] = []
             if outside:
+                types = sorted({a.rsplit(".", 2)[-2] for a in outside})
                 notes.append(
                     f"{len(outside)} of the {len(deleted)} resources destroyed are "
-                    "outside the MCP module, because they depend on it. With "
-                    "upstream's configurations these are the old deployment's API "
-                    "(dispatcher, configuration resolver, API Gateway stage), so "
-                    "the old web UI has no API from this step until users move to "
-                    "the new deployment's; document processing does not use them."
+                    "outside the MCP module, because they depend on it: "
+                    + ", ".join(outside)
+                    + f" (types {', '.join(types)}). With upstream's configurations "
+                    "these are the old deployment's API (dispatcher, configuration "
+                    "resolver, API Gateway stage), so the old web UI has no API from "
+                    "this step until users move to the new deployment's. Read the "
+                    "list: the command refuses queues, state machines, event rules "
+                    "and event source mappings outside the MCP module, but not a "
+                    "function the processing path might share."
+                )
+            if parts.stacks and not parts.gateway_ids:
+                notes.append(
+                    f"the state records no {tm.MCP_GATEWAY_OUTPUT} output for the "
+                    "gateway stack, so this command cannot check that the AgentCore "
+                    "gateway is deleted; look it up afterwards with `aws "
+                    "bedrock-agentcore-control list-gateways` (it is named "
+                    "<prefix>-<suffix>-api-analytics-gateway)"
                 )
             if problems or not apply:
                 return TerraformMigrationStepResult(
@@ -1021,6 +1034,13 @@ class GenaiIdpTerraformMigration:
         left = tm.mcp_modules(old.state_pull())
         if left:
             findings.append(f"the old state still holds {', '.join(left)}")
+        if parts.stacks and not parts.gateway_ids:
+            findings.append(
+                "the old state recorded no gateway id, so whether the AgentCore "
+                "gateway was deleted is unchecked: run `aws bedrock-agentcore-control "
+                "list-gateways` and delete a leftover "
+                "<prefix>-<suffix>-api-analytics-gateway (its targets first)"
+            )
         agentcore = self._boto("bedrock-agentcore-control")
         for gateway in parts.gateway_ids:
             try:
@@ -1049,7 +1069,11 @@ class GenaiIdpTerraformMigration:
                     "ResourceNotFoundException"
                 ):
                     continue
-                raise
+                findings.append(
+                    f"cannot read the resource server {identifier} in the user pool "
+                    f"{pool}: {e}"
+                )
+                continue
             findings.append(
                 f"the resource server {identifier} is still in the user pool {pool}; "
                 "the new deployment's apply would fail creating its own"
@@ -1245,12 +1269,14 @@ class GenaiIdpTerraformMigration:
         current objects and noncurrent versions. Adopting a bucket applies that
         rule to what is already there, so a bucket holding an object, or a
         noncurrent version, older than the rule is a finding unless its kind is in
-        ``accept_expiry``. A rule whose filter names a key prefix is compared with
-        the objects under that prefix only (each bucket row's ``prefixRules``). So is a rule whose period cannot be evaluated, a
+        ``accept_expiry``. So is a rule whose period cannot be evaluated, a
         lifecycle configuration whose bucket cannot be resolved, and a module
-        directory that cannot be read. The result's notes say what was not
-        checked. Reads only (``ListObjectsV2``, ``GetBucketVersioning`` and, for a
-        versioned bucket, ``ListObjectVersions`` over every version).
+        directory that cannot be read. A rule whose filter names one literal key
+        prefix is compared with the objects under that prefix only (each bucket
+        row's ``prefixRules``); any other filter counts for the whole bucket. The
+        result's notes say what was not checked. Reads only (``ListObjectsV2``,
+        ``GetBucketVersioning`` and, for a versioned bucket, ``ListObjectVersions``
+        over every version).
         """
         from idp_sdk._core import terraform_migrate as tm
 
