@@ -1360,17 +1360,16 @@ class TestUploadWritesRealItems:
         assert operation.download(config_profile="j").config["notes"] == "from json"
 
     @mock_aws
-    def test_an_unreadable_existence_check_is_treated_as_a_new_profile(
+    def test_an_unreadable_existence_check_refuses_and_a_retry_creates(
         self, aws_credentials, config_env, tmp_path, monkeypatch
     ):
-        """A throttled `get_configuration` must not lose the `saveAsVersion` flag.
+        """A throttled existence check writes nothing, for a new profile too (#2930).
 
-        `upload` probes for the profile to decide whether the save is creating a
-        version record. If that probe raises — throttling, a transient
-        `ClientError` — the safe answer is "assume new", because omitting
-        `saveAsVersion` on a genuinely new profile stores a configuration that no
-        version record points at. The item written below is what proves the flag
-        took effect.
+        `upload` probes for the profile to decide whether the save creates it.
+        Answering a failed probe with "new" rebuilt an existing profile from the
+        default profile, and answering it with "exists" would store a new
+        profile with no version record, so the only safe answer is to refuse.
+        The retry, once the read works, creates the profile as usual.
         """
         from idp_common.config.configuration_manager import ConfigurationManager
 
@@ -1379,12 +1378,7 @@ class TestUploadWritesRealItems:
         calls: list[int] = []
 
         def throttle_the_first_read(self, *args, **kwargs):
-            """Fail once, then behave — the shape of a real throttle.
-
-            Patching the method to raise permanently would break the save itself,
-            which reads the profile again, and the test would then be asserting
-            the outer error handler rather than the probe's fallback.
-            """
+            """Fail once, then behave: the shape of a real throttle."""
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("throttled")
@@ -1394,13 +1388,22 @@ class TestUploadWritesRealItems:
             ConfigurationManager, "get_configuration", throttle_the_first_read
         )
         config = _write_config(tmp_path / "c.yaml", classes=[], notes="n")
+        operation = _client(aws_credentials).config
 
-        result = _client(aws_credentials).config.upload(
+        refused = operation.upload(
             config_file=config, config_profile="tuning", validate=False
         )
 
-        assert result.success is True
-        assert result.version_created is True
+        assert refused.success is False
+        assert "throttled" in (refused.error or "")
+        assert _item(aws_credentials, "Config#tuning") is None
+
+        retried = operation.upload(
+            config_file=config, config_profile="tuning", validate=False
+        )
+
+        assert retried.success is True, retried.error
+        assert retried.version_created is True
         assert _item(aws_credentials, "Config#tuning") is not None
 
     @mock_aws
