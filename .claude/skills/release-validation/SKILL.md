@@ -590,7 +590,7 @@ nothing, while a finding has no disposition. The export does not carry the task 
 used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
 not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
-### M. Terraform with CloudFormation denied (one deployment of the `VERSION` module)
+### M. Terraform with CloudFormation denied (the `VERSION` standard and headless modules, one deployment each)
 
 docs/terraform.md says the module deploys where every `cloudformation:` action is
 denied, once the label stack is off. This tier checks that against the release's own
