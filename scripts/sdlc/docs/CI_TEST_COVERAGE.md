@@ -375,6 +375,21 @@ variables, and it runs weekly while that schedule is active. The live apply
 this variant was added after is recorded under the limitations in
 [`docs/terraform.md`](../../../docs/terraform.md).
 
+**Lambda network interfaces at teardown.** After the Terraform destroy, the teardown
+waits for Lambda to release each VPC network interface named for one of the run's
+functions and deletes it once it is `available` (`teardown_sweeps.sweep_lambda_enis`).
+The wait is `DEFAULT_ENI_WAIT_SECONDS`: the twenty minutes the Lambda Developer
+Guide gives for deleting a Hyperplane ENI, plus a polling margin. An interface still
+attached at the end that Lambda holds (interface type `lambda`, or an orphaned
+`interface` ENI that no instance holds, which is what Lambda leaves when the
+function's execution role is deleted before the interface, as a Terraform destroy
+does seconds after the function) is not a teardown failure: the run records it under
+`ci-lambda-enis/` in the source bucket (`record_lambda_enis_for_later`), and the next
+run's startup sweep `cleanup_stale_lambda_enis` deletes it by its recorded id once it
+is detached, and then the record. An attached interface Lambda does not hold, or one
+the run cannot record, still fails the teardown. The CloudFormation teardowns
+(`cleanup_stack`) hand over the same way.
+
 It is the same `integration_tests` job, distinguished by the variable, as the probe
 and region runs are, so it holds the same `integration_deploy` resource group.
 `nightly_notification` covers it as it covers every schedule, with one change: its
@@ -3434,8 +3449,12 @@ them to the CFN params (`DeployInVPC`, `VpcId`, `PrivateSubnetIds` /
 Because probes **reference** the VPC (never create/destroy/mutate it):
 - **No VPC quota pressure** — the account's 5-VPC limit is never approached no
   matter how many VPC variants or concurrent pipelines run.
-- **No per-run VPC churn or ENI-leak teardown failures** — the incident that
-  removed the PRIVATE/VPC variant from CI simply can't recur.
+- **No per-run VPC churn** — the incident that removed the PRIVATE/VPC variant
+  from CI, a throwaway VPC whose delete was blocked by leftover ENIs, cannot recur.
+  A deleted stack's Lambda interfaces can still be left in the persistent VPC; a
+  teardown hands the ones Lambda has not released to the next run's
+  `cleanup_stale_lambda_enis` instead of failing (see the weekly Terraform VPC
+  variant above).
 - **Fully parallel** — VPCs no longer bound concurrency, so all probes run
   at once.
 

@@ -266,9 +266,25 @@ class BatchReprocessTool(IDPTool):
             message = f"Queued {queued} of {len(results)} documents for reprocessing from {start}"
             if not_queued:
                 message += f"; {not_queued} were not queued (see results for the reason of each)"
+            # The documents to watch are the queued ones, also for a batch: one the
+            # resolver refused keeps the status of its previous run, which is not
+            # this reprocess's outcome. A reprocess by document id belongs to no
+            # batch, so it has no batch id to hand on, and the status tool takes
+            # these ids instead.
+            watch = [
+                result["document_id"]
+                for result in results
+                if result["status"] == QUEUED and result["document_id"]
+            ]
+            if watch:
+                message += (
+                    "; check their progress with the status tool, passing "
+                    "document_ids (comma-separated)"
+                )
             return {
                 "success": True,
-                "batch_id": batch_id or "rerun",
+                "batch_id": batch_id or None,
+                "document_ids": watch,
                 "documents_queued": queued,
                 "documents_failed": not_queued,
                 "step": step,

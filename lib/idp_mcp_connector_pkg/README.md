@@ -118,7 +118,7 @@ The connector dynamically discovers tools from the IDP MCP Server at startup. Cu
 | `search` | Natural language queries on document analytics |
 | `process` | Submit documents for processing (S3 URI or base64) |
 | `reprocess` | Process documents again, starting at a chosen pipeline step and optionally skipping later optional steps |
-| `status` | Check batch processing status |
+| `status` | Check the processing status of a batch, or of documents named by id |
 | `get_results` | Retrieve extracted fields and confidence scores |
 | `lookup_documents` | Find documents by an indexed document attribute |
 | `review_results` | Read a document's review results (Admin only, read only) |

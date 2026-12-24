@@ -71,10 +71,26 @@ LAMBDA_ENI_DESCRIPTION_RE = re.compile(
     r"(?:-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
 )
 
+#: How long Lambda takes to delete a function's Hyperplane ENI. The Lambda
+#: Developer Guide ("Understanding Hyperplane Elastic Network Interfaces"): "When
+#: you update a function to remove its VPC configuration, Lambda requires up to 20
+#: minutes to delete the attached Hyperplane ENI", and it deletes one only once no
+#: other function uses it. Deleting the function is the same release.
+LAMBDA_ENI_RELEASE_SECONDS = 20 * 60
+#: Polling slack on top of the documented bound, so an interface released at the
+#: twentieth minute is still seen released rather than reported.
+ENI_RELEASE_MARGIN_SECONDS = 5 * 60
 #: How long the ENI sweep waits for a recorded function's interfaces to detach.
-#: Lambda releases them asynchronously after the function is deleted.
-DEFAULT_ENI_WAIT_SECONDS = 600
+DEFAULT_ENI_WAIT_SECONDS = LAMBDA_ENI_RELEASE_SECONDS + ENI_RELEASE_MARGIN_SECONDS
 ENI_POLL_SECONDS = 30
+
+#: The interface type EC2 reports for an ENI Lambda manages. The same guide names
+#: two states of a Lambda ENI, both with an ``AWS Lambda VPC ENI-`` description:
+#: one Lambda still manages (type ``lambda``) and an orphaned one Lambda could not
+#: clean up, typically because the function's execution role was deleted first,
+#: whose type has changed to ``interface`` and which "you can delete manually".
+LAMBDA_ENI_INTERFACE_TYPE = "lambda"
+ORPHANED_LAMBDA_ENI_INTERFACE_TYPE = "interface"
 
 #: How long :func:`stop_crawlers` waits for a stopped crawler to reach READY. A
 #: crawler finishes its current step before it stops, which takes minutes.
@@ -436,6 +452,26 @@ def _lambda_enis(ec2: Any, functions: List[str]) -> List[Dict[str, Any]]:
         kwargs["NextToken"] = token
 
 
+def lambda_manages(eni: Dict[str, Any]) -> bool:
+    """Whether ``eni`` is one of Lambda's own interfaces, still being released.
+
+    True for an interface Lambda manages (type ``lambda``) and for an orphaned
+    Lambda interface (type ``interface``) that no EC2 instance holds: both are
+    interfaces Lambda created, which nothing but Lambda attaches, and which come
+    free without anybody detaching them. Anything else that carries a Lambda
+    description (attached to an instance, or of another type) is not explained
+    by Lambda's release and is reported. The caller has already matched the
+    description to one of the run's functions.
+    """
+    kind = eni.get("InterfaceType") or ""
+    if kind == LAMBDA_ENI_INTERFACE_TYPE:
+        return True
+    attachment = eni.get("Attachment") or {}
+    return kind == ORPHANED_LAMBDA_ENI_INTERFACE_TYPE and not attachment.get(
+        "InstanceId"
+    )
+
+
 def sweep_lambda_enis(
     record: StackRecord,
     ec2: Any,
@@ -444,12 +480,17 @@ def sweep_lambda_enis(
     poll_seconds: int = ENI_POLL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    deferred: Optional[List[Dict[str, Any]]] = None,
 ) -> List[str]:
     """Delete the ``available`` Lambda ENIs of this stack's functions.
 
     An interface still ``in-use`` is waited on for up to ``wait_seconds``, since
     Lambda detaches it on its own after the function is gone; one still attached
-    at the deadline is reported, not forced. Returns findings.
+    at the deadline is not forced. With ``deferred`` given, each such interface
+    that :func:`lambda_manages` is appended to it, as a dict naming the interface,
+    for the caller to hand to a later sweep, and is not a finding; every other
+    interface still attached is one. Without ``deferred`` every interface still
+    attached is a finding. Returns findings.
     """
     if not record.functions:
         return []
@@ -461,7 +502,7 @@ def sweep_lambda_enis(
         for eni in _lambda_enis(ec2, record.functions):
             eni_id = eni["NetworkInterfaceId"]
             if eni.get("Status") != "available":
-                attached.append(eni_id)
+                attached.append(eni)
                 continue
             try:
                 ec2.delete_network_interface(NetworkInterfaceId=eni_id)
@@ -474,11 +515,40 @@ def sweep_lambda_enis(
         if not attached or clock() >= deadline:
             break
         sleep(poll_seconds)
-    if attached:
-        findings.append(
-            f"Lambda ENI(s) of {record.stack_name} still attached after "
-            f"{wait_seconds}s: {', '.join(sorted(attached))}"
+    releasing = (
+        [eni for eni in attached if lambda_manages(eni)] if deferred is not None else []
+    )
+    unexplained = [eni for eni in attached if eni not in releasing]
+    if releasing and deferred is not None:
+        deferred.extend(
+            {
+                "id": eni["NetworkInterfaceId"],
+                "description": eni.get("Description") or "",
+                "interface_type": eni.get("InterfaceType") or "",
+                "status": eni.get("Status") or "",
+                "vpc_id": eni.get("VpcId") or "",
+                "subnet_id": eni.get("SubnetId") or "",
+            }
+            for eni in releasing
         )
+        log(
+            f"[{record.stack_name}] ⏳ Lambda has not released "
+            f"{len(releasing)} ENI(s) after {wait_seconds}s: "
+            f"{', '.join(sorted(e['NetworkInterfaceId'] for e in releasing))}; "
+            "handed to a later sweep"
+        )
+    if unexplained:
+        ids = ", ".join(sorted(e["NetworkInterfaceId"] for e in unexplained))
+        if deferred is None:
+            findings.append(
+                f"Lambda ENI(s) of {record.stack_name} still attached after "
+                f"{wait_seconds}s: {ids}"
+            )
+        else:
+            findings.append(
+                f"ENI(s) named for {record.stack_name}'s functions still attached "
+                f"after {wait_seconds}s and not held by Lambda: {ids}"
+            )
     if deleted:
         log(f"[{record.stack_name}] swept {deleted} detached Lambda ENI(s)")
     return findings
@@ -492,12 +562,14 @@ def sweep_after_delete(
     log: Callable[[str], None] = print,
     eni_wait_seconds: int = DEFAULT_ENI_WAIT_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
+    deferred_enis: Optional[List[Dict[str, Any]]] = None,
 ) -> List[str]:
     """Run both sweeps for a stack whose delete has been attempted.
 
     ``record`` is None when :func:`record_stack` failed; the caller reports that
     failure itself, so nothing is swept and nothing more is said here. Each sweep
     runs whatever the other found, so a failed role delete cannot skip the ENIs.
+    ``deferred_enis`` is :func:`sweep_lambda_enis`'s ``deferred``.
     """
     if record is None or record.absent:
         return []
@@ -507,7 +579,12 @@ def sweep_after_delete(
         (
             "Lambda ENI sweep",
             lambda: sweep_lambda_enis(
-                record, ec2, log, wait_seconds=eni_wait_seconds, sleep=sleep
+                record,
+                ec2,
+                log,
+                wait_seconds=eni_wait_seconds,
+                sleep=sleep,
+                deferred=deferred_enis,
             ),
         ),
     ):
