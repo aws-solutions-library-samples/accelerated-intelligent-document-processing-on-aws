@@ -167,6 +167,7 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
         "ConfigurationTableName",
         "CustomerManagedEncryptionKeyArn",
         "DiscoveryBucketName",
+        "EvaluationBaselineBucketName",
         "InputBucketName",
         "InstalledFeaturesTableArn",
         "InstalledFeaturesTableName",

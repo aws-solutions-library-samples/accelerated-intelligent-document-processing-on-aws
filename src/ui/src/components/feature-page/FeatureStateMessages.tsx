@@ -4,12 +4,371 @@
 import React from 'react';
 import { Alert, Box, Button, Container, Header, Link, SpaceBetween, Spinner } from '@cloudscape-design/components';
 
-import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import type { FeatureDeploymentTool, FeatureEntitlement, FeatureLicenseMode } from '../../types/feature-platform';
 import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
+
+type Bold = { readonly b: MessageTag };
+type Named = { readonly b: MessageTag; readonly name: string };
+
+/** Renders a `<b>...</b>` element value: the extension's name, a button or a setting named inside a sentence. */
+const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
+
+/** The text of the page an extension shows before and around its own user interface. */
+const messages = defineMessages<{
+  manageSubscription: NoMessageValues;
+  learnMore: NoMessageValues;
+  opensInNewTab: NoMessageValues;
+  warningIcon: NoMessageValues;
+  infoIcon: NoMessageValues;
+  notInRegionHeader: NoMessageValues;
+  notInRegionNamed: Named & { readonly region: string };
+  notInRegionUnnamed: Named;
+  installableIn: Bold & { readonly regions: string };
+  noRegions: NoMessageValues;
+  viewOnMarketplace: NoMessageValues;
+  subscriptionRequiredDescription: NoMessageValues;
+  subscriptionRequiredHeader: NoMessageValues;
+  noSubscriptionYet: Named;
+  subscribeHint: Bold;
+  listingHint: Bold;
+  noListingUrl: Named;
+  afterSubscribing: NoMessageValues;
+  subscribeError: NoMessageValues;
+  subscribe: NoMessageValues;
+  installDescriptionOss: NoMessageValues;
+  installDescriptionUnverified: NoMessageValues;
+  installDescriptionActive: NoMessageValues;
+  readyToInstall: NoMessageValues;
+  subscriptionNotVerified: NoMessageValues;
+  subscriptionActive: NoMessageValues;
+  installBodyOss: Named;
+  installBodyUnverified: Named;
+  installBodyActive: Named;
+  launchError: NoMessageValues;
+  notInstalledDescription: NoMessageValues;
+  awaitingHeader: NoMessageValues;
+  awaitingBodyOss: Named;
+  awaitingBodyUnverified: Named;
+  awaitingBodyActive: Named;
+  upToDate: { readonly version: string };
+  upToDateIcon: NoMessageValues;
+  updateHeader: { readonly version: string };
+  updateButton: NoMessageValues;
+  updateBody: Bold & { readonly installed: string; readonly latest: string };
+  askAdminToUpdate: NoMessageValues;
+  expiredHeader: NoMessageValues;
+  renew: NoMessageValues;
+  expiredBody: Named;
+  unverifiedHeader: { readonly source: string };
+  unverifiedBody: Named;
+  viewSubscriptionOnMarketplace: NoMessageValues;
+  cancelSubscription: NoMessageValues;
+  cancelError: NoMessageValues;
+  activeHeader: { readonly source: string };
+  activeHeaderExpires: { readonly source: string; readonly expires: string };
+  activeIcon: NoMessageValues;
+  checkingSubscription: NoMessageValues;
+}>({
+  manageSubscription: {
+    id: 'featurePage.state.manageSubscription',
+    defaultMessage: 'Manage subscription',
+    description:
+      "Button in the subscription banners of a paid extension's page that opens the user's AWS Marketplace subscriptions console in a new tab.",
+  },
+  learnMore: {
+    id: 'featurePage.state.learnMore',
+    defaultMessage: 'Learn more',
+    description: "Link on an extension's page to the extension's documentation, opened in a new tab.",
+  },
+  opensInNewTab: {
+    id: 'featurePage.state.opensInNewTab',
+    defaultMessage: 'Opens in a new tab',
+    description: "Screen-reader label of the external-link icon beside the Learn more link on an extension's page.",
+  },
+  warningIcon: {
+    id: 'featurePage.state.warningIcon',
+    defaultMessage: 'Warning',
+    description: "Screen-reader label of the warning icon of a banner on an extension's page.",
+  },
+  infoIcon: {
+    id: 'featurePage.state.infoIcon',
+    defaultMessage: 'Info',
+    description: "Screen-reader label of the information icon of a banner on an extension's page.",
+  },
+  notInRegionHeader: {
+    id: 'featurePage.state.notInRegionHeader',
+    defaultMessage: 'Not available in this Region',
+    description: "Header of the banner on an extension's page when the extension is not published for the AWS Region of this deployment.",
+  },
+  notInRegionNamed: {
+    id: 'featurePage.state.notInRegionNamed',
+    defaultMessage: "<b>{name}</b> isn't available in {region}.",
+    description:
+      'First sentence of the Not available in this Region banner. {name} is the extension name, {region} the AWS Region code of this deployment, such as eu-west-1.',
+  },
+  notInRegionUnnamed: {
+    id: 'featurePage.state.notInRegionUnnamed',
+    defaultMessage: "<b>{name}</b> isn't available in this Region.",
+    description: 'First sentence of the Not available in this Region banner when the Region is not known. {name} is the extension name.',
+  },
+  installableIn: {
+    id: 'featurePage.state.installableIn',
+    defaultMessage: 'It can be installed in <b>{regions}</b>. To use it, deploy the IDP Accelerator in one of those Regions.',
+    description:
+      'Second sentence of the Not available in this Region banner. {regions} is a comma-separated list of AWS Region codes. IDP Accelerator is the product name.',
+  },
+  noRegions: {
+    id: 'featurePage.state.noRegions',
+    defaultMessage: 'No Regions are currently published for this extension.',
+    description: 'Second sentence of the Not available in this Region banner when the extension is published for no Region.',
+  },
+  viewOnMarketplace: {
+    id: 'featurePage.state.viewOnMarketplace',
+    defaultMessage: 'View on AWS Marketplace',
+    description: "Button on an extension's page that opens the extension's AWS Marketplace listing in a new tab.",
+  },
+  subscriptionRequiredDescription: {
+    id: 'featurePage.state.subscriptionRequiredDescription',
+    defaultMessage: 'This feature requires an active AWS Marketplace subscription.',
+    description:
+      'Description under the name of a paid extension on its page when there is no subscription and the catalog gives no description.',
+  },
+  subscriptionRequiredHeader: {
+    id: 'featurePage.state.subscriptionRequiredHeader',
+    defaultMessage: 'Subscription required',
+    description: "Header of the banner on a paid extension's page when the user's account has no active subscription for it.",
+  },
+  noSubscriptionYet: {
+    id: 'featurePage.state.noSubscriptionYet',
+    defaultMessage: "You don't have an active subscription for <b>{name}</b> yet.",
+    description: 'First sentence of the Subscription required banner. {name} is the extension name.',
+  },
+  subscribeHint: {
+    id: 'featurePage.state.subscribeHint',
+    defaultMessage:
+      'Click <b>Subscribe</b> to open the AWS Marketplace listing in a new tab, where you accept pricing, the seller EULA, and the AWS Customer Agreement.',
+    description:
+      'Sentence of the Subscription required banner, for an Admin who is offered the Subscribe button. <b>Subscribe</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document.',
+  },
+  listingHint: {
+    id: 'featurePage.state.listingHint',
+    defaultMessage:
+      'Click <b>View on AWS Marketplace</b> to accept pricing, the seller EULA, and the AWS Customer Agreement. A real AWS Marketplace subscription can only be created there.',
+    description:
+      'Sentences of the Subscription required banner when only the listing link is offered. <b>View on AWS Marketplace</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document.',
+  },
+  noListingUrl: {
+    id: 'featurePage.state.noListingUrl',
+    defaultMessage:
+      'This stack has no AWS Marketplace listing URL registered for <b>{name}</b>, so there is no link to offer here. Add <b>marketplaceListingUrl</b> to its entry in <b>config_library/extensions-marketplace.yaml</b> and republish.',
+    description:
+      'Sentences of the Subscription required banner when there is no way to subscribe from this page. {name} is the extension name; marketplaceListingUrl is a field name and config_library/extensions-marketplace.yaml a file path, both kept as written.',
+  },
+  afterSubscribing: {
+    id: 'featurePage.state.afterSubscribing',
+    defaultMessage: 'Once the subscription is active, an admin can install the extension into this IDP stack.',
+    description: 'Last sentence of the Subscription required banner.',
+  },
+  subscribeError: {
+    id: 'featurePage.state.subscribeError',
+    defaultMessage: 'Failed to subscribe',
+    description: "Header of the error shown on a paid extension's page when the Subscribe request failed. The server message follows.",
+  },
+  subscribe: {
+    id: 'featurePage.state.subscribe',
+    defaultMessage: 'Subscribe',
+    description: "Primary button, for an Admin, on a paid extension's page that opens the AWS Marketplace listing to subscribe.",
+  },
+  installDescriptionOss: {
+    id: 'featurePage.state.installDescriptionOss',
+    defaultMessage: 'Install this extension to add it to your IDP stack.',
+    description: 'Description under the name of an open-source extension that is not installed, on its page, when the catalog gives none.',
+  },
+  installDescriptionUnverified: {
+    id: 'featurePage.state.installDescriptionUnverified',
+    defaultMessage: 'Your subscription could not be confirmed. You can still install the feature stack.',
+    description:
+      "Description under the name of a paid extension that is not installed, on its page, when the subscription could not be confirmed and the catalog gives no description. The feature stack is the extension's CloudFormation stack.",
+  },
+  installDescriptionActive: {
+    id: 'featurePage.state.installDescriptionActive',
+    defaultMessage: 'Your subscription is active. Install the feature stack to unlock it.',
+    description:
+      "Description under the name of a paid extension that is not installed, on its page, when the subscription is active and the catalog gives no description. The feature stack is the extension's CloudFormation stack.",
+  },
+  readyToInstall: {
+    id: 'featurePage.state.readyToInstall',
+    defaultMessage: 'Ready to install',
+    description: "Header of the banner on an open-source extension's page, for an Admin, when the extension is not installed yet.",
+  },
+  subscriptionNotVerified: {
+    id: 'featurePage.state.subscriptionNotVerified',
+    defaultMessage: 'Subscription not verified',
+    description:
+      "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the host allows installing it without a confirmed subscription.",
+  },
+  subscriptionActive: {
+    id: 'featurePage.state.subscriptionActive',
+    defaultMessage: 'Subscription active',
+    description: "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the subscription is active.",
+  },
+  installBodyOss: {
+    id: 'featurePage.state.installBodyOss',
+    defaultMessage: '<b>{name}</b> is available to install. Install the feature stack into this account to start using it.',
+    description:
+      "Body of the Ready to install banner. {name} is the extension name; the feature stack is the extension's CloudFormation stack.",
+  },
+  installBodyUnverified: {
+    id: 'featurePage.state.installBodyUnverified',
+    defaultMessage:
+      'The host could not confirm an AWS Marketplace subscription for <b>{name}</b>, and is allowing installation anyway. The extension performs its own subscription check at runtime, so it may still refuse to work until you subscribe.',
+    description: 'Body of the Subscription not verified banner on a paid extension that is not installed. {name} is the extension name.',
+  },
+  installBodyActive: {
+    id: 'featurePage.state.installBodyActive',
+    defaultMessage:
+      'Your AWS Marketplace subscription for <b>{name}</b> is active. Install the feature stack into this account to start using it.',
+    description:
+      "Body of the Subscription active banner on a paid extension that is not installed. {name} is the extension name; the feature stack is the extension's CloudFormation stack.",
+  },
+  launchError: {
+    id: 'featurePage.state.launchError',
+    defaultMessage: 'Failed to build launch URL',
+    description:
+      'Header of the error shown under the Install button on a CloudFormation host when the server could not prepare the CloudFormation console link. The server message follows.',
+  },
+  notInstalledDescription: {
+    id: 'featurePage.state.notInstalledDescription',
+    defaultMessage: 'This feature has not been installed yet.',
+    description: 'Description under the name of an extension on its page, for a user who is not an Admin, when it is not installed.',
+  },
+  awaitingHeader: {
+    id: 'featurePage.state.awaitingHeader',
+    defaultMessage: 'Awaiting installation',
+    description: "Header of the banner on an extension's page, for a user who is not an Admin, when it is not installed yet.",
+  },
+  awaitingBodyOss: {
+    id: 'featurePage.state.awaitingBodyOss',
+    defaultMessage:
+      '<b>{name}</b> is available but has not been installed into this IDP stack yet. Ask an IDP administrator to install it.',
+    description: 'Body of the Awaiting installation banner for an open-source extension. {name} is the extension name.',
+  },
+  awaitingBodyUnverified: {
+    id: 'featurePage.state.awaitingBodyUnverified',
+    defaultMessage:
+      '<b>{name}</b> has not been installed into this IDP stack yet, and the host could not confirm an AWS Marketplace subscription for it. Ask an IDP administrator to install it.',
+    description:
+      'Body of the Awaiting installation banner for a paid extension whose subscription could not be confirmed. {name} is the extension name.',
+  },
+  awaitingBodyActive: {
+    id: 'featurePage.state.awaitingBodyActive',
+    defaultMessage:
+      'Your AWS Marketplace subscription for <b>{name}</b> is active, but the feature stack has not been installed into this IDP stack yet. Ask an IDP administrator to install it.',
+    description:
+      "Body of the Awaiting installation banner for a paid extension whose subscription is active. {name} is the extension name; the feature stack is the extension's CloudFormation stack.",
+  },
+  upToDate: {
+    id: 'featurePage.state.upToDate',
+    defaultMessage: 'v{version} — up to date',
+    description: "Banner on an installed extension's page when it runs the latest version. {version} is a version number such as 1.2.0.",
+  },
+  upToDateIcon: {
+    id: 'featurePage.state.upToDateIcon',
+    defaultMessage: 'Active',
+    description: 'Screen-reader label of the success icon of the up-to-date banner on an installed extension page.',
+  },
+  updateHeader: {
+    id: 'featurePage.state.updateHeader',
+    defaultMessage: 'Update available: v{version}',
+    description:
+      "Header of the banner on an installed extension's page when a newer version is published. {version} is that version number.",
+  },
+  updateButton: {
+    id: 'featurePage.state.updateButton',
+    defaultMessage: 'Update',
+    description:
+      'Button, for an Admin, in the Update available banner on a CloudFormation host: opens the dialog that updates the extension.',
+  },
+  updateBody: {
+    id: 'featurePage.state.updateBody',
+    defaultMessage: 'You are running <b>v{installed}</b>. Version <b>v{latest}</b> is available.',
+    description: 'Body of the Update available banner. {installed} is the installed version number and {latest} the newer one.',
+  },
+  askAdminToUpdate: {
+    id: 'featurePage.state.askAdminToUpdate',
+    defaultMessage: 'Ask your admin to install the update.',
+    description: 'Sentence after the body of the Update available banner, for a user who is not an Admin.',
+  },
+  expiredHeader: {
+    id: 'featurePage.state.expiredHeader',
+    defaultMessage: 'Subscription expired',
+    description: "Header of the banner on an installed paid extension's page when its subscription has expired.",
+  },
+  renew: {
+    id: 'featurePage.state.renew',
+    defaultMessage: 'Renew',
+    description: "Button in the Subscription expired banner that opens the extension's AWS Marketplace listing in a new tab.",
+  },
+  expiredBody: {
+    id: 'featurePage.state.expiredBody',
+    defaultMessage:
+      'Your AWS Marketplace subscription for <b>{name}</b> has expired. The feature is shown in read-only mode. Renew on AWS Marketplace to restore full access.',
+    description: 'Body of the Subscription expired banner. {name} is the extension name.',
+  },
+  unverifiedHeader: {
+    id: 'featurePage.state.unverifiedHeader',
+    defaultMessage: 'Access allowed without a verified subscription · source: {source}',
+    description:
+      "Header of the warning banner on an installed paid extension's page when access is allowed without a confirmed subscription. {source} is an identifier of the check, such as auto, advisory or simulated, kept as written.",
+  },
+  unverifiedBody: {
+    id: 'featurePage.state.unverifiedBody',
+    defaultMessage: 'Access to <b>{name}</b> is being allowed without a confirmed AWS Marketplace subscription.',
+    description: 'First sentence of the unverified-subscription warning banner; the reason follows. {name} is the extension name.',
+  },
+  viewSubscriptionOnMarketplace: {
+    id: 'featurePage.state.viewSubscriptionOnMarketplace',
+    defaultMessage: 'View subscription on AWS Marketplace',
+    description: "Button in the unverified-subscription warning banner that opens the extension's AWS Marketplace listing in a new tab.",
+  },
+  cancelSubscription: {
+    id: 'featurePage.state.cancelSubscription',
+    defaultMessage: 'Cancel Subscription',
+    description: 'Button, for an Admin, in the subscription banner of a simulator-backed subscription, that cancels it.',
+  },
+  cancelError: {
+    id: 'featurePage.state.cancelError',
+    defaultMessage: 'Failed to cancel subscription',
+    description:
+      'Header of the error shown in the subscription banner when cancelling the subscription failed. The server message follows.',
+  },
+  activeHeader: {
+    id: 'featurePage.state.activeHeader',
+    defaultMessage: 'Subscription active ({source})',
+    description:
+      "Header of the banner on an installed paid extension's page when its subscription was confirmed. {source} names who confirmed it, such as AWS Marketplace.",
+  },
+  activeHeaderExpires: {
+    id: 'featurePage.state.activeHeaderExpires',
+    defaultMessage: 'Subscription active ({source}) · expires {expires}',
+    description:
+      'Header of the confirmed-subscription banner when the subscription has an end date. {source} names who confirmed it, such as AWS Marketplace; {expires} is a formatted date and time.',
+  },
+  activeIcon: {
+    id: 'featurePage.state.activeIcon',
+    defaultMessage: 'Subscription active',
+    description: 'Screen-reader label of the success icon of the confirmed-subscription banner.',
+  },
+  checkingSubscription: {
+    id: 'featurePage.state.checkingSubscription',
+    defaultMessage: 'Checking subscription…',
+    description: "Text under the spinner while an extension's page reads whether the extension is installed and subscribed.",
+  },
+});
 
 /**
  * The buyer's own AWS Marketplace subscription management console.
@@ -45,19 +404,21 @@ export const MARKETPLACE_SUBSCRIPTIONS_CONSOLE_URL = 'https://console.aws.amazon
  */
 export const ManageSubscriptionButton: React.FC = () => (
   <Button iconName="external" href={MARKETPLACE_SUBSCRIPTIONS_CONSOLE_URL} target="_blank">
-    Manage subscription
+    <FormattedMessage {...messages.manageSubscription} />
   </Button>
 );
 
 /** "Learn more" external doc link, rendered when a docsUrl is available. */
-export const LearnMore: React.FC<{ docsUrl?: string | null }> = ({ docsUrl }) =>
-  docsUrl ? (
+export const LearnMore: React.FC<{ docsUrl?: string | null }> = ({ docsUrl }) => {
+  const intl = useIntl();
+  return docsUrl ? (
     <Box>
-      <Link href={docsUrl} external externalIconAriaLabel="Opens in a new tab">
-        Learn more
+      <Link href={docsUrl} external externalIconAriaLabel={intl.formatMessage(messages.opensInNewTab)}>
+        <FormattedMessage {...messages.learnMore} />
       </Link>
     </Box>
   ) : null;
+};
 
 /**
  * Region-unavailable state — the extension isn't published for this Region.
@@ -78,36 +439,45 @@ export const NotAvailableInRegion: React.FC<{
   currentRegion?: string | null;
   /** Public listing page, so the admin can still read about it. */
   marketplaceUrl?: string;
-}> = ({ featureDisplayName, description, docsUrl, availableRegions, currentRegion, marketplaceUrl }) => (
-  <Container
-    header={
-      <Header variant="h1" description={description || undefined}>
-        {featureDisplayName}
-      </Header>
-    }
-  >
-    <SpaceBetween size="l">
-      <Alert type="warning" header="Not available in this Region" statusIconAriaLabel="Warning">
-        <b>{featureDisplayName}</b> isn&apos;t available {currentRegion ? <>in {currentRegion}</> : 'in this Region'}.{' '}
-        {availableRegions && availableRegions.length > 0 ? (
-          <>
-            It can be installed in <b>{availableRegions.join(', ')}</b>. To use it, deploy the IDP Accelerator in one of those Regions.
-          </>
-        ) : (
-          <>No Regions are currently published for this extension.</>
+}> = ({ featureDisplayName, description, docsUrl, availableRegions, currentRegion, marketplaceUrl }) => {
+  const intl = useIntl();
+  return (
+    <Container
+      header={
+        <Header variant="h1" description={description || undefined}>
+          {featureDisplayName}
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        <Alert
+          type="warning"
+          header={<FormattedMessage {...messages.notInRegionHeader} />}
+          statusIconAriaLabel={intl.formatMessage(messages.warningIcon)}
+        >
+          {currentRegion ? (
+            <FormattedMessage {...messages.notInRegionNamed} values={{ b: bold, name: featureDisplayName, region: currentRegion }} />
+          ) : (
+            <FormattedMessage {...messages.notInRegionUnnamed} values={{ b: bold, name: featureDisplayName }} />
+          )}{' '}
+          {availableRegions && availableRegions.length > 0 ? (
+            <FormattedMessage {...messages.installableIn} values={{ b: bold, regions: availableRegions.join(', ') }} />
+          ) : (
+            <FormattedMessage {...messages.noRegions} />
+          )}
+        </Alert>
+        {marketplaceUrl && (
+          <Box>
+            <Button iconName="external" href={marketplaceUrl} target="_blank">
+              <FormattedMessage {...messages.viewOnMarketplace} />
+            </Button>
+          </Box>
         )}
-      </Alert>
-      {marketplaceUrl && (
-        <Box>
-          <Button iconName="external" href={marketplaceUrl} target="_blank">
-            View on AWS Marketplace
-          </Button>
-        </Box>
-      )}
-      <LearnMore docsUrl={docsUrl} />
-    </SpaceBetween>
-  </Container>
-);
+        <LearnMore docsUrl={docsUrl} />
+      </SpaceBetween>
+    </Container>
+  );
+};
 
 /** NONE state — no entitlement (marketplace features only). Admin sees an in-UI Subscribe button. */
 export const SubscriptionRequired: React.FC<{
@@ -145,42 +515,38 @@ export const SubscriptionRequired: React.FC<{
   subscribing,
   subscribeError,
 }) => {
+  const intl = useIntl();
   const offerInUiSubscribe = canSubscribe && !!onSubscribe && licenseMode !== 'marketplace-live';
   return (
     <Container
       header={
-        <Header variant="h1" description={description || 'This feature requires an active AWS Marketplace subscription.'}>
+        <Header variant="h1" description={description || intl.formatMessage(messages.subscriptionRequiredDescription)}>
           {featureDisplayName}
         </Header>
       }
     >
       <SpaceBetween size="l">
-        <Alert type="info" header="Subscription required" statusIconAriaLabel="Info">
-          You don&apos;t have an active subscription for <b>{featureDisplayName}</b> yet.{' '}
+        <Alert
+          type="info"
+          header={<FormattedMessage {...messages.subscriptionRequiredHeader} />}
+          statusIconAriaLabel={intl.formatMessage(messages.infoIcon)}
+        >
+          <FormattedMessage {...messages.noSubscriptionYet} values={{ b: bold, name: featureDisplayName }} />{' '}
           {offerInUiSubscribe ? (
-            <>
-              Click <b>Subscribe</b> to open the AWS Marketplace listing in a new tab, where you accept pricing, the seller EULA, and the
-              AWS Customer Agreement.
-            </>
+            <FormattedMessage {...messages.subscribeHint} values={{ b: bold }} />
           ) : marketplaceUrl ? (
-            <>
-              Click <b>View on AWS Marketplace</b> to accept pricing, the seller EULA, and the AWS Customer Agreement. A real AWS
-              Marketplace subscription can only be created there.
-            </>
+            <FormattedMessage {...messages.listingHint} values={{ b: bold }} />
           ) : (
             // No in-UI Subscribe and no listing URL means there is no way forward
             // from this screen. Say so rather than rendering a bare alert with no
             // buttons and leaving the admin to guess — which is exactly what
             // happened while the listing URL wasn't being read from the catalog.
-            <>
-              This stack has no AWS Marketplace listing URL registered for <b>{featureDisplayName}</b>, so there is no link to offer here.
-              Add <b>marketplaceListingUrl</b> to its entry in <b>config_library/extensions-marketplace.yaml</b> and republish.
-            </>
+            <FormattedMessage {...messages.noListingUrl} values={{ b: bold, name: featureDisplayName }} />
           )}{' '}
-          Once the subscription is active, an admin can install the extension into this IDP stack.
+          <FormattedMessage {...messages.afterSubscribing} />
         </Alert>
         {subscribeError && (
-          <Alert type="error" header="Failed to subscribe">
+          <Alert type="error" header={<FormattedMessage {...messages.subscribeError} />}>
             {subscribeError}
           </Alert>
         )}
@@ -188,12 +554,12 @@ export const SubscriptionRequired: React.FC<{
           <SpaceBetween direction="horizontal" size="s">
             {offerInUiSubscribe && (
               <Button variant="primary" iconName="external" loading={subscribing} onClick={onSubscribe}>
-                Subscribe
+                <FormattedMessage {...messages.subscribe} />
               </Button>
             )}
             {marketplaceUrl && (
               <Button variant={offerInUiSubscribe ? 'normal' : 'primary'} iconName="external" href={marketplaceUrl} target="_blank">
-                View on AWS Marketplace
+                <FormattedMessage {...messages.viewOnMarketplace} />
               </Button>
             )}
           </SpaceBetween>
@@ -298,91 +664,89 @@ export const InstallPrompt: React.FC<{
   errorMessage,
   installTool,
   terraformUnavailable,
-}) => (
-  <Container
-    header={
-      <Header
-        variant="h1"
-        description={
-          description ||
-          (isOss
-            ? 'Install this extension to add it to your IDP stack.'
-            : unverified
-              ? 'Your subscription could not be confirmed. You can still install the feature stack.'
-              : 'Your subscription is active. Install the feature stack to unlock it.')
-        }
-      >
-        {featureDisplayName}
-      </Header>
-    }
-  >
-    <SpaceBetween size="l">
-      <Alert
-        type={isOss ? 'info' : unverified ? 'warning' : 'success'}
-        header={isOss ? 'Ready to install' : unverified ? 'Subscription not verified' : 'Subscription active'}
-        // Same action as the installed-and-active banner. This screen states the
-        // subscription is active, so it owes the customer the same route to
-        // managing it — not installing the stack yet doesn't make the
-        // subscription any less real, or any less billable. OSS has none.
-        action={isOss ? undefined : <ManageSubscriptionButton />}
-      >
-        {isOss ? (
+}) => {
+  const intl = useIntl();
+  return (
+    <Container
+      header={
+        <Header
+          variant="h1"
+          description={
+            description ||
+            intl.formatMessage(
+              isOss
+                ? messages.installDescriptionOss
+                : unverified
+                  ? messages.installDescriptionUnverified
+                  : messages.installDescriptionActive,
+            )
+          }
+        >
+          {featureDisplayName}
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        <Alert
+          type={isOss ? 'info' : unverified ? 'warning' : 'success'}
+          header={
+            <FormattedMessage
+              {...(isOss ? messages.readyToInstall : unverified ? messages.subscriptionNotVerified : messages.subscriptionActive)}
+            />
+          }
+          // Same action as the installed-and-active banner. This screen states the
+          // subscription is active, so it owes the customer the same route to
+          // managing it — not installing the stack yet doesn't make the
+          // subscription any less real, or any less billable. OSS has none.
+          action={isOss ? undefined : <ManageSubscriptionButton />}
+        >
+          <FormattedMessage
+            {...(isOss ? messages.installBodyOss : unverified ? messages.installBodyUnverified : messages.installBodyActive)}
+            values={{ b: bold, name: featureDisplayName }}
+          />
+        </Alert>
+        {terraformUnavailable ? (
+          <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
+            {terraformUnavailable}
+          </Alert>
+        ) : installTool === 'terraform' ? (
           <>
-            <b>{featureDisplayName}</b> is available to install. Install the feature stack into this account to start using it.
-          </>
-        ) : unverified ? (
-          <>
-            The host could not confirm an AWS Marketplace subscription for <b>{featureDisplayName}</b>, and is allowing installation anyway.
-            The extension performs its own subscription check at runtime, so it may still refuse to work until you subscribe.
+            {errorMessage && (
+              <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
+                {errorMessage}
+              </Alert>
+            )}
+            <Box>
+              <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
+                <FormattedMessage {...terraformMessages.install} />
+              </Button>
+            </Box>
+            <Box color="text-body-secondary">
+              <FormattedMessage {...terraformMessages.installHelp} />
+            </Box>
           </>
         ) : (
           <>
-            Your AWS Marketplace subscription for <b>{featureDisplayName}</b> is active. Install the feature stack into this account to
-            start using it.
+            {errorMessage && (
+              <Alert type="error" header={<FormattedMessage {...messages.launchError} />}>
+                {errorMessage}
+              </Alert>
+            )}
+            <Box>
+              <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
+                <FormattedMessage {...terraformMessages.cloudFormationInstall} />
+              </Button>
+            </Box>
+            <Box color="text-body-secondary">
+              <FormattedMessage {...terraformMessages.cloudFormationInstallHelp} />
+            </Box>
           </>
         )}
-      </Alert>
-      {terraformUnavailable ? (
-        <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
-          {terraformUnavailable}
-        </Alert>
-      ) : installTool === 'terraform' ? (
-        <>
-          {errorMessage && (
-            <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
-              {errorMessage}
-            </Alert>
-          )}
-          <Box>
-            <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
-              <FormattedMessage {...terraformMessages.install} />
-            </Button>
-          </Box>
-          <Box color="text-body-secondary">
-            <FormattedMessage {...terraformMessages.installHelp} />
-          </Box>
-        </>
-      ) : (
-        <>
-          {errorMessage && (
-            <Alert type="error" header="Failed to build launch URL">
-              {errorMessage}
-            </Alert>
-          )}
-          <Box>
-            <Button variant="primary" ariaHaspopup="dialog" loading={loading} onClick={onInstall}>
-              <FormattedMessage {...terraformMessages.cloudFormationInstall} />
-            </Button>
-          </Box>
-          <Box color="text-body-secondary">
-            <FormattedMessage {...terraformMessages.cloudFormationInstallHelp} />
-          </Box>
-        </>
-      )}
-      <LearnMore docsUrl={docsUrl} />
-    </SpaceBetween>
-  </Container>
-);
+        <LearnMore docsUrl={docsUrl} />
+      </SpaceBetween>
+    </Container>
+  );
+};
 
 /** Installable but not yet installed — non-admin sees this. */
 export const AwaitingAdminInstall: React.FC<{
@@ -394,7 +758,7 @@ export const AwaitingAdminInstall: React.FC<{
 }> = ({ featureDisplayName, docsUrl, isOss, unverified }) => (
   <Container
     header={
-      <Header variant="h1" description="This feature has not been installed yet.">
+      <Header variant="h1" description={<FormattedMessage {...messages.notInstalledDescription} />}>
         {featureDisplayName}
       </Header>
     }
@@ -402,28 +766,16 @@ export const AwaitingAdminInstall: React.FC<{
     <SpaceBetween size="l">
       <Alert
         type="warning"
-        header="Awaiting installation"
+        header={<FormattedMessage {...messages.awaitingHeader} />}
         // Offered to non-admins too: the subscription is an account-level thing,
         // billed whether or not an IDP admin has got round to installing the
         // stack, and the AWS console enforces its own permissions.
         action={isOss ? undefined : <ManageSubscriptionButton />}
       >
-        {isOss ? (
-          <>
-            <b>{featureDisplayName}</b> is available but has not been installed into this IDP stack yet. Ask an IDP administrator to install
-            it.
-          </>
-        ) : unverified ? (
-          <>
-            <b>{featureDisplayName}</b> has not been installed into this IDP stack yet, and the host could not confirm an AWS Marketplace
-            subscription for it. Ask an IDP administrator to install it.
-          </>
-        ) : (
-          <>
-            Your AWS Marketplace subscription for <b>{featureDisplayName}</b> is active, but the feature stack has not been installed into
-            this IDP stack yet. Ask an IDP administrator to install it.
-          </>
-        )}
+        <FormattedMessage
+          {...(isOss ? messages.awaitingBodyOss : unverified ? messages.awaitingBodyUnverified : messages.awaitingBodyActive)}
+          values={{ b: bold, name: featureDisplayName }}
+        />
       </Alert>
       <LearnMore docsUrl={docsUrl} />
     </SpaceBetween>
@@ -438,11 +790,14 @@ export const AwaitingAdminInstall: React.FC<{
  * subscription was active. The version and the subscription are separate facts;
  * the subscription is stated exactly once, by the banner above this one.
  */
-export const UpToDateBanner: React.FC<{ version: string }> = ({ version }) => (
-  <Alert type="success" statusIconAriaLabel="Active" dismissible={false}>
-    v{version} — up to date
-  </Alert>
-);
+export const UpToDateBanner: React.FC<{ version: string }> = ({ version }) => {
+  const intl = useIntl();
+  return (
+    <Alert type="success" statusIconAriaLabel={intl.formatMessage(messages.upToDateIcon)} dismissible={false}>
+      <FormattedMessage {...messages.upToDate} values={{ version }} />
+    </Alert>
+  );
+};
 
 /** ACTIVE + installed, newer version available. */
 export const UpdateAvailableBanner: React.FC<{
@@ -458,17 +813,22 @@ export const UpdateAvailableBanner: React.FC<{
 }> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool, terraformUnavailable }) => (
   <Alert
     type="info"
-    header={`Update available: v${latestVersion}`}
+    header={<FormattedMessage {...messages.updateHeader} values={{ version: latestVersion }} />}
     action={
       isAdmin && onUpdate ? (
         <Button ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
-          {installTool === 'terraform' ? <FormattedMessage {...terraformMessages.update} /> : 'Update'}
+          <FormattedMessage {...(installTool === 'terraform' ? terraformMessages.update : messages.updateButton)} />
         </Button>
       ) : undefined
     }
   >
-    You are running <b>v{installedVersion}</b>. Version <b>v{latestVersion}</b> is available.
-    {!isAdmin && ' Ask your admin to install the update.'}
+    <FormattedMessage {...messages.updateBody} values={{ b: bold, installed: installedVersion, latest: latestVersion }} />
+    {!isAdmin && (
+      <>
+        {' '}
+        <FormattedMessage {...messages.askAdminToUpdate} />
+      </>
+    )}
     {terraformUnavailable && (
       <Box margin={{ top: 'xs' }} data-testid="terraform-unavailable">
         <Box variant="strong">
@@ -487,17 +847,16 @@ export const ExpiredBanner: React.FC<{
 }> = ({ featureDisplayName, marketplaceUrl }) => (
   <Alert
     type="error"
-    header="Subscription expired"
+    header={<FormattedMessage {...messages.expiredHeader} />}
     action={
       marketplaceUrl ? (
         <Button iconName="external" href={marketplaceUrl} target="_blank" variant="primary">
-          Renew
+          <FormattedMessage {...messages.renew} />
         </Button>
       ) : undefined
     }
   >
-    Your AWS Marketplace subscription for <b>{featureDisplayName}</b> has expired. The feature is shown in read-only mode. Renew on AWS
-    Marketplace to restore full access.
+    <FormattedMessage {...messages.expiredBody} values={{ b: bold, name: featureDisplayName }} />
   </Alert>
 );
 
@@ -559,37 +918,44 @@ export const UnverifiedSubscriptionBanner: React.FC<{
   onCancel?: () => void;
   cancelling?: boolean;
   cancelError?: string | null;
-}> = ({ featureDisplayName, source, reason, mismatchNote, marketplaceUrl, canCancel, onCancel, cancelling, cancelError }) => (
-  <Alert type="warning" header={`Access allowed without a verified subscription · source: ${source}`} statusIconAriaLabel="Warning">
-    <SpaceBetween size="s">
-      <Box variant="span">
-        Access to <b>{featureDisplayName}</b> is being allowed without a confirmed AWS Marketplace subscription. {reason}
-      </Box>
-      {mismatchNote && <Box variant="span">{mismatchNote}</Box>}
-      {(marketplaceUrl || (canCancel && onCancel)) && (
-        <Box>
-          <SpaceBetween direction="horizontal" size="s">
-            {marketplaceUrl && (
-              <Button iconName="external" href={marketplaceUrl} target="_blank">
-                View subscription on AWS Marketplace
-              </Button>
-            )}
-            {canCancel && onCancel && (
-              <Button loading={cancelling} onClick={onCancel}>
-                Cancel Subscription
-              </Button>
-            )}
-          </SpaceBetween>
+}> = ({ featureDisplayName, source, reason, mismatchNote, marketplaceUrl, canCancel, onCancel, cancelling, cancelError }) => {
+  const intl = useIntl();
+  return (
+    <Alert
+      type="warning"
+      header={<FormattedMessage {...messages.unverifiedHeader} values={{ source: String(source) }} />}
+      statusIconAriaLabel={intl.formatMessage(messages.warningIcon)}
+    >
+      <SpaceBetween size="s">
+        <Box variant="span">
+          <FormattedMessage {...messages.unverifiedBody} values={{ b: bold, name: featureDisplayName }} /> {reason}
         </Box>
-      )}
-      {cancelError && (
-        <Alert type="error" header="Failed to cancel subscription">
-          {cancelError}
-        </Alert>
-      )}
-    </SpaceBetween>
-  </Alert>
-);
+        {mismatchNote && <Box variant="span">{mismatchNote}</Box>}
+        {(marketplaceUrl || (canCancel && onCancel)) && (
+          <Box>
+            <SpaceBetween direction="horizontal" size="s">
+              {marketplaceUrl && (
+                <Button iconName="external" href={marketplaceUrl} target="_blank">
+                  <FormattedMessage {...messages.viewSubscriptionOnMarketplace} />
+                </Button>
+              )}
+              {canCancel && onCancel && (
+                <Button loading={cancelling} onClick={onCancel}>
+                  <FormattedMessage {...messages.cancelSubscription} />
+                </Button>
+              )}
+            </SpaceBetween>
+          </Box>
+        )}
+        {cancelError && (
+          <Alert type="error" header={<FormattedMessage {...messages.cancelError} />}>
+            {cancelError}
+          </Alert>
+        )}
+      </SpaceBetween>
+    </Alert>
+  );
+};
 
 export const ActiveSubscriptionBanner: React.FC<{
   entitlement: FeatureEntitlement;
@@ -609,22 +975,25 @@ export const ActiveSubscriptionBanner: React.FC<{
   cancelError?: string | null;
 }> = ({ entitlement, mismatchNote, canCancel, onCancel, cancelling, cancelError }) => {
   const { locale } = useFormatters();
+  const intl = useIntl();
   const expires = formatDate(entitlement.expiresAt, locale);
   // The authority, named the way the customer knows it. The raw
   // `marketplace-live` identifier belongs in the *unverified* banner, where
   // naming the exact mode is the whole point; a confirmed subscription should say
   // which product it came from.
-  const source = sourceDisplayLabel(entitlement.source ?? undefined);
+  const source = sourceDisplayLabel(entitlement.source ?? undefined, intl);
   // One line. The source used to occupy a second row as "Source:
   // marketplace-live"; parenthesising it into the header says the same thing in
   // the space the status already took.
-  const header = expires ? `Subscription active (${source}) · expires ${expires}` : `Subscription active (${source})`;
+  const header = expires
+    ? intl.formatMessage(messages.activeHeaderExpires, { source, expires })
+    : intl.formatMessage(messages.activeHeader, { source });
   const showBody = !!mismatchNote || !!cancelError;
   return (
     <Alert
       type="success"
       header={header}
-      statusIconAriaLabel="Subscription active"
+      statusIconAriaLabel={intl.formatMessage(messages.activeIcon)}
       action={
         // "Manage subscription" points at the buyer's own AWS Marketplace
         // console, the only place a real subscription can be inspected, changed
@@ -636,7 +1005,7 @@ export const ActiveSubscriptionBanner: React.FC<{
           <ManageSubscriptionButton />
           {canCancel && onCancel && (
             <Button loading={cancelling} onClick={onCancel}>
-              Cancel Subscription
+              <FormattedMessage {...messages.cancelSubscription} />
             </Button>
           )}
         </SpaceBetween>
@@ -647,7 +1016,7 @@ export const ActiveSubscriptionBanner: React.FC<{
         <SpaceBetween size="s">
           {mismatchNote && <Box variant="span">{mismatchNote}</Box>}
           {cancelError && (
-            <Alert type="error" header="Failed to cancel subscription">
+            <Alert type="error" header={<FormattedMessage {...messages.cancelError} />}>
               {cancelError}
             </Alert>
           )}
@@ -662,7 +1031,7 @@ export const LoadingBlock: React.FC = () => (
   <Box textAlign="center" padding="xxl">
     <Spinner size="large" />
     <Box padding="s" color="text-body-secondary">
-      Checking subscription…
+      <FormattedMessage {...messages.checkingSubscription} />
     </Box>
   </Box>
 );
