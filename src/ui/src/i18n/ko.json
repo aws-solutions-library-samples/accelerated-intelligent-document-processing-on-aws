@@ -13823,6 +13823,10 @@
     "message": "승인 이유",
     "sourceHash": "61ec0167e1cccd8c"
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "message": "주석 작성자 추가",
+    "sourceHash": "46bf8a11293c577c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "주석 작성자 사용자가 없습니다. 사용자 관리에서 추가하세요.",
     "sourceHash": "bb213baf6f350657"
@@ -13843,9 +13847,13 @@
     "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 모든 프로덕션 대기열을 작업하며 자신의 항목을 직접 담당합니다.",
     "sourceHash": "ef683b9bf9fe1546"
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "message": "{email} 제거",
+    "sourceHash": "560a98e82618ee86"
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 구성 프로필 범위가 허용하는 모든 테스트 세트를 작업하며 자신의 항목을 직접 담당합니다.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 테스트 스튜디오 대기열은 여기에 나열된 주석 작성자만 작업하며, 검토자는 프로덕션 대기열만 작업합니다.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "취소",
@@ -13964,8 +13972,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "정수입니다. 참고용: 대기열 순서와 다음 항목 순서를 정합니다.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "0에서 100 사이의 정수입니다. 참고용: 대기열 순서와 다음 항목 순서를 정합니다.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "숫자가 높을수록 먼저 작업됩니다.",
@@ -13976,8 +13984,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "정수를 입력하세요.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "0에서 100 사이의 정수를 입력하세요.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "질문지가 저장되지 않았습니다: {reason}",
@@ -14252,8 +14260,8 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "message": "활성 구성 프로필에서 검토 라우팅이 꺼져 있어 검토를 위해 보류되는 문서가 없습니다. <link>구성</link> 페이지에서 프로필의 Processing Settings에서 켜세요.",
-    "sourceHash": "dc481ed3f228330e"
+    "message": "활성 구성 프로필에서 검토 라우팅이 꺼져 있어 해당 프로필로 처리된 문서는 검토를 위해 보류되지 않습니다. 검토 라우팅이 켜진 다른 프로필의 문서는 계속 보류됩니다. <link>구성</link> 페이지의 프로필 처리 설정에서 켜세요.",
+    "sourceHash": "46e115f4496fff25"
   },
   "reviewQueues.queuesPage.rowActions": {
     "message": "{name}에 대한 작업",
@@ -14434,6 +14442,18 @@
   "reviewQueues.references.revisionColumn": {
     "message": "리비전",
     "sourceHash": "2e516d68f42f3e35"
+  },
+  "reviewQueues.references.routingColumn": {
+    "message": "검토 라우팅",
+    "sourceHash": "667356267cbd69cd"
+  },
+  "reviewQueues.references.routingOff": {
+    "message": "꺼짐: 평가되지 않음",
+    "sourceHash": "fe7afd89c6230fd8"
+  },
+  "reviewQueues.references.routingOn": {
+    "message": "켜짐",
+    "sourceHash": "130011756125313c"
   },
   "reviewQueues.references.ruleColumn": {
     "message": "라우팅 규칙",
@@ -17074,6 +17094,46 @@
   "topNavigation.user.withRole": {
     "message": "{user}({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.delete.ariaLabel": {
+    "message": "{email} 삭제",
+    "sourceHash": "058a32c42077013a"
+  },
+  "userManagement.delete.body": {
+    "message": "사용자 {email}을(를) 삭제할까요? 이 사용자는 더 이상 로그인할 수 없습니다. 이 작업은 되돌릴 수 없습니다.",
+    "sourceHash": "832ed38065c102cf"
+  },
+  "userManagement.delete.cancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "userManagement.delete.confirm": {
+    "message": "삭제",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
+    "message": "삭제",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.title": {
+    "message": "사용자 삭제",
+    "sourceHash": "58363fd94240d677"
+  },
+  "userManagement.removeToken": {
+    "message": "{name} 제거",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "message": "프로필 더 선택",
+    "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "작업",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "범위 편집",
+    "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.testSets.createDescription": {
     "message": "이 주석 작성자가 테스트 스튜디오에서 열고 주석을 달 수 있는 테스트 세트입니다. 다른 테스트 세트는 볼 수 없습니다. 프로덕션 검토 대기열만 작업하는 주석 작성자는 비워 두세요.",

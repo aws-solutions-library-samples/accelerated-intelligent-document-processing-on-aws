@@ -22,6 +22,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel
 
+from idp_common.config.feature_flags import review_routing_enabled
 from idp_common.config.routing_models import review_queue_of
 from idp_common.config_scope import scope_allows
 
@@ -51,6 +52,9 @@ class QueueReference(BaseModel):
     #: The rule; empty when it is the table's default outcome.
     rule_id: str
     rule_label: str = ""
+    #: Whether Review Routing (``hitl.enabled``) is on in that configuration: when
+    #: it is off, the rule is not evaluated and sends no document to the queue.
+    review_routing_enabled: bool = False
 
 
 def _references_in(
@@ -67,6 +71,7 @@ def _references_in(
     would send documents there.
     """
     found: List[QueueReference] = []
+    routing_on = review_routing_enabled(config)
     routing = getattr(config, "routing", None)
     for table in getattr(routing, "tables", None) or []:
         for rule in table.rules:
@@ -78,12 +83,17 @@ def _references_in(
                         published=published,
                         rule_id=rule.id,
                         rule_label=rule.label,
+                        review_routing_enabled=routing_on,
                     )
                 )
         if review_queue_of(table.default_outcome.actions) == queue_id:
             found.append(
                 QueueReference(
-                    profile=profile, revision=revision, published=published, rule_id=""
+                    profile=profile,
+                    revision=revision,
+                    published=published,
+                    rule_id="",
+                    review_routing_enabled=routing_on,
                 )
             )
     return found

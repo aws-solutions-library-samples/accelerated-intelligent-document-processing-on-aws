@@ -3115,6 +3115,7 @@ export type QueryValidateTestSetForFinetuningArgs = {
 export type QueueReference = {
   profile: Scalars['String']['output'];
   published: Scalars['Boolean']['output'];
+  reviewRoutingEnabled: Scalars['Boolean']['output'];
   revision?: Maybe<Scalars['Int']['output']>;
   ruleId: Scalars['String']['output'];
   ruleLabel?: Maybe<Scalars['String']['output']>;

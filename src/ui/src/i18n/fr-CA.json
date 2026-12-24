@@ -13823,6 +13823,10 @@
     "message": "Motifs d’acceptation",
     "sourceHash": "61ec0167e1cccd8c"
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "message": "Ajouter des annotateurs",
+    "sourceHash": "46bf8a11293c577c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "Aucun utilisateur annotateur. Ajoutez-en un dans Gestion des utilisateurs.",
     "sourceHash": "bb213baf6f350657"
@@ -13843,9 +13847,13 @@
     "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent toutes les files d’attente de production sans y être inscrits et réclament leurs propres éléments.",
     "sourceHash": "ef683b9bf9fe1546"
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "message": "Retirer {email}",
+    "sourceHash": "560a98e82618ee86"
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent chaque jeu de tests admis par la portée de leur profil de configuration sans y être inscrits et réclament leurs propres éléments.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Seuls les annotateurs inscrits ici traitent une file d’attente de Test Studio; les réviseurs ne traitent que les files d’attente de production.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "Annuler",
@@ -13964,8 +13972,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "Un nombre entier. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "Un nombre entier de 0 à 100. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "Les nombres les plus élevés sont traités en premier.",
@@ -13976,8 +13984,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "Entrez un nombre entier.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "Entrez un nombre entier de 0 à 100.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "Le questionnaire n’a pas été enregistré : {reason}",
@@ -14252,8 +14260,8 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; aucun document n’est donc retenu pour révision. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
-    "sourceHash": "dc481ed3f228330e"
+    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; les documents traités avec ce profil ne sont donc pas retenus pour révision. Ceux des autres profils où il est activé le sont toujours. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
+    "sourceHash": "46e115f4496fff25"
   },
   "reviewQueues.queuesPage.rowActions": {
     "message": "Actions pour {name}",
@@ -14434,6 +14442,18 @@
   "reviewQueues.references.revisionColumn": {
     "message": "Révision",
     "sourceHash": "2e516d68f42f3e35"
+  },
+  "reviewQueues.references.routingColumn": {
+    "message": "Acheminement des révisions",
+    "sourceHash": "667356267cbd69cd"
+  },
+  "reviewQueues.references.routingOff": {
+    "message": "Désactivé : non évaluée",
+    "sourceHash": "fe7afd89c6230fd8"
+  },
+  "reviewQueues.references.routingOn": {
+    "message": "Activé",
+    "sourceHash": "130011756125313c"
   },
   "reviewQueues.references.ruleColumn": {
     "message": "Règle d’acheminement",
@@ -17074,6 +17094,46 @@
   "topNavigation.user.withRole": {
     "message": "{user} ({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.delete.ariaLabel": {
+    "message": "Supprimer {email}",
+    "sourceHash": "058a32c42077013a"
+  },
+  "userManagement.delete.body": {
+    "message": "Supprimer le compte {email}? Cette personne ne pourra plus se connecter. Cette action est irréversible.",
+    "sourceHash": "832ed38065c102cf"
+  },
+  "userManagement.delete.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "userManagement.delete.confirm": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.title": {
+    "message": "Supprimer l’utilisateur",
+    "sourceHash": "58363fd94240d677"
+  },
+  "userManagement.removeToken": {
+    "message": "Retirer {name}",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "message": "Choisir d’autres profils",
+    "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "Modifier la portée",
+    "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.testSets.createDescription": {
     "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",

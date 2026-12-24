@@ -211,7 +211,7 @@ def _finish_test_set_task(object_key, user_email):
 
     Its reviewed-section count shows the work in progress on HITL › Queue
     Management; once every section is reviewed the assignment ends and the document
-    leaves the Annotator's My Work › Tasks. Best-effort: the review itself succeeded.
+    leaves the Annotator's Home › Tasks. Best-effort: the review itself succeeded.
     """
     try:
         test_set_id, filename, _ = _test_set_of(object_key)

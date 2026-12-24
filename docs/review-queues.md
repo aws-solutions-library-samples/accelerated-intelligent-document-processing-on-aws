@@ -488,7 +488,7 @@ held for review:
 
 | Warning | Shown while | What it offers |
 |---|---|---|
-| *Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off | A link to **Configuration** |
+| *Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off. The switch is per profile, so the queues can still be receiving documents of other profiles | A link to **Configuration** |
 | *The Default review queue is off, so routing rules are not evaluated.* | The Default queue is disabled | **Open Default queue settings**, which opens that queue's settings, where it is turned on |
 
 A state the page could not read shows no warning. The first warning is about the
@@ -581,7 +581,10 @@ an Admin moves them there.
 profiles whose routing rules (or default outcome) send documents to the queue,
 each with a link to that profile's Routing Rules tab, and says whether the routing
 rule is in the configuration new documents run or in a newer revision that is not
-published. The confirmation for deleting a queue shows the same list: documents
+published. Its **Review Routing** column says whether Review Routing is on in that
+configuration: where it is off, the routing rule is not evaluated and sends no
+document to the queue until the switch is turned on. The confirmation for deleting
+a queue shows the same list: documents
 those routing rules send afterwards go to the Default queue.
 
 **Upgrading.** See the
@@ -631,7 +634,14 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   they get an Inbox message. Assigning an item that already has an assignee
   reassigns it. An Annotator whose configuration-profile scope
   (`allowedConfigVersions`) does not include the item's profile cannot be assigned
-  it, because they could not open it.
+  it, because they could not open it. The dialog lists every Annotator on the
+  queue, so choosing one whose scope leaves the item out is refused with a message
+  saying so.
+
+  ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
+  an item whose profile the new scope leaves out stays assigned to them, but they
+  can no longer see or open it. Unassign those items (or assign them to someone
+  else) when you narrow a scope.
 - **Unassign** returns the item to the queue. Its draft is kept, and the former
   assignee is told.
 - **Move…** sends the item to another queue, with an optional review note. It is
