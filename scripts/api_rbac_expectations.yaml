@@ -1586,8 +1586,9 @@ operations:
     note: server-side _caller_in_groups check matches the schema directive
       (Reviewer excluded, closes former GAP-03); allowed-role call skipped
       (would start a live agent session). A message with method quick_start is
-      Admin only (_QUICK_START_ROLES), because Quick Start creates a
-      configuration profile, which only an Admin may create, and refused from
+      Admin only (_QUICK_START_ROLES), because Quick Start creates and
+      activates a configuration profile, which through Quick Start only an Admin
+      may do, and refused from
       everyone on a stack deployed with EnableQuickStartWidget=false.
   sendChatDocumentMessage:
     groups: ANY_GROUP
