@@ -190,7 +190,7 @@ class TestUserResponseShape:
         # isAnnotator is the one field only the Admin's list carries: it is read
         # from the Annotator group for every row at once (TestAnnotatorMembership).
         assert set(listed) - {"isAnnotator"} == set(profile) == set(updated)
-        assert "isAnnotator" in listed
+        assert listed["isAnnotator"] is True  # the row's persona is Annotator
         for path in (listed, profile, updated):
             assert path["allowedTestSets"] == ["w2-synth-freelance-misclassified"]
 

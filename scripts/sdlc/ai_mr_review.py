@@ -1060,6 +1060,40 @@ def _target_branch_copy(
     return subprocess.CompletedProcess([], 1, "", f"cannot resolve {relative}")
 
 
+def _target_branch_link(target_branch: str, relative: str) -> str | None:
+    """The link text when ``relative`` is a symlink on the target branch, else ``None``."""
+    ref = f"refs/ai-review/target-{target_branch}"
+    entry = _run(["git", "ls-tree", ref, "--", relative], cwd=REPO_ROOT)
+    fields = entry.stdout.split(None, 3) if entry.returncode == 0 else []
+    if len(fields) < 4 or fields[0] != "120000":
+        return None
+    link = _run(["git", "cat-file", "blob", fields[2]], cwd=REPO_ROOT)
+    return link.stdout if link.returncode == 0 else None
+
+
+def _head_entry(worktree: Path, relative: str) -> tuple[str, str | None] | None:
+    """What the MR head has at ``relative``, without following a link out of it.
+
+    ``("link", <link text>)`` for a symlinked leaf, ``("file", <text>)`` for a
+    regular file, ``("moved", None)`` when a directory above it is a symlink (a
+    change in itself, whatever it points at), and ``None`` when there is nothing.
+    """
+    current = worktree
+    parts = Path(relative).parts
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            return ("moved", None)
+        if not current.is_dir():
+            return None
+    leaf = current / parts[-1]
+    if leaf.is_symlink():
+        return ("link", os.readlink(leaf))
+    if leaf.is_file():
+        return ("file", leaf.read_text(errors="replace"))
+    return None
+
+
 def pin_instructions_to_target_branch(
     worktree: Path, target_branch: str
 ) -> tuple[list[str], list[str]]:
@@ -1083,6 +1117,9 @@ def pin_instructions_to_target_branch(
     modified: list[str] = []
     unpinnable: list[str] = []
     for relative in instruction_files(worktree, target_branch):
+        # Read before the unlink below, which removes a symlinked leaf: comparing
+        # afterwards would never report a head that repoints or replaces a link.
+        head = _head_entry(worktree, relative)
         _unlink_symlinked_components(worktree, relative)
         pinned = _target_branch_copy(target_branch, relative)
         destination = worktree / relative
@@ -1093,7 +1130,9 @@ def pin_instructions_to_target_branch(
                     f"pin to, so the MR's own version is in force)"
                 )
             continue
-        if destination.exists() and destination.read_text() != pinned.stdout:
+        target_link = _target_branch_link(target_branch, relative)
+        target = ("link", target_link) if target_link else ("file", pinned.stdout)
+        if head is not None and head != target:
             modified.append(relative)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(pinned.stdout)

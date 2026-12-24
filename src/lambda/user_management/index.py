@@ -805,7 +805,9 @@ def _annotator_group_members():
                 return subs, emails
             kwargs["NextToken"] = token
     except Exception as e:  # noqa: BLE001 - reported as unknown, never as "no"
-        logger.warning(f"Could not list the {ANNOTATOR_GROUP} group: {e}")
+        logger.warning(
+            f"Could not list the {ANNOTATOR_GROUP} group: {e}", exc_info=True
+        )
         return None
 
 
