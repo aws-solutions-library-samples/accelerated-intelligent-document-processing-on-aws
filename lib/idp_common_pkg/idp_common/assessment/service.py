@@ -229,13 +229,18 @@ def _drop_the_entry_the_cut_fell_in(salvaged: Dict[str, Any]) -> Dict[str, Any]:
     Dropping it instead leaves a row that reconciliation pads with a null
     placeholder, which the missing-row retry and escalation re-score: the last row
     of a list, or the whole last field when it is not a list. The cost is re-asking
-    for at most one row or field that may already have been complete.
+    for at most one top-level entry (a field, a group with everything nested in
+    it, or one row), which may already have been complete.
+
+    When that entry is the only one, it is kept: dropping it would leave nothing
+    salvaged, and the call would then fill every field with the 0.5 default, which
+    no recovery rung re-scores, in place of the score the model did return.
     """
     out = dict(salvaged)
     last = next(reversed(out))
     if isinstance(out[last], list) and out[last]:
         out[last] = out[last][:-1]
-    else:
+    elif len(out) > 1:
         del out[last]
     return out
 

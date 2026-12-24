@@ -421,6 +421,46 @@ class TestAssessmentService:
         )
         assert _missing_row_indices(padded["transactions"], rows) == [2]
 
+    def test_the_last_non_list_field_is_dropped_unless_it_is_the_only_one(self):
+        """#2921: the field a reply was cut in is dropped for the retry, but a lone
+        field is kept, since dropping it would replace its score with 0.5."""
+        from idp_common.assessment.service import _drop_the_entry_the_cut_fell_in
+
+        leaf = {"confidence": 0.93, "confidence_reason": "Printed in the tot"}
+        two = {"invoice_number": {"confidence": 0.9}, "invoice_total": leaf}
+        assert _drop_the_entry_the_cut_fell_in(two) == {
+            "invoice_number": {"confidence": 0.9}
+        }
+        assert _drop_the_entry_the_cut_fell_in({"invoice_total": leaf}) == {
+            "invoice_total": leaf
+        }
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_lone_cut_field_keeps_its_real_score(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """The model's 0.93 survives a reply cut inside the only field's reason."""
+        partial = '{"invoice_number": {"confidence": 0.93, "confidence_reason": "Pri'
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+
+        core = service.assess_results(
+            class_label="invoice",
+            extraction_results={"invoice_number": "INV-1"},
+            document_text="text",
+            page_images=[],
+        )
+
+        assert core.parsing_succeeded is True
+        assert core.enhanced_assessment["invoice_number"]["confidence"] == 0.93
+
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")
     def test_ref_wrapped_array_gets_per_row_leaves_and_subfield_thresholds(

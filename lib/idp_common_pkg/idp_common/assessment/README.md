@@ -345,8 +345,11 @@ row of a list, or the whole field otherwise): reconciliation then pads that row
 with a null placeholder, which the missing-row retry and escalation re-score.
 Kept, the row would read as scored, because `_row_confidence_missing` judges
 only the fields a row carries, and its missing fields would never get a
-confidence. The cost is re-asking for at most one row or field per truncated
-call.
+confidence. The cost is re-asking for at most one top-level entry per truncated
+call: one row, or a whole field or group with everything nested in it. When the
+salvage holds a single non-list entry it is kept as it is, because dropping it
+would leave nothing salvaged and the call would fill every field with the 0.5
+default instead.
 
 That bound matters because the repair is not a model call: the
 `deadline_epoch` checks bound every dispatch, but nothing can interrupt a parse,
