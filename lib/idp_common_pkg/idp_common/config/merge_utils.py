@@ -777,7 +777,8 @@ def template_sections(pattern: str = "pattern-2") -> List[str]:
     or a list, in the order the defaults declare them. The scalar top-level keys,
     ``notes``, ``use_aws_blueprints`` and ``blueprint_service``, are settings and
     not sections. The list is derived by type rather than named, so a scalar the
-    defaults gain is left out without an edit here.
+    defaults gain is left out without a code change; this docstring's list of
+    scalars is pinned by a test and has to be updated with it.
     """
     return [
         key
