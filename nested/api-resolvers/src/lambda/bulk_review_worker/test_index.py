@@ -111,6 +111,41 @@ class TestWorker:
             ("", ""),
         ]
 
+    def test_the_role_recheck_reads_the_recorded_username_in_the_pool(
+        self, mod, monkeypatch
+    ):
+        """The role re-check asks Cognito, in the stack's pool, for the groups of the
+        account recorded at submission (its username, else the issued address)."""
+        import idp_common.review_queues.annotators as annotators
+
+        monkeypatch.setenv("USER_POOL_ID", "us-east-1_pool")
+        seen = []
+
+        def factory(pool):
+            seen.append(pool)
+            return lambda username, email: (
+                seen.append((username, email)) or frozenset({"Reviewer"})
+            )
+
+        monkeypatch.setattr(annotators, "cognito_groups_lookup", factory)
+        meta = {
+            "RequesterUsername": "rev",
+            "RequesterEmail": "mixed@example.com",
+            "RequesterIssuedEmail": "Mixed@Example.com",
+        }
+        assert mod._role_resolver(meta) == frozenset({"Reviewer"})
+        mod._role_resolver({"RequesterIssuedEmail": "Old@Example.com"})
+        assert seen == [
+            "us-east-1_pool",
+            ("rev", "Mixed@Example.com"),
+            ("", "Old@Example.com"),
+        ]
+
+    def test_the_service_rechecks_the_role(self, mod):
+        """The worker's service is built with the role re-check wired in."""
+        source = _INDEX.read_text()
+        assert "role_resolver=_role_resolver" in source
+
     def test_queue_depth_adds_visible_and_delayed(self, mod, monkeypatch):
         monkeypatch.setenv("QUEUE_URL", "q")
         mod._SQS = MagicMock()

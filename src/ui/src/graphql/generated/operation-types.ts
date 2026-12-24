@@ -968,6 +968,8 @@ export type InboxMessage = {
   createdAt: Scalars['AWSDateTime']['output'];
   id: Scalars['ID']['output'];
   link?: Maybe<Scalars['String']['output']>;
+  messageArgs?: Maybe<Scalars['AWSJSON']['output']>;
+  messageKey?: Maybe<Scalars['String']['output']>;
   metadata?: Maybe<Scalars['AWSJSON']['output']>;
   read: Scalars['Boolean']['output'];
   readAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -2878,6 +2880,11 @@ export type QueryListAgentJobsArgs = {
 };
 
 
+export type QueryListAnnotatorsArgs = {
+  items?: InputMaybe<Array<ReviewItemRefInput>>;
+};
+
+
 export type QueryListBucketFilesArgs = {
   bucketType: Scalars['String']['input'];
   filePattern: Scalars['String']['input'];
@@ -3364,6 +3371,11 @@ export type ReviewItemDetail = {
 export type ReviewItemPage = {
   items: Array<ReviewItem>;
   nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReviewItemRefInput = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 export type ReviewPolicyFailure = {
@@ -5399,7 +5411,9 @@ export type ListAgentJobsQueryVariables = Exact<{
 
 export type ListAgentJobsQuery = { listAgentJobs?: { nextToken?: string | null, items?: Array<{ jobId: string, status: string, query: string, agentIds?: string | null, createdAt: string, completedAt?: string | null } | null> | null } | null };
 
-export type ListAnnotatorsQueryVariables = Exact<{ [key: string]: never; }>;
+export type ListAnnotatorsQueryVariables = Exact<{
+  items?: InputMaybe<Array<ReviewItemRefInput> | ReviewItemRefInput>;
+}>;
 
 
 export type ListAnnotatorsQuery = { listAnnotators?: Array<string> | null };
@@ -5544,7 +5558,7 @@ export type ListInboxMessagesQueryVariables = Exact<{
 }>;
 
 
-export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null }> } | null };
+export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null, messageKey?: string | null, messageArgs?: string | null }> } | null };
 
 export type ListIndexedAttributeKeysQueryVariables = Exact<{ [key: string]: never; }>;
 

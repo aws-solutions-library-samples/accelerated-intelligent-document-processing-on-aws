@@ -88,6 +88,23 @@ Parameters:
     Default: "Manual"
     AllowedValues: ["Manual", "IdpClaim", "Api"]
     Description: Parent's TenantGrantSource. IdpClaim and Api deny unscoped non-Admin callers.
+
+  # Contract revision 3 (idp_feature_sdk.host_values.CLIENT_VALUE_NAMES): the client
+  # values this stack publishes under /idp/<StackName>/ for idp-cli and the SDK.
+  # "true" when the parent enables the Feature Platform, which publishes the rest
+  # of the contract and ContractRevision.
+  PublishClientValues:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Publish the contract revision 3 client values under /idp/<StackName>/.
+
+  AllowedSignUpEmailDomain:
+    Type: String
+    Default: ""
+    Description: >-
+      Parent's AllowedSignUpEmailDomain, published as a client value for
+      idp-cli tenancy verify (left out when empty).
   
   # S3 Buckets
   InputBucketName:
@@ -489,6 +506,12 @@ Conditions:
     - !Condition UseEgressSubnets
     - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
+  PublishClientValuesCondition: !Equals [!Ref PublishClientValues, "true"]
+  # A Parameter Store value cannot be empty, so an empty domain list is published
+  # as no parameter; a reader of revision 3 reads the absence as empty.
+  PublishAllowedSignUpEmailDomain: !And
+    - !Condition PublishClientValuesCondition
+    - !Not [!Equals [!Ref AllowedSignUpEmailDomain, ""]]
   HasS3EndpointUrl: !Not [!Equals [!Ref S3EndpointUrl, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasGuardrail: !Equals [!Ref HasGuardrailConfig, "true"]
@@ -1821,7 +1844,9 @@ Resources:
               Action:
                 - s3:PutObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
-            # Claim-released notices fan out by group.
+            # Claim-released notices fan out by group, and every job page first re-reads
+            # the requester's groups (ListUsers, AdminListGroupsForUser) to stop a
+            # job whose requester lost the role. Scoped to the stack's user pool.
             - Effect: Allow
               Action:
                 - cognito-idp:ListUsersInGroup
@@ -6058,6 +6083,126 @@ Resources:
       LogDestinationConfigs:
         - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApiWafLogGroup}"
 
+
+  ###########################################################################
+  # Client values of host-value contract revision 3 (issue 2963): what idp-cli
+  # and the SDK read to run the config, Test Studio, chat, attributes and tenancy
+  # commands without CloudFormation (idp_sdk._core.stack_info). Not host values:
+  # an extension does not read them and they have no export. Published here, not
+  # in the Feature Platform stack, because most come from this stack and that
+  # stack cannot depend on it without a cycle; the Feature Platform stack
+  # publishes ContractRevision. Each carries the value of the output or parameter
+  # the CloudFormation path reads (scripts/tests/test_stack_info_contract.py).
+  # Append-only within contract version 1.
+  ###########################################################################
+
+  HostClientTestRunnerFunctionNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestRunnerFunctionName'
+      Type: String
+      Description: Client value TestRunnerFunctionName for idp-cli and the SDK (the function process --test-set and Test Studio start a test run with).
+      Value: !Ref TestRunnerFunction
+
+  HostClientTestSetResolverFunctionNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestSetResolverFunctionName'
+      Type: String
+      Description: Client value TestSetResolverFunctionName for idp-cli and the SDK (the function process --test-set registers a test set with).
+      Value: !Ref TestSetResolverFunction
+
+  HostClientTestResultsResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestResultsResolverFunctionArn'
+      Type: String
+      Description: Client value TestResultsResolverFunctionArn for idp-cli and the SDK (the TestResultsResolverFunctionArn output).
+      Value: !GetAtt TestResultsResolverFunction.Arn
+
+  HostClientAbortTestRunsResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/AbortTestRunsResolverFunctionArn'
+      Type: String
+      Description: Client value AbortTestRunsResolverFunctionArn for idp-cli and the SDK (the AbortTestRunsResolverFunctionArn output).
+      Value: !GetAtt AbortTestRunsResolverFunction.Arn
+
+  HostClientReprocessDocumentResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReprocessDocumentResolverFunctionArn'
+      Type: String
+      Description: Client value ReprocessDocumentResolverFunctionArn for idp-cli and the SDK (the ReprocessDocumentResolverFunctionArn output).
+      Value: !GetAtt ReprocessDocumentResolverFunction.Arn
+
+  HostClientReviewQueuesResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReviewQueuesResolverFunctionArn'
+      Type: String
+      Description: Client value ReviewQueuesResolverFunctionArn for idp-cli and the SDK (the ReviewQueuesResolverFunctionArn output).
+      Value: !GetAtt ReviewQueuesResolverFunction.Arn
+
+  HostClientHttpApiEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/HttpApiEndpoint'
+      Type: String
+      Description: Client value HttpApiEndpoint for idp-cli and the SDK (the HttpApiEndpoint output).
+      Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api"
+
+  HostClientIdHelperChatMemoryTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/IdHelperChatMemoryTableName'
+      Type: String
+      Description: Client value IdHelperChatMemoryTableName for idp-cli and the SDK (the parent's IdHelperChatMemoryTable).
+      Value: !Ref IdHelperChatMemoryTableName
+
+  HostClientReportingDatabaseNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReportingDatabaseName'
+      Type: String
+      Description: Client value ReportingDatabaseName for idp-cli and the SDK (the parent's ReportingDatabase output).
+      Value: !Ref ReportingDatabaseName
+
+  HostClientTenantIsolationModeParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TenantIsolationMode'
+      Type: String
+      Description: Client value TenantIsolationMode for idp-cli and the SDK (the parent's TenantIsolationMode parameter).
+      Value: !Ref TenantIsolationMode
+
+  HostClientTenantGrantSourceParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TenantGrantSource'
+      Type: String
+      Description: Client value TenantGrantSource for idp-cli and the SDK (the parent's TenantGrantSource parameter).
+      Value: !Ref TenantGrantSource
+
+  HostClientAllowedSignUpEmailDomainParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishAllowedSignUpEmailDomain
+    Properties:
+      Name: !Sub '/idp/${StackName}/AllowedSignUpEmailDomain'
+      Type: String
+      Description: Client value AllowedSignUpEmailDomain for idp-cli and the SDK (the parent's AllowedSignUpEmailDomain parameter).
+      Value: !Ref AllowedSignUpEmailDomain
 
 Outputs:
   HttpApiEndpoint:

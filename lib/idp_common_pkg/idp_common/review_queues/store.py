@@ -44,6 +44,7 @@ _INDEX_ATTRIBUTES = (
     "QueuePK",
     "QueueSK",
     "OpenPK",
+    "QueueProfilePK",
     "OwnerPK",
     "OwnerSK",
     "SweepPK",
@@ -59,6 +60,8 @@ def index_attributes(record: ReviewItemRecord) -> dict[str, str]:
     if state in (QueueItemState.OPEN.value, QueueItemState.CLAIMED.value):
         out["QueuePK"] = record.ref.partition
         out["QueueSK"] = keys.queue_sk(record.enqueued_at_ms, record.doc_key)
+        if record.profile:
+            out["QueueProfilePK"] = keys.queue_profile_pk(record.queue, record.profile)
     if state == QueueItemState.OPEN.value:
         out["OpenPK"] = record.ref.partition
     if state == QueueItemState.CLAIMED.value and record.owner_key:
@@ -132,6 +135,9 @@ class ReviewStore:
         self._lock = threading.Lock()
         self._local = threading.local()
         self._queue_defs: Optional[QueueDefStore] = None
+        #: ``(queue, profile)`` pairs whose ``QPROF#`` row this store has written.
+        #: The rows are never deleted, so a pair written once needs no further write.
+        self._known_queue_profiles: set[tuple[str, str]] = set()
 
     @property
     def queue_defs(self) -> QueueDefStore:
@@ -285,6 +291,7 @@ class ReviewStore:
                     ":t2": terminal[2],
                 }
             )
+        self._ensure_queue_profile(record)
         self.client.transact_write_items([{"Put": put}, *history])
 
     def delete_item_if_cycle(self, doc_key: str, cycle_id: str) -> None:
@@ -338,6 +345,7 @@ class ReviewStore:
         ``reason_code(0)`` for the item's condition and ``reason_code(1..)`` for
         ``extra_txn``.
         """
+        self._ensure_queue_profile(record)
         txn = [
             self.replace_txn_item(
                 record,
@@ -349,6 +357,234 @@ class ReviewStore:
             *extra_txn,
         ]
         (client or self.client).transact_write_items(txn)
+
+    # ------------------------------------------------- queue profiles (QPROF#)
+
+    def _ensure_queue_profile(self, record: ReviewItemRecord) -> None:
+        """Write the ``QPROF#`` row of the item's queue and profile before the item,
+        unless this store has written it already.
+
+        Before, and never after, so an item in ``QueueProfileIndex`` is never in a
+        partition the scoped read does not know to read: a write that then fails
+        leaves a row naming a profile with no item, which costs one empty read. A
+        failure here raises, so the item is not written either.
+        """
+        if "QueueProfilePK" not in index_attributes(record):
+            return
+        pair = (record.queue, str(record.profile))
+        if pair not in self._known_queue_profiles:
+            self.put_queue_profile(*pair)
+
+    def put_queue_profile(self, queue: str, profile: str) -> None:
+        """Record that ``profile`` has items in ``queue`` (idempotent)."""
+        self.client.update_item(
+            keys.queue_profile_key(queue, profile),
+            "SET Profile = :p, QueueId = :q",
+            expression_attribute_values={":p": profile, ":q": queue},
+            return_values="NONE",
+        )
+        with self._lock:
+            self._known_queue_profiles.add((queue, profile))
+
+    def queue_profiles(
+        self, queue: str, *, client: Optional[DynamoDBClient] = None
+    ) -> list[str]:
+        """Every profile that has had an item in ``queue``, sorted."""
+        names: set[str] = set()
+        for page in (client or self.client).query_pages(
+            "PK = :pk",
+            expression_attribute_values={":pk": keys.queue_profiles_pk(queue)},
+            consistent_read=True,
+        ):
+            for row in page.get("Items", []):
+                if row.get("Profile"):
+                    names.add(str(row["Profile"]))
+        return sorted(names)
+
+    def query_queue_profile(
+        self,
+        queue: str,
+        profile: str,
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str] = None,
+        client: Optional[DynamoDBClient] = None,
+    ) -> tuple[list[ReviewItemRecord], bool]:
+        """Up to ``limit`` items of one profile in a queue, oldest first, strictly
+        after the ``QueueSK`` ``after``; and whether the profile has more.
+
+        OPEN only filters CLAIMED items out, following pages until ``limit`` items
+        are found or the profile's items end: a queue's claimed items of one profile
+        are bounded by its reviewers' claims, so the filter reads few extra items.
+        """
+        names = {"#pk": "QueueProfilePK"}
+        values: dict[str, Any] = {":h": keys.queue_profile_pk(queue, profile)}
+        condition = "#pk = :h"
+        if after is not None:
+            names["#sk"] = "QueueSK"
+            condition += " AND #sk > :after"
+            values[":after"] = after
+        filter_expression = None
+        if open_only:
+            names["#st"] = "State"
+            values[":open"] = QueueItemState.OPEN.value
+            filter_expression = "#st = :open"
+        found: list[ReviewItemRecord] = []
+        start: Optional[dict[str, Any]] = None
+        while True:
+            response = (client or self.client).query(
+                condition,
+                names,
+                values,
+                limit - len(found) if filter_expression is None else max(limit, 25),
+                start,
+                index_name=keys.QUEUE_PROFILE_INDEX,
+                scan_index_forward=True,
+                filter_expression=filter_expression,
+            )
+            for raw in response.get("Items", []):
+                if len(found) >= limit:
+                    return found, True
+                found.append(ReviewItemRecord.from_item(raw))
+            start = response.get("LastEvaluatedKey")
+            if not start:
+                return found, False
+            if len(found) >= limit:
+                return found, True
+
+    def count_queue_profile(
+        self,
+        queue: str,
+        profile: str,
+        *,
+        open_only: bool,
+        client: Optional[DynamoDBClient] = None,
+    ) -> int:
+        """How many of a queue's items of one profile are OPEN (or OPEN and CLAIMED)."""
+        names = {"#pk": "QueueProfilePK"}
+        values: dict[str, Any] = {":h": keys.queue_profile_pk(queue, profile)}
+        filter_expression = None
+        if open_only:
+            names["#st"] = "State"
+            values[":open"] = QueueItemState.OPEN.value
+            filter_expression = "#st = :open"
+        return (client or self.client).query_count(
+            "#pk = :h",
+            expression_attribute_names=names,
+            expression_attribute_values=values,
+            index_name=keys.QUEUE_PROFILE_INDEX,
+            filter_expression=filter_expression,
+        )
+
+    def profile_index_state(self) -> dict[str, Any]:
+        """Where the backfill pass stopped: the ``QPINDEX`` / ``BACKFILL`` row (empty
+        before the first pass and between passes)."""
+        return (
+            self.client.get_item(
+                keys.profile_index_backfill_key(), consistent_read=True
+            )
+            or {}
+        )
+
+    def profile_index_queryable(self) -> bool:
+        """Whether ``QueueProfileIndex`` answers a query yet.
+
+        DynamoDB refuses every read of a GSI it is still building over the table's
+        existing items, with a ``ValidationException``, and an update can complete
+        while it builds. ``False`` then; any other failure raises.
+        """
+        try:
+            self.client.query(
+                "#pk = :h",
+                {"#pk": "QueueProfilePK"},
+                {":h": "QP#~probe"},
+                1,
+                index_name=keys.QUEUE_PROFILE_INDEX,
+            )
+            return True
+        except DynamoDBError as exc:
+            if exc.error_code == "ValidationException":
+                return False
+            raise
+
+    def queue_profile_index_ready(
+        self, queue: str, *, client: Optional[DynamoDBClient] = None
+    ) -> bool:
+        """Whether every item of ``queue`` carries its ``QueueProfilePK`` and the
+        index can be read: the queue's ``QPINDEX`` row has ``ReadyAt``."""
+        row = (client or self.client).get_item(
+            keys.profile_index_queue_key(queue), consistent_read=True
+        )
+        return bool(row and row.get("ReadyAt"))
+
+    def profile_index_ready_queues(self) -> set[str]:
+        """The queues whose ``QPINDEX`` row has ``ReadyAt``."""
+        ready: set[str] = set()
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :q)",
+            expression_attribute_values={":pk": keys.PROFILE_INDEX_PK, ":q": "Q#"},
+            consistent_read=True,
+        ):
+            for row in page.get("Items", []):
+                if row.get("ReadyAt"):
+                    ready.add(str(row["SK"])[2:])
+        return ready
+
+    def unmark_queue_profile_index_ready(self, queue: str) -> None:
+        self.client.delete_item(keys.profile_index_queue_key(queue))
+
+    def mark_queue_profile_index_ready(self, queue: str, *, now_iso: str) -> None:
+        self.client.put_item(
+            {**keys.profile_index_queue_key(queue), "ReadyAt": now_iso}
+        )
+
+    def put_profile_index_state(self, state: Mapping[str, Any]) -> None:
+        self.client.put_item({**keys.profile_index_backfill_key(), **dict(state)})
+
+    def backfill_queue_profile_page(
+        self, queue: str, *, start_key: Optional[dict[str, Any]], limit: int
+    ) -> tuple[int, Optional[dict[str, Any]]]:
+        """Give one page of a queue's items their ``QueueProfilePK``.
+
+        Returns how many items needed it and the key to resume from. Each write is
+        conditional on the item's ``Version`` being the one read: every change to an
+        item writes it whole with a new version and derives the attribute itself, so
+        an item changed meanwhile already has the key its new state calls for.
+        """
+        response = self.client.query(
+            "QueuePK = :h",
+            None,
+            {":h": keys.queue_partition(queue)},
+            limit,
+            start_key,
+            index_name=keys.QUEUE_INDEX,
+            scan_index_forward=True,
+        )
+        updated = 0
+        for raw in response.get("Items", []):
+            record = ReviewItemRecord.from_item(raw)
+            wanted = index_attributes(record).get("QueueProfilePK")
+            if wanted is None or raw.get("QueueProfilePK") == wanted:
+                continue
+            if (record.queue, str(record.profile)) not in self._known_queue_profiles:
+                # Before the item, so an indexed item's profile is always listed.
+                self.put_queue_profile(record.queue, str(record.profile))
+            try:
+                self.client.update_item(
+                    keys.item_key(record.doc_key),
+                    "SET QueueProfilePK = :qp",
+                    expression_attribute_names={"#v": "Version"},
+                    expression_attribute_values={":qp": wanted, ":v": record.version},
+                    condition_expression="#v = :v",
+                    return_values="NONE",
+                )
+                updated += 1
+            except DynamoDBError as exc:
+                if not is_condition_failure(exc):
+                    raise
+        lek = response.get("LastEvaluatedKey")
+        return updated, lek
 
     def transition(
         self,

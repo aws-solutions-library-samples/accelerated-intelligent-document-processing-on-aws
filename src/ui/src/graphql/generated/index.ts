@@ -2052,8 +2052,8 @@ export const listAgentJobs = /* GraphQL */ `
 ` as GeneratedQuery<ListAgentJobsQueryVariables, ListAgentJobsQuery>;
 
 export const listAnnotators = /* GraphQL */ `
-  query ListAnnotators {
-    listAnnotators
+  query ListAnnotators($items: [ReviewItemRefInput!]) {
+    listAnnotators(items: $items)
   }
 ` as GeneratedQuery<ListAnnotatorsQueryVariables, ListAnnotatorsQuery>;
 
@@ -2497,6 +2497,8 @@ export const listInboxMessages = /* GraphQL */ `
         read
         readAt
         metadata
+        messageKey
+        messageArgs
       }
       nextToken
       unreadCount

@@ -32,6 +32,15 @@ Base table (``PK`` / ``SK``):
   ``QDEF``, whose every row is read as a queue definition.
 * ``QREG`` / ``Q#<queueId>``: the queue registry (with a member snapshot).
 * ``QUEUE#<queueId>`` / ``ANNOUNCE``: the "items waiting" debounce.
+* ``QPROF#<queueId>`` / ``P#<profile>``: a configuration profile that has had an item
+  in the queue (OPEN or CLAIMED), written with that item. A scoped read lists them
+  to find the profiles its scope admits, then reads ``QueueProfileIndex`` for each.
+  Never deleted, so a profile with no item left costs one empty read.
+* ``QPINDEX`` / ``BACKFILL``: where the sweeper's pass that gives items written
+  before ``QueueProfileIndex`` existed their ``QueueProfilePK`` stopped.
+  ``QPINDEX`` / ``Q#<queueId>``: ``ReadyAt``, once a whole read of that queue found no
+  item without the key and DynamoDB answered a query of the index. Until a queue has
+  it, a scoped read of that queue uses the bounded queue read.
 * ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
   selected-mode key chunks; ``R#<sha256(objectKey)[:32]>`` its per-document results.
 * ``BRJOBS#U#<reviewerKey>`` and ``BRJOBS#ALL`` / ``<createdAt>#<jobId>``: the
@@ -46,6 +55,10 @@ Sparse GSIs, present only in the states named:
 
 * ``QueueIndex``: ``QueuePK = Q#<queueId>``, ``QueueSK`` (OPEN, CLAIMED)
 * ``OpenIndex``: ``OpenPK = Q#<queueId>``, ``QueueSK`` (OPEN)
+* ``QueueProfileIndex``: ``QueueProfilePK = QP#<queueId>#<profile>``, ``QueueSK``
+  (OPEN, CLAIMED, and only an item with a profile): a queue's items of one
+  configuration profile, so a caller limited to some profiles reads only theirs,
+  however many items of other profiles are ahead of them
 * ``OwnerIndex``: ``OwnerPK = R#<reviewerKey>``, ``OwnerSK`` (CLAIMED = assigned);
   ``OwnerPK = RT#<reviewerKey>`` for assigned Test Studio documents
 * ``SweepIndex``: ``SweepPK = S#<0-3>``, ``SweepSK`` (HOLDING, CLAIMED, FINALIZING);
@@ -85,6 +98,10 @@ ANSWERS_SK_PREFIX = "ANSWERS#"
 RESULT_SK_PREFIX = "RESULT#"
 CONTENT_SK_PREFIX = "CONTENT#"
 REGISTRY_PK = "QREG"
+QUEUE_PROFILES_PREFIX = "QPROF#"
+QUEUE_PROFILE_SK_PREFIX = "P#"
+PROFILE_INDEX_PK = "QPINDEX"
+PROFILE_INDEX_BACKFILL_SK = "BACKFILL"
 TSDOC_OWNER_PREFIX = "RT#"
 TSDOC_SWEEP_PK = "TS"
 ANNOUNCE_SK = "ANNOUNCE"
@@ -92,6 +109,7 @@ SWEEP_SHARDS = 4
 
 QUEUE_INDEX = "QueueIndex"
 OPEN_INDEX = "OpenIndex"
+QUEUE_PROFILE_INDEX = "QueueProfileIndex"
 OWNER_INDEX = "OwnerIndex"
 SWEEP_INDEX = "SweepIndex"
 
@@ -210,6 +228,31 @@ def qdef_retired_key(queue: str) -> dict[str, str]:
 
 def registry_key(queue: str) -> dict[str, str]:
     return {"PK": REGISTRY_PK, "SK": queue_partition(queue)}
+
+
+def queue_profile_pk(queue: str, profile: str) -> str:
+    """``QueueProfileIndex``'s partition: one queue's items of one profile.
+
+    A queue id has no ``#`` (``QUEUE_REF_PATTERN``), so the profile after the second
+    ``#`` is read back unambiguously whatever it holds.
+    """
+    return f"QP#{queue}#{profile}"
+
+
+def queue_profiles_pk(queue: str) -> str:
+    return f"{QUEUE_PROFILES_PREFIX}{queue}"
+
+
+def queue_profile_key(queue: str, profile: str) -> dict[str, str]:
+    return {"PK": queue_profiles_pk(queue), "SK": f"{QUEUE_PROFILE_SK_PREFIX}{profile}"}
+
+
+def profile_index_backfill_key() -> dict[str, str]:
+    return {"PK": PROFILE_INDEX_PK, "SK": PROFILE_INDEX_BACKFILL_SK}
+
+
+def profile_index_queue_key(queue: str) -> dict[str, str]:
+    return {"PK": PROFILE_INDEX_PK, "SK": queue_partition(queue)}
 
 
 def announce_key(queue: str) -> dict[str, str]:

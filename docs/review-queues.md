@@ -300,6 +300,15 @@ list's next page names nothing outside your scope, and works only for you, for t
 list, for an hour: after that (or after an upgrade) the page says the rest of the list
 can no longer be loaded and offers **Load from the start**.
 
+A queue's items of the profiles your scope admits are read directly, so **Next item**
+and a queue's list find them however many items of other profiles are ahead of them.
+After an upgrade from 0.7.0 or earlier that holds only once the review-queue sweeper
+has indexed the items already waiting (it runs every five minutes, a few thousand
+items per run); until then a list for a scoped user reads a bounded number of other
+profiles' items, as before, and can come back short with more to load. After a
+rollback to an earlier release and an update forward again, the sweeper finds the
+items the earlier release wrote and indexes them in the same way.
+
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item
   read-only, and **Claim** one that nobody holds: it's assigned to you and appears
@@ -634,9 +643,12 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   they get an Inbox message. Assigning an item that already has an assignee
   reassigns it. An Annotator whose configuration-profile scope
   (`allowedConfigVersions`) does not include the item's profile cannot be assigned
-  it, because they could not open it. The dialog lists every Annotator on the
-  queue, so choosing one whose scope leaves the item out is refused with a message
-  saying so.
+  it, because they could not open it. The dialog lists only the Annotators every
+  selected item can go to: listed on the item's queue, with a scope that includes the
+  item's profile. A user who is also a Reviewer is offered, and can be assigned,
+  only where the queue lists them too. When nobody qualifies, the list says so; add
+  an Annotator under **Eligible Annotators** in the queue's **Settings**, or widen a
+  scope in User Management.
 
   ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
   an item whose profile the new scope leaves out stays assigned to them, but they
