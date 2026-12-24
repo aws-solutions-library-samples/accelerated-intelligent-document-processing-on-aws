@@ -1137,8 +1137,9 @@ def cli():
         "Whether the Terraform deployment creates its read-only CloudFormation "
         "label stack (used with --terraform). --terraform-no-label creates none, "
         "so the deployment makes no CloudFormation call, for an account that "
-        "denies cloudformation: actions; idp-cli and the SDK then cannot address "
-        "it by --stack-name. Without either, a later deploy keeps the choice the "
+        "denies cloudformation: actions; idp-cli and the SDK then address it by "
+        "--stack-name through its Parameter Store values only, so the document "
+        "commands work and those that read CloudFormation do not. Without either, a later deploy keeps the choice the "
         "directory's main.tf records (a new deployment gets the label)"
     ),
 )

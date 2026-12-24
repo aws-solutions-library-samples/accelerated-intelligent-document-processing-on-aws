@@ -377,8 +377,10 @@ class StackOperation:
             cfn_stack_label: ``False`` creates no CloudFormation label stack
                 (the module's ``enable_cfn_stack_label = false``), for an account
                 that denies ``cloudformation:`` actions: the deployment then makes
-                no CloudFormation call, and ``idp-cli`` and the SDK can no longer
-                address it by ``--stack-name``. ``True`` creates it. ``None`` (the
+                no CloudFormation call, and ``idp-cli`` and the SDK address it by
+                ``--stack-name`` through its Parameter Store contract only
+                (``StackInfo``), which the commands that read CloudFormation for
+                other values cannot use. ``True`` creates it. ``None`` (the
                 default) keeps the choice this directory's ``main.tf`` records, and
                 creates the label for a new directory. When the label is already
                 off (this directory's ``main.tf`` records it off and

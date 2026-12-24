@@ -8,6 +8,9 @@ one String parameter each in AWS Systems Manager Parameter Store:
 
     /idp/<host name>/<Name>              one per name in HOST_VALUE_NAMES
     /idp/<host name>/ContractVersion     CONTRACT_VERSION
+    /idp/<host name>/ContractRevision    CONTRACT_REVISION (from revision 2)
+    /idp/<host name>/<Name>              one per name in CLIENT_VALUE_NAMES,
+                                         for idp-cli and the SDK (revision 2)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -62,6 +65,7 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "ConfigurationTableName",
     "CustomerManagedEncryptionKeyArn",
     "DiscoveryBucketName",
+    "EvaluationBaselineBucketName",
     "HostVersion",
     "HttpApiFieldFunctionMapParameterName",
     "InputBucketName",
@@ -95,6 +99,29 @@ CONTRACT_VERSION_NAME = "ContractVersion"
 #: it; read its absence as "unknown", not as either value.
 DEPLOYMENT_TOOL_NAME = "HostDeploymentTool"
 DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
+#: ``/idp/<host>/ContractRevision``: which revision of contract version 1 the host
+#: publishes. A revision adds names and never removes one, so it does not change
+#: ``ContractVersion`` (an installer of an earlier release refuses any version but
+#: its own). Absent means revision 1, the set 0.7.0 publishes.
+CONTRACT_REVISION_NAME = "ContractRevision"
+#: The revision a host of this release publishes.
+CONTRACT_REVISION = "2"
+#: The client values, published from revision 2: what ``idp-cli`` and the SDK
+#: read, with the host values ``InputBucketName``, ``OutputBucketName``,
+#: ``ConfigurationBucketName``, ``TestSetBucketName``,
+#: ``EvaluationBaselineBucketName`` (a host value from revision 2) and
+#: ``TrackingTableName``,
+#: to address a host by name without CloudFormation
+#: (``idp_sdk._core.stack_info.CONTRACT_RESOURCES``). They are not host values:
+#: they have no export, so an extension template cannot read them through the
+#: pair, and :func:`template_problems` refuses them. Append only, like the host
+#: values.
+CLIENT_VALUE_NAMES: Tuple[str, ...] = (
+    "DocumentQueueUrl",
+    "HITLTableName",
+    "LookupFunctionName",
+    "StateMachineArn",
+)
 #: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
 #: extension Terraform runner keeps each extension's state in. Published only by a
 #: Terraform host with the runner on; ``idp-feature-cli deploy --terraform
@@ -109,6 +136,8 @@ RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
 CONTRACT_NAMES = (
     CONTRACT_VERSION_NAME,
     DEPLOYMENT_TOOL_NAME,
+    CONTRACT_REVISION_NAME,
+    *CLIENT_VALUE_NAMES,
     RUNNER_STATE_BUCKET_NAME,
     RUNNER_PERMISSIONS_BOUNDARY_NAME,
 )
