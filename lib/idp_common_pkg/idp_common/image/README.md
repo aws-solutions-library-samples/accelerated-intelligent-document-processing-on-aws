@@ -208,7 +208,7 @@ REQUEST carries, not the section's page count.**
 | Advanced, **shipped defaults** (`max_concurrent_batches: 10`, `max_pages_per_shard: 5`) | the worse of the planner's two regimes, capped by `max_images_per_agent`, doubled | **~101+ pages** |
 | Advanced, `max_concurrent_batches: 5` / `2` | same | ~51+ / ~21+ pages |
 | Advanced, sharding off (`max_concurrent_batches: 1`) | `min(pages, max_images_per_agent)` — 20 by default — doubled | **11+ pages** |
-| Advanced, `single_agent_token_limit` set and the section within it | as sharding off: that section is not sharded | **11+ pages** |
+| Advanced, a section that goes to one agent (within `single_agent_token_limit` and the page rules) | as sharding off: that section is not sharded | **11+ pages** |
 | Advanced, `max_images_per_agent` ≤ 10 | at most 10, doubled | never |
 
 The Advanced figure comes from `ExtractionService._agentic_images_per_request`, which

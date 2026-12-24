@@ -498,6 +498,31 @@ class ValidationConfig(BaseModel):
         return v_str
 
 
+class CorrectionPassConfig(BaseModel):
+    """The correction pass after a sharded Advanced extraction (#2876)."""
+
+    enabled: bool = Field(
+        default=False,
+        description="Opt-in. After the shards of a sharded section are merged, one "
+        "more agent reads the whole section's text, the merged result, its empty "
+        "fields and the conflicts the merge recorded, may open a few page images, "
+        "and returns corrections to values inside the existing rows, or the rows of "
+        "a list the merge left empty. A correction that would remove a value, "
+        "rewrite or add to a list that has rows, or that the schema rejects is not "
+        "applied, and the corrected values are re-scored for confidence. A "
+        "section processed by one agent is not affected. A prototype measured "
+        "outside the stack on the ExtractBench Pro sample with Claude Sonnet 5.5 "
+        "gained 12.6 and 19.1 points of cell accuracy over two runs, for 42 to "
+        "53% more Bedrock cost and a median of 72 to 77 s more per document.",
+    )
+    model_id: str = Field(
+        default="",
+        description="Bedrock model for the correction agent. Empty = the "
+        "extraction model. Named model_id rather than model so that a misplaced "
+        "extraction.agentic.model is still pointed at extraction.model.",
+    )
+
+
 class AgenticConfig(BaseModel):
     """Agentic extraction configuration"""
 
@@ -588,18 +613,31 @@ class AgenticConfig(BaseModel):
         "(token budget alone bounds shards; not recommended for large docs).",
     )
     single_agent_token_limit: int = Field(
-        default=0,
+        default=12000,
         ge=0,
-        description="Opt-in (#2873). A section whose whole OCR text is estimated at "
+        description="#2873. A section whose whole OCR text is estimated at "
         "no more than this many tokens (~chars/4) goes to ONE agent instead of being "
         "sharded, so values that depend on two parts of the section can be worked "
         "out; a longer section is sharded as before. Clamped to what the extraction "
         "model's context window leaves for page text (the same derivation as the "
         "shard token budget), so a smaller-context model is never handed more than "
         "it can read. One agent runs longer than a shard, and a section kept by the "
-        "Lambda time limit is reported as extraction_time_limit_reached. 0 = off "
-        "(default): every section over the shard bounds is sharded. 150000 was used "
-        "in the ExtractBench Pro prototype.",
+        "Lambda time limit is reported as extraction_time_limit_reached. Default "
+        "12000, which every selectable model's context window allows; 0 = off: every "
+        "section over the shard bounds is sharded. Larger values (150000 was "
+        "measured on ExtractBench Pro) let one agent run past the Lambda time limit "
+        "on long, dense sections.",
+    )
+    single_agent_page_limit: int = Field(
+        default=30,
+        ge=0,
+        description="#2873. The most pages a section may have and still go to one "
+        "agent under single_agent_token_limit; a section with more pages is sharded "
+        "whatever its text. 30 is the largest section measured gaining from one "
+        "agent on ExtractBench Pro (six shards of max_pages_per_shard's 5). "
+        "Independently, a section where more pages carry little OCR text than "
+        "max_images_per_agent is sharded, because one agent can open only that many "
+        "page images. 0 = no page ceiling.",
     )
     max_images_per_agent: int = Field(
         default=20,
@@ -614,6 +652,11 @@ class AgenticConfig(BaseModel):
         "open at most this many different pages. 0 = unlimited "
         "(legacy behavior). Per-shard sharding already bounds this; the cap is the "
         "backstop for the single-agent path.",
+    )
+    correction_pass: CorrectionPassConfig = Field(
+        default_factory=CorrectionPassConfig,
+        description="Opt-in correction pass over a sharded section's merged result "
+        "(#2876).",
     )
     table_parsing: TableParsingConfig = Field(
         default_factory=TableParsingConfig,

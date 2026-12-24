@@ -104,6 +104,9 @@ def test_each_shard_sends_the_texts_of_the_pages_whose_images_it_sends():
                 "enabled": True,
                 "max_concurrent_batches": 4,
                 "max_pages_per_shard": 1,
+                # Always shard: under the default single_agent_token_limit
+                # (#2873) three short pages go to one agent.
+                "single_agent_token_limit": 0,
             }
         },
     }

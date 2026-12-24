@@ -162,6 +162,58 @@ def _extraction_content_filtered(extraction_data: Dict[str, Any]) -> bool:
     return isinstance(metadata, dict) and metadata.get("content_filtered") is True
 
 
+#: ``confidence_reason`` of a field the cut-off reply did not reach in the row the
+#: cut fell in. Its ``confidence`` is None, which is what the missing-row retry
+#: re-scores.
+CUT_ROW_REASON = (
+    "The confidence reply was cut off inside this row before this field was "
+    "scored; it is re-scored by the missing-row retry when time allows."
+)
+
+
+def _mark_the_cut_row_unscored(
+    assessment: Dict[str, Any], extraction_results: Dict[str, Any]
+) -> None:
+    """Give the row a cut-off reply ended in a null leaf for each field it missed.
+
+    A truncated reply is salvaged up to its last complete field, so the last row
+    of the list the reply was writing keeps the fields scored before the cut and
+    has no leaf at all for the rest. A row judged by the leaves it carries then
+    looks scored, and the missing-row retry never re-scored its other fields. A
+    null leaf for each populated field without one makes the row unscored work
+    for that retry, which re-scores the whole row when the deadline allows and
+    otherwise leaves the scores the row has. Only the reply's last field can be
+    partly written, so only when that field is a list, and only its last row;
+    nested values are left as they are.
+    """
+    if not isinstance(assessment, dict) or not isinstance(extraction_results, dict):
+        return
+    if not assessment:
+        return
+    # The reply is cut in its last field; a list followed by another field is
+    # complete. ``assessment`` keeps the reply's key order.
+    field_name = next(reversed(assessment))
+    if not isinstance(assessment[field_name], list) or not isinstance(
+        extraction_results.get(field_name), list
+    ):
+        return
+    rows, data = assessment[field_name], extraction_results[field_name]
+    if not rows or len(rows) > len(data):
+        return
+    row, data_row = rows[-1], data[len(rows) - 1]
+    if not isinstance(row, dict) or not isinstance(data_row, dict):
+        return
+    if "confidence" in row:  # scored as a whole
+        return
+    from idp_common.field_values import _is_populated_value
+
+    for key, value in data_row.items():
+        if key in row or isinstance(value, (dict, list)):
+            continue
+        if _is_populated_value(value):
+            row[key] = {"confidence": None, "confidence_reason": CUT_ROW_REASON}
+
+
 def _safe_float_conversion(value: Any, default: float = 0.0) -> float:
     """
     Safely convert a value to float, handling strings, None and non-finite values.
@@ -1387,7 +1439,7 @@ class AssessmentService:
                     }
                 parsing_succeeded = False
 
-        return self._finalize_assessment(
+        result = self._finalize_assessment(
             assessment_data,
             class_schema,
             metering=metering,
@@ -1395,6 +1447,10 @@ class AssessmentService:
             total_duration=total_duration,
             truncated=truncated,
         )
+        if truncated and parsing_succeeded:
+            # Marked after the alerts are built, so an unscored leaf raises none.
+            _mark_the_cut_row_unscored(result.enhanced_assessment, extraction_results)
+        return result
 
     def _assess_with_decision_model(
         self,
@@ -1987,6 +2043,7 @@ class AssessmentService:
             # this to tell "nothing matched" from "nothing was available to match
             # against" — see audit_explainability's geometry_available.
             ocr_geometry_available: bool | None = None
+            grounding_outcome = None
             if geometry_mode not in ("llm", "off"):
                 try:
                     from idp_common.assessment.ocr_grounding import (
@@ -2002,13 +2059,26 @@ class AssessmentService:
                         for pd in (page_data_by_page or {}).values()
                     )
                     if page_data_by_page:
+                        # Bounded by the pass's deadline less a reserve for the
+                        # write below, so a long section's sweep cannot spend the
+                        # scores the confidence pass just produced (#2957).
+                        from idp_common.assessment.ocr_grounding import (
+                            GroundingOutcome,
+                            grounding_deadline,
+                        )
+
+                        outcome = GroundingOutcome()
                         enhanced_assessment_data = ground_assessment_geometry(
                             enhanced_assessment_data,
                             extraction_results,
                             page_data_by_page,
                             geometry_mode,
                             self._get_class_schema(class_label),
+                            deadline_epoch=grounding_deadline(deadline_epoch),
+                            outcome=outcome,
                         )
+                        if outcome.stopped_at_deadline:
+                            grounding_outcome = outcome
                         # A list-row score the model read off another line with
                         # the same text is replaced by the grounded line's OCR
                         # confidence, and its alert rebuilt to match.
@@ -2071,6 +2141,16 @@ class AssessmentService:
                 ladder_issues=ladder_issues,
                 geometry_available=ocr_geometry_available,
             )
+            if grounding_outcome is not None:
+                from idp_common.assessment.ocr_grounding import (
+                    geometry_deadline_issue,
+                )
+
+                audit_issues = [
+                    issue
+                    for issue in audit_issues
+                    if getattr(issue, "code", None) != "assessment_geometry_incomplete"
+                ] + [geometry_deadline_issue(grounding_outcome, section_id)]
             processing_issues = ladder_issues + audit_issues
 
             # SOME of the section's pages were absent (the all-absent case
