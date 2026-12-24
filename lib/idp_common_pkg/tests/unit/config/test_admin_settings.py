@@ -46,10 +46,11 @@ def _declared_invoked_target_paths(model, path=""):
 
 
 class TestWhatIsAdminOnly:
-    def test_every_admin_only_section_is_compared(self):
-        settings = admin_only_settings(IDPConfig())
-        for section in ADMIN_ONLY_SECTIONS:
-            assert section in settings
+    @pytest.mark.parametrize("section", ADMIN_ONLY_SECTIONS)
+    def test_every_admin_only_section_names_a_configuration_field(self, section):
+        """A renamed or mistyped section would compare as None on both sides."""
+        assert section in IDPConfig.model_fields
+        assert section in admin_only_settings(IDPConfig())
 
     @pytest.mark.parametrize(
         "path",

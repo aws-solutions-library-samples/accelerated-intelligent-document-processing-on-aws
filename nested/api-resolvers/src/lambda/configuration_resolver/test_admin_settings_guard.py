@@ -178,6 +178,19 @@ class TestAnAuthorCannotChangeAdminOnlySettings:
         assert "Rejecting" in record.getMessage()
         assert record.exc_info is None
 
+    def test_a_refusal_with_routing_also_names_the_other_settings(self, stack):
+        with pytest.raises(PermissionError) as raised:
+            _save(
+                {
+                    "routing": {"max_consecutive_placements": 7},
+                    "hitl": {"enabled": True},
+                },
+                "Author",
+            )
+
+        assert "only Admins can change routing rules" in str(raised.value)
+        assert "hitl" in str(raised.value)
+
     def test_a_new_profile_cannot_register_a_hook(self, stack):
         with pytest.raises(PermissionError, match="preprocessing"):
             _save(

@@ -138,7 +138,11 @@ def _admin_settings_write_guard(is_admin):
             f"({', '.join(changed)}): the caller is not an Admin"
         )
         if "routing" in changed:
-            raise PermissionError("ROLE: only Admins can change routing rules")
+            others = [path for path in changed if path != "routing"]
+            raise PermissionError(
+                "ROLE: only Admins can change routing rules"
+                + (f", or these settings: {', '.join(others)}" if others else "")
+            )
         raise PermissionError(
             "ROLE: only Admins can change these settings: " + ", ".join(changed)
         )
