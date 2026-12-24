@@ -430,6 +430,9 @@ def test_the_header_describes_the_file_it_heads(pattern, features):
 
     assert copied == present - stubs
     assert switched_off == stubs
+    assert ("# Processing mode: Blueprint mode" in text) == bool(
+        body.get("use_aws_blueprints")
+    )
     assert omitted == SECTIONS_BY_PATTERN[pattern] - present
     defaults = load_system_defaults(pattern)
     requested = FEATURE_SETS[features] if isinstance(features, str) else list(features)

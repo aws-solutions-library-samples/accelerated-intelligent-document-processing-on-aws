@@ -1602,9 +1602,8 @@ class TestDownload:
     ):
         """The auto-detected BDA branch of `download(format="minimal")`.
 
-        With no `pattern=`, this is the one call site that reaches
-        `load_system_defaults("pattern-1")` — it sniffs `use_aws_blueprints` and asks for
-        the BDA pattern's defaults. (It sniffed
+        With no `pattern=`, the configuration's `use_aws_blueprints` selects the
+        BDA pattern's defaults, which `get_minimal_config` diffs against. (It sniffed
         `classification.classificationMethod == "bda"` until config format 0.8;
         that was a THIRD value the key never legitimately held, and it is
         migrated away on read now, so `use_aws_blueprints` — the flag the pipeline itself
@@ -1814,6 +1813,54 @@ class TestMinimalDownloadRoundTrip:
 
         copy = operation.download(config_profile="copy").config
         assert copy["use_aws_blueprints"] is False
+
+    @mock_aws
+    def test_an_upload_that_switches_a_profiles_mode_says_so(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """A Pipeline-mode minimal file over a Blueprint-mode profile switches it.
+
+        That is what the file states, so the upload is accepted, but the switch is
+        reported in the result's warnings. A file that leaves the flag out, or
+        states the profile's own mode, produces no such warning.
+        """
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "bp.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+
+        same = operation.upload(
+            config_file=_write_config(tmp_path / "same.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+        silent = operation.upload(
+            config_file=_write_config(tmp_path / "none.yaml", notes="n"),
+            config_profile="bp",
+            validate=False,
+        )
+        switched = operation.upload(
+            config_file=_write_config(tmp_path / "pl.yaml", use_aws_blueprints=False),
+            config_profile="bp",
+            validate=False,
+        )
+
+        def _mode_warnings(result):
+            return [w for w in result.warnings if "switches profile" in w]
+
+        assert switched.success
+        assert _mode_warnings(switched) == [
+            "This upload switches profile 'bp' from Blueprint mode to Pipeline "
+            "mode: the file sets use_aws_blueprints: false. Remove the key from "
+            "the file to keep the profile's mode."
+        ]
+        assert _mode_warnings(same) == [] and _mode_warnings(silent) == []
+        assert operation.download(config_profile="bp").config["use_aws_blueprints"] is (
+            False
+        )
 
     @mock_aws
     def test_a_blueprint_minimal_file_uploads_with_validation_as_blueprint_mode(

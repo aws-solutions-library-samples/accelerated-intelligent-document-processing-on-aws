@@ -749,6 +749,35 @@ class ConfigOperation:
             revision=int(config_revision) if config_revision is not None else None,
         )
 
+    @staticmethod
+    def _mode_switch_warning(
+        config_version: Optional[str], existing: Any, user_config: Any
+    ) -> Optional[str]:
+        """A warning when an upload switches an existing profile's processing mode.
+
+        A minimal download always states `use_aws_blueprints` (#2905), so a
+        Pipeline-mode file uploaded over a Blueprint-mode profile switches it to
+        Pipeline mode. That is what the file says, so it is not refused, but the
+        switch is reported. A file that does not state the mode changes nothing.
+        """
+        from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+        if not isinstance(user_config, dict) or not (
+            "use_aws_blueprints" in user_config or "use_bda" in user_config
+        ):
+            return None
+        before = flag_is_true(blueprint_mode_value(existing))
+        after = flag_is_true(blueprint_mode_value(user_config))
+        if before == after:
+            return None
+        names = {True: "Blueprint mode", False: "Pipeline mode"}
+        return (
+            f"This upload switches profile '{config_version}' from {names[before]} "
+            f"to {names[after]}: the file sets use_aws_blueprints: "
+            f"{str(after).lower()}. Remove the key from the file to keep the "
+            "profile's mode."
+        )
+
     def upload(
         self,
         config_file: str,
@@ -908,6 +937,12 @@ class ConfigOperation:
             # What the saved configuration will not do although the save is
             # accepted: the manager adds to this list and still returns a bool.
             warnings: list[str] = []
+            if version_exists:
+                mode_switch = self._mode_switch_warning(
+                    config_version, existing, user_config
+                )
+                if mode_switch:
+                    warnings.append(mode_switch)
             success = manager.handle_update_custom_configuration(
                 config_json,
                 version=config_version,

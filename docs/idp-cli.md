@@ -3245,12 +3245,14 @@ differs from the system defaults of the profile's mode, and `config-upload` merg
 file over the stack's default profile when it creates a profile (or over the profile's
 current configuration when the profile exists), so the file always carries
 `use_aws_blueprints`, and in Blueprint mode `blueprint_service`, even where they equal
-those defaults. Without them a Blueprint-mode file uploaded as a new profile became a
-Pipeline-mode profile. Every other value equal to the defaults takes the value of the
-configuration the file is merged over; download `--format full` for an exact copy of a
+those defaults, and `notes`, which the two modes' defaults hold differently. Without
+them a Blueprint-mode file uploaded as a new profile became a Pipeline-mode profile.
+Every other value equal to the defaults takes the value of the configuration the file
+is merged over; download `--format full` for an exact copy of a
 profile. A Pipeline-mode minimal file carries `use_aws_blueprints: false`, so uploading
 it over an existing Blueprint-mode profile switches that profile to Pipeline mode;
-remove the key from the file to keep the profile's mode. `config-validate` and
+the upload result warns when it does, and removing the key from the file keeps the
+profile's mode. `config-validate` and
 `config-upload` both validate a file against the defaults of the mode it states.
 
 ---
