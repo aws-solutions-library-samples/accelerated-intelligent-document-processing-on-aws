@@ -28,6 +28,11 @@ import { listEditing, missingFields, nullFillKind, type StructureEditing } from 
 
 /** Stands in at every level below the root, which does not render the count. */
 const EMPTY_COVERAGE = { located: 0, total: 0 };
+/** Where a list's structure controls are found again, to move focus after a remove. */
+const STRUCTURE_LIST_SELECTOR = '[data-structure-list]';
+const STRUCTURE_REMOVE_SELECTOR = '[data-structure-remove]';
+const STRUCTURE_ADD_SELECTOR = '[data-structure-add]';
+const STRUCTURE_ROOT_KEY = '(root)';
 import type { BoxProps } from '@cloudscape-design/components';
 
 // Extended Box props to allow native HTML attributes that Cloudscape passes through at runtime
@@ -2117,6 +2122,28 @@ const FormFieldRenderer = memo<Record<string, any>>(
       case 'array': {
         // Add item and remove item, where the class schema describes this list's items.
         const listEdit = structure ? listEditing(structure.schema, path, value.length) : null;
+        const listKey = buildComparisonKey(path) || STRUCTURE_ROOT_KEY;
+        /**
+         * Remove an item, then move focus to the remove button of the item that took its
+         * place (or the one before, or Add item), so a keyboard user removing several
+         * rows does not land back at the top of the page.
+         */
+        const removeAndRefocus = (index: number) => {
+          if (!structure) return;
+          structure.removeItem(path, index);
+          window.setTimeout(() => {
+            const box = Array.from(document.querySelectorAll(STRUCTURE_LIST_SELECTOR)).find(
+              (el) => el.getAttribute('data-structure-list') === listKey,
+            );
+            if (!box) return;
+            // This list's own controls, not those of a list nested in one of its items.
+            const own = (selector: string) =>
+              Array.from(box.querySelectorAll<HTMLElement>(selector)).filter((el) => el.closest(STRUCTURE_LIST_SELECTOR) === box);
+            const removes = own(STRUCTURE_REMOVE_SELECTOR);
+            const target = removes[index] ?? removes[index - 1] ?? own(STRUCTURE_ADD_SELECTOR)[0];
+            target?.focus();
+          }, 0);
+        };
         // Look for array-level eval result (e.g., for checks array)
         let arrayEvalResult = null;
         if (showComparison && evaluationResults?.section_results) {
@@ -2204,6 +2231,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
             </ExtBox>
             {!isCollapsed && (
               <ExtBox padding={{ left: 'l' }}>
+                <div data-structure-list={listKey}>
                 <SpaceBetween size="xs">
                   {value.map((item: unknown, index: number) => {
                     // Create a stable unique key for each array item
@@ -2308,6 +2336,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       <div key={itemKey} style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
                         <div style={{ flex: 1, minWidth: 0 }}>{itemField}</div>
                         <Button
+                          data-structure-remove=""
                           variant="icon"
                           iconName="remove"
                           ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: fieldKey })}
@@ -2315,7 +2344,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                           disabledReason={
                             listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
                           }
-                          onClick={() => structure.removeItem(path, index)}
+                          onClick={() => removeAndRefocus(index)}
                         />
                       </div>
                     );
@@ -2323,6 +2352,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                   {listEdit && structure && (
                     <Box>
                       <Button
+                        data-structure-add=""
                         iconName="add-plus"
                         ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })}
                         disabled={!listEdit.canAdd}
@@ -2334,6 +2364,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     </Box>
                   )}
                 </SpaceBetween>
+                </div>
               </ExtBox>
             )}
           </ExtBox>

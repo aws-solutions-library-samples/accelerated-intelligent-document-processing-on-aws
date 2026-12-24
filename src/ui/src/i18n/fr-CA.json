@@ -8920,10 +8920,18 @@
     "sourceHash": "456a95e86209d1fc"
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
+    "sourceHash": "5a300e6a35dfe8dc"
+  },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
     "sourceHash": "92fb988ac944c422"
   },
   "editScreen.testSetSlots.emptyHintSingle": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
+    "sourceHash": "32de7303c33243f8"
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
     "sourceHash": "e57f01c1fc0cb5b4"
   },

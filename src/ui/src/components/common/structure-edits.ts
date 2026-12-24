@@ -118,6 +118,13 @@ export const emptyValueFor = (node: Json | null, root: Json, depth = 0): unknown
     Object.entries(n.properties as Json).forEach(([key, child]) => {
       out[key] = emptyValueFor(resolve(child, root), root, depth + 1);
     });
+    // A required field the schema declares no shape for starts null, so a new value
+    // never fails the save check's required rule.
+    if (Array.isArray(n.required)) {
+      n.required.forEach((name) => {
+        if (typeof name === 'string' && !Object.prototype.hasOwnProperty.call(out, name)) out[name] = null;
+      });
+    }
     return out;
   }
   return null;

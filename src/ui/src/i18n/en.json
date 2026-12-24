@@ -8920,12 +8920,20 @@
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has no document class. <b>…</b> marks bold text; Edit Page Grouping is a button in the section editor's header."
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
-    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with several sections. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with several sections. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
-    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with one section. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "defaultMessage": "This section has no document class, so there is no schema to extract against — that is why it has no fields. Set its class in Edit Page Grouping first; re-extracting before that will not produce anything.",

@@ -357,6 +357,8 @@ export interface SectionEditorContext {
   setData: (data: Record<string, unknown>) => void;
   selectedSectionId: string;
   hasChanges: boolean;
+  /** Add item, remove and Add field are offered for the open section. */
+  structureEditable: boolean;
 }
 
 type Slot = (ctx: SectionEditorContext) => React.ReactNode;
@@ -957,6 +959,7 @@ const SectionEditor = ({
     setData: (next) => setLocalData(next),
     selectedSectionId: selectedSection?.sectionId ?? selectedSectionId,
     hasChanges,
+    structureEditable: !!structureEditing,
   };
 
   /* The open section's class comes from its loaded result, which may carry an unsaved
@@ -1233,7 +1236,11 @@ const SectionEditor = ({
     >
       <SpaceBetween size="s">
         {!body && headerExtras && headerExtras(ctx)}
-        {structureError && <Alert type="error">{structureError}</Alert>}
+        {structureError && (
+          <Alert type="error" dismissible onDismiss={() => setStructureError(null)}>
+            {structureError}
+          </Alert>
+        )}
         {error && (
           <Alert type="error">
             <FormattedMessage {...error.message} values={{ error: editPageErrorText(error.cause, intl) }} />

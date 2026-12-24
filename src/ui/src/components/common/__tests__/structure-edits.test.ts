@@ -295,4 +295,14 @@ describe('structure edits', () => {
     expect(listEditing(schema, ['Rows'], 0)).toBeNull();
     expect(listEditing({ type: 'object', properties: { Tags: { type: 'array', items: { type: 'string' } } } }, ['Tags'], 0)).not.toBeNull();
   });
+
+  it('starts a required field the schema gives no shape null, so a new item passes the save check', () => {
+    const schema = {
+      type: 'object',
+      properties: { Rows: { type: 'array', items: { type: 'object', properties: { A: { type: 'string' } }, required: ['A', 'B'] } } },
+    };
+    const next = addListItem({ inference_result: { Rows: [] } }, schema, ['Rows']);
+    expect(next.inference_result).toEqual({ Rows: [{ A: null, B: null }] });
+    expect(introducedViolations(schema, { Rows: [] }, next.inference_result)).toEqual([]);
+  });
 });

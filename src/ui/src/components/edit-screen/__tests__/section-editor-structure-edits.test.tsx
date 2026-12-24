@@ -14,7 +14,7 @@
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -355,5 +355,36 @@ describe('SectionEditor structure edits', () => {
     act(() => amount.setInputValue('12.50'));
     expect(await save()).toBe(true);
     expect(onSave.mock.calls[0][1].inference_result).toEqual({ Groups: [{ Items: [{ Amount: 12.5 }] }] });
+  });
+
+  it("moves focus to the remove button of the item that took the removed one's place", async () => {
+    await setup();
+    act(() => button('Remove item 1 of LineItems')!.click());
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove item 1 of LineItems'));
+  });
+
+  it("lets a refused save's message be dismissed", async () => {
+    const { save, ctx } = await setup();
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [] } }));
+    expect(await save()).toBe(false);
+    const alert = createWrapper(document.body)
+      .findAllAlerts()
+      .find((a) => (a.getElement().textContent ?? '').includes('Not saved:'))!;
+    act(() => alert.findDismissButton()!.click());
+    expect(document.body.textContent).not.toContain('Not saved:');
+  });
+
+  it('tells the empty-section slot whether the controls are offered', async () => {
+    const seen: boolean[] = [];
+    const slot = (c: SectionEditorContext) => {
+      seen.push(c.structureEditable);
+      return <span>Document Data (slot)</span>;
+    };
+    await setup({ emptyFieldsSlot: slot }, { document_class: { type: 'Invoice' }, inference_result: {} });
+    expect(seen[seen.length - 1]).toBe(true);
+    seen.length = 0;
+    cleanup();
+    await setup({ emptyFieldsSlot: slot, mergedConfig: undefined }, { document_class: { type: 'Invoice' }, inference_result: {} });
+    expect(seen[seen.length - 1]).toBe(false);
   });
 });

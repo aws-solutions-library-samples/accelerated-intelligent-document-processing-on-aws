@@ -8920,10 +8920,18 @@
     "sourceHash": "456a95e86209d1fc"
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
+    "sourceHash": "5a300e6a35dfe8dc"
+  },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
     "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 아래 컨트롤이나 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
     "sourceHash": "92fb988ac944c422"
   },
   "editScreen.testSetSlots.emptyHintSingle": {
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하거나, <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
+    "sourceHash": "32de7303c33243f8"
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
     "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하거나, 아래 컨트롤이나 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
     "sourceHash": "e57f01c1fc0cb5b4"
   },

@@ -72,6 +72,8 @@ const messages = defineMessages<{
   emptyOtherSections: NoMessageValues;
   emptyHintPerSection: Bold;
   emptyHintSingle: Bold;
+  emptyHintPerSectionControls: Bold;
+  emptyHintSingleControls: Bold;
   emptyHintMerge: Bold;
   tiffPreview: NoMessageValues;
   regroupConsequence: Bold;
@@ -280,16 +282,30 @@ const messages = defineMessages<{
   emptyHintPerSection: {
     id: 'editScreen.testSetSlots.emptyHintPerSection',
     defaultMessage:
-      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.',
     description:
       "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with several sections. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
   },
   emptyHintSingle: {
     id: 'editScreen.testSetSlots.emptyHintSingle',
     defaultMessage:
-      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the <b>JSON Editor</b> tab to enter values by hand.',
     description:
       "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
+  emptyHintPerSectionControls: {
+    id: 'editScreen.testSetSlots.emptyHintPerSectionControls',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with several sections. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
+  emptyHintSingleControls: {
+    id: 'editScreen.testSetSlots.emptyHintSingleControls',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with one section. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
   },
   emptyHintMerge: {
     id: 'editScreen.testSetSlots.emptyHintMerge',
@@ -792,9 +808,13 @@ export const useTestSetEditorSlots = ({
         )}
         <FormattedMessage
           {...(documentClassType && perSection
-            ? messages.emptyHintPerSection
+            ? ctx.structureEditable
+              ? messages.emptyHintPerSectionControls
+              : messages.emptyHintPerSection
             : documentClassType
-              ? messages.emptyHintSingle
+              ? ctx.structureEditable
+                ? messages.emptyHintSingleControls
+                : messages.emptyHintSingle
               : messages.emptyHintMerge)}
           values={{ b: bold }}
         />
