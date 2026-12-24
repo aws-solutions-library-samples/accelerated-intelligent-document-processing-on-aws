@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from idp_common.models import DOCUMENT_STATUS_VALUES
+from idp_common.testrun_status import RUN_STATUS_TERMINAL
 from idp_sdk._core.document_processor import _section_instances
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import (
@@ -37,6 +38,17 @@ from idp_sdk.models import (
 logger = logging.getLogger(__name__)
 
 
+def _test_run_has_ended(batch_info: Dict) -> bool:
+    """Whether a test run's status is terminal, by the one shared set of them.
+
+    The sweeper and the queue sender decide it with the same set, so a status it
+    does not hold reads as a run still in progress rather than as one that ended.
+    """
+    return (batch_info.get("test_run_status") or "").strip().upper() in (
+        RUN_STATUS_TERMINAL
+    )
+
+
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     """Return when a batch was submitted, from its stored metadata.
 
@@ -48,12 +60,20 @@ def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     which is the behaviour that predates the grace window -- rather than raise
     and take a status query down with it.
 
+    A test run (see ``BatchProcessor.get_test_run_batch_info``) that has not ended
+    answers the time of the call. Its file copier lists the documents and then
+    copies them one by one, which for a large set takes longer than the grace
+    window measured from the run's creation, so a document not copied yet would
+    otherwise read as failed. Once the run has ended, its creation time is used.
+
     Args:
         batch_info: Batch metadata as stored by the batch processor.
 
     Returns:
         The submission time, or None when the metadata does not carry a usable one.
     """
+    if batch_info.get("test_run") and not _test_run_has_ended(batch_info):
+        return datetime.now(timezone.utc)
     raw = batch_info.get("timestamp")
     if not isinstance(raw, str):
         return None
@@ -648,6 +668,21 @@ class BatchOperation:
             raise IDPResourceNotFoundError(f"Batch not found: {batch_id}")
 
         document_ids = batch_info["document_ids"]
+        batch_started_at = _batch_started_at(batch_info)
+
+        # A test run that ended before its file copier listed any file would
+        # otherwise be watched forever, with no document to settle.
+        if (
+            batch_info.get("test_run")
+            and not document_ids
+            and _test_run_has_ended(batch_info)
+        ):
+            error = batch_info.get("test_run_error")
+            raise IDPProcessingError(
+                f"Test run {batch_id} ended with status "
+                f"{batch_info.get('test_run_status')} before any document was "
+                "queued" + (f": {error}" if error else "")
+            )
 
         monitor = ProgressMonitor(
             stack_name=name, resources=processor.resources, region=self._client._region
@@ -657,7 +692,7 @@ class BatchOperation:
         # Without it every poll in the first seconds after an upload reports the
         # batch complete-and-failed; see NOT_FOUND_GRACE_SECONDS.
         status_data = monitor.get_batch_status(
-            document_ids, batch_started_at=_batch_started_at(batch_info)
+            document_ids, batch_started_at=batch_started_at
         )
         stats = monitor.calculate_statistics(status_data)
 
