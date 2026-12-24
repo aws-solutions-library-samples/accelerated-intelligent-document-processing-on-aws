@@ -3330,6 +3330,7 @@ class McpParts:
 
     gateway_ids: List[str] = field(default_factory=list)
     stacks: int = 0  # gateway stacks found, recorded output or not
+    stack_arns: List[str] = field(default_factory=list)
     resource_servers: List[Tuple[str, str]] = field(default_factory=list)  # pool, id
 
 
@@ -3345,6 +3346,8 @@ def mcp_parts(state: Dict[str, Any], modules: Iterable[str]) -> McpParts:
             a = inst.get("attributes") or {}
             if res["type"] == "aws_cloudformation_stack":
                 parts.stacks += 1
+                if a.get("id"):
+                    parts.stack_arns.append(str(a["id"]))
                 gateway = (a.get("outputs") or {}).get(MCP_GATEWAY_OUTPUT)
                 if gateway:
                     parts.gateway_ids.append(str(gateway))

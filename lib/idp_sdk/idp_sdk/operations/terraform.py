@@ -1040,7 +1040,31 @@ class GenaiIdpTerraformMigration:
         left = tm.mcp_modules(old.state_pull())
         if left:
             findings.append(f"the old state still holds {', '.join(left)}")
-        if parts.stacks and not parts.gateway_ids:
+        # The lookups below use this client's credentials and Region, which are not
+        # necessarily the old configuration's providers'. In another account or
+        # Region every lookup answers "not found", which would read as deleted, so
+        # they run only where the gateway stack was.
+        account = self._boto("sts").get_caller_identity()["Account"]
+        region = self._region()
+        elsewhere = sorted(
+            {
+                f"{p[3]} in {p[4]}"
+                for arn in parts.stack_arns
+                for p in [arn.split(":")]
+                if len(p) > 4 and (p[3], p[4]) != (region, account)
+            }
+        )
+        if elsewhere:
+            findings.append(
+                f"the old gateway stack is in {', '.join(elsewhere)}, and this "
+                f"command's credentials and Region are account {account} in "
+                f"{region}, so whether the gateway and the resource server are gone "
+                "was not checked: run `remove-mcp` again with credentials and "
+                "--region for that account (it finds nothing left to destroy and "
+                "checks), or look them up yourself"
+            )
+            parts.gateway_ids, parts.resource_servers = [], []
+        if parts.stacks and not parts.gateway_ids and not elsewhere:
             findings.append(
                 "the old state recorded no gateway id, so whether the AgentCore "
                 "gateway was deleted is unchecked: run `aws bedrock-agentcore-control "

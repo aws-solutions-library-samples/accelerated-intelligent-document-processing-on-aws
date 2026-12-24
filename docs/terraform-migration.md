@@ -862,7 +862,11 @@ window from this step, not from the freeze.
    (`delete-gateway-target`), then the gateway (`delete-gateway`). It does not collide
    with the new deployment's gateway, which is named after the new stack, but nothing
    would manage it. If the resource server is still in the pool, the new deployment's
-   apply would fail, so remove it before `plan`.
+   apply would fail, so remove it before `plan`. The lookups use the command's own
+   credentials and `--region`, so run it with credentials for the old deployment's
+   account and Region; when the gateway stack recorded in the state is elsewhere, the
+   command checks nothing and says so, because a lookup in the wrong account would
+   answer "not found" for a gateway that still exists.
 
    The stack itself ends in `DELETE_FAILED` only when the function never answered.
    Do not remove the stack from the state to get past that: it would then be left with

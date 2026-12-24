@@ -2441,7 +2441,13 @@ class TestRemoveMcp:
                 "ResourceNotFoundException"
             )
         op = migration()
-        clients = {"bedrock-agentcore-control": agentcore, "cognito-idp": cognito}
+        sts = MagicMock()
+        sts.get_caller_identity.return_value = {"Account": "1" * 12}
+        clients = {
+            "bedrock-agentcore-control": agentcore,
+            "cognito-idp": cognito,
+            "sts": sts,
+        }
         monkeypatch.setattr(op, "_boto", lambda service: clients[service])
         return old, op, agentcore
 
@@ -2485,6 +2491,19 @@ class TestRemoveMcp:
         assert result.ok is False
         assert len(result.findings) == 1 and GATEWAY_ID in result.findings[0]
         assert "delete-gateway" in result.findings[0]
+
+    def test_credentials_for_another_account_check_nothing_and_say_so(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """In another account every lookup answers not-found, which would read as
+        deleted, so the check is not run there and the result says why."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        op._boto("sts").get_caller_identity.return_value = {"Account": "2" * 12}
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and len(result.findings) == 1
+        assert "was not checked" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
 
     def test_a_gateway_stack_with_no_recorded_id_is_a_finding(
         self, tmp_path, fake_tf, monkeypatch
