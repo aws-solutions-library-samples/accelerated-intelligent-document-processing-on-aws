@@ -1252,8 +1252,9 @@ was empty, is saved as a number or a boolean where it reads as one.
 The schema's bounds apply: **Add item** is unavailable once a list holds its
 `maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
 and **Process Changes** also refuse labels that break the schema's list sizes or
-required fields, which the **JSON Editor** tab can still do, and name each problem;
-problems the labels already had when you opened them do not block a save.
+required fields, which the **JSON Editor** tab can still do, and name the first five
+problems with a count of the rest; problems the labels already had when you opened them
+do not block a save.
 
 The controls are hidden in three cases, and in the first and last a note says why. While
 a **Show Fields** filter is on, because an item added there would be hidden as it is
