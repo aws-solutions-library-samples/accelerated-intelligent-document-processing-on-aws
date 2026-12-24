@@ -183,6 +183,7 @@ Deploying this solution requires an IAM role/user with the following permissions
   `athena:*` is needed to *query* that data, not to deploy it — no template
   declares an `AWS::Athena` resource, so the example service role does not grant it
 * `aoss:*` / `opensearch-serverless:*` - Create OpenSearch Serverless collections (Knowledge Base feature, only when `KnowledgeBaseVectorStore: OPENSEARCH_SERVERLESS`; the default S3 Vectors store does not need this)
+* `s3vectors:*` - Create the section search vector bucket and index (only when `SectionVectorSearch: ENABLED`; see [Section Search](section-search.md)). The knowledge base's S3 Vectors store is created by its own custom-resource Lambda and does not need this
 * `kms:*` - Create KMS keys for encryption
 * `wafv2:*` - Configure WAF rules (optional)
 * `ec2:*` - Create the VPC-attached resources used by the private/VPC hosting
@@ -250,7 +251,13 @@ Key role scopes include:
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem` (tracking & configuration tables)
   * `cloudwatch:PutMetricData`
   * `logs:*`
+  * `s3vectors:PutVectors`, `QueryVectors`, `GetVectors`, `DeleteVectors` on the section vector index, only when `SectionVectorSearch` is `ENABLED` (stores each section's embedding; see **Section search roles** below)
   * (Optional custom classification model invoked via Lambda hook / custom model ARN; no SageMaker endpoint is used.)
+
+* **Section search roles** (only when `SectionVectorSearch` is `ENABLED`; see [Section Search](section-search.md#encryption-and-permissions)). Every grant names the one section vector index, and each role also gets `kms:Decrypt` on the stack's key, which every S3 Vectors call on an encrypted index needs:
+  * the document delete resolver (`DeleteDocumentResolverFunction`) and the workflow tracker: `s3vectors:QueryVectors`, `GetVectors`, `DeleteVectors`, to delete a document's vectors with it
+  * the agent chat processor, the chat stream processor, the agent processor and the MCP handler: `s3vectors:QueryVectors`, `GetVectors`, for the Analytics agent's `search_document_sections` tool
+  * the daily sweep (`SectionVectorSweepFunction`, a role of its own): `s3vectors:ListVectors`, `GetVectors`, `DeleteVectors`, and `logs:CreateLogGroup` denied on its log group
 
 * **Extraction Role**:
   * `bedrock:InvokeModel`

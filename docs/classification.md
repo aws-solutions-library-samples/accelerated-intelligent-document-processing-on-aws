@@ -1865,6 +1865,11 @@ multimodal embeddings model, and sends every section it is not sure of to the
 together, so there is no separate labelling step to replace), and is never used
 without the LLM fallback.
 
+The embeddings this method computes are used only to label the section and are not
+kept. To store an embedding of every classified section, whatever the strategy and
+method, so the Analytics agent can search them, see
+[Section Search](section-search.md) (`classification.section_vectors`).
+
 ```yaml
 classification:
   strategy: split_then_classify

@@ -687,7 +687,9 @@ Process multiple documents through the IDP pipeline.
 - `number_of_files` (int, optional): Limit number of files to process. With `test_set` it must be at least 1: a limit of `0` is sent to the test runner, which refuses it, so the call raises `IDPProcessingError` (it used to be left out of the request, so the whole test set ran)
 - `config_path` (str, optional): Path to custom configuration file
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
+- `config_revision` (int, optional): Revision of that profile to pin. Omit it to process under the profile's current configuration
 - `context` (str, optional): Context for test set processing
+- `test_set_version` (int, optional, keyword-only): Published version of `test_set` to score the run against, the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `test_set`; a value that is not a positive integer raises `IDPConfigurationError` before anything starts, and the stack refuses a version the set has not published. A published version with no stored labels is scored against the current labels while the run records the version; the SDK logs a warning before the run starts
 - `attributes` (dict, optional, keyword-only): [Document attributes](./document-attributes.md) for every document in the batch; a manifest row's own `attributes` override them per key. Refused with `test_set`
 - `stack_name` (str, optional): Stack name override
 
@@ -716,6 +718,16 @@ result = client.batch.process(
 
 print(f"Batch ID: {result.batch_id}")
 print(f"Documents queued: {result.queued}")
+
+# A test set run scored against published version 3 of its labels,
+# under revision 7 of a profile
+run = client.batch.process(
+    test_set="invoices",
+    config_profile="tuning",
+    config_revision=7,
+    test_set_version=3,
+    context="baseline",
+)
 ```
 
 ### batch.process_test_set()
@@ -734,6 +746,12 @@ it is doing through `progress`.
 - `config_profile` (alias: `config_version`) (str, optional, keyword-only):
   Configuration profile to run under
 - `config_revision` (int, optional, keyword-only): Revision of that profile to pin
+- `test_set_version` (int, optional, keyword-only): Published version of the test set
+  to score the run against, as on `process` above. A value that is not a positive
+  integer raises `IDPConfigurationError` before anything is invoked. A version with no
+  stored labels is scored against the current labels while the run records the
+  version; it is reported as the `no_stored_labels` event, and logged as a warning,
+  before the run starts
 - `stack_name` (str, optional, keyword-only): Stack name override
 - `progress` (callable, optional, keyword-only): `progress(event, details)`, called
   as the run starts. `idp_sdk.TEST_SET_PROGRESS_EVENTS` lists every event with the
@@ -1791,6 +1809,20 @@ and resources otherwise. One call uses one source, never a mix of the two. So a
 Terraform deployment without its label stack can be addressed, and a caller needs
 no `cloudformation:` permission for it. See
 [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
+
+
+### stack.section_vector_index()
+
+The stack's section vector index ARN, or `None` when the stack was deployed without
+`SectionVectorSearch` ([Section Search](./section-search.md)). The deletes call it
+to remove a document's vectors with the document. `get_resources()` carries it as
+`section_vector_index` for a stack resolved through CloudFormation; the Parameter
+Store contract does not publish it, so for a stack resolved that way this reads the
+stack's outputs, and a deployment with no CloudFormation stack answers `None`.
+
+```python
+arn = client.stack.section_vector_index()
+```
 
 ### stack.exists()
 

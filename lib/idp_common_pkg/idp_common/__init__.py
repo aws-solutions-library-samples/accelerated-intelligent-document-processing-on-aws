@@ -40,6 +40,7 @@ _LAZY_SUBMODULES = frozenset(
         "workflows",
         "blueprints",
         "cfn",
+        "section_vectors",
     }
 )
 
@@ -120,4 +121,5 @@ __all__ = [
     "Status",
     "blueprints",
     "cfn",
+    "section_vectors",
 ]
