@@ -515,6 +515,24 @@ class TestFallback:
         )
         assert "output_config" not in invoke.call_args.kwargs
 
+    def test_a_repeated_skip_is_warned_once(self, caplog, monkeypatch):
+        from idp_common.classification import service as service_module
+
+        monkeypatch.setattr(service_module, "_SCHEMA_SKIP_WARNED", set())
+        caplog.set_level("DEBUG", logger=service_module.logger.name)
+        for _ in range(2):
+            _run(
+                _combined_service("native", model=NOVA),
+                _document(3),
+                [_text_reply(SEGMENTS)],
+            )
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelname == "WARNING" and "was not applied" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+
     def test_tool_on_a_model_that_rejects_forcing_runs_as_none(self):
         _, invoke = _run(
             _combined_service("tool", model=OPUS_55),

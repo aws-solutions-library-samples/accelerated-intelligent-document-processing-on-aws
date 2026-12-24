@@ -216,6 +216,11 @@ def apply_modality_to_prompt(task_prompt: str, classification: Any, stage: str) 
     return result
 
 
+#: (model, mode, call, reason) of each packet schema-enforcement skip already
+#: logged as a warning, so a repeated skip is logged once per container.
+_SCHEMA_SKIP_WARNED: set = set()
+
+
 def _class_confidence_block(confidence_cfg: Any, packet: bool) -> str:
     """The class-confidence instruction block for ``confidence_cfg.mode``, or "".
 
@@ -7450,7 +7455,12 @@ class ClassificationService:
             confidence_mode=confidence_mode,
         )
         if skip:
-            logger.warning(
+            # Once per model, mode, call and reason for the life of the container:
+            # a remembered rejection would otherwise warn on every window call.
+            key = (config["model_id"], mode, stage, skip)
+            log = logger.warning if key not in _SCHEMA_SKIP_WARNED else logger.debug
+            _SCHEMA_SKIP_WARNED.add(key)
+            log(
                 "Packet schema enforcement '%s' was not applied to the %s call; "
                 "it runs as under 'none': %s",
                 mode,
