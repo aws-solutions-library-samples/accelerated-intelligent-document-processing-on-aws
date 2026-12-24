@@ -337,7 +337,9 @@ Before a truncated slice is halved, the rows that did come back are kept:
 `repair_truncated_json` (`idp_common.utils`) cuts the reply after its last
 complete element and closes the structures open there, in nesting order. One pass
 over the reply records every place it can be cut, and a binary search finds the
-latest cut that parses, so a reply of any length costs a few dozen parse attempts.
+latest cut that parses, so a reply of any length costs a few dozen parse attempts. The row the cut falls in keeps the fields that were complete; its other
+fields are left unscored, and because the row has some score the missing-row retry
+does not pick it up: `_row_confidence_missing` in `batching.py` judges the fields a row carries, and the missing ones carry nothing.
 That bound matters because the repair is not a model call: the `deadline_epoch`
 checks bound every dispatch, but nothing can interrupt a parse, and a search over
 every shorter prefix kept a shard's Lambda function busy until its 900-second

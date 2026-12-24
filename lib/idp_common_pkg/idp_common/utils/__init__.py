@@ -942,8 +942,8 @@ def repair_truncated_json(text: str) -> Tuple[Optional[Dict[str, Any]], Dict[str
     # cubic in its length, and a Nova Lite reply cut off at its 10,000-token output
     # limit (about 40 KB) kept a Lambda function busy until its 900-second timeout,
     # with no model call in progress for a deadline check to stop (GitHub #2921).
-    def find_last_complete_element(text: str) -> Optional[str]:
-        """The longest parseable cut of ``text``, closed, or None."""
+    def find_last_complete_element(text: str) -> Optional[Dict[str, Any]]:
+        """The longest parseable cut of ``text``, closed and parsed, or None."""
         cuts: List[Tuple[int, str]] = []
         stack: List[str] = []
         in_string = False
@@ -972,14 +972,13 @@ def repair_truncated_json(text: str) -> Tuple[Optional[Dict[str, Any]], Dict[str
             elif char == ",":
                 cuts.append((i, "".join(reversed(stack))))
 
-        def parses(index: int) -> Optional[str]:
+        def parses(index: int) -> Optional[Dict[str, Any]]:
             end, closing = cuts[index]
-            candidate = text[:end] + closing
             try:
-                result = json.loads(candidate)
+                result = json.loads(text[:end] + closing)
             except json.JSONDecodeError:
                 return None
-            return candidate if isinstance(result, dict) else None
+            return result if isinstance(result, dict) else None
 
         if not cuts:
             return None
@@ -997,19 +996,15 @@ def repair_truncated_json(text: str) -> Tuple[Optional[Dict[str, Any]], Dict[str
                 high = mid
         return best
 
-    repaired_json = find_last_complete_element(json_text)
-    if repaired_json:
-        try:
-            result = json.loads(repaired_json)
-            repair_info["repair_succeeded"] = True
-            repair_info["repair_method"] = "truncated_to_last_complete_element"
-            repair_info["fields_recovered"] = len(result)
-            logger.info(
-                f"JSON repair successful (truncated): recovered {len(result)} fields"
-            )
-            return result, repair_info
-        except json.JSONDecodeError:
-            pass
+    result = find_last_complete_element(json_text)
+    if result:
+        repair_info["repair_succeeded"] = True
+        repair_info["repair_method"] = "truncated_to_last_complete_element"
+        repair_info["fields_recovered"] = len(result)
+        logger.info(
+            f"JSON repair successful (truncated): recovered {len(result)} fields"
+        )
+        return result, repair_info
 
     # Strategy 3: Try to extract at least the top-level complete fields
     def extract_complete_fields(text: str) -> Optional[Dict[str, Any]]:

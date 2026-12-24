@@ -339,7 +339,9 @@ class TestAssessmentService:
         def counting_loads(*args, **kwargs):
             calls["n"] += 1
             if calls["n"] > 200:
-                raise TooManyParses("the truncated reply was parsed over 200 times")
+                raise TooManyParses(
+                    "json.loads ran over 200 times assessing this reply"
+                )
             return real_loads(*args, **kwargs)
 
         monkeypatch.setattr(json, "loads", counting_loads)
