@@ -3310,7 +3310,10 @@ they are, duplicates included, and within the loop each row is kept once. In a r
 that was cut off, a list is collapsed when it ends in at least three copies of one block
 covering at least ten rows. In a response the model finished, the block must hold at
 least three distinct rows and the loop cover at least 30, so a run of identical rows,
-such as several equal charges, is never removed. The section then carries an
+such as several equal charges, is never removed. The rule reads only the rows, so a
+document whose list really does end in three or more copies of the same block of
+distinct rows loses the repeats too; the warning below is how a reviewer finds that
+case. The section then carries an
 `extraction_repeated_rows_removed` warning naming the list and the rows removed. Two
 things are not covered: a model that re-emits its list out of order rather than in a
 repeating block (the fourth run, 188 rows, 83 distinct), and the extraction call's own

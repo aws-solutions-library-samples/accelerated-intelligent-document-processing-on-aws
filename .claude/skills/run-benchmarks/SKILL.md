@@ -128,7 +128,8 @@ benchmarks at once, each with `--concurrency` Test Studio runs.
   profile's Blueprint mode project after the upload. Each run's profile gets its own
   Bedrock Data Automation or Textract Insights project and blueprints, which live
   outside the stack, so deleting the stack leaves them. Delete the `bench-ex-16-*`
-  profiles with `idp-cli config-delete` before the stack: it deletes each profile's own
+  profiles with `idp-cli config-delete` before the stack (it refuses the active profile,
+  so activate another first if one of them is active): it deletes each profile's own
   project and the blueprints the stack created for it, and prints any it left in place
   (#3030; builds before that fix deleted neither, and a project from one of those runs
   has to be deleted by hand). The values keep `hitl.enabled: false`, as measured;
