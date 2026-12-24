@@ -211,7 +211,12 @@ line, charged to the model that serves it rather than to a step's model:
   charged to `extraction.validation.escalation_model`, or to the extraction model
   when that is unset, because escalation then retries on the extraction model.
   These requests are metered under `ExtractionEscalation` and are not counted in
-  the Extraction line. The escalation rate is **measured** from metering when the
+  the Extraction line. The opt-in correction pass of Advanced extraction is
+  metered under `ExtractionCorrection`, and the plan counts it in the Extraction
+  line, on the extraction model. That is right while
+  `extraction.agentic.correction_pass.model_id` is empty, the default; with a
+  different model set there, the plan charges the pass's demand to the
+  extraction model's quota rather than to that model's. The escalation rate is **measured** from metering when the
   sample holds at least 20 documents with extraction metering and at least one
   escalation: the share of extraction tokens the escalations spent, and the
   escalation requests per document. Otherwise the plan uses a **default** of 15%
