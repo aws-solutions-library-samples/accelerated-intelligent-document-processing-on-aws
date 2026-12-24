@@ -2525,6 +2525,20 @@ class TestRemoveMcp:
         agentcore.get_gateway.assert_not_called()
         op._boto("cognito-idp").describe_resource_server.assert_not_called()
 
+    def test_a_stack_id_that_is_not_an_arn_checks_nothing(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """Reached after the destroy has applied, so it must report, not raise."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                res["instances"][0]["attributes"]["id"] = "not-an-arn"
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "an unreadable stack id" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+
     def test_a_user_pool_in_another_region_checks_nothing(
         self, tmp_path, fake_tf, monkeypatch
     ):

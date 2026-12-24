@@ -1517,7 +1517,7 @@ class GenaiIdpTerraformMigration:
         located = [arn.split(":") for arn in parts.stack_arns]
         elsewhere = sorted(
             {
-                f"account {p[4]} in {p[3]}"
+                f"account {p[4]} in {p[3]}" if len(p) > 4 else "an unreadable stack id"
                 for p in located
                 if len(p) <= 4 or (p[3], p[4]) != (region, account)
             }
