@@ -1325,7 +1325,13 @@ Resources:
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           ARTIFACT_BUCKET: !Ref ArtifactBucketName
           ARTIFACT_PREFIX: !Ref ArtifactPrefix
-          PERMISSIONS_BOUNDARY_ARN: !Ref PermissionsBoundaryArn
+          # The boundary the generated configuration and its command give every
+          # role: the runner's own (its task's PERMISSIONS_BOUNDARY_ARN), so the
+          # configuration, the runner and idp-feature-cli apply the same values.
+          PERMISSIONS_BOUNDARY_ARN: !If
+            - IsExtensionTerraformRunner
+            - !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
+            - !Ref PermissionsBoundaryArn
           RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
           RUNS_TABLE: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunsTable, '']
           STATE_BUCKET: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformStateBucket, '']
@@ -2394,6 +2400,20 @@ Resources:
       Type: String
       Description: The bucket the extension Terraform runner keeps extension state in.
       Value: !Ref ExtensionTerraformStateBucket
+
+  # The permissions boundary the runner puts on every role an extension creates
+  # (idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME): the same value
+  # as the runner task's PERMISSIONS_BOUNDARY_ARN. `--terraform-state runner`
+  # applies it too, so a deploy sharing the runner's state never plans its
+  # removal from the roles the runner made. Published only with the runner on.
+  ExtensionTerraformPermissionsBoundaryArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsExtensionTerraformRunner
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ExtensionTerraformPermissionsBoundaryArn'
+      Type: String
+      Description: The permissions boundary the extension Terraform runner puts on every extension role.
+      Value: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
 
   HostValueConfigurationBucketNameParameter:
     Type: AWS::SSM::Parameter

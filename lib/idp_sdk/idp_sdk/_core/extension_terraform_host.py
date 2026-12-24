@@ -46,6 +46,14 @@ STATE_PREFIX = "extensions"
 #: ``/idp/<host>/<this>``: the runner's state bucket, published by a Terraform host
 #: whose runner is on (``idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME``).
 RUNNER_STATE_BUCKET_PARAMETER = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/<this>``: the permissions boundary the runner puts on every role an
+#: extension creates (the host's ``PermissionsBoundaryArn``, else the boundary policy
+#: the host creates for the runner), published beside the state bucket
+#: (``idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME``). Whatever
+#: shares the runner's state applies it too, or its plan strips it from the roles.
+RUNNER_PERMISSIONS_BOUNDARY_PARAMETER = "ExtensionTerraformPermissionsBoundaryArn"
+#: The extension parameter that takes it.
+PERMISSIONS_BOUNDARY_PARAMETER = "PermissionsBoundaryArn"
 #: The tag every resource the runner creates carries (value: the host's name);
 #: its role writes only what carries it, so anything that shares the runner's
 #: state puts it on every resource too.
@@ -328,6 +336,35 @@ def _retained_commands(manifest: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def state_holds_resources(data: bytes, where: str) -> bool:
+    """Whether the Terraform state ``data`` (read from ``where``) holds a managed
+    resource. A state an uninstall emptied (``"resources": []``, or data sources
+    only) holds none, and counts as no state: the extension is not installed from
+    it. One that cannot be read as a state raises, so a decision about which
+    side holds the extension is never made on a guess."""
+    try:
+        state = json.loads(data)
+    except ValueError:
+        state = None
+    resources = state.get("resources") if isinstance(state, dict) else None
+    if not isinstance(resources, list):
+        raise ExtensionModuleError(
+            f"{where} is not a Terraform state this can read, so whether it holds "
+            "the extension cannot be told; nothing was changed. Inspect it, and "
+            "remove it only if it holds nothing"
+        )
+    return any(
+        isinstance(r, dict) and r.get("mode", "managed") == "managed" for r in resources
+    )
+
+
+def runner_state_objects(stack_name: str) -> List[str]:
+    """The objects an extension's runner state is kept in: the state and the
+    lock file S3-native locking writes beside it."""
+    key = state_key(stack_name)
+    return [key, f"{key}.tflock"]
+
+
 @dataclass(frozen=True)
 class RunnerState:
     """Where the host's extension Terraform runner keeps an extension's state: the
@@ -338,6 +375,9 @@ class RunnerState:
 
     bucket: str
     kms_key_id: Optional[str] = None
+    #: The boundary the runner puts on every role an extension creates
+    #: (:data:`RUNNER_PERMISSIONS_BOUNDARY_PARAMETER`).
+    permissions_boundary_arn: Optional[str] = None
 
     def location(self, stack_name: str, region: str) -> ext.StateLocation:
         return ext.StateLocation(
@@ -355,8 +395,11 @@ def _cli_command(
     stack_name: str,
     action: str,
     use_runner: bool,
+    permissions_boundary_arn: Optional[str] = None,
 ) -> List[str]:
-    """``idp-feature-cli deploy --terraform`` for ``action``, every value given."""
+    """``idp-feature-cli deploy --terraform`` for ``action``, every value given:
+    the permissions boundary too, when the module takes one, so the command
+    applies the values the runner and the configuration apply."""
     cli = [
         "idp-feature-cli deploy --terraform",
         f"--template-url {location.template_url}",
@@ -364,6 +407,8 @@ def _cli_command(
         f"--region {location.region}",
         f"--terraform-dir {CLI_DIRECTORY}/{stack_name}",
     ]
+    if permissions_boundary_arn:
+        cli.append(f"--permissions-boundary-arn {permissions_boundary_arn}")
     if use_runner:
         cli.append(f"--terraform-state {RUNNER_STATE}")
     if action == "uninstall":
@@ -501,7 +546,16 @@ def generate_configuration(
             "terraform plan -out=extension.tfplan",
             "terraform apply extension.tfplan",
         ]
-    cli = _cli_command(location, host, stack_name, action, runner is not None)
+    cli = _cli_command(
+        location,
+        host,
+        stack_name,
+        action,
+        runner is not None,
+        module_parameters(module, host, permissions_boundary_arn).get(
+            PERMISSIONS_BOUNDARY_PARAMETER
+        ),
+    )
     return {
         "stackName": stack_name,
         "files": files,

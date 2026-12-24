@@ -282,11 +282,38 @@ def test_the_runner_refusal_command_is_filled_in():
     )
 
 
+@pytest.mark.parametrize(
+    "state, holds",
+    [
+        ({"version": 4, "resources": []}, False),
+        ({"version": 4, "resources": [{"mode": "data", "type": "aws_region"}]}, False),
+        (
+            {"version": 4, "resources": [{"mode": "managed", "type": "aws_s3_bucket"}]},
+            True,
+        ),
+        ({"version": 4, "resources": [{"type": "aws_s3_bucket"}]}, True),
+    ],
+)
+def test_a_state_holds_the_extension_only_with_a_managed_resource(state, holds):
+    assert host.state_holds_resources(json.dumps(state).encode(), "s3://b/k") is holds
+
+
+@pytest.mark.parametrize("data", [b"not json", b"{}", b"[]", b'{"resources": {}}'])
+def test_a_state_that_cannot_be_read_is_refused(data):
+    with pytest.raises(host.ExtensionModuleError, match="not a Terraform state"):
+        host.state_holds_resources(data, "s3://b/k")
+
+
 def test_the_runner_parameter_name_is_the_contract_name():
     from idp_feature_sdk import host_values
 
     assert host.RUNNER_STATE_BUCKET_PARAMETER == host_values.RUNNER_STATE_BUCKET_NAME
     assert host.RUNNER_STATE_BUCKET_PARAMETER in host_values.CONTRACT_NAMES
+    assert (
+        host.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER
+        == host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME
+    )
+    assert host.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER in host_values.CONTRACT_NAMES
     from idp_sdk.operations.terraform import RUNNER_TAG
 
     assert host.RUNNER_TAG == RUNNER_TAG
@@ -480,6 +507,26 @@ def test_a_backend_naming_another_key_is_a_state_elsewhere(tmp_path):
     assert deployment.state_kept_elsewhere() is True
 
 
+def test_the_command_names_the_boundary_the_configuration_applies():
+    """The generated configuration and its command apply the same boundary (the
+    runner's, which the host Lambda passes), so neither plans its removal."""
+    boundary = "arn:aws:iam::1:policy/h-extension-role-boundary"
+    out = host.generate_configuration(
+        _module(),
+        action="update",
+        host="xc-host",
+        runner=RUNNER,
+        permissions_boundary_arn=boundary,
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    assert boundary in files["terraform.tfvars"]
+    assert f"--permissions-boundary-arn {boundary}" in out["cliCommand"]
+    without = host.generate_configuration(
+        _module(), action="update", host="xc-host", runner=RUNNER
+    )
+    assert "--permissions-boundary-arn" not in without["cliCommand"]
+
+
 def test_with_the_runner_every_path_shares_the_runners_state():
     out = host.generate_configuration(
         _module(), action="update", host="xc-host", runner=RUNNER
@@ -620,6 +667,11 @@ def test_the_runner_destroy_uses_the_installed_module_and_its_values(
             calls.append("destroy")
 
     monkeypatch.setattr(tf, "TerraformRunner", _Recorder)
+
+    class _S3:
+        def delete_object(self, Bucket, Key):
+            calls.append(("delete", Bucket, Key))
+
     kept = IDPClient(region=REGION).terraform.host_extension_destroy(
         _zip(MANIFEST),
         host="xc-host",
@@ -627,12 +679,17 @@ def test_the_runner_destroy_uses_the_installed_module_and_its_values(
         feature_bucket=BUCKET,
         terraform_dir=str(tmp_path / "root"),
         state_bucket="state-bucket",
+        s3_client=_S3(),
     )
     assert kept == ["module.idp.aws_s3_bucket.kept"]
+    key = "extensions/xc-host-feature-sample-feature/terraform.tfstate"
+    # After the destroy, the emptied state and its lock file are removed.
     assert calls == [
         "init",
         ("state rm", ("module.idp.aws_s3_bucket.kept",)),
         "destroy",
+        ("delete", "state-bucket", key),
+        ("delete", "state-bucket", f"{key}.tflock"),
     ]
     tfvars = (tmp_path / "root" / "terraform.tfvars").read_text()
     assert f'feature_bucket  = "{BUCKET}"' in tfvars

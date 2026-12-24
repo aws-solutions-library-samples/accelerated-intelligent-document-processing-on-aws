@@ -1005,7 +1005,11 @@ Each extension's module is published beside its template: `idp-cli publish
   stack. One installed from the command line with its state elsewhere is refused,
   and the refusal names the `idp-feature-cli` command, filled in, that does the
   action from the directory it was installed from and moves its state to the
-  runner's, after which the runner manages it too. An install or update whose apply fails is planned and applied once
+  runner's, after which the runner manages it too. A state location holding no
+  resources, such as one an earlier uninstall emptied, counts as no state there, and
+  one that cannot be read as a Terraform state is a refusal. An uninstall, by the
+  runner or by the command, removes the state, its lock file and the recorded module,
+  so a later install starts from nothing. An install or update whose apply fails is planned and applied once
   more after 30 seconds before the run is recorded as failed, because IAM can refuse
   to pass a role the apply created a few seconds earlier, and Terraform does not
   retry that refusal. A run that fails part way leaves its state, so starting the same
@@ -1036,6 +1040,17 @@ beside the state, as the runner does, so the runner's next update guards what th
 release protects and its uninstall destroys with it. See
 [Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform) for
 what the command does with a state already in its directory.
+
+All three also apply the same values, so none of them plans a change to what another
+applied. The runner puts a permissions boundary on every role an extension creates:
+the host's `PermissionsBoundaryArn`, or, without one, the boundary policy the host
+creates for the runner. The host publishes that boundary as
+`/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn` beside the state bucket.
+The generated configuration and its command carry it (the command as
+`--permissions-boundary-arn`), and `--terraform-state runner` reads it from the host,
+so the command applies it with or without the option. The tag the runner's role
+requires, `idp:extension-runner=<StackName>`, is on every resource from the first
+apply, an extension's HTTP API included.
 
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or

@@ -1213,6 +1213,41 @@ def test_the_host_publishes_where_its_runner_keeps_extension_state():
     )
 
 
+def _env(variables: Any, name: str) -> Any:
+    """``name`` from a Lambda's ``Variables`` map or a task's ``Environment`` list."""
+    if isinstance(variables, dict):
+        return variables[name]
+    return next(v["Value"] for v in variables if v["Name"] == name)
+
+
+def test_the_runner_the_configuration_and_the_cli_apply_one_boundary():
+    """The runner puts its task's PERMISSIONS_BOUNDARY_ARN on every role an
+    extension creates. ``--terraform-state runner`` reads the boundary from
+    ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`` and the generated
+    configuration gets it from the configuration Lambda's environment; a value
+    that differs on either path plans the boundary's removal from the roles the
+    runner made, the next time it shares the runner's state."""
+    resources = image_inventory.load_template(HOST_TEMPLATE, REPO)["Resources"]
+    container = resources["ExtensionTerraformRunnerTaskDefinition"]["Properties"][
+        "ContainerDefinitions"
+    ][0]
+    runner = _env(container["Environment"], "PERMISSIONS_BOUNDARY_ARN")
+    entry = current_host_values()[host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME]
+    assert entry["template"] == HOST_TEMPLATE
+    assert entry["body"]["Condition"] == "IsExtensionTerraformRunner"
+    assert entry["body"]["Properties"]["Value"] == runner
+    lambda_value = _env(
+        resources["ExtensionTerraformFunction"]["Properties"]["Environment"][
+            "Variables"
+        ],
+        "PERMISSIONS_BOUNDARY_ARN",
+    )
+    branches = lambda_value.get("Fn::If") or lambda_value.get("!If")
+    assert branches is not None, lambda_value
+    assert branches[0] == "IsExtensionTerraformRunner"
+    assert branches[1] == runner
+
+
 def test_register_feature_knows_what_deployed_the_host():
     """registerFeature accepts a Terraform install's service principals only on a
     Terraform host, which it reads from ``HOST_DEPLOYMENT_TOOL``. That must be the
