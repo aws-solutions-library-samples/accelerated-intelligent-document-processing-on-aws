@@ -46,7 +46,22 @@ const messages = defineMessages<{
   testSetUnassignedTitle: Item;
   testSetUnassignedBody: ItemTestSet;
   testSetReminderBody: ItemTestSet;
+  mcpCredentialExpiringTitle: { readonly name: string };
+  mcpCredentialExpiringBody: { readonly name: string; readonly clientId: string; readonly expiresAt: string };
 }>({
+  mcpCredentialExpiringTitle: {
+    id: 'inbox.serverMessage.mcpCredentialExpiring.title',
+    defaultMessage: 'MCP credential {name} expires soon',
+    description:
+      "Title of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, as its creator typed it. MCP is a product name.",
+  },
+  mcpCredentialExpiringBody: {
+    id: 'inbox.serverMessage.mcpCredentialExpiring.body',
+    defaultMessage:
+      'The MCP credential {name} ({clientId}) expires on {expiresAt}. Rotate it on the MCP Configuration page to keep its callers working.',
+    description:
+      "Body of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, {clientId} its client id and {expiresAt} its expiry as an ISO 8601 time, as stored. MCP Configuration is a page name; to rotate is to replace the credential's secret.",
+  },
   queueItemsWaitingTitle: {
     id: 'inbox.serverMessage.queueItemsWaiting.title',
     defaultMessage: '{queue}: documents waiting',
@@ -285,6 +300,11 @@ export const SERVER_MESSAGES: Readonly<Record<string, ServerMessage>> = {
     title: d(messages.testSetUnassignedTitle),
     body: d(messages.testSetUnassignedBody),
     strings: ['item', 'testSet'],
+  },
+  'mcp.credentialExpiring': {
+    title: d(messages.mcpCredentialExpiringTitle),
+    body: d(messages.mcpCredentialExpiringBody),
+    strings: ['name', 'clientId', 'expiresAt'],
   },
   'review.testSet.reminder': {
     title: d(messages.stillToCompleteTitle),
