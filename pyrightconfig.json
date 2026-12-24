@@ -2,6 +2,7 @@
   "include": [
     "benchmarks",
     "config_library",
+    "conftest.py",
     "feature-platform",
     "lib",
     "nested",

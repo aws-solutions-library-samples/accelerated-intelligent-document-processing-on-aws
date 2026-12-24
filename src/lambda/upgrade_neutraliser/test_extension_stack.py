@@ -21,8 +21,8 @@ from typing import Any, Dict, List
 
 import index
 import pytest
-from conftest import ACCOUNT, OLD_EVENTS, REGION, S3, Lambda, _validate, summary
 
+from conftest import ACCOUNT, OLD_EVENTS, REGION, S3, Lambda, _validate, summary
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing
 
