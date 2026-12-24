@@ -1499,7 +1499,9 @@ def build_prompt(
     skills_note = (
         "\n⚠️ This MR modifies the pinned instruction file(s) "
         + ", ".join(skills_modified or [])
-        + ". An entry marked deleted is a file the MR removes. The copies in the "
+        + ". An entry marked deleted is a file the MR removes, and one marked absent "
+        "is a file its head does not carry; for those, the change to read in the "
+        "diff is the removal. The copies in the "
         "worktree have been reset to the target branch's "
         "version, so you are reviewing against the CURRENT criteria — read the "
         "MR's proposed change to them as part of the diff, and say in the review "

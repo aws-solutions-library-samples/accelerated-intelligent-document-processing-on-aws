@@ -213,6 +213,31 @@ class TestTestResultRegionResolution:
 
 
 class TestTestResultOutput:
+    @pytest.mark.parametrize(
+        ("raw", "shown"),
+        [
+            ({"testSetVersion": 3}, "Test Set Version: 3"),
+            ({}, "Test Set Version: current labels (not pinned)"),
+        ],
+        ids=["pinned", "current-labels"],
+    )
+    def test_the_test_set_version_the_run_was_scored_against_is_shown(
+        self, runner, raw, shown
+    ):
+        """Two runs are comparable only when both name the same test set version,
+        so the CLI has to show it (#2951)."""
+        p, client = _patched_client(
+            get_test_result=MagicMock(return_value=_test_run_result(raw_data=raw))
+        )
+        with p:
+            result = runner.invoke(
+                cli_module.cli,
+                ["test-result", "--stack-name", "IDP", "--test-run-id", "r1"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+
     def test_the_metrics_are_rendered_as_percentages_and_dollars(self, runner):
         p, client = _patched_client(
             get_test_result=MagicMock(return_value=_test_run_result())

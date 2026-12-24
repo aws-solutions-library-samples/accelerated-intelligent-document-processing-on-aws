@@ -843,6 +843,14 @@ class TestProcessTestSet:
             client.batch.process(directory=str(tmp_path), test_set_version=3)
         assert lambda_client.invocations == []
 
+    def test_the_input_builder_is_not_collected_as_a_test(self):
+        """``test_runner_input`` is exported from ``idp_sdk``, so a test module that
+        imports it by name holds a ``test_*`` callable pytest would otherwise try
+        to run. ``__test__ = False`` is what stops that."""
+        from idp_sdk import test_runner_input
+
+        assert test_runner_input.__test__ is False
+
     @pytest.mark.parametrize("value", [0, -2, True, "3", 2.0])
     def test_a_test_set_version_that_cannot_exist_is_refused_before_any_call(
         self, client, fake_lambda, value
