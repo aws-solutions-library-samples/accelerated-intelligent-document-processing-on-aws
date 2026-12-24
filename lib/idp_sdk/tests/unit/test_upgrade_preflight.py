@@ -864,3 +864,35 @@ def test_another_table_gets_the_general_remedy():
     assert upgrade.intermediate_steps("CaseTable", [], ["A", "B"]) is None
     refusal = upgrade.gsi_refusal("CaseTable", "c", ["A", "B"], [])
     assert "each add or remove at most one of them" in refusal
+
+
+def test_a_terraform_label_is_refused_rather_than_checked(lam):
+    """A Terraform deployment's label stack holds none of its resources, so the
+    CloudFormation checks would pass having read nothing (#2853)."""
+    cfn = _cfn()
+    with Stubber(cfn) as stub:
+        stub.add_response(
+            "describe_stacks",
+            {
+                "Stacks": [
+                    {
+                        "StackName": STACK,
+                        "StackId": ROOT_ID,
+                        "StackStatus": "CREATE_COMPLETE",
+                        "Description": "IDP (Terraform) read-only",
+                        "CreationTime": "2026-12-01T00:00:00Z",
+                        "Outputs": [
+                            {
+                                "OutputKey": "TerraformResourceDirectory",
+                                "OutputValue": "s3://b/k",
+                            }
+                        ],
+                    }
+                ]
+            },
+            {"StackName": STACK},
+        )
+        plan = upgrade.check(cfn, lam, STACK, _facts())
+        stub.assert_no_pending_responses()
+    assert not plan.ok and plan.terraform
+    assert "--terraform-dir" in plan.refusals[0]

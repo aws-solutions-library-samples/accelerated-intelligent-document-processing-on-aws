@@ -44,10 +44,16 @@ set up. That is why this page has no sign-up form.
    take a minute or two to appear — reload the page if you still see *Subscription
    required*.
 
-5. **Click Launch Stack.** This opens the CloudFormation console pre-filled with
-   the extension's template and the parameters it needs from your IDP stack.
-   Review them and choose **Create stack**. The extension registers itself back to
-   your IDP console when it finishes, typically in 2–3 minutes.
+5. **Choose Install.** This opens a dialog with the ways your IDP stack can install
+   the extension. On a stack deployed with CloudFormation, **Create the stack in the
+   console** (under **In the CloudFormation console**) opens the console in a new tab,
+   pre-filled with the extension's template and the parameters it needs from your IDP
+   stack: review them and choose **Create stack**. **From a terminal** gives the
+   `idp-feature-cli deploy` command that does the same, with every value filled in. On a stack deployed with Terraform the dialog offers
+   the Terraform configuration and its command instead, and a run in the account
+   when the stack has the extension Terraform runner. The extension registers itself
+   back to your IDP console when it finishes, typically in 2–3 minutes. See
+   [Installing, updating and uninstalling from the Extensions page](./feature-platform.md#installing-updating-and-uninstalling-from-the-extensions-page).
 
 That's it. The extension appears in your IDP console's navigation and is ready to
 use.
@@ -86,7 +92,7 @@ Extensions are published per Region, because a Lambda's code bucket must live in
 the function's own Region. The banner lists the Regions the extension *is*
 published to; the IDP Accelerator has to run in one of them.
 
-**Launch Stack fails, or the extension installs but won't run.**
+**The install fails, or the extension installs but won't run.**
 See [Feature Platform](./feature-platform.md) for the install flow and how
 entitlement is checked, and the
 [Feature Platform Developer Guide](./feature-platform-developer-guide.md) for how

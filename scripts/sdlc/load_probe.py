@@ -26,24 +26,28 @@ WHAT IT DOES
      queue together and the stack processes it at its own configured
      concurrency (``MaxConcurrentWorkflows``, read and reported).
   5. Polls until every document settles or the deadline passes.
-  6. Reads each document's Step Functions execution history and output sections.
+  6. Reads each document's Step Functions execution history and output sections,
+     and the histories of the child executions its DISTRIBUTED Maps started.
 
 ASSERTIONS (exit 1 when any fails)
 ----------------------------------
-  * No document failed for a transient cause. A failure whose cause cannot be
-    read, or is a Map-run tolerance failure whose child cause is not visible
-    here, counts as UNCLASSIFIED and fails the run too: it cannot be shown to be
-    non-transient.
+  * No document failed for a transient cause. A document whose Map Run failed is
+    classified by the error of the child execution that failed, read through
+    ``idp_common.stepfunctions_history``. A failure whose cause cannot be read,
+    or is a Map Run's failure whose failed child could not be read, counts as
+    UNCLASSIFIED and fails the run too: it cannot be shown to be non-transient.
   * Every document settled before the deadline.
   * In every arm whose configuration asks for confidence, every section that
     extracted at least one value carries at least one confidence score.
 
-Reported, not asserted: step-level retries (per state and per error name),
-documents failed for a deterministic cause, the stack's concurrency. The retry
-counts are a TREND to read across runs; one run's number is not a verdict.
+Reported, not asserted: step-level retries (per state and per error name, in the
+document's execution and in its child executions), documents failed for a
+deterministic cause, the stack's concurrency. The retry counts are a TREND to
+read across runs; one run's number is not a verdict.
 
 What it does not see: retries inside one Lambda invocation (the Bedrock client's
-own backoff), and failures inside a distributed Map run's child executions.
+own backoff). Child executions whose listing or history could not be read are
+named in the arm's ``unread_children``, and their retries are not counted.
 
 COST AND CLEANUP
 ----------------
@@ -118,14 +122,24 @@ SFN_TRANSIENT_ERRORS = frozenset(
     }
 )
 
-#: Errors that say only that a child failed, so the cause is not visible here.
+#: Errors that say only that a child failed, so the cause is not visible here: a
+#: Map Run's own errors, and the Fail states the workflow catches a failed Map Run
+#: into, each named by its ``Error``.
 OPAQUE_ERRORS = frozenset(
     {
         "states.exceedtoleratedfailurethreshold",
         "states.itemreaderfailed",
         "extractionshardmapfailed",
+        "processsectionsfailed",
+        "validatepolicyrulesbysectionfailed",
     }
 )
+
+#: How many child executions of one Map Run the probe reads, and how many history
+#: pages of each. The probe's documents are a few hundred sections at most, so the
+#: bound is above every Map Run it starts, and exists for a run against a larger one.
+CHILD_LIMIT = 1000
+CHILD_HISTORY_MAX_PAGES = 5
 
 TASK_SCHEDULED = ("TaskScheduled", "LambdaFunctionScheduled")
 TASK_FAILED = (
@@ -350,6 +364,33 @@ def terminal_failure(events: list[dict]) -> tuple[str, str]:
     return "", ""
 
 
+def ended_on_a_map_run(events: list[dict]) -> bool:
+    """Whether the failure :func:`terminal_failure` reads is a Map Run's.
+
+    A DISTRIBUTED Map's iterations are child executions, so when its Map Run
+    failed, the error that explains it is in the child that failed, not here.
+    """
+    for event in reversed(events):
+        if event["type"] in TASK_FAILED or event["type"] == "MapRunFailed":
+            return event["type"] == "MapRunFailed"
+    return False
+
+
+def document_failure(events: list[dict], child: Optional[dict]) -> tuple[str, str]:
+    """``(error, cause)`` a failed document is classified by.
+
+    The document's own :func:`terminal_failure`, unless that is a Map Run's and
+    ``child``, the failed child execution, was read: then the child's, by the same
+    rule, so a Fail state the child caught its failure into is seen through too.
+    """
+    error, cause = terminal_failure(events)
+    if child and child.get("events") and ended_on_a_map_run(events):
+        child_error, child_cause = terminal_failure(child["events"])
+        if child_error:
+            return child_error, child_cause
+    return error, cause
+
+
 def classify_failure(error: str, cause: str) -> str:
     """``transient``, ``deterministic`` or ``unclassified``."""
     from idp_common.utils.transient_errors import (
@@ -483,6 +524,31 @@ class AwsBackend:
             events.extend(page["events"])
         return events
 
+    def children(self, events: list[dict]) -> list[dict]:
+        """The child executions the DISTRIBUTED Maps in ``events`` started, in every
+        status, each with its history; ``[]`` without a call when none ran.
+
+        Bounded per Map Run (``CHILD_LIMIT`` children) and per history
+        (``CHILD_HISTORY_MAX_PAGES`` pages): a document of thousands of sections must
+        not turn one probe into thousands of history reads. Past the bound, the retry
+        counts cover only the children read.
+        """
+        from idp_common.stepfunctions_history import child_executions
+
+        return child_executions(
+            self.sfn,
+            events,
+            statuses=None,
+            limit=CHILD_LIMIT,
+            max_pages=CHILD_HISTORY_MAX_PAGES,
+        )
+
+    def failed_child(self, events: list[dict]) -> Optional[dict]:
+        """The failed child execution the failure in ``events`` is in, or ``None``."""
+        from idp_common.stepfunctions_history import failed_child
+
+        return failed_child(self.sfn, events)
+
     def sections(self, document_id: str) -> list[dict]:
         bucket = self._stack_resources().output_bucket
         found = []
@@ -548,6 +614,22 @@ def wait_until_settled(
         clock.sleep(min(poll, max(0.0, deadline - clock.now())))
 
 
+def _read_children(
+    read: Callable[[list[dict]], Any], events: list[dict], doc: str, unread: dict
+) -> Any:
+    """``read(events)``, or ``None`` with the reason recorded under ``doc`` in ``unread``.
+
+    A child execution that cannot be read leaves its retries uncounted and a failure
+    in it unclassified, which is reported; it does not end a run whose other
+    documents were read.
+    """
+    try:
+        return read(events)
+    except Exception as exc:  # noqa: BLE001 - recorded, and the run goes on
+        unread[doc] = f"{type(exc).__name__}: {exc}"
+        return None
+
+
 def evaluate(backend: Any, runs: list[ArmRun], statuses: dict[str, str]) -> dict:
     report: dict[str, Any] = {"arms": {}, "findings": []}
     total_retries: Counter = Counter()
@@ -562,18 +644,27 @@ def evaluate(backend: Any, runs: list[ArmRun], statuses: dict[str, str]) -> dict
             ),
             "failures": [],
             "confidence_gaps": {},
+            "unread_children": {},
         }
         retries: Counter = Counter()
         for doc in run.documents:
             status = statuses.get(doc, "UNSETTLED")
             events = backend.history(doc) if status in SETTLED else []
-            doc_retries, doc_failures = count_retries(events)
-            retries.update(doc_retries)
-            total_failures.update(doc_failures)
+            unread = arm_report["unread_children"]
+            children = _read_children(backend.children, events, doc, unread) or []
+            for history in (events, *(child["events"] for child in children)):
+                doc_retries, doc_failures = count_retries(history)
+                retries.update(doc_retries)
+                total_failures.update(doc_failures)
             if status not in SETTLED:
                 report["findings"].append(f"{doc}: did not settle ({status})")
             elif status != "COMPLETED":
-                error, cause = terminal_failure(events)
+                child = (
+                    _read_children(backend.failed_child, events, doc, unread)
+                    if ended_on_a_map_run(events)
+                    else None
+                )
+                error, cause = document_failure(events, child)
                 kind = classify_failure(error, cause)
                 arm_report["failures"].append(
                     {
@@ -582,6 +673,7 @@ def evaluate(backend: Any, runs: list[ArmRun], statuses: dict[str, str]) -> dict
                         "kind": kind,
                         "error": error,
                         "cause": cause[:500],
+                        **({"failed_child": child.get("name", "")} if child else {}),
                     }
                 )
                 if kind != "deterministic":
@@ -724,6 +816,11 @@ def summarize(report: dict, out: Callable[[str], None] = print) -> None:
         out(
             f"  {name}: {arm['statuses']} retries={arm['retries']} "
             f"failures={len(arm['failures'])} confidence_gaps={len(arm['confidence_gaps'])}"
+            + (
+                f" unread_children={len(arm['unread_children'])}"
+                if arm.get("unread_children")
+                else ""
+            )
         )
     if "retries" in report:
         # The trend line: read across runs, never asserted.

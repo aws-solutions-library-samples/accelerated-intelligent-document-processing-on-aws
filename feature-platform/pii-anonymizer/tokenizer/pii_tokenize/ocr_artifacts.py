@@ -26,7 +26,9 @@ punctuated differently.
 After rewriting, :func:`assert_no_residual` scans the serialized artifacts for every
 detected value and raises :class:`ResidualPII` naming the token (never the value)
 when one survives. The hook treats that as a failure, so a value the rewrite missed
-stops the document rather than reaching a model.
+stops the document rather than reaching a model. The confidence column of
+``textConfidence.json`` is left out of that scan, because the rewrite writes those
+scores itself and a value such as ``93`` would match a score such as ``93.0``.
 """
 
 from __future__ import annotations
@@ -715,11 +717,42 @@ def tokenize_page(
     return result
 
 
+#: The confidence cell that ends each row of the ``textConfidence.json`` table
+#: (``| <line> | 93.0 |``): a number, or ``N/A``, written by :func:`_text_confidence_table`
+#: from the line's OCR confidence. Only the last cell of a row matches (the end
+#: anchor), only when another cell comes before it on the row, and never at a pipe a
+#: line's own text holds, which the table escapes as ``\|``.
+_CONFIDENCE_CELL = regex.compile(
+    r"(?<=[^\\\n])\|[ \t]*(?:\d+(?:\.\d+)?|N/A)[ \t]*\|[ \t]*$", regex.MULTILINE
+)
+
+
+def _without_confidence_scores(text_confidence: Dict[str, Any]) -> Dict[str, Any]:
+    """``textConfidence.json`` with each row's confidence cell blanked.
+
+    The confidence column is not document text: the rewrite rebuilds the table from
+    the tokenized lines and writes each score itself. A detected value spelled like a
+    score (Comprehend can report the ``93`` of an amount ``9061.93`` as an address)
+    would otherwise match a score such as ``93.0`` and fail a document whose text holds
+    no copy of it. Every other character of the file, the lines' text included, is
+    still checked.
+    """
+    copy = dict(text_confidence)
+    text = copy.get("text")
+    if isinstance(text, str):
+        copy["text"] = _CONFIDENCE_CELL.sub("|", text)
+    return copy
+
+
 def assert_no_residual(result: PageResult, surfaces: SurfaceMap) -> None:
     """Raise :class:`ResidualPII` if any detected value survives in any artifact."""
     artifacts = {
         "rawText.json": result.raw_text,
-        "textConfidence.json": result.text_confidence,
+        "textConfidence.json": (
+            _without_confidence_scores(result.text_confidence)
+            if result.text_confidence is not None
+            else None
+        ),
         "pageData.json": result.page_data,
         "result.json": result.parsed_text,
     }
