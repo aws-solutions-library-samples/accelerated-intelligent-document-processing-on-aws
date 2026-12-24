@@ -1521,11 +1521,16 @@ there.
 overwrites it, and a deploy leaves it alone. It names every resource the plan touches
 and the attribute values the plan shows for them (bucket and role names, ARNs,
 configuration values; Terraform prints a sensitive value only as `(sensitive value)`),
-so delete it once you have read it and do not commit or share it.
+so delete it once you have read it and do not commit or share it. idp-cli writes no
+`.gitignore`: if you keep the deployment directory under version control, exclude
+`idp-cli-plan.txt`, `terraform.tfstate*` and `.terraform/` yourself.
 
-A plan-only run creates no AWS resources. When the directory's state is in S3, it
-plans against the state bucket and lock table where they are, with read calls only,
-and leaves any protective setting the bucket lacks for the next deploy to add. When
+A plan-only run creates no AWS resources and changes no setting of the state backend.
+When the directory's state is in S3, it plans against the state bucket and lock table
+where they are and leaves any protective setting the bucket lacks for the next deploy
+to add. It does write the state object: a dependency rewrite the plan needed, and the
+restore that undoes it, are each pushed at a higher serial, so do not run it while an
+apply of the same deployment is running elsewhere. When
 either does not exist yet, as for a new directory or a mistyped `--terraform-dir`, it
 refuses before writing anything to the directory, because there is no state in S3 to
 plan against. To plan a new deployment without creating its state backend, run

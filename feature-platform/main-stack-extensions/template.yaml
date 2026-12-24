@@ -1434,8 +1434,9 @@ Resources:
                     - dynamodb:Query
                     - dynamodb:DeleteItem
                   Resource: !GetAtt ExtensionTerraformRunsTable.Arn
-                # Whether an extension's state exists (an update or uninstall
-                # needs the runner's own install). HeadObject is s3:GetObject.
+                # Whether the runner's location holds an extension's state (an
+                # update or uninstall needs the runner's own install): the
+                # function reads the state object and counts its resources.
                 - Effect: Allow
                   Action: s3:GetObject
                   Resource: !Sub '${ExtensionTerraformStateBucket.Arn}/extensions/*'

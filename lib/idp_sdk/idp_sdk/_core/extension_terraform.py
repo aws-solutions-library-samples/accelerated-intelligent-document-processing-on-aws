@@ -462,14 +462,7 @@ def _backend_location(
 ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """The ``bucket``, ``key`` and ``region`` a ``backend.tf`` names (each
     ``None`` when it names none or the value cannot be read)."""
-    found: Dict[str, Optional[str]] = {}
-    for line in text.splitlines():
-        m = tf._BACKEND_SETTING.match(line)
-        if m:
-            try:
-                found.setdefault(m.group(1), json.loads(m.group(2)))
-            except ValueError:
-                found.setdefault(m.group(1), None)
+    found = tf.backend_settings(text)
     return found.get("bucket"), found.get("key"), found.get("region")
 
 

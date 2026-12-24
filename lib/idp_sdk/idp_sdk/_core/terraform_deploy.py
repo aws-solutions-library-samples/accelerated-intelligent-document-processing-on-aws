@@ -3466,6 +3466,22 @@ def _state_bucket_is_owned(s3: Any, bucket: str, account: str) -> bool:
 _BACKEND_SETTING = re.compile(r'^\s*(bucket|key|region)\s*=\s*("(?:[^"\\]|\\.)*")\s*$')
 
 
+def backend_settings(text: str) -> Dict[str, Optional[str]]:
+    """The ``bucket``, ``key`` and ``region`` lines of a ``backend.tf``, each as
+    the first value written for it, or ``None`` when that value cannot be read.
+    A setting the text does not name is absent. Each caller decides what a missing
+    or unreadable value means."""
+    found: Dict[str, Optional[str]] = {}
+    for line in text.splitlines():
+        m = _BACKEND_SETTING.match(line)
+        if m:
+            try:
+                found.setdefault(m.group(1), json.loads(m.group(2)))
+            except ValueError:
+                found.setdefault(m.group(1), None)
+    return found
+
+
 def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
     """``bucket``, ``key`` and ``region`` of the ``backend.tf`` idp-cli wrote in
     ``directory``; ``None`` when there is none (local state, or a backend the
@@ -3476,14 +3492,7 @@ def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
     text = backend_tf.read_text()
     if ROOT_MARKER not in text:
         return None
-    found: Dict[str, str] = {}
-    for line in text.splitlines():
-        m = _BACKEND_SETTING.match(line)
-        if m:
-            try:
-                found.setdefault(m.group(1), json.loads(m.group(2)))
-            except ValueError:
-                pass
+    found = {k: v for k, v in backend_settings(text).items() if v is not None}
     if not found.get("bucket"):
         raise IDPConfigurationError(
             f"{backend_tf} was written by idp-cli but names no state bucket "

@@ -172,9 +172,9 @@ caller that prices, counts or retries OCR agrees with the step that runs:
 | `page_count.py` | `ocr_page_count(path_or_bytes, file_name)`: the pages `OcrService` reads and bills. A PDF has pypdfium2's page count; an image is one page (a multi-page TIFF too, because only its first frame is read); text, CSV, Excel and Word files are `None`, because they are converted into pages. `PageCountError.problem` is `unsupported-type`, `damaged`, `password-protected` or `no-pages`. `opened_pdf(path_or_bytes)` opens a PDF once and yields `(pages, document)`, for a caller that also reads it | the SDK's fit check, and upload counting before OCR |
 | `recovery.py` | `completed_pages(output_bucket, input_key)`: the pages an earlier attempt finished, each with an `image.*` and every file in `REQUIRED_PAGE_FILES` | the pipeline's OCR Lambda (`discover_existing_ocr_pages`), and any caller that retries OCR |
 
-`metering.py` and `page_count.py` import only the standard library at import time
-(pypdfium2 is imported when a PDF is counted), so neither needs the OCR service's
-dependencies.
+`metering.py` and `page_count.py` import no third-party package at import time
+(`page_count.py` imports the standard-library-only `file_types.py`, and pypdfium2 when a
+PDF is counted), so neither needs the OCR service's dependencies.
 
 pdfium is not thread-safe, so `page_count.py` holds one module-level lock around
 every call it makes into it, including the block a caller runs inside `opened_pdf`;
