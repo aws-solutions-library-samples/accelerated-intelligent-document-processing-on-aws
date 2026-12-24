@@ -443,3 +443,31 @@ export const scopeAllows = (scope: ConfigVersionScope, profileName: string | nul
   if (!profileName) return false;
   return entries.some((entry) => entry === profileName || (isPattern(entry) && globToRegExp(entry).test(profileName)));
 };
+
+/**
+ * The caller's scope entries that are patterns, in the order they are stored.
+ *
+ * What the UI names when it tells a scoped Author which new profile names they may
+ * create (see `profileCreateRule` in `profile-create-rule.ts`).
+ */
+export const scopePatterns = (scope: ConfigVersionScope): string[] => (normalizeScope(scope) ?? []).filter(isPattern);
+
+/** The caller's usable scope entries, exact and pattern, in the order they are stored. */
+export const scopeEntries = (scope: ConfigVersionScope): string[] => normalizeScope(scope) ?? [];
+
+/**
+ * Whether a caller who is not an Admin may create a profile named `profileName`.
+ *
+ * Mirrors the scope half of `profile_create_refusal` in
+ * `idp_common/config/configuration_manager.py`: an unrestricted scope may create any
+ * name, and a set scope only a name one of its **pattern** entries matches. An exact
+ * entry grants no create. The names only an Admin creates whatever the scope
+ * (`default` and the stack-managed names) are the server's to refuse; this decides
+ * only what the UI offers.
+ */
+export const scopeAllowsCreate = (scope: ConfigVersionScope, profileName: string | null | undefined): boolean => {
+  const entries = normalizeScope(scope);
+  if (!entries) return true;
+  if (!profileName) return false;
+  return entries.some((entry) => isPattern(entry) && globToRegExp(entry).test(profileName));
+};

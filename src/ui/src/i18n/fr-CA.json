@@ -2639,6 +2639,22 @@
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "« {name} » fait partie de votre périmètre par son nom exact, ce qui ne vous permet pas de le créer. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "Vous pouvez créer des profils nommés {patterns}.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "rendre ce profil de configuration actif",
     "sourceHash": "1372e66e224e14da"
@@ -3344,8 +3360,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
@@ -16310,6 +16326,18 @@
   "runtimeConfig.error.wrongType": {
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "Description pour le modèle de décision (facultative)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
+    "sourceHash": "6562cc421c357c77"
   },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",

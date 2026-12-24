@@ -296,6 +296,21 @@ class FeaturePublisher:
         expected_owner = default_bucket_owner(feature_bucket, region)
         if expected_owner:
             bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
+        else:
+            # A bucket the operator named: create it if missing (private and
+            # SSL-only, as a new default bucket is) before the first write,
+            # which is the remote arm64 builder's input staging when an image
+            # needs it (#2885). An existing one is used as it is. The default
+            # bucket was created by the CLI and is owner-checked below.
+            from .pack import ensure_artifacts_bucket
+
+            ensure_artifacts_bucket(
+                region=region,
+                console=self.console,
+                make_public=make_public,
+                bucket=feature_bucket,
+                s3_client=s3,
+            )
 
         # 0. The container images, into the extension's own local layout. The
         #    remote arm64 builder, when an image needs it, stages in this bucket.

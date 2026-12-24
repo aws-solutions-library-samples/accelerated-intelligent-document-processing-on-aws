@@ -61,6 +61,10 @@ whose fields otherwise show tokens such as `[PII_NAME_0001]`.
 
 Users can belong to multiple groups. Permissions are the **union** of all group permissions. For example, a user in both `Author` and `Reviewer` groups can both write documents and perform HITL reviews.
 
+### Group names
+
+A group name must not contain a comma, whitespace, a square bracket (`[` or `]`) or a double quote (`"`). The `cognito:groups` claim reaches the server as a string an authorizer builds from the list: the REST API's Cognito authorizer joins the names with commas (`Admin,Reviewer`), and the HTTP API JWT authorizer that extension backends use sends `[Admin Reviewer]`. Every reader parses that string with `idp_common.cognito_groups.groups_from_claim`, which also reads a JSON-encoded list (`["Admin","Reviewer"]`), so those characters are syntax there: a group named `Admin,Reviewer` would read as the two groups `Admin` and `Reviewer` and be granted what both grant. Cognito itself allows them, so keeping to letters, digits, hyphens and underscores is up to the administrator who creates a group in the Cognito console or API. The groups the stack creates follow the rule, and `scripts/tests/test_cognito_groups_vendored.py` checks them. The external identity provider mapping (`ExternalIdP*GroupName`) only adds users to those groups, so an identity provider's own group names never reach the claim.
+
 ## The Annotator Role
 
 `Annotator` exists so ground-truth labeling can be delegated to people who should
@@ -368,7 +372,7 @@ CONFIGURATION
   View config profiles             ✅      ✅†      ✅†       ✅†       ✅†
   View configuration               ✅      ✅†      ❌        ✅†       ❌
   Edit configuration               ✅      ✅†      ❌        ❌        ❌
-  Save as Profile (new profile)    ✅      ❌       ❌        ❌        ❌
+  Save as Profile (new profile)    ✅      ✅†      ❌        ❌        ❌
   Save as Default                  ✅      ❌       ❌        ❌        ❌
   Delete config profile            ✅      ❌       ❌        ❌        ❌
   Set active profile               ✅      ✅†      ❌        ❌        ❌
@@ -432,14 +436,15 @@ Claim/Release review, Complete section review: an Annotator only on a document o
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
-Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
+Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes a profile that is neither default nor stack-managed; writing default or a stack-managed profile is Admin-only on every route (see Profiles only an Admin writes below). Restore, Label and Sync BDA write only a profile that already exists; a save and discovery may also create one within the Author's scope
+Save as Profile (new profile): an Author creates a profile within their configuration scope, by Save as Profile, Create profile, discovery's Create profile or a save that names a new profile. An Author with no scope may create any new name, and an Author scoped by a pattern only a name one of their patterns matches; an Author scoped to exact names creates nothing. default and the stack-managed names, prefix mappings and deleting a profile stay Admin-only, and a profile an Author copies must also be in their scope (see Who can create a profile in docs/configuration-profiles.md)
 Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
 Label a revision: a label keeps a revision from retention pruning, so an Author may label an unlabelled revision but only an Admin may clear or replace an existing label
 Delete config profile: a linked BDA project is deleted with the profile only when this deployment created it for that profile and no other profile links it; otherwise the profile is unlinked and the project left in place
 View config profiles: getConfigVersions answers a Reviewer or an Annotator with the profiles in their scope, for the profile pickers of the pages they work on (Skip All Reviews by profile, a document's page, the test-set item editor); each row carries a profile's name, description, timestamps, BDA sync state and write rule, never its configuration, and the Configuration page itself stays closed to them
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
-Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
+Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, which is Admin-only for Quick Start, so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
 Delete a document version: deleteDocumentVersion, Admin only; listing and viewing versions follow View document details (see docs/document-versions.md)
 List/declare/delete tenants: listTenants, putTenant and deleteTenant, Admin only (see docs/multi-tenancy.md)
 List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY), but the Custom Models page and a fine-tuning job's page open for Admins and Authors only, because they exist to create and delete jobs (see Layer 3 below)
@@ -481,11 +486,12 @@ used by `updateConfiguration`, so there is exactly one rule to get right.
 
 This is also why an Author scoped to a profile may **restore** and **label** its
 revisions (within [Profiles only an Admin writes](#profiles-only-an-admin-writes),
-and without clearing or replacing an existing label) but still may not create a new profile: moving content inside a profile
-they already own is ordinary authoring, while minting a profile creates a new
-access-control object and stays Admin-only. Before revisions existed, keeping a
-previous configuration *required* creating a new profile (`saveAsVersion`), which is
-why a scoped Author could not iterate without an admin.
+and without clearing or replacing an existing label). Creating a new profile is
+different, because a profile is an access-control object: a scope pattern decides
+who sees it. A scoped Author may create a profile only under a name one of their
+**pattern** entries matches, so the new profile is one their scope already covers
+and the create widens no one's access (see
+[Profiles only an Admin writes](#profiles-only-an-admin-writes)).
 
 ### Matching Rules
 
@@ -501,8 +507,10 @@ Entries may be exact names (`lending`) or **glob patterns** (`lending-*`,
 `uc?-prod`). Patterns exist for deployments that predate revision history and encode
 iterations in the name (`usecaseA_v1`, `usecaseA_v2`, …), where scoping a user to a
 use case would otherwise mean re-granting on every iteration. Only an Admin can set
-a scope entry and only an Admin can create a profile, so a pattern cannot be used to
-widen one's own access. New deployments should prefer one profile per use case with
+a scope entry, and an Author may create a profile only under a name their own scope
+already covers (an unscoped Author any name, a scoped Author a name one of their
+patterns matches), so a pattern cannot be used to widen one's own access. To let a
+scoped Author create profiles, give them a pattern such as `claims-*`. New deployments should prefer one profile per use case with
 revisions for its history, and exact-name scope entries.
 
 The matcher lives in `idp_common/config_scope.py`. The two document-list resolvers
@@ -815,7 +823,7 @@ All pages with configuration profile selectors automatically respect scope:
 |------|----------|
 | **View/Edit Configuration** | Shows only scoped profiles in the Configuration Profiles table. Waits for that list, then opens the active profile if it is in scope, otherwise the first scoped one; a `?version=` link opens its profile directly. When no existing profile is in the user's scope the page says so instead of opening one |
 | **Upload Documents** | Profile picker shows only scoped profiles |
-| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins only |
+| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins and to Authors who may create a profile within their scope, and disabled, with the reason, for an Author scoped to exact names |
 | **Test Studio** | Test runner profile picker shows only scoped profiles |
 | **Capacity Planning** | Profile picker shows only scoped profiles, and says so when none is in the user's scope |
 | **Reprocess Document** | Defaults to the document's current profile (`ConfigVersion`), if in scope |
@@ -828,6 +836,10 @@ Admins can manage user scope via the **User Management** page:
 1. **Create user with scope**: When creating a new user, optionally select configuration profiles from the multiselect
 2. **Edit user scope**: Click "Edit scope" on any non-Admin user row to add/remove configuration profiles
 3. **Remove scope**: Clear all selections to make a user unrestricted
+4. **Let a scoped Author create profiles**: add a pattern entry such as `claims-*`.
+   The Author may then create profiles whose names it matches (`claims-auto`), and
+   every user whose scope matches a new profile's name sees it. An Author whose
+   entries are all exact names creates no profile.
 
 Admin users' scope cannot be edited (they are always unrestricted).
 
@@ -1314,9 +1326,19 @@ configuration is refused.
 
 #### Profiles only an Admin writes
 
-Three kinds of profile are written by Admins only, whichever operation writes
-them: `default`, a stack-managed profile, and a profile that does not exist yet
-(writing one creates it, and only an Admin creates a profile). The rule is decided
+Two kinds of profile are written by Admins only, whichever operation writes
+them: `default` and a stack-managed profile. A profile that does not exist yet is
+created by the write, and an Author may create one within their configuration
+scope: an Author with no scope any new name, an Author scoped by pattern only a name
+one of their pattern entries matches, and an Author scoped to exact names none.
+`default` and the names a stack deployment writes as stack-managed profiles
+(`STACK_MANAGED_PROFILE_NAMES`, one per directory of `config_library/managed_config`)
+are Admin-only to create too, whether or not this deployment holds them yet. A new
+profile is neither active nor mapped to a prefix; prefix mappings and deleting a
+profile stay Admin-only. An Author's Save as Profile only creates (naming an existing
+profile is refused), and the profile it copies (`copyOf`) must be within the caller's
+scope, checked before it is read; the copy keeps that profile's routing rules, which
+the Author may not change. A restore and a label never create a profile. The rule is decided
 from the stored profile rather than from the request, so it holds on every route
 that writes a profile's configuration: `updateConfiguration` in every mode,
 `restoreConfigProfileRevision`, `labelConfigProfileRevision` (a label keeps a
@@ -1326,8 +1348,11 @@ revision from retention pruning), `syncBdaIdp` (every direction, since
 job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
 checked before any upload URL is issued and before **Replace** clears anything.
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
-in-band `Unauthorized` result. The rule is enforced in
-`ConfigurationManager.profile_write_refusal`.
+in-band `Unauthorized` result, or for a name outside their scope with
+`updateConfiguration`'s in-band `Unauthorized` result, which names their scope and
+reads the same whether or not the profile exists. The rule is enforced in
+`ConfigurationManager.profile_write_check` (`profile_create_refusal` for a new
+name); `syncBdaIdp` creates no profile for an Author.
 
 On a profile an Author may write, an Author may set a label on an unlabelled
 revision, re-send its label and change its notes, but clearing or replacing an
@@ -1375,12 +1400,11 @@ authorization model, and the deployment keeps that set narrow:
   handler's reprocess tool, a review queue send-back, deleting or aborting a Test
   Studio run, starting a run from a test set, and two resolvers that re-invoke
   themselves asynchronously.
-- The upgrade neutraliser's tag deny leaves out the logical id of the MCP
-  credential manager, a resolver that also backs a custom resource, and it is
-  denied the current copy by name. This is a temporary exception for stacks
-  deployed from development builds whose old copy of that function carries the
-  resolver tag, which the neutraliser probes during an upgrade with an event its
-  shim answers. No released copy carries the tag.
+- The upgrade neutraliser, which probes the previous release's custom-resource
+  functions during an upgrade with an event its shim answers, is denied every
+  function carrying the resolver tag. The MCP credential manager is one of its
+  targets, and no released copy of it carries the tag, so the probe reaches the
+  old copy while the current one is denied.
 - Every resolver carries the tag `idp:api-resolver=true`, and the roles whose invoke
   grants are patterns — the pipeline's `GENAIIDP-*` decision-model and custom-prompt
   Lambdas, and the pipeline-hook dispatcher's `GENAIIDP-*` and `idp:feature-id` tag
@@ -1755,7 +1779,7 @@ The UI adapts based on the user's role and scope:
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or Blueprint mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)
-- **Admin-only buttons**: "Save as Profile", "Save as Default" in Configuration; Import/Restore/Save in Pricing and Model Limits
+- **Admin-only buttons**: "Save as Default" in Configuration; Import/Restore/Save in Pricing and Model Limits. "Save as Profile" and "Create profile" are shown to Admins and to Authors who may create a profile within their scope, name the patterns a scoped Author may use, check the name as it is typed, and are disabled, with the reason, for an Author scoped to exact names
 - **Pricing page**: Shows "View Pricing" (read-only) for non-admin; "Pricing Configuration" (editable) for admin
 - **Model Limits page**: Shows "View Model Limits" (read-only) for non-admin; "Model Limits Configuration" (editable) for admin
 

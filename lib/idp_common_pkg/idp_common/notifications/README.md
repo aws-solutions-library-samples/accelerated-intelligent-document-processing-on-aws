@@ -183,7 +183,9 @@ A Lambda that posts needs (none in this release):
   `BatchGetItem`, `BatchWriteItem` and `ConditionCheckItem` on the table and on
   its `/index/UnreadIndex`
 - read access to the `ConfigurationTable`
-- `cognito-idp:ListUsersInGroup` on the user pool, only if it posts to groups
+- `cognito-idp:ListUsersInGroup` on the user pool, if it has `USER_POOL_ID`, because
+  that variable is what enables group fan-out; without it a group recipient is
+  refused and the producer needs no Cognito grant
 - `cloudwatch:PutMetricData`
 - KMS use of the customer-managed key that encrypts the table
 - environment `NOTIFICATIONS_TABLE_NAME` (the parent stack Output

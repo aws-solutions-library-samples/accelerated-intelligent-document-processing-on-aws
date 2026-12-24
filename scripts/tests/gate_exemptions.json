@@ -293,10 +293,11 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. The second member, x-aws-idp-decision-model-description (#2040), is a class's text that the decision-model section labeler sends as its choice criterion; the decision model it is sent to is named by section_classification.decision_model, so the key itself names no call. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
       "issues": [
+        2040,
         2603
       ]
     },
@@ -3747,19 +3748,48 @@
         2626
       ]
     },
-    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+    "scripts/tests/test_cognito_grants.py::PINNED_LIBRARY_COGNITO_CALLS": {
       "kind": "enforced-universe",
-      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
-      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "memberKind": "an (IAM action, module path, function name) triple for a Cognito call site in the shared library (lib/) that a checked function can reach",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the library Cognito call sites the reachability scan derives across every checked function, so a site added or removed fails test_no_library_cognito_call_is_added_without_a_decision.",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
       "issues": [
-        2740
+        2740,
+        2780
       ],
-      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
+      "reason": "The grant check demands a grant for every library call a function reaches, except the calls in EXEMPT_WITHOUT_POOL_ID on a function without USER_POOL_ID. That is sound only while each library call takes its pool id from its caller or, inside an exempt site, from library code reading USER_POOL_ID. Where each pinned site takes its pool id from was read when it was pinned (mcp_access and two annotators functions from an argument, mcp_credentials from services.user_pool_id, the two exempt sites from USER_POOL_ID), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new site, which could find a pool id some other way and pass the check with no grant."
+    },
+    "scripts/tests/test_cognito_grants.py::EXEMPT_WITHOUT_POOL_ID": {
+      "kind": "exemption",
+      "memberKind": "a (module path, function name) pair naming a shared-library function that holds Cognito calls",
+      "turnsOff": "the missing-grant demand for that function's Cognito calls, on a checked Lambda function whose environment has no USER_POOL_ID. The extra-grant and pool-scope checks still apply to it, and a function that has USER_POOL_ID is held to the calls in full.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two entries, each with its own behavioural evidence in the same file rather than a shared reason. notifications/recipients.py::list_group_members is the Inbox's group expansion: NotificationService takes its pool id from USER_POOL_ID and refuses a group recipient without one before a client exists (test_without_a_pool_id_a_group_notice_never_reaches_cognito). review_queues/annotators.py::cognito_user_lookup is built only by create_review_queue_service, and only when USER_POOL_ID is set (test_without_a_pool_id_the_review_queue_service_has_no_user_lookup, which covers both values). The call graph is not branch-sensitive, so it cannot see either gate, which is why this is a judgement held to behaviour rather than a predicate. Non-vacuity: test_each_site_exempt_without_a_pool_id_shields_a_function fails for an entry that shields nothing, and test_each_env_gated_site_is_real for one whose named function has been removed from its module or has stopped calling Cognito."
+    },
+    "scripts/tests/test_cognito_grants.py::SKIPPED_MANAGED_POLICY_PREFIXES": {
+      "kind": "exemption",
+      "memberKind": "a lowercased name prefix of an AWS-managed IAM policy",
+      "turnsOff": "reading of an AWS-managed policy attached to a checked function's role whose name starts with the prefix: the role reader takes it as granting no cognito-idp action instead of refusing it as unreadable. Every other managed policy on a checked role still fails the check.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two prefixes. awslambda covers the Lambda execution-role policies (basic execution, VPC access), which grant CloudWatch Logs and EC2 network-interface actions; awsxray covers the X-Ray write policies, which grant xray actions. Neither family grants a cognito-idp action. That is a fact about AWS's published managed policies, not about this tree, so it is a judgement. Non-vacuity: test_each_skipped_managed_policy_prefix_is_used fails for a prefix that matched nothing on a checked role."
     },
     "scripts/tests/test_harness_user_invites.py::INVITE_EMAIL_ALLOWLIST": {
       "kind": "exemption",
@@ -3785,6 +3815,34 @@
       ],
       "memberKind": "template resource",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py"
+    },
+    "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py::NOT_IN_THIS_OFFER": {
+      "kind": "exemption",
+      "memberKind": "a Claude model id suffix in config_library/pricing.yaml whose model the AmazonBedrockFoundationModels offer file does not list",
+      "turnsOff": "the per-row band check of test_anthropic_pricing_bands.py, for that model's rows",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py",
+      "issues": [
+        2852
+      ],
+      "reason": "Discovered by name (NOT_ fragment) and registered rather than renamed. Each member is a model the offer file this test transcribes does not list (Claude 3 Haiku, 3.5 Sonnet twice, 3.7 Sonnet, Sonnet 4 and Opus 4), which is a property of a third party's published price list, so JUDGEMENT. Universe closure: every Claude row in pricing.yaml must be either priced from the transcribed offer table or named here, and the test reports any row that is neither as unaccounted; the set must also equal the models actually present, so a stale entry (a model removed from pricing.yaml, or one that moved into the offer and was transcribed) fails."
+    },
+    "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py::EXPECTED_REFUSED": {
+      "kind": "fixture",
+      "memberKind": "the name of a configuration in the test's CONFIGS table that the Blueprint fallback check must refuse",
+      "turnsOff": "nothing. It is the expected answer of a parity test: each configuration's refusal by blueprint_fallback_error must equal the classification service's own answer AND membership here, so a member makes the check stricter, never looser.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "staleness",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py",
+      "issues": [
+        2891
+      ],
+      "reason": "Discovered by name (EXPECTED_ fragment); not an exemption. JUDGEMENT because membership is the reading of which configurations have no Pipeline classification prompt, which the same test also checks against the service. A stale member, one no configuration in CONFIGS carries, fails its own test."
     }
   }
 }

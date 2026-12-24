@@ -71,6 +71,8 @@ CHECKED_CLASS_KEYS = (
 )
 # The name of the Stickler model class the evaluator builds, not a Bedrock model.
 CLASS_KEY_NOT_A_BEDROCK_MODEL = schema_constants.X_AWS_IDP_EVALUATION_MODEL_NAME
+# Text for the decision-model section labeler (#2040), not a model ID either.
+DECISION_MODEL_TEXT_KEY = schema_constants.X_AWS_IDP_DECISION_MODEL_DESCRIPTION
 
 GOOD_MODEL = "us.anthropic.claude-sonnet-4-6"
 
@@ -276,7 +278,10 @@ def test_every_per_class_model_key_is_classified() -> None:
         for name, value in vars(schema_constants).items()
         if name.startswith("X_AWS_IDP_") and isinstance(value, str) and "model" in value
     }
-    assert keys == set(CHECKED_CLASS_KEYS) | {CLASS_KEY_NOT_A_BEDROCK_MODEL}
+    assert keys == set(CHECKED_CLASS_KEYS) | {
+        CLASS_KEY_NOT_A_BEDROCK_MODEL,
+        DECISION_MODEL_TEXT_KEY,
+    }
 
 
 # --- shipped presets are not refused by the wider check -------------------------

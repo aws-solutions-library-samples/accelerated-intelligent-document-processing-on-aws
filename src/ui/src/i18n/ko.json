@@ -2639,6 +2639,22 @@
     "message": "저장하지 않은 구성 변경 사항이 있습니다. 이 페이지를 나가시겠습니까?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "구성 범위에 프로필 이름이 정확히 지정되어 있어 새 프로필을 만들 수 없습니다. 관리자에게 프로필을 만들어 달라고 하거나, 해당 이름을 포함하는 범위 패턴을 부여해 달라고 요청하세요.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "\"{name}\"은(는) 정확한 이름으로 내 범위에 포함되어 있어 만들 수 없습니다. 관리자에게 프로필을 만들어 달라고 하거나, 해당 이름을 포함하는 범위 패턴을 부여해 달라고 요청하세요.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "\"{name}\"은(는) 내 범위({patterns})를 벗어납니다. 관리자에게 이 이름을 포함하는 범위 항목을 추가해 달라고 요청하세요.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "{patterns} 이름의 프로필을 만들 수 있습니다.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "이 구성 프로필 활성화",
     "sourceHash": "1372e66e224e14da"
@@ -3344,8 +3360,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. default 프로필과 스택 관리 프로필은 관리자만 변경할 수 있으며, 프로필 생성도 관리자만 할 수 있습니다. 관리자에게 프로필 생성을 요청하세요.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. 기본 프로필과 스택 관리 프로필은 관리자만 변경할 수 있습니다. 구성 범위가 허용하면 Create profile로 프로필을 만들거나, 관리자에게 프로필을 만들어 달라고 요청하세요.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "저장할 수 있는 구성 프로필 없음",
@@ -16310,6 +16326,18 @@
   "runtimeConfig.error.wrongType": {
     "message": "구성 파일 {file}의 {field} 값은 {expected, select, boolean {true 또는 false} url {절대 http 또는 https URL} other {텍스트}}(이)어야 합니다.",
     "sourceHash": "b4eaee8bd346f9dd"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "의사 결정 모델이 섹션의 이름을 정할 때 클래스 설명 대신 사용합니다. 첫 페이지의 모양을 이 클래스를 다른 클래스와 구분하는 짧은 구절로 설명하세요.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "의사 결정 모델 설명(선택 사항)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "예: 인사말과 서명이 있는 타이핑된 공식 서신",
+    "sourceHash": "6562cc421c357c77"
   },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "선택하면 이 클래스로 분류된 섹션은 다운스트림 단계(추출, 신뢰도 평가, 요약, 정책 규칙 검증, 평가)에서 건너뜁니다. 추출할 데이터가 없는 정적 상용구 페이지(안내, 법적 고지, 표지)에 사용하세요.",

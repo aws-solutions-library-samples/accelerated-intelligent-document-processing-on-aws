@@ -71,6 +71,7 @@ from urllib.parse import urlencode
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -228,9 +229,9 @@ class ResourceNotFound(Exception):
 
 
 def _assert_admin(event: Dict[str, Any]) -> None:
-    groups = event.get("identity", {}).get("claims", {}).get("cognito:groups", []) or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
+    )
     if _ADMIN_GROUP not in groups:
         raise AuthorizationError(
             f"subscribeFeature requires membership in group {_ADMIN_GROUP!r}"

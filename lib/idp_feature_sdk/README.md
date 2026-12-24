@@ -71,6 +71,7 @@ idp-feature-cli build ./my-feature
 # --bucket-basename is a basename — the region is appended automatically (so
 # `idp-marketplace-dev` in us-east-1 becomes `idp-marketplace-dev-us-east-1`),
 # matching `idp-cli publish`. Omit it to use the per-account default bucket.
+# A named bucket that does not exist yet is created first, private and SSL-only.
 idp-feature-cli publish ./my-feature \
     --bucket-basename idp-marketplace-dev \
     --region us-east-1
