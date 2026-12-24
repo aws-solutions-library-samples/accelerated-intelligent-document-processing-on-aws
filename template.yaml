@@ -4731,6 +4731,18 @@ Resources:
         # release version.
         ArtifactPrefix: "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"
         EnableExtensionTerraformRunner: !Ref EnableExtensionTerraformRunner
+        # The client values the nested stack publishes under /idp/<stack>/ so
+        # idp-cli and the SDK can address this deployment through Parameter Store
+        # (idp_sdk._core.stack_info), each the value of the output StackInfo
+        # reads on the CloudFormation path.
+        StateMachineArn: !GetAtt PATTERNSTACK.Outputs.StateMachineArn
+        LookupFunctionName: !Ref LookupFunction
+        DocumentQueueUrl: !Ref DocumentQueue
+        HITLTableName: !Ref HITLTable
+        EvaluationBaselineBucketName: !If
+          - ShouldCreateEvaluationBaselineBucket
+          - !Ref EvaluationBaselineBucket
+          - !Ref EvaluationBaselineBucketName
 
   # Host values for extensions that only this template can write: the Feature
   # Platform stack cannot take the web endpoint, which APIRESOLVERSTACK serves and

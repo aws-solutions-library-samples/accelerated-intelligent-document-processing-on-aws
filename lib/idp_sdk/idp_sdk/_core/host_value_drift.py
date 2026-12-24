@@ -59,9 +59,17 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_sdk._core.stack_info import CLIENT_VALUE_NAMES, CONTRACT_REVISION_NAME
+
 #: The root every host's parameters sit under (idp_feature_sdk.host_values.ROOT).
 ROOT = "/idp"
 CONTRACT_VERSION_NAME = "ContractVersion"
+#: Names under ``/idp/<host>/`` that no extension can read, so a change to one
+#: cannot leave an extension on a stale value: the contract version and revision
+#: and the client values idp-cli reads (issue #2880).
+NOT_HOST_VALUES = frozenset(
+    (CONTRACT_VERSION_NAME, CONTRACT_REVISION_NAME, *CLIENT_VALUE_NAMES)
+)
 #: The extension template parameter that selects the source of its host values.
 SOURCE_PARAMETER = "HostValueSource"
 SOURCE_SSM = "ssm"
@@ -107,7 +115,7 @@ def _name_of(host: str, parameter: str) -> Optional[str]:
     if not parameter.startswith(prefix):
         return None
     name = parameter[len(prefix) :]
-    if not name or "/" in name or name == CONTRACT_VERSION_NAME:
+    if not name or "/" in name or name in NOT_HOST_VALUES:
         return None
     return name
 
@@ -282,8 +290,9 @@ class HostParameter:
 def host_parameters(document: Dict[str, Any]) -> Dict[str, HostParameter]:
     """``logical id -> HostParameter`` for every host-value parameter a template
     declares (``/idp/${AWS::StackName}/<Name>`` in the root template,
-    ``/idp/${MainStackName}/<Name>`` in a nested one). The contract version is not a
-    host value and is left out."""
+    ``/idp/${MainStackName}/<Name>`` in a nested one). The contract version and
+    revision and the client values (:data:`NOT_HOST_VALUES`) are not host values and
+    are left out."""
     out: Dict[str, HostParameter] = {}
     for logical_id, resource in ((document or {}).get("Resources") or {}).items():
         if (
@@ -294,7 +303,7 @@ def host_parameters(document: Dict[str, Any]) -> Dict[str, HostParameter]:
         properties = resource.get("Properties") or {}
         text = _sub_text(properties.get("Name"))
         match = _NAME_IN_TEMPLATE.match(text or "")
-        if not match or match.group("name") == CONTRACT_VERSION_NAME:
+        if not match or match.group("name") in NOT_HOST_VALUES:
             continue
         value = properties.get("Value")
         out[str(logical_id)] = HostParameter(

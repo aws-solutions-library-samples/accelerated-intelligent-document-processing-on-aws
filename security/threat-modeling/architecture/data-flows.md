@@ -944,8 +944,11 @@ sequenceDiagram
 - Every resource is a `hashicorp/aws` resource; the module no longer uses the
   `awscc` provider or Cloud Control. With the label stack off
   (`--terraform-no-label`, or `enable_cfn_stack_label = false`) the deployment
-  makes no CloudFormation call, and `idp-cli` and the SDK cannot address it by
-  `--stack-name`.
+  makes no CloudFormation call. `idp-cli` and the SDK still address it by
+  `--stack-name` for the commands that work on documents, through the client
+  values the host publishes under `/idp/<host>/` (contract revision 2), which a
+  caller reads with `ssm:GetParameters` and no `cloudformation:` permission; the
+  commands that look a resource up in the stack tree cannot reach it.
 - The host publishes `/idp/<host>/HostDeploymentTool = terraform` beside its host
   values, and its extensions install as Terraform modules (§5.5).
 

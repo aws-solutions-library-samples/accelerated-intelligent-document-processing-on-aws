@@ -4,11 +4,29 @@
 """
 Stack Information Module
 
-Discovers and retrieves CloudFormation stack resources needed for CLI operations.
+Finds the resources of a deployment that CLI and SDK operations need, by the
+deployment's name.
+
+Two sources answer, and one resolution uses exactly one of them:
+
+* **The Parameter Store contract** (``/idp/<name>/*``, ``idp_feature_sdk.host_values``),
+  read with ``ssm:GetParameters`` alone. A host publishes every value
+  :meth:`StackInfo.get_resources` needs from contract version 1 revision 2
+  (``ContractRevision``), from both its CloudFormation template and its Terraform
+  module, so this path addresses a Terraform deployment without its label stack
+  and needs no ``cloudformation:`` permission.
+* **CloudFormation**: the stack's outputs (``DescribeStacks``) and resources
+  (``ListStackResources``), for a host that publishes no contract, an older
+  revision, a version this module does not read, or only part of the set, and
+  when the contract cannot be read. A host deployed before revision 2 keeps
+  working this way, as before.
+
+Which source answered is logged, and recorded in :attr:`StackInfo.source`. A
+partial contract is never completed from CloudFormation: it is set aside whole.
 """
 
 import logging
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import boto3
 from botocore.config import Config
@@ -23,6 +41,68 @@ logger = logging.getLogger(__name__)
 #: two retries) gives up on the first burst of throttling; adaptive mode waits it
 #: out.
 ADAPTIVE_RETRIES = Config(retries={"max_attempts": 10, "mode": "adaptive"})
+
+#: The Parameter Store contract (``idp_feature_sdk.host_values``, which this
+#: package does not import): ``/idp/<host>/<Name>``.
+CONTRACT_ROOT = "/idp"
+CONTRACT_VERSION_NAME = "ContractVersion"
+CONTRACT_REVISION_NAME = "ContractRevision"
+#: The only contract version this module reads. Another version is read through
+#: CloudFormation, since its names may mean something else.
+SUPPORTED_CONTRACT_VERSION = "1"
+#: The first revision of version 1 that publishes every value in
+#: :data:`CONTRACT_RESOURCES`. A host without ``ContractRevision`` is revision 1.
+MIN_CONTRACT_REVISION = 2
+#: ``get_resources()`` key -> the contract name that carries it. Each value is the
+#: one the CloudFormation path reads from the output or resource noted beside it,
+#: published by ``feature-platform/main-stack-extensions/template.yaml``
+#: (``scripts/tests/test_stack_info_contract.py`` ties the two together).
+CONTRACT_RESOURCES: Dict[str, str] = {
+    "InputBucket": "InputBucketName",  # S3InputBucketName
+    "OutputBucket": "OutputBucketName",  # S3OutputBucketName
+    "ConfigurationBucket": "ConfigurationBucketName",  # S3ConfigurationBucketName
+    # S3EvaluationBaselineBucketName
+    "EvaluationBaselineBucket": "EvaluationBaselineBucketName",
+    "TestSetBucket": "TestSetBucketName",  # S3TestSetBucketName
+    "DocumentQueueUrl": "DocumentQueueUrl",  # SQSDocumentQueueUrl
+    "LookupFunctionName": "LookupFunctionName",  # LambdaLookupFunctionName
+    "StateMachineArn": "StateMachineArn",  # StateMachineArn
+    "DocumentsTable": "TrackingTableName",  # the TrackingTable resource
+    "HITLTable": "HITLTableName",  # HITLTableName
+}
+#: The names of :data:`CONTRACT_RESOURCES` that are not host values: the client
+#: values a host publishes from revision 2 (``idp_feature_sdk.host_values
+#: .CLIENT_VALUE_NAMES``). No extension reads them.
+CLIENT_VALUE_NAMES = (
+    "DocumentQueueUrl",
+    "HITLTableName",
+    "LookupFunctionName",
+    "StateMachineArn",
+)
+#: Values of :attr:`StackInfo.source`.
+SOURCE_PARAMETER_STORE = "parameter-store"
+SOURCE_CLOUDFORMATION = "cloudformation"
+#: ``GetParameters`` takes at most ten names.
+_GET_PARAMETERS_LIMIT = 10
+#: Stack statuses an operation may run against.
+VALID_STACK_STATUSES = (
+    "CREATE_COMPLETE",
+    "UPDATE_COMPLETE",
+    "UPDATE_ROLLBACK_COMPLETE",
+)
+
+
+def contract_parameter(stack_name: str, name: str) -> str:
+    """``/idp/<stack_name>/<name>``."""
+    return f"{CONTRACT_ROOT}/{stack_name}/{name}"
+
+
+def _error_code(error: BaseException) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        return str((response.get("Error") or {}).get("Code") or "")
+    return ""
+
 
 #: Logical id, in the root template, of the nested stack that holds the web UI's API
 #: resolvers, among them ``TestRunnerFunction`` and ``TestSetResolverFunction``.
@@ -79,6 +159,116 @@ class StackInfo:
         self.ssm = boto3.client("ssm", region_name=region)
         self._resources_cache = None
         self._outputs_cache = None
+        self._contract_read = False
+        self._contract_cache: Optional[Dict[str, str]] = None
+        #: Which source answered :meth:`get_resources`: ``"parameter-store"`` or
+        #: ``"cloudformation"``; ``None`` until it has been called.
+        self.source: Optional[str] = None
+
+    def _read_parameters(self, names: List[str]) -> Dict[str, str]:
+        """``name -> value`` of those of ``names`` that exist (``GetParameters``).
+
+        Names Parameter Store does not hold are left out. Any error is raised.
+        """
+        found: Dict[str, str] = {}
+        for start in range(0, len(names), _GET_PARAMETERS_LIMIT):
+            chunk = names[start : start + _GET_PARAMETERS_LIMIT]
+            response = self.ssm.get_parameters(Names=chunk)
+            parameters = (
+                response.get("Parameters") if isinstance(response, dict) else None
+            )
+            for parameter in parameters or []:
+                if not isinstance(parameter, dict):
+                    continue
+                name, value = parameter.get("Name"), parameter.get("Value")
+                if isinstance(name, str) and isinstance(value, str):
+                    found[name] = value
+        return found
+
+    def _contract_resources(self) -> Optional[Dict[str, str]]:
+        """The ``get_resources()`` values from the Parameter Store contract, or
+        None when the contract cannot answer for all of them.
+
+        It answers only when the host publishes ``ContractVersion`` 1 at revision
+        :data:`MIN_CONTRACT_REVISION` or later and every name in
+        :data:`CONTRACT_RESOURCES`. Anything less (no contract, an older revision,
+        another version, a missing name, an unreadable parameter) is None, and the
+        caller resolves the host through CloudFormation instead, whole: a partial
+        set is never completed from the other source. Read once per instance.
+        """
+        if self._contract_read:
+            return self._contract_cache
+        self._contract_read = True
+        host = self.stack_name
+        version_name = contract_parameter(host, CONTRACT_VERSION_NAME)
+        revision_name = contract_parameter(host, CONTRACT_REVISION_NAME)
+        value_names = {
+            key: contract_parameter(host, name)
+            for key, name in CONTRACT_RESOURCES.items()
+        }
+        try:
+            values = self._read_parameters(
+                [version_name, revision_name, *value_names.values()]
+            )
+        except Exception as error:  # noqa: BLE001 - any failure: use CloudFormation
+            logger.info(
+                "Could not read the Parameter Store contract of %s (%s); resolving "
+                "it through CloudFormation",
+                host,
+                _error_code(error) or type(error).__name__,
+            )
+            return None
+        version = values.get(version_name)
+        if version is None:
+            logger.info(
+                "%s publishes no Parameter Store contract (%s is absent); resolving "
+                "it through CloudFormation",
+                host,
+                version_name,
+            )
+            return None
+        if version != SUPPORTED_CONTRACT_VERSION:
+            logger.warning(
+                "%s publishes host-value contract version %r, and this idp_sdk reads "
+                "version %s; resolving it through CloudFormation",
+                host,
+                version,
+                SUPPORTED_CONTRACT_VERSION,
+            )
+            return None
+        revision_text = values.get(revision_name, "1")
+        try:
+            revision = int(revision_text)
+        except ValueError:
+            logger.warning(
+                "%s publishes %s=%r, which is not a whole number; resolving it "
+                "through CloudFormation",
+                host,
+                revision_name,
+                revision_text,
+            )
+            return None
+        if revision < MIN_CONTRACT_REVISION:
+            logger.info(
+                "%s publishes contract revision %d, before revision %d publishes the "
+                "values idp-cli reads; resolving it through CloudFormation",
+                host,
+                revision,
+                MIN_CONTRACT_REVISION,
+            )
+            return None
+        missing = sorted(name for name in value_names.values() if not values.get(name))
+        if missing:
+            logger.warning(
+                "%s publishes contract revision %d but not %s; resolving it through "
+                "CloudFormation rather than mixing the two sources",
+                host,
+                revision,
+                ", ".join(missing),
+            )
+            return None
+        self._contract_cache = {key: values[name] for key, name in value_names.items()}
+        return self._contract_cache
 
     def get_resources(self) -> Dict[str, str]:
         """
@@ -91,6 +281,19 @@ class StackInfo:
             return self._resources_cache
 
         logger.info(f"Discovering resources for stack: {self.stack_name}")
+
+        contract = self._contract_resources()
+        if contract is not None:
+            resources = dict(contract)
+            resources["SettingsParameter"] = f"{self.stack_name}-Settings"
+            self.source = SOURCE_PARAMETER_STORE
+            self._resources_cache = resources
+            logger.info(
+                "Resolved %s through its Parameter Store contract (%s/*)",
+                self.stack_name,
+                contract_parameter(self.stack_name, "").rstrip("/"),
+            )
+            return resources
 
         resources = {}
 
@@ -117,8 +320,13 @@ class StackInfo:
         # Get settings parameter name
         resources["SettingsParameter"] = f"{self.stack_name}-Settings"
 
+        self.source = SOURCE_CLOUDFORMATION
         self._resources_cache = resources
-        logger.info(f"Discovered {len(resources)} resources")
+        logger.info(
+            "Resolved %s through CloudFormation (%d resources)",
+            self.stack_name,
+            len(resources),
+        )
 
         return resources
 
@@ -228,9 +436,38 @@ class StackInfo:
         """
         Validate that stack exists and is in a usable state
 
+        A host that publishes the Parameter Store contract (see
+        :meth:`get_resources`) is valid unless CloudFormation names a stack of
+        that name in a status an operation cannot run against. When the stack
+        cannot be read (``cloudformation:DescribeStacks`` denied) or there is no
+        stack (a Terraform deployment without its label stack), the published
+        contract is what says the host exists.
+
         Returns:
             True if stack is valid, False otherwise
         """
+        if self._contract_resources() is not None:
+            try:
+                stacks = self.cfn.describe_stacks(StackName=self.stack_name).get(
+                    "Stacks", []
+                )
+            except Exception as error:  # noqa: BLE001 - read below
+                code = _error_code(error)
+                if code.startswith("AccessDenied") or (
+                    code == "ValidationError" and "does not exist" in str(error)
+                ):
+                    logger.debug(
+                        "No readable stack %s (%s); its Parameter Store contract "
+                        "says the host exists",
+                        self.stack_name,
+                        code,
+                    )
+                    return True
+                logger.error(f"Error validating stack: {error}")
+                return False
+            if not stacks:
+                return True
+            return stacks[0].get("StackStatus", "") in VALID_STACK_STATUSES
         try:
             response = self.cfn.describe_stacks(StackName=self.stack_name)
             stacks = response.get("Stacks", [])
@@ -241,14 +478,7 @@ class StackInfo:
             stack = stacks[0]
             status = stack.get("StackStatus", "")
 
-            # Valid statuses for operation
-            valid_statuses = [
-                "CREATE_COMPLETE",
-                "UPDATE_COMPLETE",
-                "UPDATE_ROLLBACK_COMPLETE",
-            ]
-
-            return status in valid_statuses
+            return status in VALID_STACK_STATUSES
 
         except Exception as e:
             logger.error(f"Error validating stack: {e}")
