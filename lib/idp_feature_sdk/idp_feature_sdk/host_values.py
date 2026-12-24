@@ -12,6 +12,10 @@ one String parameter each in AWS Systems Manager Parameter Store:
     /idp/<host name>/<Name>              one per name in CLIENT_VALUE_NAMES,
                                          for idp-cli and the SDK (revisions 2
                                          and 3)
+    /idp/<host name>/FeaturePlatformSimulatorControlEndpoint
+                                         SIMULATOR_CONTROL_ENDPOINT_NAME, for
+                                         idp-feature-cli, only when set
+                                         (revision 4)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -105,8 +109,9 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: ``ContractVersion`` (an installer of an earlier release refuses any version but
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
-#: The revision a host of this release publishes.
-CONTRACT_REVISION = "3"
+#: The revision a host of this release publishes. Revision 4 adds
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
+CONTRACT_REVISION = "4"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -149,6 +154,14 @@ RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
 #: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
 #: runner's state never removes it from those roles.
 RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
+#: ``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``: the marketplace
+#: simulator's IAM-authorized control endpoint (a Lambda function URL), from the
+#: host's parameter of the same name, which ``idp-feature-cli`` signs its simulator
+#: control calls for (``idp_feature_sdk.simulator_auth``). A contract value from
+#: revision 4, like ``HostDeploymentTool``: it has no export, no extension reads
+#: it, and a host publishes it only when the parameter is set, because a Parameter
+#: Store value cannot be empty. Read its absence as "no control endpoint".
+SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
 #: Every name under ``/idp/<host>/`` that is not a host value.
 CONTRACT_NAMES = (
     CONTRACT_VERSION_NAME,
@@ -157,6 +170,7 @@ CONTRACT_NAMES = (
     *CLIENT_VALUE_NAMES,
     RUNNER_STATE_BUCKET_NAME,
     RUNNER_PERMISSIONS_BOUNDARY_NAME,
+    SIMULATOR_CONTROL_ENDPOINT_NAME,
 )
 
 #: The extension template parameter that selects the source, and its values.

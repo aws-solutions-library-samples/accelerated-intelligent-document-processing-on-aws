@@ -1,0 +1,245 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Calling a simulator whose control routes sit behind an IAM-authorized endpoint.
+
+A marketplace simulator may serve ``/admin/*`` only through a Lambda function URL
+with ``AuthType: AWS_IAM`` (the host's ``FeaturePlatformSimulatorControlEndpoint``).
+These tests pin what the CLI sends there: SigV4 for service ``lambda`` in the
+URL's Region, TLS verified, no credential in any output, and the unsigned legacy
+path left exactly as it was for an older or local simulator.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import ssl
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Optional
+
+import pytest
+from botocore.credentials import Credentials
+from rich.console import Console
+
+from idp_feature_sdk import host_values, simulator_auth
+from idp_feature_sdk.cli import _seed_simulator_product
+from idp_feature_sdk.publisher import FeaturePublisher
+
+pytestmark = pytest.mark.unit
+
+FRONT_DOOR = "https://abc123def.lambda-url.us-west-2.on.aws/"
+PUBLIC = "https://1-2-3-4.nip.io"
+KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+SESSION_TOKEN = "fake-session-token"
+
+
+@dataclass
+class _Marketplace:
+    productCode: Optional[str] = "prod-demo"  # noqa: N815
+    pricingModel: Optional[str] = None  # noqa: N815
+    dimensions: list = field(default_factory=list)
+
+
+@dataclass
+class _Manifest:
+    displayName: str = "Demo Feature"  # noqa: N815
+    marketplace: _Marketplace = field(default_factory=_Marketplace)
+
+
+class _Resp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def read(self):
+        return b"{}"
+
+
+class _Session:
+    def get_credentials(self):
+        return Credentials(KEY_ID, "fake-secret-for-tests", SESSION_TOKEN)
+
+
+class _NoCredentials:
+    def get_credentials(self):
+        return None
+
+
+@pytest.fixture()
+def calls(monkeypatch):
+    seen: list = []
+
+    def fake_urlopen(req, timeout=None, context=None):
+        seen.append((req, context))
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _Session())
+    return seen
+
+
+def _refusing(code: int, body: dict):
+    def refuse(req, timeout=None, context=None):
+        raise urllib.error.HTTPError(
+            req.full_url, code, "Forbidden", {}, io.BytesIO(json.dumps(body).encode())
+        )
+
+    return refuse
+
+
+def test_function_url_region() -> None:
+    assert simulator_auth.function_url_region(FRONT_DOOR) == "us-west-2"
+    assert simulator_auth.function_url_region(PUBLIC) is None
+    assert simulator_auth.function_url_region("") is None
+    # Plain HTTP is never signed.
+    assert (
+        simulator_auth.function_url_region("http://abc.lambda-url.us-west-2.on.aws")
+        is None
+    )
+    # A host that only ends in the function URL domain is not one.
+    assert (
+        simulator_auth.function_url_region(
+            "https://abc.lambda-url.us-west-2.on.aws.example.com"
+        )
+        is None
+    )
+
+
+def test_the_host_key_is_the_contract_name() -> None:
+    assert (
+        simulator_auth.CONTROL_ENDPOINT_HOST_KEY
+        == host_values.SIMULATOR_CONTROL_ENDPOINT_NAME
+    )
+    assert host_values.SIMULATOR_CONTROL_ENDPOINT_NAME in host_values.CONTRACT_NAMES
+    assert host_values.CONTRACT_REVISION == "4"
+
+
+def test_sign_refuses_a_url_that_is_not_a_function_url(monkeypatch) -> None:
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _Session())
+    req = urllib.request.Request(PUBLIC + "/admin/products", data=b"{}")
+    with pytest.raises(simulator_auth.SimulatorAuthError):
+        simulator_auth.sign(req, "us-west-2")
+    assert req.get_header("Authorization") is None
+
+
+def test_the_front_door_gets_both_calls_signed_for_lambda(calls) -> None:
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC,
+        manifest=_Manifest(),
+        console=console,
+        control_endpoint=FRONT_DOOR,
+    )
+    assert [r.full_url for r, _ in calls] == [
+        "https://abc123def.lambda-url.us-west-2.on.aws/admin/products",
+        "https://abc123def.lambda-url.us-west-2.on.aws/admin/products/prod-demo/publish",
+    ]
+    for req, ctx in calls:
+        auth = req.get_header("Authorization")
+        assert auth.startswith(f"AWS4-HMAC-SHA256 Credential={KEY_ID}/")
+        assert "/us-west-2/lambda/aws4_request" in auth
+        assert req.get_header("X-amz-security-token") == SESSION_TOKEN
+        assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    # Nothing the signature is made of reaches the console.
+    text = console.export_text()
+    signature = calls[0][0].get_header("Authorization").rsplit("Signature=", 1)[1]
+    assert SESSION_TOKEN not in text and signature not in text
+
+
+def test_without_a_front_door_the_legacy_call_is_unchanged(calls) -> None:
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC, manifest=_Manifest(), console=Console(quiet=True)
+    )
+    assert calls[0][0].full_url == PUBLIC + "/admin/products"
+    assert calls[0][0].get_header("Authorization") is None
+    assert calls[0][1].verify_mode == ssl.CERT_NONE
+
+
+def test_a_control_endpoint_that_is_not_a_function_url_is_used_unsigned(
+    calls,
+) -> None:
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC,
+        manifest=_Manifest(),
+        console=console,
+        control_endpoint="http://localhost:8443",
+    )
+    assert calls[0][0].full_url == "http://localhost:8443/admin/products"
+    assert calls[0][0].get_header("Authorization") is None
+    assert "sent unsigned" in console.export_text()
+
+
+def test_the_public_endpoints_refusal_names_the_fix(monkeypatch) -> None:
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        _refusing(403, {"__type": simulator_auth.CONTROL_REFUSAL_TYPE}),
+    )
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC, manifest=_Manifest(), console=console
+    )
+    text = console.export_text()
+    assert simulator_auth.CONTROL_ENDPOINT_ENV in text
+    assert simulator_auth.CONTROL_ENDPOINT_HOST_KEY in text
+
+
+def test_a_refused_signed_call_names_the_missing_grant(monkeypatch) -> None:
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _Session())
+    monkeypatch.setattr(urllib.request, "urlopen", _refusing(403, {}))
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC,
+        manifest=_Manifest(),
+        console=console,
+        control_endpoint=FRONT_DOOR,
+    )
+    assert "lambda:InvokeFunctionUrl" in console.export_text()
+
+
+def test_no_credentials_skip_the_seed_without_sending_anything(monkeypatch) -> None:
+    sent: list = []
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda req, **_k: sent.append(req) or _Resp()
+    )
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _NoCredentials())
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC,
+        manifest=_Manifest(),
+        console=console,
+        control_endpoint=FRONT_DOOR,
+    )
+    assert sent == []
+    assert "No AWS credentials" in console.export_text()
+
+
+def test_the_control_endpoint_can_come_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv(simulator_auth.CONTROL_ENDPOINT_ENV, FRONT_DOOR)
+    assert simulator_auth.control_endpoint_from_env() == FRONT_DOOR.rstrip("/")
+    monkeypatch.setenv(simulator_auth.CONTROL_ENDPOINT_ENV, "  ")
+    assert simulator_auth.control_endpoint_from_env() is None
+
+
+@pytest.mark.parametrize(
+    ("url", "signed"),
+    [(FRONT_DOOR, True), ("http://localhost:8080", False)],
+)
+def test_register_with_simulator_signs_only_a_function_url(
+    calls, tmp_path, url, signed
+) -> None:
+    publisher = FeaturePublisher(tmp_path, console=Console(quiet=True))
+    publisher._register_with_simulator(
+        simulator_url=url, product_code="prod-demo", manifest=_Manifest()
+    )
+    (req, _ctx) = calls[0]
+    assert req.full_url == url.rstrip("/") + "/admin/products"
+    assert (req.get_header("Authorization") is not None) is signed

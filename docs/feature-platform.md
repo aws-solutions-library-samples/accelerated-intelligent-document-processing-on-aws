@@ -63,6 +63,35 @@ created), regardless of the above.
 | `''` *(default)* | Calls go to real AWS Marketplace. |
 | `https://…` | Base URL of a marketplace-simulator. Used for the buyer-console redirect **and** as the endpoint override for the emulated AWS APIs (`AWS_ENDPOINT_URL_MARKETPLACE_AGREEMENT` / `…_MARKETPLACE_ENTITLEMENT_SERVICE`), so a simulator can back either mode. |
 
+### A simulator with an IAM-authorized control endpoint
+
+A simulator can serve its control routes (`/admin/*` and `/buyer/*`) only through
+a separate **control endpoint**: a Lambda function URL with `AuthType: AWS_IAM`.
+Its public endpoint then answers those routes with HTTP 403 and
+`{"__type": "ControlPlaneNotServedHere"}`. Two optional parameters, next to
+`FeaturePlatformSimulatorEndpoint`, point the host at it:
+
+| Parameter | Terraform variable | Value |
+|---|---|---|
+| `FeaturePlatformSimulatorControlEndpoint` | `feature_platform_simulator_control_endpoint` | The control endpoint's function URL, `https://<url-id>.lambda-url.<region>.on.aws/`. Nothing else is accepted. |
+| `FeaturePlatformSimulatorControlFunctionArn` | `feature_platform_simulator_control_function_arn` | The ARN of the function behind that URL, with its alias qualifier when the URL is on an alias. Required with the endpoint, and refused without it. |
+
+When both are set, the **Unsubscribe** call (`/admin/entitlements/expire`) goes to
+the control endpoint with a SigV4 signature for service `lambda`, made with the
+Feature Platform resolver role. That role is then granted `lambda:InvokeFunctionUrl`
+and `lambda:InvokeFunction` on that one function ARN and nothing else; with the
+parameters empty it holds no Lambda invoke permission at all. For a function in
+another account, that account must also allow the role in the function's resource
+policy. The host publishes the endpoint as
+`/idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint` (host contract
+revision 4), and `idp-feature-cli` signs its own simulator calls for it (see
+[Seeding a simulator with an IAM-authorized control endpoint](feature-platform-developer-guide.md#seeding-a-simulator-with-an-iam-authorized-control-endpoint)).
+
+With both parameters empty, the default, every call goes to
+`FeaturePlatformSimulatorEndpoint` unsigned, as before. The resolver role is shared
+by the Feature Platform's API resolver functions, so each of them holds the grant
+while it is configured, although only Unsubscribe uses it.
+
 The marketplace simulator is **not** bundled with the open-source distribution.
 It is shipped separately and can be bolted onto a running stack with no rebuild.
 See [Simulator fidelity contract](feature-platform-developer-guide.md#simulator-fidelity-contract)
