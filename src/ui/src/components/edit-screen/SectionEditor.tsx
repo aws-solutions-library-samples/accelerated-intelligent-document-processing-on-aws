@@ -57,6 +57,7 @@ import {
   introducedViolations,
   removeListItem,
   shiftCreated,
+  type ListRemoval,
   type StructureEditing,
   type ValuePath,
   type StructureViolation,
@@ -547,6 +548,7 @@ const SectionEditor = ({
       setError(null);
       setStructureError(null);
       createdPaths.current = [];
+      removals.current = [];
       setActiveFieldGeometry(null);
       try {
         const loaded = await loadRef.current(selectedSection.sectionId);
@@ -680,6 +682,7 @@ const SectionEditor = ({
   // What Add item, Add field and the null fill made since the section was loaded or
   // saved, so the save gives typed text in them its schema type (coerceFilledValues).
   const createdPaths = useRef<ValuePath[]>([]);
+  const removals = useRef<ListRemoval[]>([]);
   const latestData = useRef(localData);
   latestData.current = localData;
   const structureEditing = useMemo<StructureEditing | null>(() => {
@@ -693,6 +696,9 @@ const SectionEditor = ({
       latestData.current = next;
       if (created) createdPaths.current = [...createdPaths.current, created];
       setLocalData(next);
+      // The controls are offered under a filter only on a section with no fields; once
+      // an edit gives it some, show them all, or the new value and the controls vanish.
+      setFilterMode('none');
     };
     const listAt = (path: ValuePath): unknown[] => {
       let node: unknown = latestData.current?.inference_result ?? latestData.current?.inferenceResult;
@@ -705,6 +711,7 @@ const SectionEditor = ({
       addItem: (path) => apply((d) => addListItem(d, classSchema, path), [...path, listAt(path).length]),
       removeItem: (path, index) => {
         createdPaths.current = shiftCreated(createdPaths.current, path, index);
+        removals.current = [...removals.current, { path, index }];
         apply((d) => removeListItem(d, path, index));
       },
       addField: (path, field) => apply((d) => addField(d, classSchema, path, field), [...path, field]),
@@ -750,7 +757,10 @@ const SectionEditor = ({
         const irKey = base.inference_result === undefined && base.inferenceResult !== undefined ? 'inferenceResult' : 'inference_result';
         const pick = (d: Record<string, unknown>) => d.inference_result ?? d.inferenceResult ?? {};
         if (base[irKey] !== undefined)
-          checked = { ...base, [irKey]: coerceFilledValues(classSchema, pick(loaded), base[irKey], createdPaths.current) };
+          checked = {
+            ...base,
+            [irKey]: coerceFilledValues(classSchema, pick(loaded), base[irKey], createdPaths.current, removals.current),
+          };
         const problems = introducedViolations(classSchema, pick(loaded), pick(checked));
         if (problems.length > 0) {
           setStructureError(
@@ -773,6 +783,7 @@ const SectionEditor = ({
       setLocalData(saved);
       setOriginalJson(JSON.stringify(saved, null, 2));
       createdPaths.current = [];
+      removals.current = [];
       if (onSaved) onSaved(selectedSection.sectionId);
       return true;
     } catch (err) {
@@ -810,6 +821,7 @@ const SectionEditor = ({
   const handleDiscard = () => {
     setStructureError(null);
     createdPaths.current = [];
+    removals.current = [];
     protectedValues.reset();
     if (originalJson !== null) {
       setLocalData(JSON.parse(originalJson));

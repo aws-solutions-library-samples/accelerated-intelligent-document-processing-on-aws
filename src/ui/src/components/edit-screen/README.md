@@ -182,8 +182,11 @@ pin that they do not set it.
   `coerceFilledValues` turns text into a number or boolean where the schema types the
   field so and the text reads as one, but only in values the controls created and in
   fields that were empty when loaded. The editor keeps the created paths in a ref,
-  moved up by `shiftCreated` as items above them are removed, and clears them on load,
-  discard and save.
+  moved up by `shiftCreated` as items above them are removed, and the removals
+  themselves, so a value is compared with where its row was when loaded; it clears both
+  on load, discard and save. A structure edit also sets Show Fields back to all fields:
+  the controls are offered under a filter only on a section with no fields, and the
+  first value added would otherwise hide them.
 - **Notes.** While a Show Fields filter hides the controls, or the section's class
   schema cannot be read (the labelling profile is loading, out of the user's
   `allowedConfigVersions`, or lacks the class), a line in the Visual Editor says so.

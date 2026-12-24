@@ -210,6 +210,20 @@ describe('SectionEditor structure edits', () => {
     expect(document.body.textContent).not.toContain('are shown when Show Fields is set to All fields');
   });
 
+  it('keeps the controls and the new field in view after the first edit to an empty section opened filtered', async () => {
+    const { ctx } = await setup({ defaultFilter: 'confidence-alerts' }, { document_class: { type: 'Invoice' }, inference_result: {} });
+    const menu = () =>
+      createWrapper(document.body)
+        .findAllButtonDropdowns()
+        .find((d) => d.findNativeButton().getElement().getAttribute('aria-label') === 'Add a field to Document Data');
+    act(() => menu()!.openDropdown());
+    act(() => menu()!.findItemById('InvoiceNumber')!.click());
+    expect(ctx().data!.inference_result).toEqual({ InvoiceNumber: null });
+    // The section now has a field: the filter was cleared, so it and Add field stay.
+    expect(document.querySelector('[data-field-path="InvoiceNumber"]')).not.toBeNull();
+    expect(menu()).toBeDefined();
+  });
+
   it('fills in a section that has no inference_result at all', async () => {
     const { ctx } = await setup({}, { document_class: { type: 'Invoice' } });
     act(() => button('Add the fields of Document Data')!.click());

@@ -239,4 +239,18 @@ describe('structure edits', () => {
     const next = addListItem(data, INVOICE, ['LineItems']);
     expect((next.explainability_info as Record<string, unknown>[])[0]).toEqual({ LineItems: [{ Description: { confidence: 0.1 } }] });
   });
+
+  it('compares a row that moved up after a removal with its own loaded value', () => {
+    const before = {
+      LineItems: [
+        { Description: 'A', Amount: null },
+        { Description: 'B', Amount: '007' },
+      ],
+    };
+    // Row 0 (whose Amount was null) removed: row 1 moves to index 0, untouched.
+    const after = { LineItems: [{ Description: 'B', Amount: '007' }] };
+    expect(coerceFilledValues(INVOICE, before, after, [], [{ path: ['LineItems'], index: 0 }])).toEqual(after);
+    // Without the removal, index 0 reads row A's null and the value would be retyped.
+    expect(coerceFilledValues(INVOICE, before, after)).toEqual({ LineItems: [{ Description: 'B', Amount: 7 }] });
+  });
 });

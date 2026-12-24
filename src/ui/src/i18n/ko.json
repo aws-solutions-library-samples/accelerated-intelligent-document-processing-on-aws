@@ -8920,12 +8920,12 @@
     "sourceHash": "456a95e86209d1fc"
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
-    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
-    "sourceHash": "5a300e6a35dfe8dc"
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 아래 컨트롤이나 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
+    "sourceHash": "92fb988ac944c422"
   },
   "editScreen.testSetSlots.emptyHintSingle": {
-    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하거나, <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
-    "sourceHash": "32de7303c33243f8"
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하거나, 아래 컨트롤이나 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
+    "sourceHash": "e57f01c1fc0cb5b4"
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "message": "이 섹션에는 문서 클래스가 없어 추출에 사용할 스키마가 없으므로 필드가 없습니다. 먼저 페이지 그룹화 편집에서 클래스를 설정하세요. 그 전에 다시 추출하면 아무것도 생성되지 않습니다.",

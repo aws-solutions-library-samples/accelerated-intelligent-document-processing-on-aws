@@ -1836,6 +1836,8 @@ const FormFieldRenderer = memo<Record<string, any>>(
       case 'null': {
         // An empty group or list the class schema describes is filled in from it.
         const nullFill = structure ? nullFillKind(structure.schema, path) : null;
+        // The section's own fields are named as their heading reads, in the user's language.
+        const nullFillLabel = path.length === 0 ? intl.formatMessage(messages.rootHeading) : fieldKey;
         // Handle null values - make them editable like other field types
         return (
           <div
@@ -2002,8 +2004,8 @@ const FormFieldRenderer = memo<Record<string, any>>(
                             iconName="add-plus"
                             ariaLabel={
                               nullFill === 'list'
-                                ? intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })
-                                : intl.formatMessage(messages.fillFieldsAriaLabel, { label: fieldKey })
+                                ? intl.formatMessage(messages.addItemAriaLabel, { label: nullFillLabel })
+                                : intl.formatMessage(messages.fillFieldsAriaLabel, { label: nullFillLabel })
                             }
                             onClick={() => structure.fill(path)}
                           >

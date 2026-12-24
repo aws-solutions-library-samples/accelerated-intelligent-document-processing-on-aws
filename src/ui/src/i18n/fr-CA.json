@@ -8920,12 +8920,12 @@
     "sourceHash": "456a95e86209d1fc"
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
-    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
-    "sourceHash": "5a300e6a35dfe8dc"
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "92fb988ac944c422"
   },
   "editScreen.testSetSlots.emptyHintSingle": {
-    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
-    "sourceHash": "32de7303c33243f8"
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "e57f01c1fc0cb5b4"
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "message": "Cette section n’a pas de classe de document, il n’y a donc aucun schéma selon lequel extraire — c’est pourquoi elle n’a pas de champs. Définissez d’abord sa classe dans Modifier le regroupement de pages; réextraire avant cela ne produira rien.",

@@ -310,22 +310,34 @@ export const fillNull = (data: Json, root: Json, path: ValuePath): Json => {
  * schema's type: a number for a `number` or `integer` field and a boolean for a
  * `boolean` one, where the text reads as one. The editor's input for an empty field
  * stores text, so without this a line item added and filled in would save its amounts
- * as strings. A field counts as empty when the loaded value at its path is absent or
- * `null`, or when it is under a path in `created` (what Add item, Add field and the
- * null fill made, kept up to date by `shiftCreated` as items are removed), which is how
- * an item added after another was removed is recognised although its index held a
- * value when loaded. Other values are left as they are.
+ * as strings. A field counts as empty when it is under a path in `created` (what Add
+ * item, Add field and the null fill made, kept up to date by `shiftCreated` as items
+ * are removed), or when its loaded value is absent or `null`. The loaded value is read
+ * where the item was when the section loaded, undoing `removals` (in order), so a row
+ * that moved up after a removal is compared with itself rather than with the row it
+ * replaced. Other values are left as they are.
  */
-export const coerceFilledValues = (root: Json | null, before: unknown, after: unknown, created: ValuePath[] = []): unknown => {
+export const coerceFilledValues = (
+  root: Json | null,
+  before: unknown,
+  after: unknown,
+  created: ValuePath[] = [],
+  removals: ListRemoval[] = [],
+): unknown => {
   if (!root) return after;
+  const samePath = (a: ValuePath, b: ValuePath) => a.length === b.length && a.every((seg, i) => seg === b[i]);
   const isCreated = (path: ValuePath): boolean =>
     created.some((prefix) => prefix.length <= path.length && prefix.every((seg, i) => seg === path[i]));
+  // Where item `i` of the list at `path` was when the section loaded: each removal,
+  // undone newest first, moves the items at or after it back down one.
+  const loadedIndex = (path: ValuePath, i: number): number =>
+    removals.reduceRight((j, r) => (samePath(r.path, path) && j >= r.index ? j + 1 : j), i);
   const walk = (val: unknown, prev: unknown, node: Json | null, path: ValuePath, depth: number): unknown => {
     if (!node || depth > 12) return val;
     const n = resolve(node, root);
     if (Array.isArray(val)) {
       const items = n.items && typeof n.items === 'object' && !Array.isArray(n.items) ? (n.items as Json) : null;
-      return val.map((item, i) => walk(item, Array.isArray(prev) ? prev[i] : undefined, items, [...path, i], depth + 1));
+      return val.map((item, i) => walk(item, Array.isArray(prev) ? prev[loadedIndex(path, i)] : undefined, items, [...path, i], depth + 1));
     }
     if (isPlainObject(val)) {
       const props = (n.properties as Json | undefined) ?? {};
@@ -431,6 +443,12 @@ export interface StructureEditing {
   removeItem: (path: ValuePath, index: number) => void;
   addField: (path: ValuePath, field: string) => void;
   fill: (path: ValuePath) => void;
+}
+
+/** One item removed from a list, in the coordinates of the list at the time. */
+export interface ListRemoval {
+  path: ValuePath;
+  index: number;
 }
 
 /** The created paths after item `index` of the list at `listPath` is removed: that item's go, later ones move up. */
