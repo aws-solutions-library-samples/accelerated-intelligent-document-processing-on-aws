@@ -277,3 +277,130 @@ def test_without_a_findings_list_an_unreadable_stack_raises():
 
     with pytest.raises(_ClientError):
         stack_crawlers(Cfn(), "S1")
+
+
+#: A ``terraform show -json`` state holding the module's crawler, an awscc crawler
+#: of a module up to 0.6.18, and a data source of the same type, which is not one.
+CRAWLER_STATE = {
+    "values": {
+        "root_module": {
+            "child_modules": [
+                {
+                    "resources": [
+                        {
+                            "address": "aws_glue_crawler.document_sections",
+                            "mode": "managed",
+                            "type": "aws_glue_crawler",
+                            "values": {"name": "tfidp-DocumentSectionsCrawler"},
+                        },
+                        {
+                            "address": "awscc_glue_crawler.old",
+                            "mode": "managed",
+                            "type": "awscc_glue_crawler",
+                            "values": {"name": "tfidp-old-crawler"},
+                        },
+                        {
+                            "address": "data.aws_glue_crawler.other",
+                            "mode": "data",
+                            "type": "aws_glue_crawler",
+                            "values": {"name": "not-ours"},
+                        },
+                    ]
+                }
+            ]
+        }
+    }
+}
+
+
+def test_state_crawlers_reads_managed_crawlers_of_both_types():
+    from idp_sdk._core.terraform_deploy import _state_resources
+
+    assert glue_crawlers.state_crawlers(_state_resources(CRAWLER_STATE)) == [
+        "tfidp-DocumentSectionsCrawler",
+        "tfidp-old-crawler",
+    ]
+
+
+def _terraform_runner(events: List[str], glue: "FakeGlue"):
+    class Runner:
+        def __init__(self, binary, directory):
+            pass
+
+        def init(self):
+            pass
+
+        def show_state(self):
+            return CRAWLER_STATE
+
+        def state_list(self):
+            return []
+
+        def state_rm(self, addresses):
+            pass
+
+        def destroy(self):
+            events.append(f"destroy:{glue.states['tfidp-DocumentSectionsCrawler']}")
+
+    return Runner
+
+
+def _patch_terraform(monkeypatch, runner):
+    from idp_sdk._core import terraform_deploy as tf
+
+    monkeypatch.setattr(tf, "TerraformRunner", runner)
+    monkeypatch.setattr(tf, "verify_state_backend", lambda *a: None)
+    monkeypatch.setattr(tf, "check_local_module_present", lambda d: None)
+    monkeypatch.setattr(tf, "read_manifest_from_dir", lambda d: {})
+    monkeypatch.setattr(tf, "state_buckets", lambda *a, **k: [])
+
+
+def test_delete_terraform_stops_crawlers_before_destroy(monkeypatch, tmp_path):
+    """Through the real ``delete_terraform``: a running crawler in the state is
+    stopped, and READY, before ``terraform destroy`` runs (#2774's stop, on the
+    Terraform path)."""
+    import boto3
+
+    from idp_sdk import IDPClient
+
+    (tmp_path / "main.tf").write_text("# Managed by idp-cli\n")
+    events: List[str] = []
+    glue = FakeGlue({"tfidp-DocumentSectionsCrawler": "RUNNING"})
+    _patch_terraform(monkeypatch, _terraform_runner(events, glue))
+    # The knowledge base quiesce gets clients it never calls: the state has no
+    # schedule and no data source.
+    monkeypatch.setattr(
+        boto3, "client", lambda s, **kw: glue if s == "glue" else object()
+    )
+    monkeypatch.setattr(glue_crawlers.time, "sleep", _no_sleep)
+
+    IDPClient(stack_name="tfidp", region="us-west-2").stack.delete_terraform(
+        terraform_dir=str(tmp_path)
+    )
+    assert glue.stops == ["tfidp-DocumentSectionsCrawler"]
+    assert events == ["destroy:READY"]
+
+
+def test_delete_terraform_destroys_when_crawlers_cannot_be_stopped(
+    monkeypatch, tmp_path
+):
+    import boto3
+
+    from idp_sdk import IDPClient
+
+    (tmp_path / "main.tf").write_text("# Managed by idp-cli\n")
+    events: List[str] = []
+    glue = FakeGlue({"tfidp-DocumentSectionsCrawler": "RUNNING"})
+    _patch_terraform(monkeypatch, _terraform_runner(events, glue))
+
+    def client(service, **kw):
+        if service == "glue":
+            raise RuntimeError("no glue")
+        return object()
+
+    monkeypatch.setattr(boto3, "client", client)
+
+    IDPClient(stack_name="tfidp", region="us-west-2").stack.delete_terraform(
+        terraform_dir=str(tmp_path)
+    )
+    assert events == ["destroy:RUNNING"]
