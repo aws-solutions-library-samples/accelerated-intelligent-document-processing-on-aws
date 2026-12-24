@@ -1100,7 +1100,15 @@ entries:
       GENAIIDP-* Lambda in extraction.model_lambda_hook_arn instead of to Bedrock
       (LambdaHookModel); when the profile is hook-only
       (model_routing.require_lambda_hook) any other model is refused before the
-      agent is built.
+      agent is built. With extraction.agentic.correction_pass on, a sharded
+      section's merge runs this agent once more, as the correction pass
+      (ExtractionService._run_correction_pass): its prompt holds the section's
+      OCR text, the class schema, the merged result and the conflicts the merge
+      recorded, view_image may open at most six pages, table parsing is off, and
+      its reply is a list of corrections that changes the section's result only
+      after correction_pass.apply_corrections rejects any that would remove a
+      value, replace a row or name a path the result lacks, and the corrected
+      result validates against the class's transport model.
     roles: [ExtractionFunction, ShardRuntimeFunction]
     reads: [this_document, configuration_profiles]
     inputs: [document_content, document_attributes, configuration]

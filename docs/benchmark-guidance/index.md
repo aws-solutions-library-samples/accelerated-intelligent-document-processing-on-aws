@@ -24,24 +24,30 @@ it on your own documents ([Measure, Tune, Re-measure](../measure-tune-remeasure.
 Change only what a row names, starting from the [baseline setup](#baseline-setup) that
 most of these benchmarks also start from. Each row repeats the finding of the benchmark
 it links to, measured on that benchmark's dataset, release and models, and names that
-release. All of them were measured in Pipeline mode, in us-east-1, in November 2026.
+release. Those on 0.6.15 builds were measured in us-east-1 in November 2026, and those on
+0.7.1.dev1 (`a78e7ec`) in us-west-2 in December 2026.
 
 | Your documents | Start from | What the benchmark measured | Benchmark and release |
 |---|---|---|---|
-| One form per file with a fixed layout, such as W-2 forms or bank checks | Textract with Layout only (`ocr.features`); single-pass extraction with Claude Haiku 5.5, reading the page image as well as the OCR text | Layout only got every field right on 82% of W-2 forms, against 55% with tables, layout and signatures, for the lowest cost. OCR text alone scored lowest on W-2 forms and bank checks (W-2s 0.91 against 0.997; checks 0.89 against 0.994). | [DG-06](digitization.md#textract-features), [EX-06](extraction.md#document-modality); 0.6.15.dev1 |
-| Invoices or receipts with up to about 100 line items | Textract with Layout only at 300 DPI; single-pass extraction (`extraction.mode: simple`) with Claude Haiku 5.5 | No model got a measurably higher weighted accuracy on RealKIE invoices, and Claude Haiku 5.5 cost the least: $23 per 1,000 invoices, against $59 to $601 for the other Claude, OpenAI and xAI models. Below about 100 line items, single-pass scored as well as agentic extraction or better. | [EX-02](extraction.md#extraction-model), [EX-01](extraction.md#agentic-or-single-pass-extraction), [DG-04](digitization.md#page-resolution); 0.6.15.dev1 |
+| One form per file with a fixed layout, such as W-2 forms or bank checks | Textract with Layout only (`ocr.features`); single-pass extraction with Claude Haiku 5.5, reading the page image as well as the OCR text | Layout only got every field right on 80% of W-2 forms, against 55% with tables, layout and signatures, for the lowest cost. OCR text alone scored lowest on W-2 forms and bank checks (W-2s 0.92 against 0.998; checks 0.89 against 0.993). | [DG-06](digitization.md#textract-features), [EX-06](extraction.md#document-modality); 0.7.1.dev1 (`a78e7ec`) |
+| Invoices or receipts with up to about 100 line items | Textract with Layout only at 300 DPI; single-pass extraction (`extraction.mode: simple`) with Claude Haiku 5.5 | No model got a measurably higher weighted accuracy on RealKIE invoices, and Claude Haiku 5.5 cost the least: $22 per 1,000 invoices, against $39 to $692 for the other models. 200 and 150 DPI scored no better than 300 DPI. Below about 100 line items, single-pass scored as well as agentic extraction or better. | [EX-02](extraction.md#extraction-model), [DG-04](digitization.md#page-resolution): 0.7.1.dev1 (`a78e7ec`); [EX-01](extraction.md#agentic-or-single-pass-extraction): 0.6.15.dev1 |
 | Long lists: invoices with more than about 100 line items, or statements with hundreds of rows | Agentic extraction (`extraction.mode: advanced`) with Claude Haiku 5.5. Leave table parsing off for real invoices; on clean, regular tables, try it on | Above about 100 line items, single-pass got almost no line items right on RealKIE invoices, and agentic extraction got 44% to 79%. On synthetic statements, single-pass dropped rows from 400 rows (64% of rows at 400, 2% at 1,600), and agentic extraction returned every row with table parsing on. On 18 long real invoices, table parsing scored no better (line-item score 52% against 56%) and cost more. | [EX-01](extraction.md#agentic-or-single-pass-extraction), [EX-07](extraction.md#deterministic-table-parsing): 0.6.15.dev1; [EX-08](extraction.md#long-lists): `0.6.15-develop-d1be93f+fixes-2034-2035-2036` |
 | Files that hold several documents (packets of 5 to 20 pages) | Holistic classification with Claude Haiku 5.5, reading the OCR text only | 88% of sections exactly right from the text alone, against 75% with page images as well, for $2.58 against $26 of classification per 1,000 packets. Claude Sonnet 5.5, holistic, got 91% on 20 packets for $201. | [SC-02](splitting-and-classification.md#page-images-in-the-classification-prompt): `0.6.15-develop-d1be93f+fixes-2034-2035-2036`; [SC-11](splitting-and-classification.md#holistic-or-page-by-page-classification): 0.6.15.dev1 |
 | Long packets of 30 to 60 pages | Holistic classification with Claude Haiku 5.5 and a 10-page window (`window_pages`) | 67% of sections exactly right, against 62% with the default 20 pages, for $39 against $103 of classification per 1,000 packets. | [SC-04](splitting-and-classification.md#holistic-window-size-on-long-packets), [SC-14](splitting-and-classification.md#long-or-short-packets); `0.6.15-develop-d1be93f+fixes-2034-2035-2036` |
-| Values that people review when confidence is low | Confidence scored in a separate pass, with Claude Haiku 5.5 | Reviewing the 30% of values it was least sure of found 2.4 times as many wrong values as a random 30%, as many as Claude Sonnet 5.5, for a fifth of the cost. Amazon Nova Lite did worse than a random review (0.6 times). | [CF-02](confidence-assessment.md#scoring-model), [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.6.15.dev1 |
-| Values nobody reviews by confidence | Confidence assessment off | Accuracy stayed the same and cost fell 13% to 28%. | [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.6.15.dev1 |
-| The lowest cost for the accuracy | Claude Haiku 5.5 extraction, Textract with Layout only, confidence off | $21 per 1,000 invoices, against $135 for the default, at the same weighted accuracy. Scoring confidence with Claude Haiku 5.5 raised it to $28. | [TU-04](token-use.md#lowest-cost-configuration); 0.6.15.dev1 |
+| Values that people review when confidence is low | Confidence scored in a separate pass, with Claude Haiku 5.5 | Reviewing the 30% of values it was least sure of found 2.6 times as many wrong values as a random 30%, as many as Claude Sonnet 5.5 and 5.6, for a fifth of the cost. Amazon Nova Lite did no better than a random review (1.0 times). | [CF-02](confidence-assessment.md#scoring-model), [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.7.1.dev1 (`a78e7ec`) |
+| Values nobody reviews by confidence | Confidence assessment off | Accuracy stayed the same and cost fell 13% to 33%. | [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.7.1.dev1 (`a78e7ec`) |
+| The lowest cost for the accuracy | Claude Haiku 5.5 extraction, Textract with Layout only, confidence off | $21 per 1,000 invoices, against $147 for the default, at the same weighted accuracy. Scoring confidence with Claude Haiku 5.5 raised it to $29. | [TU-04](token-use.md#lowest-cost-configuration); 0.7.1.dev1 (`a78e7ec`) |
+| You want an AWS managed service to read and extract (Blueprint mode) | Pipeline mode as in the rows above; if you choose Blueprint mode, compare both services on your documents | On RealKIE invoices both services scored within the noise of Pipeline mode (0.78 against 0.79) for $162 against $22 per 1,000 invoices. On W-2 forms Textract Insights scored as Pipeline mode did and Bedrock Data Automation lower (0.95 against 1.00), each for $40 against $8 per 1,000 forms. | [EX-16](extraction.md#blueprint-mode); 0.7.1.dev1 (`a78e7ec`) |
+
+How long a document takes and how many pages a stack processes per minute are on
+[Latency and throughput](token-use.md#latency-and-throughput) (TU-06).
 
 The rows are starting points, not guarantees. Most extraction rows rest on one kind of
-document, RealKIE-FCC-Verified invoices, and Blueprint mode, handwritten forms and
-packets with field ground truth are not covered (see [Limits](#limits)). A result holds
-for the release and models it names, and the costs are on-demand us-east-1 prices from
-the date each page states.
+document, RealKIE-FCC-Verified invoices; Blueprint mode is compared with Pipeline mode in
+one benchmark only, and handwritten forms and packets with field ground truth are not
+covered (see [Limits](#limits)). A result holds
+for the release and models it names, and the costs are the on-demand prices in
+`config_library/pricing.yaml` as of the date each page states.
 
 ## Benchmark process
 
@@ -67,11 +73,19 @@ the date each page states.
    and [Confidence Calibration Metrics](../test-studio.md#confidence-calibration-metrics) for
    confidence.
 5. **Cost and time.** Cost comes from each document's metered tokens and requests, priced at
-   on-demand us-east-1 rates from [config_library/pricing.yaml](../../config_library/pricing.yaml).
+   the on-demand rates in [config_library/pricing.yaml](../../config_library/pricing.yaml).
    Time is the median per document.
 6. **Comparison.** Each table reports the mean over the runs with two standard errors. A
    difference counts as measurable only when it exceeds twice the combined standard error.
    Each result names its release, month and region, and the results file behind it.
+7. **A Finding names the results it was written for.** After **Finding** come the release
+   and month it was written for and a fingerprint of the results it rests on: `data`,
+   then `sha256:` and 12 hexadecimal digits. The fingerprint is a hash of the measured figures in the
+   benchmark's results file under
+   [benchmarks/results/guidance/](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/benchmarks/results/guidance).
+   When a benchmark is measured again, its tables show the new results at once. Until
+   someone has checked the Finding against them, it says it has not yet been re-confirmed
+   on the new results.
 
 ## Baseline setup
 
@@ -79,7 +93,9 @@ Most benchmarks start from the same configuration: Amazon Textract with Layout o
 holistic classification reading the page text and images; single-pass extraction; and
 confidence scored in a separate pass, all with Claude Haiku 5.5 and no escalation.
 Many of them also extract with structured output (`extraction.structured_output.enabled`,
-see [Schema enforcement](../schema-enforcement.md)), measured on a pre-release build of it.
+see [Schema enforcement](../schema-enforcement.md)). The benchmarks measured on a 0.6.15
+build ran a pre-release build of structured output; those measured on the 0.7.1
+development build ran the shipped setting. Each benchmark names its build.
 On W-2 forms structured output does not apply, because the W-2 schema exceeds its limits, so
 extraction there uses the schema in the prompt. A few benchmarks, such as `EX-01` and `TU-04`, start from each dataset's own
 [preset](../../config_library/unified/README.md) instead, and say so.
@@ -112,7 +128,8 @@ A benchmark shows:
 - **Every cost.** Some costs are floors. Claude Haiku 5.5 bills a prompt over 100,000 tokens
   at a higher long-context rate, which we can't price for agentic extraction's calls, and a
   retried AWS Lambda attempt is billed without being metered.
-- **Coverage.** The benchmarks cover Pipeline mode, not Blueprint mode. Most extraction results
+- **Coverage.** The benchmarks cover Pipeline mode; Blueprint mode is compared with it in one
+  benchmark, [EX-16](extraction.md#blueprint-mode). Most extraction results
   come from [RealKIE-FCC-Verified](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified)
   invoices, real documents with checked ground truth but one kind of document. Handwritten
   forms and packets with field ground truth are not covered yet.
