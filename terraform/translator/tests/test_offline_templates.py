@@ -563,6 +563,35 @@ def test_a_permission_granted_to_a_role_survives_the_role_being_replaced(
     assert not problems, problems[:20]
 
 
+def test_every_function_url_caller_keeps_both_invoke_actions(standard_module):
+    """The Lambda guide requires lambda:InvokeFunctionUrl and lambda:InvokeFunction
+    for an AWS_IAM function URL caller. scripts/tests/test_function_url_invoke_grants.py
+    holds that in the templates; this holds it in the generated module, for every
+    statement naming the function behind an aws_lambda_function_url."""
+    checked = 0
+    problems = []
+    for module in _modules(standard_module):
+        text = _module_text(module)
+        targets = re.findall(
+            r'^resource "aws_lambda_function_url" "\w+" \{\n'
+            r"\s*function_name\s+= aws_lambda_function\.(\w+)\.function_name",
+            text,
+            re.M,
+        )
+        for target in targets:
+            for m in re.finditer(
+                r'"Action"\s+= (\[[^\]]*\]|"[^"]*")\n\s*"Resource"\s+= '
+                rf"aws_lambda_function\.{target}\.arn\n",
+                text,
+            ):
+                checked += 1
+                actions = set(re.findall(r'"(lambda:[A-Za-z*]+)"', m.group(1)))
+                if actions != {"lambda:InvokeFunction", "lambda:InvokeFunctionUrl"}:
+                    problems.append(f"{module.name}: {target}: {sorted(actions)}")
+    assert checked, "no function URL caller found in the generated module"
+    assert not problems, problems
+
+
 # ------------------------------------------------- partition independence
 @pytest.mark.parametrize("variant", [None, "headless", "govcloud"])
 def test_the_module_does_not_depend_on_the_region_sam_is_given(

@@ -15297,9 +15297,10 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Allow the authenticated Cognito Identity Pool role to invoke the Function
-  # URL (FunctionUrlAuthType=AWS_IAM requires both the resource permission here
-  # and the lambda:InvokeFunctionUrl grant on the caller's role).
+  # Account-principal resource permission for the Function URL. For a caller in
+  # the same account the Lambda guide accepts either this resource policy or the
+  # caller's identity policy; the identity grant (both invoke actions, see
+  # CognitoAuthorizedRole's ChatStreamInvoke) is what authorizes the browser.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -17221,12 +17222,13 @@ Resources:
         # streaming Function URL (AuthType=AWS_IAM) under the httpapi transport.
         # This is the identity-side grant the SigV4-signed browser request needs.
         #
-        # NB: a Function URL invocation requires lambda:InvokeFunction - NOT
-        # lambda:InvokeFunctionUrl. The latter gates the FunctionUrlConfig, not
-        # the invoke; granting only InvokeFunctionUrl yields a 403
-        # AccessDeniedException at invoke time (verified against the live
-        # us-west-2 Function URL: InvokeFunctionUrl alone -> 403,
-        # InvokeFunction -> 200). InvokeFunctionUrl is kept for completeness.
+        # Both actions are required. The Lambda Developer Guide ("Control access
+        # to Lambda function URLs", AWS_IAM auth type) states that a function URL
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction, and
+        # function URLs created from October 2025 enforce both. A live check on
+        # an older URL returned 403 for InvokeFunctionUrl alone and 200 for
+        # InvokeFunction alone, so neither action may be dropped.
+        # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
             Version: 2012-10-17
