@@ -52,10 +52,21 @@ TEST_SET_PROGRESS_EVENTS = {
     "resolver_failed": ("error_type", "error_message"),
     "resolver_status": ("status_code",),
     "resolver_error": ("error",),
+    "no_stored_labels": ("test_set", "test_set_version", "message"),
     "run_starting": ("test_set", "number_of_files"),
     "run_started": ("test_run_id",),
     "document_ids_failed": ("error",),
 }
+
+
+def _checked_test_set_version(test_set_version: Any) -> Optional[int]:
+    """``test_set_version`` validated, or ``IDPConfigurationError`` before any call."""
+    from idp_sdk._core.run_request import validate_test_set_version
+
+    try:
+        return validate_test_set_version(test_set_version)
+    except ValueError as e:
+        raise IDPConfigurationError(str(e)) from e
 
 
 def _detect_test_sets(
@@ -269,6 +280,7 @@ class BatchOperation:
         *,
         config_profile: Optional[str] = None,
         attributes: Optional[Dict[str, Any]] = None,
+        test_set_version: Optional[int] = None,
         **kwargs,
     ) -> BatchProcessResult:
         """Process multiple documents through the IDP pipeline.
@@ -292,6 +304,12 @@ class BatchOperation:
             config_revision: Optional revision of that profile. Omit to process
                 under the profile's current configuration.
             context: Context for test set processing
+            test_set_version: Published version of the test set to score the
+                run against. Omit to score the set's current labels, including
+                corrections still in progress. Only with ``test_set``; the stack
+                refuses a version the set has not published. A published version
+                with no stored labels is scored against the current labels while
+                the run records the version, and a warning is logged.
             attributes: Caller-supplied document attributes stored with every
                 document and returned with its results (see
                 ``docs/document-attributes.md``). A manifest row's own
@@ -304,6 +322,12 @@ class BatchOperation:
             BatchProcessResult with batch processing information
         """
         config_version = resolve_config_profile(config_profile, config_version)
+        if test_set_version is not None:
+            if not test_set:
+                raise IDPConfigurationError(
+                    "test_set_version applies only to a test set run"
+                )
+            test_set_version = _checked_test_set_version(test_set_version)
         if attributes:
             from idp_sdk._core.document_attributes import validate
 
@@ -356,6 +380,7 @@ class BatchOperation:
                     number_of_files,
                     config_version,
                     config_revision,
+                    test_set_version=test_set_version,
                     stack_name=name,
                 )
             elif manifest:
@@ -498,6 +523,7 @@ class BatchOperation:
         config_profile: Optional[str] = None,
         stack_name: Optional[str] = None,
         progress: Optional[TestSetProgress] = None,
+        test_set_version: Optional[int] = None,
     ) -> BatchProcessResult:
         """Start a test run of a stored test set and return it as a batch.
 
@@ -516,6 +542,11 @@ class BatchOperation:
             config_revision: Revision of that profile to pin
             config_profile: Alias of ``config_version``
             stack_name: Optional stack name override
+            test_set_version: Published version of the test set to score the run
+                against. Omit to score the set's current labels. A version with
+                no stored labels is scored against the current labels while the
+                run records it, and is reported as the ``no_stored_labels`` event
+                and a logged warning before the run starts
             progress: Optional ``callable(event, details)`` told what the call is
                 doing, for a caller that reports it (``idp-cli`` prints it). The
                 events are listed in ``TEST_SET_PROGRESS_EVENTS``.
@@ -530,6 +561,7 @@ class BatchOperation:
             IDPStackError: the stack is not in a state to run it
         """
         config_version = resolve_config_profile(config_profile, config_version)
+        test_set_version = _checked_test_set_version(test_set_version)
         name = self._client._require_stack(stack_name)
         try:
             resources = self._client._get_stack_resources(stack_name)
@@ -540,6 +572,7 @@ class BatchOperation:
                 number_of_files,
                 config_version,
                 config_revision,
+                test_set_version=test_set_version,
                 progress=progress,
                 resources=resources,
                 stack_name=name,
@@ -606,6 +639,7 @@ class BatchOperation:
         config_version: Optional[str] = None,
         config_revision: Optional[int] = None,
         *,
+        test_set_version: Optional[int] = None,
         progress: Optional[TestSetProgress] = None,
         resources: Optional[Dict[str, Any]] = None,
         stack_name: Optional[str] = None,
@@ -613,8 +647,8 @@ class BatchOperation:
         """Start a test run (internal helper; see ``process_test_set``).
 
         - Step 1: Invoke TestSetResolverFunction (non-fatal if missing or failing)
-        - Step 2: Invoke TestRunnerFunction with configVersion (and configRevision,
-          when the caller pinned one) in payload
+        - Step 2: Invoke TestRunnerFunction with configVersion (and configRevision
+          and testSetVersion, when the caller pinned them) in payload
         - Step 3: List the test set's input files as the run's document ids
 
         ``resources`` are the stack's resources; without them ``processor.resources``
@@ -657,22 +691,31 @@ class BatchOperation:
                 f"TestRunnerFunction not found for stack {stack_name}"
             )
 
-        # Step 2: the TestRunnerFunction payload. An optional field is left out
-        # rather than sent as null, which the runner would read as a value.
-        payload = {"arguments": {"input": {"testSetId": test_set}}}
-        if context:
-            payload["arguments"]["input"]["context"] = context
-        # `is not None`: a limit of 0 is sent as given.
-        if number_of_files is not None:
-            payload["arguments"]["input"]["numberOfFiles"] = number_of_files
-        if config_version:
-            payload["arguments"]["input"]["configVersion"] = config_version
-        # Pinning must reach the run, or the caller believes they scored r7 while
-        # the run actually used whatever the profile currently holds — a silently
-        # wrong answer that then goes into a comparison.
-        if config_revision is not None:
-            payload["arguments"]["input"]["configRevision"] = int(config_revision)
+        # Step 2: the TestRunnerFunction payload (see run_request). An optional
+        # field is left out rather than sent as null, which the runner would read
+        # as a value, and a limit of 0 is sent as given.
+        # Pinning must reach the run, or the caller believes they scored r7 (or test
+        # set version 3) while the run actually used whatever the profile or the
+        # labels currently hold — a silently wrong answer that then goes into a
+        # comparison.
+        from idp_sdk._core.run_request import (
+            build_test_run_input,
+            no_stored_labels_warning,
+            version_has_stored_labels,
+        )
 
+        payload = {
+            "arguments": {
+                "input": build_test_run_input(
+                    test_set,
+                    context=context,
+                    number_of_files=number_of_files,
+                    config_version=config_version,
+                    config_revision=config_revision,
+                    test_set_version=test_set_version,
+                )
+            }
+        }
         # The bucket the run's files are listed from, checked before the run starts:
         # failing after it would leave a run going whose id the caller never gets.
         if resources is None:
@@ -680,6 +723,35 @@ class BatchOperation:
         test_set_bucket = resources.get("TestSetBucket")
         if not test_set_bucket:
             raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
+
+        if test_set_version is not None:
+            # A version with no stored labels is scored against the current ones
+            # while the run records the version, so say so before it starts, as the
+            # web UI does on its run form. Advisory: a failed lookup says nothing.
+            try:
+                resolver_function = api_resolver_function(
+                    cfn, stack_name, "TestSetResolverFunction"
+                )
+            except Exception:  # noqa: BLE001 - advisory read; the run decides
+                logger.debug(
+                    "TestSetResolverFunction lookup failed for the stored-labels probe",
+                    exc_info=True,
+                )
+                resolver_function = None
+            if (
+                version_has_stored_labels(
+                    lambda_client, resolver_function, test_set, test_set_version
+                )
+                is False
+            ):
+                message = no_stored_labels_warning(test_set, test_set_version)
+                logger.warning(message)
+                report(
+                    "no_stored_labels",
+                    test_set=test_set,
+                    test_set_version=test_set_version,
+                    message=message,
+                )
 
         report("run_starting", test_set=test_set, number_of_files=number_of_files)
         response = lambda_client.invoke(
