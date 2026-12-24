@@ -717,10 +717,27 @@ print(f"Documents queued: {result.queued}")
 Get processing status for all documents in a batch.
 
 **Parameters:**
-- `batch_id` (str, required): Batch identifier
+- `batch_id` (str, required): Batch identifier, or the id of a test run (the
+  `testRunId` that `process --test-set` and Test Studio start)
 - `stack_name` (str, optional): Stack name override
 
 **Returns:** `BatchStatus` with `batch_id`, `documents` (list of DocumentStatus), `total`, `completed`, `failed`, `in_progress`, `queued`, `awaiting_review`, `success_rate`, and `all_complete`
+
+**A test run is read from its record in the tracking table.** It has no batch
+metadata, so its documents are the files the run's file copier lists,
+`<test run id>/<file>`. Until the copier has listed them the status has no
+documents and `all_complete` is false. Until the run's own status is a terminal
+one (`COMPLETE`, `PARTIAL_COMPLETE`, `ABORTED` or `FAILED`, the set
+`idp_common.testrun_status.RUN_STATUS_TERMINAL` holds), a document with no tracking
+row is reported under `queued` however long the copying takes; once the run has
+ended it settles as described below. A run that ended before any file was listed
+raises `IDPProcessingError` with the run's status and error. Reading the run's
+record needs `dynamodb:GetItem` on the stack's tracking table; when that read
+fails for any reason other than a missing table, `IDPProcessingError` is raised
+rather than "Batch not found". `batch.get_document_ids`, `get_results`,
+`get_confidence` and `download_sources` read a test run the same way.
+`download_results` does not need the record: it lists the output bucket under the
+run id directly.
 
 ⚠️ **`all_complete` is the only correct thing to poll on.** It is
 `completed + failed + awaiting_review == total` — true once no document is

@@ -49,6 +49,9 @@ participants:
   test-studio:
     name: Test Studio
     docs: docs/test-studio.md
+  sdk-batch-status:
+    name: SDK and CLI batch status (idp_sdk batch.get_status)
+    docs: docs/idp-sdk.md
   configuration:
     name: Configuration profiles
     docs: docs/configuration.md
@@ -884,6 +887,35 @@ edges:
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/test_submission_provenance.py
+
+  sdk-batch-status-reads-test-runs:
+    between: [sdk-batch-status, test-studio]
+    summary: >-
+      The SDK's batch status, and through it idp-cli process --test-set --monitor
+      and idp-cli status --batch-id, reads a test run by its id from the run's
+      testrun# record: its Files become the documents <run id>/<file> the file
+      copier writes to the input bucket, and its Status, against the shared set of
+      terminal run statuses, decides whether a document not copied yet is queued.
+    contract:
+      - kind: shared-record
+        detail: the testrun# metadata record (run_record_key) and its Files,
+          FilesCount, Status, CreatedAt and Error attributes
+      - kind: shared-rule
+        detail: which run statuses are terminal (RUN_STATUS_TERMINAL in testrun_status)
+    sides:
+      sdk-batch-status:
+        - lib/idp_sdk/idp_sdk/_core/batch_processor.py
+        - lib/idp_sdk/idp_sdk/operations/batch.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+        - lib/idp_common_pkg/idp_common/testrun_status.py
+        - nested/api-resolvers/src/lambda/test_runner/index.py
+        - src/lambda/test_file_copier/index.py
+    docs:
+      - docs/idp-sdk.md#batchget_status
+    tests:
+      - lib/idp_sdk/tests/unit/test_batch_processor_status.py
+      - lib/idp_sdk/tests/unit/test_batch_operations_extended.py
 
   features-answer-custom-resources-under-the-contract:
     between: [custom-resource-contract, confbench-testset, decision-model-decider, docs-by-status, idp-data-generator, my-feature, pii-anonymizer, sample-health-insurance-review]

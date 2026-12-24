@@ -3641,7 +3641,11 @@ def status(
                 )
                 sys.exit(1)
 
-            if search_results.get("count", 0) == 0:
+            if search_results.get("count", 0) == 0 and not (
+                not object_status
+                and not get_time
+                and _batch_is_known(stack_name, region, batch_id)
+            ):
                 msg = f"No documents found matching batch-id '{batch_id}'"
                 if object_status:
                     msg += f" with status '{object_status}'"
@@ -4874,6 +4878,39 @@ def _with_single_document_review(client, batch_status, document_id: str):
     return batch_status.model_copy(update={"documents": documents})
 
 
+def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bool:
+    """Whether the SDK knows ``batch_id`` as a batch or a test run.
+
+    ``status --batch-id`` first searches the tracking table for document rows, and a
+    batch has none until its documents are queued: a test run whose file copier has
+    not copied them yet, or a batch submitted moments ago. Such a batch is still
+    reported, as queued, through ``batch.get_status``, rather than as "No documents
+    found". An id the SDK does not know, or cannot read, keeps that answer.
+
+    The caller does not ask this for ``--object-status`` or ``--get-time``: with a
+    status filter no match is a correct answer, and the timing statistics are
+    computed from the search's own rows, of which there are none.
+    """
+    from idp_sdk import IDPClient as _IDPClient
+    from idp_sdk.exceptions import IDPResourceNotFoundError
+
+    try:
+        _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
+            batch_id
+        )
+    except IDPResourceNotFoundError:
+        return False
+    except Exception as e:
+        # Any other failure also keeps the search's answer, but is said, so that a
+        # table the caller cannot read does not look like a mistyped id.
+        err_console.print(
+            f"[yellow]Could not check whether '{escape(batch_id)}' is a batch or "
+            f"a test run: {escape(str(e))}[/yellow]"
+        )
+        return False
+    return True
+
+
 def _batch_status_to_display_dicts(batch_status):
     """
     Convert a BatchStatus Pydantic model to the legacy dict format expected by display.py.
@@ -5059,6 +5096,11 @@ def _monitor_progress(
         idp_client = client
 
     display.show_monitoring_header(batch_id)
+    # The stack the hints below name. Every current caller passes a client and no
+    # `stack_name`, so the client's stack is the one the command ran against.
+    # A visible placeholder when there is none, so the hint reads as incomplete
+    # rather than as a command whose --stack-name swallows the next flag.
+    hint_stack_name = stack_name or idp_client.stack_name or "<stack-name>"
 
     start_time = time.time()
     status_data = {}
@@ -5115,20 +5157,14 @@ def _monitor_progress(
         console.print(
             "[yellow]Monitoring stopped. Processing continues in background.[/yellow]"
         )
-        _sn = stack_name or (
-            client
-            if not isinstance(client, _IDPClient)
-            else getattr(idp_client, "_stack_name", batch_id)
-        )
-        display.show_monitoring_instructions(_sn or batch_id, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
     except Exception as e:
         logger.error(f"Monitoring error: {e}", exc_info=True)
         console.print()
         console.print(f"[red]Monitoring error: {e}[/red]")
         console.print("[yellow]You can check status later with:[/yellow]")
-        _sn = stack_name or batch_id
-        display.show_monitoring_instructions(_sn, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
 
     # Show final summary
