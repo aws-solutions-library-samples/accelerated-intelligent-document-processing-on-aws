@@ -53,6 +53,7 @@ from unittest.mock import MagicMock, patch
 import boto3
 import pytest
 import yaml
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_sdk import IDPClient
@@ -1146,6 +1147,74 @@ class TestUploadWritesRealItems:
 
         assert (first.version_created, second.version_created) == (True, False)
         assert (first.revision, second.revision) == (1, 2)
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(
+                lambda: ClientError(
+                    {"Error": {"Code": "ThrottlingException", "Message": "slow down"}},
+                    "GetItem",
+                ),
+                id="throttled",
+            ),
+            pytest.param(
+                lambda: ValueError("stored record does not load"), id="unloadable"
+            ),
+        ],
+    )
+    @mock_aws
+    def test_a_profile_that_cannot_be_read_is_not_rebuilt_from_the_default(
+        self, aws_credentials, config_env, tmp_path, failure
+    ):
+        """Only a read that finds nothing means "new" (#2930).
+
+        A new profile is built from the default profile with the file applied
+        over it, so treating a failed read as "new" replaced an existing
+        profile's classes with the default's and reported success. The read of
+        the target profile fails here; every other read goes through.
+        """
+        from idp_common.config.configuration_manager import ConfigurationManager
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        w2 = {
+            "$id": "W2",
+            "type": "object",
+            "x-aws-idp-document-type": "W2",
+            "properties": {"employer_name": {"type": "string"}},
+        }
+        created = operation.upload(
+            config_file=_write_config(tmp_path / "a.yaml", classes=[w2], notes="v1"),
+            config_profile="tuning",
+            validate=False,
+        )
+        assert created.success is True, created.error
+
+        real_get = ConfigurationManager.get_configuration
+
+        def flaky_get(self, config_type, version=None):
+            if version == "tuning":
+                raise failure()
+            return real_get(self, config_type, version=version)
+
+        with patch.object(ConfigurationManager, "get_configuration", flaky_get):
+            result = operation.upload(
+                config_file=_write_config(tmp_path / "b.yaml", notes="v2"),
+                config_profile="tuning",
+                validate=False,
+            )
+
+        assert result.success is False
+        assert result.version_created is False
+        assert "Could not read configuration profile 'tuning'" in (result.error or "")
+        assert "nothing was uploaded" in (result.error or "")
+        stored = ConfigurationManager(region=aws_credentials).get_configuration(
+            "Config", version="tuning"
+        )
+        dumped = stored.model_dump(mode="python")
+        assert [c["$id"] for c in dumped["classes"]] == ["W2"]
+        assert dumped["notes"] == "v1"
 
     @mock_aws
     def test_revision_notes_and_author_are_recorded_on_the_revision(

@@ -915,8 +915,13 @@ class ConfigOperation:
             # the same reason.
             manager = ConfigurationManager(region=self._client._region)
 
-            # Enhancement 4: check whether the version already exists and set saveAsVersion
-            # flag for new versions, matching CLI config_upload behavior.
+            # Check whether the profile already exists and set saveAsVersion for a
+            # new one. A new profile is built from the default profile with the
+            # file applied over it, so only a read that succeeds and finds nothing
+            # may mean "new". Any other failure (throttling, a network error, a
+            # stored record that does not load) leaves the question open, and
+            # answering it with "new" would replace an existing profile's
+            # settings with the default profile's, reported as success (#2930).
             version_exists = False
             version_created = False
             existing = None
@@ -925,9 +930,19 @@ class ConfigOperation:
                     existing = manager.get_configuration(
                         "Config", version=config_version
                     )
-                    version_exists = existing is not None
-                except Exception:
-                    version_exists = False
+                except Exception as e:  # noqa: BLE001 - any failure refuses
+                    return ConfigUploadResult(
+                        success=False,
+                        error=(
+                            f"Could not read configuration profile "
+                            f"'{config_version}' to tell whether it already "
+                            f"exists, so nothing was uploaded: {e}. Retry the "
+                            "upload; if the error persists, check the stack's "
+                            "configuration table."
+                        ),
+                        warnings=validation_warnings,
+                    )
+                version_exists = existing is not None
 
                 if not version_exists:
                     # New version — signal ConfigurationManager to create a new version record
