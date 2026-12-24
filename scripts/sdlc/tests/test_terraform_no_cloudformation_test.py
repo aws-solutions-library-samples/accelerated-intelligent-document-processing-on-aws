@@ -939,10 +939,10 @@ def test_a_headless_run_leaves_out_only_the_extension_phases():
     headless = nocfn.phases_for(nocfn.HEADLESS)
     assert nocfn.phases_for(None) == nocfn.PHASES
     assert headless == tuple(p for p in nocfn.PHASES if p in headless)
-    assert set(nocfn.PHASES) - set(headless) == set(nocfn.HEADLESS_SKIPPED_PHASES)
+    assert set(nocfn.PHASES) - set(headless) == set(nocfn.FEATURE_PLATFORM_PHASES)
     # The extension's phases, and the one that needs the feature platform's
     # Parameter Store contract.
-    assert set(nocfn.HEADLESS_SKIPPED_PHASES) == {
+    assert set(nocfn.FEATURE_PLATFORM_PHASES) == {
         *nocfn.EXTENSION_PHASES,
         "cli-process",
     }

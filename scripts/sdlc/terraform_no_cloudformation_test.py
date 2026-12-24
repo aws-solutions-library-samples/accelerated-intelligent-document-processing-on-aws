@@ -275,19 +275,18 @@ EXTENSION_PHASES = (
 )
 
 
-#: The phases a headless run leaves out: the extension's, and ``cli-process``.
-#: That one addresses the deployment by stack name through its Parameter Store
-#: host contract, which the feature platform's nested stack publishes; the
-#: headless transform removes that stack, so with the label off a headless
-#: deployment has nothing for ``idp-cli --stack-name`` to resolve.
-HEADLESS_SKIPPED_PHASES = (*EXTENSION_PHASES, "cli-process")
+#: The phases that need the host's feature platform: the extension's, and
+#: ``cli-process``, which addresses the deployment by stack name through the
+#: Parameter Store host contract the feature platform's nested stack publishes.
+#: The headless transform removes that stack, so a headless run has none of them.
+FEATURE_PLATFORM_PHASES = (*EXTENSION_PHASES, "cli-process")
 
 
 def phases_for(variant: Optional[str]) -> Tuple[str, ...]:
     """The phases a run of the module ``variant`` (None for the standard module)
     runs, in order."""
     if variant == HEADLESS:
-        return tuple(p for p in PHASES if p not in HEADLESS_SKIPPED_PHASES)
+        return tuple(p for p in PHASES if p not in FEATURE_PLATFORM_PHASES)
     return PHASES
 
 
