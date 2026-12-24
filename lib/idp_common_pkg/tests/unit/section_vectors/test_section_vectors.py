@@ -206,6 +206,7 @@ class TestSectionEmbedder:
             vec = e.embed_section(
                 doc, ["3", "1", "2"], SectionVectorsConfig(enabled=True, max_pages=2)
             )
+        assert vec is not None
         assert len(vec) == 1024 and abs(sum(x * x for x in vec) - 1) < 1e-9
         assert bedrock.generate_embedding.call_count == 2
         resize.assert_called_with(b"img", 512, 512)
