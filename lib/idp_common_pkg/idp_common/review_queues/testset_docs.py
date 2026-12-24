@@ -503,6 +503,16 @@ def notify_assigned(doc: dict, assigned_by: str) -> None:
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
         idempotency_key=f"test-set-assigned:{doc['testSetId']}:{doc['objectKey']}:{doc.get('assignedAt')}",
+        message_key=(
+            "review.testSet.assigned"
+            if assigned_by
+            else "review.testSet.assignedByAdmin"
+        ),
+        message_args={
+            "item": name,
+            "testSet": doc["testSetId"],
+            **({"assignedBy": assigned_by} if assigned_by else {}),
+        },
     )
 
 
@@ -517,6 +527,8 @@ def notify_unassigned(doc: dict) -> None:
         link=item_link(doc["testSetId"], doc["objectKey"]),
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
+        message_key="review.testSet.unassigned",
+        message_args={"item": name, "testSet": doc["testSetId"]},
     )
 
 
@@ -535,6 +547,8 @@ def notify_reminder(doc: dict) -> None:
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
         idempotency_key=f"test-set-reminder:{doc['testSetId']}:{doc['objectKey']}:{doc.get('assignedAt')}",
+        message_key="review.testSet.reminder",
+        message_args={"item": name, "testSet": doc["testSetId"]},
     )
 
 

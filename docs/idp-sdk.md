@@ -99,6 +99,7 @@ client.batch.process_test_set(...)
 client.batch.detect_test_sets(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
+client.batch.get_documents_status(...)
 client.batch.get_document_ids(...)
 client.batch.get_results(...)
 client.batch.get_confidence(...)
@@ -491,9 +492,11 @@ else:
 `rerun()` is a deprecated alias of `reprocess()`.
 
 **Permissions.** The caller's AWS credentials need `lambda:InvokeFunction` on the
-stack's reprocess resolver function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
-(an output of the nested API resolver stack). A stack deployed from a release that
+stack's reprocess resolver function, and what the SDK finds the function with: on a
+host that publishes `ContractRevision` `3` or later, `ssm:GetParameters` on
+`/idp/<stack>/*` alone; otherwise `cloudformation:DescribeStackResources` and
+`cloudformation:DescribeStacks` on the stack (the function is an output of the nested
+API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
 
 **Who asked.** The SDK reads the ARN of the AWS principal it runs as
@@ -853,6 +856,32 @@ for doc in status.documents:
     print(f"  {doc.document_id}: {doc.status.value}")
 ```
 
+### batch.get_documents_status()
+
+Get processing status for named documents, in the shape `batch.get_status()`
+returns. Use it when you hold document ids rather than a batch id:
+`batch.get_status()` reads its argument as a batch id and raises
+`IDPResourceNotFoundError` ("Batch not found") for a document id. This is what
+`idp-cli status --document-id` calls.
+
+**Parameters:**
+- `document_ids` (list of str, required): Document ids, each the document's key in
+  the input bucket (`<batch id>/<file>` for a document `batch.process()` submitted)
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `BatchStatus` whose `batch_id` is the document id (the ids joined with
+commas when there are several) and whose `documents` are the named ones. Every
+rule under `batch.get_status()` about `all_complete`, `awaiting_review` and
+`doc.bucket` applies. When a document's id names a batch that lists it, that
+batch's submission time is read, so a document with no tracking record yet is
+reported under `queued` during the first 60 seconds, as in its batch; otherwise
+it settles at once. Raises `IDPConfigurationError` when no id is given.
+
+```python
+status = client.batch.get_documents_status(["batch-123/invoice.pdf"])
+print(status.documents[0].status.value)
+```
+
 ### batch.get_document_ids()
 
 Get all document IDs belonging to a batch. Useful for pre-fetching a document count before a confirmation prompt without triggering the full reprocess pipeline.
@@ -987,7 +1016,7 @@ Download the exact output bytes of one document version. Each output object is f
 - `output_dir` (str, required): Local directory to save results
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`
+**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`. Raises `ValueError` ("No manifest found for version ...") when the run has no manifest, which S3 reports as `NoSuchKey`, or as `AccessDenied` to a caller that may read the bucket's objects but not list them; any other S3 error is raised as it is.
 
 ```python
 versions = client.batch.list_versions(document_id="invoices/inv-001.pdf")
@@ -1734,7 +1763,7 @@ Deploy or destroy the accelerator with Terraform or OpenTofu, from a module publ
 - `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state=None, cfn_stack_label=None, module_version=None, allow_stale_extensions=False, plan_only=False)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs, and `notes` naming anything the deploy did besides plan and apply: a state moved into S3, a dependency rewrite a cycle needed, inline policies created again). With `plan_only=True` it plans, runs every check, writes the plan as text to `idp-cli-plan.txt` in `terraform_dir` and returns without applying: `operation="PLAN"`, `planned_operation` (`CREATE` or `UPDATE`), `plan_summary` (counts by `create`, `update`, `delete`, `replace`, `import`, `forget`) and `plan_file` (left in place until you delete it); the state is put back as it was, no state bucket or lock table is created (an S3 backend that does not exist yet raises `IDPConfigurationError` before anything is written), and a refused plan raises as it would on a deploy. With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger. A plan refused with `Error: Cycle` on an update gets the dependency rewrites `idp_sdk._core.terraform_deploy.plan_through_cycles` makes (the second one clears every recorded dependency of the resources the module declares) and is planned again. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan only creates `aws_iam_role_policy` resources, applies it and plans again; otherwise it logs a `WARNING` on the `idp_sdk._core.terraform_deploy` logger naming each policy and saying to deploy again, and a follow-up plan that fails is logged as a warning rather than raised. An update whose previous module version cannot be read from the directory's `.terraform/` or `.idp-module/` logs a warning that the check did not run. `init` runs with `-upgrade` only when the sha256 of the module zip differs from the one the directory was last initialised with.
 - `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, and to the `aws` provider's `default_tags`, which tags every resource the module creates (a module from before it stopped using `awscc` also merges the variable into its `awscc` resources). It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags, which removes them from the `aws` resources; on an `awscc` resource of such an older module whose template sets no tags it gives `null`, which the provider may treat as keeping the tags it has. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
 - `terraform_state` (`deploy_terraform`) is `"s3"`, `"local"` or `None`. `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`; on a directory holding a local `terraform.tfstate` it first moves that state into the bucket (`terraform init -migrate-state -force-copy`, checked against `terraform state list`), moving the local files to `~/.idp-cli/terraform-backups/`. `"local"`: the state is `terraform.tfstate` in `terraform_dir`. `None` (the default) is `"s3"` for a new directory and for one whose `backend.tf` the SDK wrote, and keeps the backend of any other directory (`idp_sdk._core.terraform_deploy.default_terraform_state`). Neither the bucket nor the table is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory with a local state when the bucket already holds a state for the name, when it has no `main.tf`, or when `terraform init` recorded a backend configured outside `backend.tf`, for `"local"` on a directory whose `backend.tf` the SDK wrote, for `"s3"` on a directory with a `backend.tf` the SDK did not write, and for a first deploy (no state found) of a name whose label stack exists. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
-- `cfn_stack_label` (`deploy_terraform`) set to `False` creates no CloudFormation label stack (the module's `enable_cfn_stack_label = false`), so the deployment makes no CloudFormation call; `True` creates it, and `None` (the default) keeps the choice the directory's `main.tf` records, creating the label for a new directory. Without the label, the SDK addresses the deployment by stack name through its Parameter Store contract only: `stack.get_resources()` and the calls built on it work, and the calls that look a resource up in the stack tree do not (see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)). When the label is already off (the directory's `main.tf` records it off and `cfn_stack_label` is not `True`) or a new directory is deployed with `False`, `deploy_terraform` itself makes no CloudFormation call: it does not check for a CloudFormation stack of the same name, keeps parameters from the directory's `idp-cli-parameters.json` rather than from a label, and returns no outputs. Turning off an existing label reads it once more before the apply, for the parameters it records.
+- `cfn_stack_label` (`deploy_terraform`) set to `False` creates no CloudFormation label stack (the module's `enable_cfn_stack_label = false`), so the deployment makes no CloudFormation call; `True` creates it, and `None` (the default) keeps the choice the directory's `main.tf` records, creating the label for a new directory. Without the label, the SDK addresses the deployment by stack name through its Parameter Store contract only: `stack.get_resources()` and the calls built on it work, and so, on a host of contract revision 3, do the configuration, Test Studio, chat, attributes and tenancy calls (see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)). When the label is already off (the directory's `main.tf` records it off and `cfn_stack_label` is not `True`) or a new directory is deployed with `False`, `deploy_terraform` itself makes no CloudFormation call: it does not check for a CloudFormation stack of the same name, keeps parameters from the directory's `idp-cli-parameters.json` rather than from a label, and returns no outputs. Turning off an existing label reads it once more before the apply, for the parameters it records.
 - `assume_role_arn` (both) is an IAM role the providers in `main.tf` assume (`aws`, and `awscc` for a module that still uses it): `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
 - `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
 
@@ -1825,8 +1854,11 @@ Monitor a CloudFormation stack operation until it reaches a terminal state. Bloc
 - `stack_name` (str, optional): Stack name override
 - `operation` (str, optional): Operation type being monitored: `"CREATE"`, `"UPDATE"`, or `"DELETE"` (default: `"UPDATE"`)
 - `poll_interval_seconds` (int, optional): Seconds between CloudFormation API polls (default: 10)
+- `clean_up_after_delete` (bool, optional): After a `"DELETE"` completes, clean up after the stack as a waited `stack.delete()` does (default: `True`); `False` only observes
 
 **Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, and `error`
+
+A `"DELETE"` that completes is followed, unless `clean_up_after_delete=False`, by the cleanup a waited `stack.delete()` runs for the stack the call saw being deleted: the stack's own log groups and resource policies that CloudFormation does not track, its permissions-boundary policy, its CloudFront response headers policy, and the two retained Knowledge Base roles (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)). It reads the deleted stack's resource list to find what it owned. `idp-cli delete --wait` on a delete already in progress uses this.
 
 ```python
 result = client.stack.monitor(operation="UPDATE")
@@ -2952,8 +2984,9 @@ Administration of the production [review queues](review-queues.md) and reading
 their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
-that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+that function, and, to find it, `ssm:GetParameters` on `/idp/<stack>/*` on a host
+that publishes `ContractRevision` `3` or later, or `cloudformation:DescribeStackResources`
+and `cloudformation:DescribeStacks` otherwise. Working a queue (claiming, answering a
 questionnaire, completing and rejecting reviews) is done in the web UI or through
 the REST API; the SDK has no operation for it, and the resolver refuses those
 operations from a direct invoke.

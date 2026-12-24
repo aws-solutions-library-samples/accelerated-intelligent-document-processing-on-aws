@@ -334,11 +334,15 @@ a host that does not publish it is revision 1.
 | --- | --- | --- |
 | 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
 | 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
+| 3 | 0.7.1 | the client values the config, Test Studio, chat, attributes and tenancy commands read: `TestRunnerFunctionName`, `TestSetResolverFunctionName`, `TestResultsResolverFunctionArn`, `AbortTestRunsResolverFunctionArn`, `ReprocessDocumentResolverFunctionArn`, `ReviewQueuesResolverFunctionArn`, `HttpApiEndpoint`, `IdHelperChatMemoryTableName`, `ReportingDatabaseName`, `TenantIsolationMode`, `TenantGrantSource` and `AllowedSignUpEmailDomain`, published by the API resolver nested stack |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
-the SDK need, together with six of the host values, to address a host by its name
-without CloudFormation. They are published unconditionally on every host with the
-Feature Platform, by the CloudFormation template and the Terraform module alike.
+the SDK need, together with some of the host values, to address a host by its name
+without CloudFormation. They are published on every host with the Feature Platform,
+by the CloudFormation template and the Terraform module alike, with one exception:
+`AllowedSignUpEmailDomain` is published only when the stack parameter is not empty,
+because a Parameter Store value cannot be, and a reader of revision 3 reads its
+absence as an empty list.
 They are not host values: they have no export, so an extension template cannot read
 them through the pair, and `idp-feature-cli validate` refuses a template that names
 one. See [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)

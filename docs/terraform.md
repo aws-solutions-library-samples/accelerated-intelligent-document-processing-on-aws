@@ -1130,8 +1130,10 @@ CloudFormation. With `idp-cli deploy --terraform`, pass `--terraform-no-label`, 
 writes `enable_cfn_stack_label = false` into `main.tf`; a later deploy from the same
 directory keeps it off unless you pass `--terraform-label`. Without the label,
 `idp-cli` and the SDK find the deployment through the values it publishes in
-Parameter Store instead (with the Feature Platform enabled, the default), which serves the commands that work on documents and not
-the ones that look up resources in the stack tree (see
+Parameter Store instead (with the Feature Platform enabled, the default), which serves the commands that work on documents and,
+from contract revision 3, the configuration, Test Studio, chat, attributes and
+tenancy commands; `deploy`, `delete`, `upgrade`, `tenancy deploy-policies` and the
+MCP commands still need the label (see
 [Using `idp-cli` and the SDK](#using-idp-cli-and-the-sdk)).
 
 ## What still uses CloudFormation
@@ -1310,7 +1312,8 @@ enabled (`EnableFeaturePlatform`, the default). That needs
 see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
 
 The commands that look a resource up by its logical ID, such as `config-download`
-and `process --test-set`, use the label stack. This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
+and `process --test-set`, read it from the same Parameter Store contract when the
+host publishes it (contract revision 3), and otherwise use the label stack. This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
 a hook on the CloudFormation clients it creates when `idp_sdk` is imported. For a
 label stack, the hook answers the resource lookups (`ListStackResources`,
 `DescribeStackResource`, `DescribeStackResources`, and `DescribeStacks` for nested
@@ -1347,7 +1350,10 @@ resource whose CloudFormation `DeletionPolicy` keeps it (`Retain` or
 `RetainExceptOnCreate`), and then runs `terraform destroy`. Removing a resource from
 state means Terraform forgets it without deleting it, so the resources CloudFormation
 would retain are retained here too: the logging bucket, the data buckets, the KMS key
-that encrypts them, and the other resources the templates mark that way. The command
+that encrypts them, and the other resources the templates mark that way. A resource
+the templates retain only for an update that removes it is destroyed: the two
+Knowledge Base roles, which `idp-cli delete` also removes from a CloudFormation
+deployment (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)). The command
 reports which retained resources were left, as the CloudFormation path does, naming the
 Region-wide API Gateway account setting and the KMS key for what they are rather than
 by their identifiers. For the key it also prints the `aws kms schedule-key-deletion`

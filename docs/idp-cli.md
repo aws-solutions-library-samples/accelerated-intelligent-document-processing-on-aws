@@ -295,12 +295,25 @@ operation does not run against a stack in `ROLLBACK_COMPLETE`, for example). Whe
 deployment without a label), the published values are what say the deployment
 exists.
 
-Some commands still read CloudFormation for values outside that set, and need
-`cloudformation:` read access on any deployment: `deploy`, `delete` and `upgrade`,
-which work on the stack itself, and the commands that find a function or table by
-its logical id in the stack or its API resolver nested stack (the `config-*`
-commands, `process --test-set` and Test Studio's `test-*` commands, `chat`,
-`attributes` and the tenancy commands).
+The commands that find a table, a function, a stack parameter or an API resolver
+output by its name in the stack tree read the same contract first, and fall back to
+CloudFormation the same way, whole, per lookup: the `config-*` commands and
+`attributes` (the configuration table and bucket, which every release from 0.7.0
+publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
+`process --test-set` and Test Studio's `test-*` commands (the test runner and
+resolver functions), `reprocess` and the review queue commands, `chat` (its
+tables and the reporting database), and the tenancy commands (the tables, buckets,
+user pool and web API, and the stack parameters `TenantIsolationMode`,
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+contract also says Terraform deployed it, so the stack-status check above is
+skipped there: a label stack's status says nothing about the deployment.
+
+Some commands still need `cloudformation:` access on any deployment, because what
+they do is CloudFormation work or reads values no contract carries: `deploy`,
+`delete` and `upgrade`, which work on the stack itself; `tenancy deploy-policies`,
+which deploys the access points as a CloudFormation stack of their own; and the MCP
+commands, which read a function in the stack by logical id that the contract does
+not publish.
 
 ### Machine-readable output
 
@@ -755,7 +768,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
-- A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
+- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`, or run again on a delete in progress). See [The Knowledge Base roles](#the-knowledge-base-roles)
 
 **Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
 stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
@@ -1039,18 +1052,36 @@ buckets with its encryption intact. Once you no longer need any of the retained 
    aws kms schedule-key-deletion --key-id <key-id> --pending-window-in-days 7
    ```
 
-#### The retained Knowledge Base roles
+#### The Knowledge Base roles
 
 A stack deployed with a Knowledge Base (`DocumentKnowledgeBase` left at
-`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) keeps two IAM roles when it is
-deleted: `StartIngestionJobFunctionRole`, the role of the function that starts the
-Knowledge Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge
-Scheduler uses to start them on a schedule. Both are `DeletionPolicy: Retain` in
-`nested/bedrockkb/template.yaml`, so that deleting the stack does not need the
-deploying principal to hold `iam:DeleteRole`. Nothing uses either role once the stack
-is gone, and they cost nothing, but each deleted stack leaves one pair, and they count
-against the account's IAM role quota. `delete` does not remove them, with or without
-`--force-delete-all`, and a Terraform delete keeps them too and lists them.
+`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) has two IAM roles with
+`DeletionPolicy: Retain` in `nested/bedrockkb/template.yaml`:
+`StartIngestionJobFunctionRole`, the role of the function that starts the Knowledge
+Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge Scheduler
+uses to start them on a schedule. They are retained so that an update that removes
+the Knowledge Base does not fail for a deploying principal that may not call
+`iam:DeleteRole`, which also makes CloudFormation skip them when the whole stack is
+deleted. Nothing uses either role once the stack is gone.
+
+`delete` removes them once the stack is deleted, when it sees the delete finish:
+with `--wait` or `--force-delete-all`, or when it is run again on a delete already in
+progress, which it then watches to the end (`delete` without `--wait` suggests
+`delete --wait` for that). It finds them in the deleted stack's own `DOCUMENTKB` nested
+stack, by logical id and the `DELETE_SKIPPED` status CloudFormation records, never by
+name, and deletes their policies and then the roles. The caller needs
+`iam:DeleteRole`, `iam:DeleteRolePolicy` and `iam:DetachRolePolicy` on them; when it
+is refused, the stack is still deleted and the command logs the role it could not
+delete. `delete --terraform` destroys them with the rest of the deployment: the
+Terraform module does not count them as retained.
+
+A stack deleted with an earlier release of `idp-cli`, by a `delete` nobody waited
+for, from the CloudFormation console, or by a principal refused the role deletion
+leaves the pair behind, and each
+pair counts against the account's IAM role quota. A Terraform deployment applied from
+an earlier module keeps them too until the deployment is updated to this release's
+module, because `delete --terraform` reads which resources to keep from the module in
+the directory.
 
 To remove a deleted stack's pair:
 

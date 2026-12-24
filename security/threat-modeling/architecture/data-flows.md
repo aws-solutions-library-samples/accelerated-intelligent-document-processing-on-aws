@@ -946,9 +946,12 @@ sequenceDiagram
   (`--terraform-no-label`, or `enable_cfn_stack_label = false`) the deployment
   makes no CloudFormation call. `idp-cli` and the SDK still address it by
   `--stack-name` for the commands that work on documents, through the client
-  values the host publishes under `/idp/<host>/` (contract revision 2), which a
-  caller reads with `ssm:GetParameters` and no `cloudformation:` permission; the
-  commands that look a resource up in the stack tree cannot reach it.
+  values the host publishes under `/idp/<host>/` (contract revisions 2 and 3),
+  which a caller reads with `ssm:GetParameters` and no `cloudformation:`
+  permission; revision 3 adds the values the configuration, Test Studio, chat,
+  attributes and tenancy commands read (function names and ARNs of the API
+  resolver stack, the web API URL, table names and three stack parameters, none
+  of them secret). The commands that work on the stack itself still need it.
 - The host publishes `/idp/<host>/HostDeploymentTool = terraform` beside its host
   values, and its extensions install as Terraform modules (§5.5).
 

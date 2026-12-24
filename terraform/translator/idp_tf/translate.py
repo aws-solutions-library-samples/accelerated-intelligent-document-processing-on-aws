@@ -45,6 +45,11 @@ RESOURCE_KEYS = {
     # Legacy custom-resource attribute with no effect on deployment.
     "Version",
 }
+#: ``Metadata`` key of a resource whose ``DeletionPolicy: Retain`` is for an
+#: update that removes it, not for deleting the deployment: ``idp-cli delete``
+#: removes it after CloudFormation has skipped it, and the module destroys it, so
+#: it is not a retained address (``idp_sdk._core.stack.DELETED_WITH_DEPLOYMENT``).
+DELETE_WITH_DEPLOYMENT = "IdpDeleteWithDeployment"
 STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
 #: ImageBootstrapPreflight limit, refused at plan.
@@ -326,6 +331,13 @@ _ACRONYMS = (
 )
 
 
+def deleted_with_deployment(res: dict[str, Any]) -> bool:
+    """Whether a retained resource is removed when its deployment is deleted
+    (``Metadata: IdpDeleteWithDeployment: true``, :data:`DELETE_WITH_DEPLOYMENT`)."""
+    metadata = res.get("Metadata")
+    return isinstance(metadata, dict) and metadata.get(DELETE_WITH_DEPLOYMENT) is True
+
+
 def variable_name(parameter: str) -> str:
     for acronym, word in _ACRONYMS:
         parameter = parameter.replace(acronym, word)
@@ -562,7 +574,11 @@ class Translator:
                 self.report.resource_kinds.get(plan.kind, 0) + 1
             )
             policy = res.get("DeletionPolicy")
-            if policy and policy.lower() != "delete":
+            if (
+                policy
+                and policy.lower() != "delete"
+                and not deleted_with_deployment(res)
+            ):
                 # Terraform has no DeletionPolicy. `idp-cli delete --terraform`
                 # removes these from state before destroying, so they are left
                 # in place as CloudFormation leaves them.

@@ -20,6 +20,9 @@ class TestAbortTestRuns:
         """Mock StackInfo to return test resources"""
         with patch("idp_sdk._core.test_studio_processor.StackInfo") as mock:
             mock_instance = Mock()
+            # A host that publishes no contract revision 3: the ARN is read from
+            # the API resolver stack's output.
+            mock_instance.contract_values.return_value = None
             mock_instance.get_nested_stack_output.return_value = (
                 "arn:aws:lambda:us-east-1:123456789:function:test-abort-function"
             )
@@ -130,6 +133,7 @@ class TestAbortTestRuns:
         # missing; abort_test_runs catches that and re-raises the friendlier
         # IDPResourceNotFoundError below.
         with patch("idp_sdk._core.test_studio_processor.StackInfo") as mock_si:
+            mock_si.return_value.contract_values.return_value = None
             mock_si.return_value.get_nested_stack_output.side_effect = ValueError(
                 "Function not found"
             )
