@@ -2615,7 +2615,7 @@ def finish_adoption(directory: Path, imports: List[Any]) -> None:
     adopt.remove_adoption_file(directory)
 
 
-def finish_leftovers(runner: "TerraformRunner", directory: Path) -> None:
+def finish_leftovers(runner: "TerraformRunner", directory: Path) -> Optional[str]:
     """After a successful apply, remove ``terraform_adopt.LEFTOVER_PROVIDER_FILE``
     once the state holds no awscc resource (#2890).
 
@@ -2627,11 +2627,15 @@ def finish_leftovers(runner: "TerraformRunner", directory: Path) -> None:
     when the state cannot be read: the next deploy decides again, and a provider
     block kept too long is harmless where one removed too early would leave a
     remaining awscc resource with no provider to destroy it through.
+
+    Returns a note for the deploy's result when the file is kept, naming why, so
+    that the directory is never left declaring the awscc provider without the
+    caller being told; None when there was no file or it was removed.
     """
     from idp_sdk._core import terraform_adopt as adopt
 
     if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
-        return
+        return None
     try:
         state = adopt.raw_state(runner.capture("state", "pull"))
     except (IDPStackError, ValueError) as error:
@@ -2641,15 +2645,32 @@ def finish_leftovers(runner: "TerraformRunner", directory: Path) -> None:
             adopt.LEFTOVER_PROVIDER_FILE,
             error,
         )
-        return
-    if adopt.leftover_awscc_addresses(state, []):
-        return
+        return (
+            f"kept {adopt.LEFTOVER_PROVIDER_FILE}, which declares the awscc "
+            f"provider: the state could not be read after the apply ({error}); "
+            "the next deploy removes it once the state holds no awscc resource"
+        )
+    remaining = adopt.leftover_awscc_addresses(state, [])
+    if remaining:
+        logger.warning(
+            "Kept %s: the state still holds %d awscc resource(s) after the apply: %s",
+            adopt.LEFTOVER_PROVIDER_FILE,
+            len(remaining),
+            ", ".join(remaining),
+        )
+        return (
+            f"kept {adopt.LEFTOVER_PROVIDER_FILE}, which declares the awscc "
+            f"provider: the state still holds {len(remaining)} awscc resource(s) "
+            f"after the apply ({', '.join(remaining)}); the next deploy decides "
+            "again and removes the file once none is left"
+        )
     adopt.write_leftover_provider(directory, None)
     if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
         logger.info(
             "Removed %s: the state holds no awscc resource after the apply",
             adopt.LEFTOVER_PROVIDER_FILE,
         )
+    return None
 
 
 #: The first module whose inline-policy addresses differ from 0.6.15's. An

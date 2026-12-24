@@ -1049,7 +1049,7 @@ See [IDP CLI](./idp-cli.md#process--run-inference) and
   deletes the status object. So does sending it back. A skipped review keeps it,
   with the status `not_reviewed`.
 - Documents processed by a Test Studio run are never held in a production review
-  queue, whatever the Default queue's settings. Test runs are scored on the machine's output,
+  queue, whatever the Default queue's settings, in Pipeline mode and in Blueprint mode. Test runs are scored on the machine's output,
   and their documents are reviewed in the test set's own queue instead.
 - The document-page **Start Review** flow applies only while the Default queue is
   off: documents then wait as **Review Pending** and are reviewed on the document page

@@ -4243,6 +4243,7 @@ def test_the_child_inherits_only_the_review_role_s_credentials(
         assert child[key] == value
     values = set(child.values())
     assert not values & set(_OLD.values()), "a first-role credential reached the child"
+    assert not values & set(_JOB_RENEWED.values()), "a job session reached the child"
     assert not set(child) & set(_SOURCES), "another credential source reached the child"
 
 
@@ -4291,8 +4292,6 @@ def test_a_failed_switch_refuses_the_run(
 
 # --- renewing the review role's session ---------------------------------------
 
-
-# --- renewing the review role's session ---------------------------------------
 
 _T0 = datetime.datetime(2026, 12, 3, 1, 0, tzinfo=datetime.timezone.utc)
 _HOUR = datetime.timedelta(seconds=3600)

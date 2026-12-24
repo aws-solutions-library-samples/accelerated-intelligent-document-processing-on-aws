@@ -25,6 +25,7 @@ from idp_common.agents.analytics.sandbox_code_checks import (
     SandboxCodeNotAllowedError,
     check_sandbox_code,
 )
+from idp_common.agents.analytics.sandbox_runtime_guard import GUARD_SOURCE, guarded_code
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +51,14 @@ HEAD = (
 )
 
 ACCEPTED = [
+    pytest.param(
+        "import pandas as pd\nfrom typing import Optional\n"
+        "def total(df: pd.DataFrame, col: str | None = None, "
+        "n: Optional[list[int]] = None) -> dict[str, float]:\n"
+        "    return {}\n"
+        "rows: list[tuple[int, ...]] = []",
+        id="annotations-written-as-types",
+    ),
     pytest.param(
         "import pandas as pd\ndf = pd.read_csv('query_results.csv')\nprint(df.shape)",
         id="read-the-result-file",
@@ -466,6 +475,21 @@ REFUSED = [
     pytest.param("from typing import re", id="module-through-another"),
     pytest.param("import typing\nr = typing.re", id="module-value-through-another"),
     pytest.param("import typing\ntyping.get_type_hints(f)", id="get-type-hints"),
+    pytest.param(
+        "import functools\n@functools.singledispatch\ndef f(a):\n    return a\n",
+        id="singledispatch",
+    ),
+    pytest.param("from functools import singledispatch", id="singledispatch-from"),
+    pytest.param(
+        "from functools import singledispatchmethod", id="singledispatchmethod-from"
+    ),
+    pytest.param(
+        HEAD + "def g(a: df.iloc[0, 0]):\n    return a", id="annotation-from-data"
+    ),
+    pytest.param("def g(a: 'int'):\n    return a", id="annotation-string"),
+    pytest.param("def g(a) -> f(1):\n    return a", id="return-annotation-call"),
+    pytest.param("x: g() = 1", id="variable-annotation-call"),
+    pytest.param("def g(a: list['x']):\n    return a", id="annotation-string-inside"),
     pytest.param("x.import_module('os')", id="import-module"),
     pytest.param("import json\njson.importlib", id="importlib-attribute"),
     pytest.param("help('os')", id="help"),
@@ -858,6 +882,7 @@ _EVERY_CALLABLE_COUNTS = DANGEROUS_MODULES - {"builtins", "operator", "string", 
 
 def _dangerous_objects() -> set[int]:
     import builtins
+    import functools
     import operator
     import string
     import types
@@ -882,6 +907,9 @@ def _dangerous_objects() -> set[int]:
         types.CodeType,
         types.MethodType,
         typing.get_type_hints,
+        # register() evaluates the annotations of the function it is given.
+        functools.singledispatch,
+        functools.singledispatchmethod,
     ]
     return {id(o) for o in objects}
 
@@ -1354,4 +1382,5 @@ class TestExecutePython:
 
         call = tools._invoke_code_interpreter_tool.call_args
         assert call.args[0] == "executeCode"
-        assert call.args[1]["code"] == "print(1)"
+        assert call.args[1]["code"] == guarded_code("print(1)")
+        assert call.args[1]["code"].startswith(GUARD_SOURCE)
