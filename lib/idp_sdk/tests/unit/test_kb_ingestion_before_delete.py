@@ -14,7 +14,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
+import pytest
+
 from idp_sdk._core import kb_ingestion
+
+pytestmark = pytest.mark.unit
 
 TARGET = "arn:aws:scheduler:::aws-sdk:bedrockagent:startIngestionJob"
 

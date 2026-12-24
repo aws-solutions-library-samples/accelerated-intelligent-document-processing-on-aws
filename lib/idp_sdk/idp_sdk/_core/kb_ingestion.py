@@ -28,6 +28,10 @@ the delete removes it.
 :func:`stack_targets` reads the schedules and data sources of a CloudFormation stack
 and its nested stacks, :func:`state_targets` those of a Terraform state
 (``terraform show -json``).
+
+The integration-test harness stops running jobs before its own deletes in
+``scripts/sdlc/codebuild_deployment.py`` (``cancel_bedrock_ingestion_jobs``), which
+does not depend on this package; a change to how jobs are stopped belongs in both.
 """
 
 from __future__ import annotations

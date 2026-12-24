@@ -27,18 +27,20 @@ INGESTION_TARGET = ":bedrockagent:startIngestionJob"
 
 
 def _templates() -> list[str]:
+    """The templates (``scripts/discover_templates.sh cfn``, as ``cfn-lint`` sees
+    them) that start ingestion jobs."""
     out = subprocess.run(
-        ["git", "ls-files", "*.yaml", "*.yml"],
+        ["bash", "scripts/discover_templates.sh", "cfn"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.split()
+    assert out, "template discovery returned nothing"
     return sorted(
         p
         for p in out
         if INGESTION_TARGET in (REPO_ROOT / p).read_text(encoding="utf-8")
-        and "AWSTemplateFormatVersion" in (REPO_ROOT / p).read_text(encoding="utf-8")
     )
 
 
