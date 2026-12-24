@@ -2235,7 +2235,9 @@ Key behaviors:
   (`runtime.attach_row_keys`), which both merge paths receive. After the
   concatenation and the phantom-row drop, `_merge_shard_results` groups each keyed
   list's rows by their normalised key (`_key_groups`: case-folded, whitespace
-  collapsed; a row with an empty key field is its own group) and `_merge_keyed_rows`
+  collapsed; a row with an empty key field is its own group, and a key one shard
+  returned more than once is split back into single rows, because those may be two
+  real records the key does not tell apart) and `_merge_keyed_rows`
   folds each group into its first row with `_merge_value`, the key fields excluded
   so a spelling difference there is not a conflict. Merges are recorded as
   `_shard_merged_rows` (popped to `metadata.shard_merged_rows`).

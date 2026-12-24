@@ -438,3 +438,41 @@ def test_a_row_key_on_a_multi_instance_class_is_refused_and_ignored(caplog):
     with caplog.at_level("WARNING"):
         assert runtime.row_keys_from_schema(wrap_class_schema(schema)) == {}
     assert "ignored on a multi-instance class" in caplog.text
+
+
+def test_a_key_one_shard_returned_twice_is_not_merged():
+    """Two rows one shard returned with the same key may be two real records the
+    key does not tell apart (two payments against one award), so that key's rows
+    are kept as they are; keys from different shards still merge."""
+    model = _model({"history": ("award_number",)})
+    shards = [
+        _shard(
+            model,
+            [
+                {"award_number": "A-1", "total_approved": 10.0},
+                {"award_number": "A-1", "total_approved": 20.0},
+                {"award_number": "A-2", "action_type": "New"},
+            ],
+            0,
+        ),
+        _shard(
+            model,
+            [
+                {"award_number": "A-1", "action_type": "New"},
+                {"award_number": "A-2", "total_approved": 5.0},
+            ],
+            5,
+        ),
+    ]
+    merged, metering, conflicts = runtime._merge_shard_results(shards, model)
+    history = merged["history"]
+    assert [r["award_number"] for r in history] == ["A-1", "A-1", "A-2", "A-1"]
+    assert [r["total_approved"] for r in history if r["award_number"] == "A-1"] == [
+        10.0,
+        20.0,
+        None,
+    ]
+    a2 = next(r for r in history if r["award_number"] == "A-2")
+    assert a2["action_type"] == "New" and a2["total_approved"] == 5.0
+    assert [m["key"]["award_number"] for m in metering["_shard_merged_rows"]] == ["A-2"]
+    assert conflicts == []

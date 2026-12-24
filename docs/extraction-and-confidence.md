@@ -542,8 +542,9 @@ How the merge treats each kind of value:
   records, the merge cannot tell the rows are one record unless the list says which
   field identifies a row. Set `x-aws-idp-row-key` on a top-level list of objects
   (one field such as `award_number`, or a list of fields; **Row key** in the schema
-  editor) and rows with the same key, compared without regard to case or spacing,
-  are merged into one row in the place of the first: the first non-null value of
+  editor) and rows with the same key from different shards, compared without regard
+  to case or spacing, are merged into one row in the place of the first (a key one
+  shard returned more than once is left unmerged, since those may be two real rows): the first non-null value of
   each field wins, lists inside the row are joined, and a different value is
   recorded in `metadata.shard_scalar_conflicts` under `<list>[<key>].<field>`. Each
   merge is recorded in `metadata.shard_merged_rows`, and the per-row confidence
