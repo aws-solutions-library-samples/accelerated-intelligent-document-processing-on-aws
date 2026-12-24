@@ -343,7 +343,9 @@ For a caller without Test Studio:
   run's folder, as above. The review-queue listings
   (`listReviewQueueItems`, `getMyReviewQueues` and `listMyReviewWork`) and
   `claimNextReviewItem` leave out, item by item, an item of a run's document for a
-  caller without Test Studio; the queue counts are not adjusted.
+  caller without Test Studio; the queue counts are not adjusted. An item of a run's
+  document that an earlier release placed is withdrawn when the document runs again,
+  or when a caller without Test Studio who holds it lists or claims their items.
 - **Chat answers as for a document that does not exist.** A chat turn on one
   (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
   transcript and the model check a key that tracks nothing gets, so the chat does
