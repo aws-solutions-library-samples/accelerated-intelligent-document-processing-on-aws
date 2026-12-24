@@ -381,9 +381,10 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The MeteringHour migration
-      Lambda needs kms:Decrypt/GenerateDataKey on this key to read historical metering parquet
-      files during upgrade. Leave blank if using the auto-created reporting bucket or if the
+      key different from this stack's CustomerManagedEncryptionKey. The reporting writer, the
+      data-mart rollup and the MeteringHour migration Lambda need kms:Decrypt/GenerateDataKey
+      on this key to read and write the bucket's Parquet files. Leave blank if using the
+      auto-created reporting bucket or if the
       existing bucket uses SSE-S3 / a key this stack's role already accesses.
 
   DocumentSectionsCrawlerFrequency:
@@ -11872,6 +11873,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # the writer reads earlier Parquet objects (GetObject, kms:Decrypt)
+            # and writes new ones under the bucket's default encryption
+            # (PutObject, kms:GenerateDataKey). Only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:CreateTable
