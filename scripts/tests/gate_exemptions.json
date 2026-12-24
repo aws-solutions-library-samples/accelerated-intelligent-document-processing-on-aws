@@ -3383,14 +3383,14 @@
     },
     "scripts/terraform_scan_baseline.json::terraform_scan_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a (checkov check id, resource) pair, plus one pinned count",
-      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform that the CloudFormation side does not fail",
+      "memberKind": "a (checkov check id, resource) pair, plus one pinned count per module (the main one, and each feature-platform extension that has any)",
+      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform (the main module or one feature-platform extension's module, extension:<dir>/... for the latter) that the CloudFormation side does not fail",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
       "ratchetEvidence": "scripts/terraform_scan_diff.py",
-      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
+      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount (and an extension's extensionNotEvaluatedCounts entry) is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
       "crossReferences": [
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ]
@@ -3583,7 +3583,7 @@
     },
     "scripts/terraform_scan_tf_only_baseline.json::terraform_scan_tf_only_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type",
+      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type (extension:<dir>/<type> for a feature-platform extension's module)",
       "turnsOff": "make terraform-scan-diff's failure on findings of that check on the generated Terraform, up to the pinned count for each resource type, and no further",
       "premise": [
         "JUDGEMENT"

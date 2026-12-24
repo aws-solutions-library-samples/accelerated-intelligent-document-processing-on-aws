@@ -343,6 +343,14 @@ extension's **live** `latestVersion`, resolved in this order:
 2. **The catalog's `latestVersion`** — the fallback, used when `latest.json`
    isn't reachable.
 
+In the **Extensions** side navigation, an Admin sees **Update** beside an
+installed extension only where its page offers the update button: the
+subscription is active and the host can install the newer release. The
+navigation has no per-extension subscription verdict, so it shows **Update**
+only for an open-source extension, which is always entitled. Everyone else, and
+an Admin looking at an AWS Marketplace extension or at a release a Terraform host
+cannot install, sees **Update available**.
+
 The runtime read is designed to be invisible when it fails, because it runs on
 every page load:
 
