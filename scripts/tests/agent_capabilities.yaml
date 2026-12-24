@@ -630,7 +630,11 @@ entries:
       analyze_workflow_execution, analyze_document_trace, search_cloudwatch_logs
       with a document) take the getDocument checks: the caller's
       configuration-profile scope and the Test Studio run-document rule
-      (authorize_document). When a document's log search finds nothing by the
+      (authorize_document). For a document of more than 30 sections, or a section
+      whose shard Map failed, analyze_workflow_execution and retrieve_document_context
+      also read the history of the failed child execution of that execution's Map
+      Run, under the same document check, so they read executions other than the
+      one the document's record names. When a document's log search finds nothing by the
       document's request ids, search_cloudwatch_logs's fallback with a document
       searches the document's processing window for the full object key as a
       quoted phrase and keeps only lines naming that key (_names_document). A read across every document (fetch_recent_records,
