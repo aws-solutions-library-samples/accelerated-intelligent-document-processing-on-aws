@@ -120,16 +120,26 @@ def test_a_run_with_any_other_failure_is_not_rerun():
     assert not api.reran
 
 
+# Abridged from the Image Build Smoke log of job 159574791940 (#3039).
+RATE_REFUSAL = (
+    b"#6 ERROR: failed to copy: httpReadSeeker: failed open: unexpected status "
+    b"from GET request to https://public.ecr.aws/v2/awsguru/aws-lambda-adapter/"
+    b"manifests/sha256:cd0a: 429 Too Many Requests\n"
+    b"toomanyrequests: Rate exceeded\n"
+)
+RATE_REFUSAL_THAT_ENDED_THE_JOB = (
+    b"Traceback (most recent call last):\n"
+    b"idp_image_build.tools.BuildError: building image chat-stream (docker buildx "
+    b"build) failed (exit 1): ..\n"
+    + RATE_REFUSAL
+    + b"make: *** [images-smoke] Error 1\n"
+)
+
+
 def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
-    # The shape of a real Image Build Smoke log refused this way (#3039).
     api = FakeApi(
         [job(1, "Image Build Smoke", "failure")],
-        {
-            1: b"#6 ERROR: failed to copy: httpReadSeeker: failed open: unexpected "
-            b"status from GET request to https://public.ecr.aws/v2/awsguru/"
-            b"aws-lambda-adapter/manifests/sha256:0: 429 Too Many Requests\n"
-            b"toomanyrequests: Rate exceeded\n"
-        },
+        {1: RATE_REFUSAL_THAT_ENDED_THE_JOB},
     )
     assert run(api) == 0
     assert api.reran
@@ -138,6 +148,15 @@ def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
 @pytest.mark.parametrize(
     "log",
     [
+        # A retried 429 the build survived, then the smoke job's own failure: an
+        # intermittent real failure such as differing digests must stay red.
+        RATE_REFUSAL + b"FAILED: images.json differs between the two builds\n",
+        # A retried 429, then a build that failed for another reason.
+        RATE_REFUSAL
+        + b"idp_image_build.tools.BuildError: building image x (uv) failed (exit 1)"
+        b": no matching distribution\n",
+        # A rate refusal with no build failure after it.
+        RATE_REFUSAL,
         # Docker Hub's pull limit, which the mirror variables address instead.
         b"toomanyrequests: You have reached your unauthenticated pull rate limit\n",
         # An AWS API throttle, which is not a registry refusal of the runner.

@@ -17,14 +17,13 @@ new address, passes.
 "Developer Tests" run fails. It reads the logs of the attempt's failed jobs and
 asks GitHub to rerun the failed jobs only when **every** failed job is one that
 pulls from ECR Public (``JOBS_THAT_PULL_FROM_ECR_PUBLIC``) and its log carries
-one of those messages (``REGISTRY_LIMIT_MARKERS``). A run with any other failed job
-is left alone. The data-limit refusal is terminal, so a log carrying it is the log
-of a job that failed at the pull. A rate refusal can be survived, because BuildKit
-retries a 429, so a smoke job that failed later for a real reason is rerun if its
-log also carries one; that costs at most the bounded reruns before it shows red.
-Runs already on their ``MAX_ATTEMPT``-th attempt are left alone, which bounds the
-reruns of a run that keeps landing on exhausted addresses, or that has such a
-failure.
+one of those messages (``REGISTRY_LIMIT_MARKERS``) as the refusal that ended it. A
+run with any other failure is left alone, so a real failure is never rerun until it
+happens to pass. The data-limit refusal is terminal, so it counts wherever the log
+carries it. A rate refusal can be survived, because BuildKit retries a 429, so it
+counts only in the output of the build that failed (``BUILD_FAILURE_MARKER``).
+Runs already on their ``MAX_ATTEMPT``-th attempt are left alone too, which bounds
+the reruns of a run that keeps landing on exhausted addresses.
 
 It never executes code from the pull request: the workflow checks out the default
 branch, and the job logs, which a pull request can write into, are only searched
@@ -53,10 +52,16 @@ from dataclasses import dataclass
 #: of them. The smoke job's one Docker Hub pull is the BuildKit image, which the
 #: BUILDKIT_IMAGE and IDP_REGISTRY_MIRRORS repository variables can move to a
 #: mirror, so a refusal there is left for a person to fix in that configuration.
-REGISTRY_LIMIT_MARKERS = (
-    "toomanyrequests: Data limit exceeded",
-    "toomanyrequests: Rate exceeded",
-)
+DATA_LIMIT_MARKER = "toomanyrequests: Data limit exceeded"
+RATE_LIMIT_MARKER = "toomanyrequests: Rate exceeded"
+REGISTRY_LIMIT_MARKERS = (DATA_LIMIT_MARKER, RATE_LIMIT_MARKER)
+
+#: What the image build raises when a ``docker buildx build`` fails, followed by
+#: the tail of that build's output. The data-limit refusal is terminal, so it
+#: counts wherever it appears. A rate refusal can be survived (BuildKit retries a
+#: 429), so it counts only after the last of these, where it is the refusal that
+#: ended the job rather than one a later, real failure followed.
+BUILD_FAILURE_MARKER = "BuildError: "
 
 #: The jobs that pull from ECR Public. A failed job outside this set is a real
 #: failure whatever its log says, so a log that merely echoes the marker (a test
@@ -145,7 +150,12 @@ def log_shows_registry_limit(
     if status != 200:
         print(f"  {job.name}: log not readable (HTTP {status}); not rerunning")
         return False
-    return any(marker.encode() in body for marker in REGISTRY_LIMIT_MARKERS)
+    if DATA_LIMIT_MARKER.encode() in body:
+        return True
+    final_build_failure = body.rfind(BUILD_FAILURE_MARKER.encode())
+    return final_build_failure >= 0 and (
+        RATE_LIMIT_MARKER.encode() in body[final_build_failure:]
+    )
 
 
 def decide(
