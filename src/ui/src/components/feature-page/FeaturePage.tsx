@@ -27,6 +27,7 @@ import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
+import { notInstalledViewOf } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -291,13 +292,16 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // this Region, a Subscribe button would dead-end, because even a valid
   // subscription can't be installed here. An already-installed feature is
   // exempt — it demonstrably works, whatever the catalog now says.
-  if (!installed && catalogEntry?.availableInRegion === false) {
+  // Which not-installed view applies, decided in one place so the side
+  // navigation's Install badge (feature-platform-nav-items.ts) agrees with it.
+  const notInstalledView = notInstalledViewOf({ installed: !!installed, catalogEntry, entitlementState: state, isAdmin });
+  if (notInstalledView === 'not-in-region') {
     return withModal(
       <NotAvailableInRegion
         featureDisplayName={featureDisplayName}
         description={featureDescription}
         docsUrl={docsUrl}
-        availableRegions={catalogEntry.availableRegions ?? []}
+        availableRegions={catalogEntry?.availableRegions ?? []}
         currentRegion={awsRegion}
         marketplaceUrl={marketplaceUrl}
       />,
@@ -332,9 +336,9 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const unverifiedGrant = !isOss && isUnverifiedGrant(state, entitlement?.source);
 
   // --- ACTIVE + not installed ---------------------------------------------
-  if (state === 'ACTIVE' && !installed) {
+  if (notInstalledView === 'install-prompt' || notInstalledView === 'awaiting-admin') {
     return withModal(
-      isAdmin ? (
+      notInstalledView === 'install-prompt' ? (
         <InstallPrompt
           featureDisplayName={featureDisplayName}
           description={featureDescription}

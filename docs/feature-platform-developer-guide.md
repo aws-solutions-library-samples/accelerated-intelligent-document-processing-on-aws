@@ -1547,7 +1547,12 @@ for update badges via a signed request.
 ### Nav visibility before install (`showInNav`)
 
 A catalog feature that is **not yet installed** gets its own entry in the
-**Extensions** side nav (with an Install or Subscribe badge) by default. Set
+**Extensions** side nav by default, with a badge. An Admin sees **Install** where
+the extension's page offers an install button: an open-source extension the host
+can install. Everyone else, and an Admin looking at an AWS Marketplace extension
+(whose page asks for a subscription until its per-extension check says the
+subscription is active) or at a release the host cannot install, sees **Not
+installed**. Set
 `showInNav: false` — in `feature.yaml` for OSS features, or on the entry in
 `extensions-marketplace.yaml` for marketplace features — to keep it off the
 nav until it's installed; it stays discoverable on the **Browse catalog** page

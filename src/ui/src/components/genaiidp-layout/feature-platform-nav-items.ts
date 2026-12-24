@@ -27,6 +27,7 @@ import type { SideNavigationProps } from '@cloudscape-design/components';
 import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { FEATURES_PATH_PREFIX, featureDetailHref } from '../../routes/constants';
+import { entitlementKnownFromCatalog, pageOffersInstall } from '../feature-page/install-offer';
 
 export const FEATURES_SECTION_ID = 'idp-feature-platform';
 
@@ -82,7 +83,7 @@ const messages = defineMessages<{
     id: 'navigation.extensions.notInstalled',
     defaultMessage: 'Not installed',
     description:
-      'Badge, for a user who cannot install, next to an extension in the Extensions section of the side navigation that is not installed yet.',
+      'Badge next to an extension in the Extensions section of the side navigation that is not installed yet, shown in place of Install when the user cannot install it from its page: they are not an Admin, the extension needs an AWS Marketplace subscription, or the host cannot install this release.',
   },
   updateAvailable: {
     id: 'navigation.extensions.updateAvailable',
@@ -134,6 +135,8 @@ interface NavEntry {
   updateAvailable: boolean;
   /** False only when the catalog says this extension isn't published here. */
   availableInRegion: boolean;
+  /** The catalog entry, when there is one: the page's install decision reads it. */
+  catalogEntry: CatalogFeature | null;
 }
 
 function statusOf(entry: NavEntry): FeatureStatus {
@@ -182,6 +185,7 @@ function mergeEntries(installed: InstalledFeature[], catalog: CatalogFeature[]):
       // An installed feature demonstrably works here, whatever the catalog now
       // says about this Region.
       availableInRegion: true,
+      catalogEntry: c ?? null,
     });
   }
 
@@ -201,6 +205,7 @@ function mergeEntries(installed: InstalledFeature[], catalog: CatalogFeature[]):
         // Absent on an older host → treat as available rather than inventing a
         // restriction we can't substantiate.
         availableInRegion: c.availableInRegion !== false,
+        catalogEntry: c,
       });
     }
   }
@@ -246,7 +251,23 @@ function buildStatusInfo(entry: NavEntry, canInstall: boolean, intl?: NavIntl): 
   // Admin-only, and the feature page routes everyone else to AwaitingAdminInstall). For
   // the rest, the same lifecycle state is said as a state rather than an invitation —
   // which is all this badge claims to do anyway, per the note above.
-  const badgeMessage = !canInstall && (status === 'install' || status === 'update') ? NON_ADMIN_BADGE_MESSAGE[status] : badgeSpec?.message;
+  //
+  // "Install" also needs the page to offer an install control, which it does only
+  // once the extension is entitled and the host can install the release. That is
+  // decided by the page's own function, given what the nav knows: the catalog, and
+  // no entitlement verdict for a Marketplace extension (see statusOf), which the
+  // function reads as not entitled. Where the page would show Subscribe or a
+  // reason it cannot install, the badge states the state instead of the action.
+  const offersInstall =
+    status === 'install' &&
+    pageOffersInstall({
+      installed: false,
+      catalogEntry: entry.catalogEntry,
+      entitlementState: entitlementKnownFromCatalog(entry.catalogEntry),
+      isAdmin: canInstall,
+    });
+  const statesOnly = status === 'install' ? !offersInstall : status === 'update' && !canInstall;
+  const badgeMessage = statesOnly ? NON_ADMIN_BADGE_MESSAGE[status] : badgeSpec?.message;
   const badge = badgeSpec && badgeMessage ? React.createElement(Badge, { color: badgeSpec.color }, labelOf(badgeMessage, intl)) : null;
 
   // A not-yet-installed marketplace extension needs a subscription at some point,
