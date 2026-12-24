@@ -2148,6 +2148,21 @@ score on them — at several times the assessment cost.
 
 ---
 
+## 8. Measured elsewhere: latency, Blueprint mode and discovery
+
+Three configurations this paper does not measure are measured on
+[Benchmarks by Problem Set](../benchmark-guidance/index.md), on the 0.7.1.dev1 development
+build (commit `a78e7ec`) in us-west-2 in December 2026, with each figure beside its
+results file:
+
+- **Latency percentiles and throughput** for the baseline setup:
+  [Latency and throughput](../benchmark-guidance/token-use.md#latency-and-throughput)
+  (TU-06).
+- **Blueprint mode** on Bedrock Data Automation and on Textract Insights against Pipeline
+  mode: [Blueprint mode](../benchmark-guidance/extraction.md#blueprint-mode) (EX-16).
+- **Discovery output quality**, what multi-document discovery proposes against a known
+  class set: [Discovery output quality](index.md#discovery-output-quality).
+
 ## Appendix A — Data & reproduction
 
 Every number re-measured in this edition is in the working tree under

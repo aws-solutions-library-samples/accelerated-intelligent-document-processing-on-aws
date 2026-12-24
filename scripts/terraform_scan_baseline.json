@@ -15,7 +15,7 @@
     "on its own. extensionNotEvaluatedCounts pins an extension's not-evaluated count."
   ],
   "checkovVersion": "3.4.0",
-  "notEvaluatedCount": 32,
+  "notEvaluatedCount": 33,
   "entries": [
     {
       "check": "CKV_AWS_115",

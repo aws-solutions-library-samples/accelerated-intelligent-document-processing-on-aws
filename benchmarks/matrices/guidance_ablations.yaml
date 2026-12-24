@@ -93,6 +93,14 @@
 #             (default: the value without the parts it shares with the other)
 #   transform optional: per value, the name of a function in
 #             benchmarks/harness/profile_transforms.py applied to the profile last
+#   concurrency
+#             optional: how many Test Studio runs of this ablation run at once in a
+#             release re-measure (guidance_release.py), in place of the command's
+#             `--concurrency`, for an ablation whose method needs it
+#   sync_blueprints
+#             optional: per value, true to create the profile's Blueprint mode
+#             project (`idp-cli config-sync-blueprints --direction idp-to-bda`)
+#             after uploading it, for a value that sets `use_aws_blueprints: true`
 #   notes     optional: caveats and secondary results, printed in the details
 #   deprecated
 #             optional: true to list the ablation under Planned, its results kept but
@@ -147,7 +155,10 @@ datasets:
 # config_library/pricing.yaml and adds the column whenever usage is there. Nor are
 # `classification_cost_per_1000_docs` and `extraction_cost_per_1000_docs`, which the
 # collector writes and an ablation's `cost_metric` puts in the cost column's place;
-# each one's `note` says what it counts, under every table that shows it.
+# each one's `note` says what it counts, under every table that shows it. The latency
+# metrics `p50_seconds`, `p95_seconds`, `pages_per_minute` and `docs_per_minute` are
+# collected only for an ablation that lists one of them, because they read each
+# document's Step Functions history (collect_guidance_results.LATENCY_METRICS).
 metrics:
   completeness: {name: "Completeness", axis: "Rows that came back (%)", kinds: [list]}
   cell_accuracy: {name: "Accuracy over rows returned", short: "Accuracy", axis: "Cells right in the rows returned (%)", kinds: [list]}
@@ -180,6 +191,10 @@ metrics:
   extraction_cost_per_1000_docs: {name: "Extraction cost per 1,000 documents (USD)", kinds: [list, fields, packet_fields], note: "Extraction cost counts only the extraction step's Amazon Bedrock calls. OCR, classification, confidence scoring and other AWS charges are left out."}
   cached_share: {name: "Share of input served from cache", kinds: [list, fields, packet, packet_fields]}
   median_seconds: {name: "Median seconds per document", kinds: [list, fields, packet, packet_fields]}
+  p50_seconds: {name: "Median seconds per document (p50)", short: "p50 seconds", kinds: [list, fields, packet, packet_fields]}
+  p95_seconds: {name: "95th-percentile seconds per document (p95)", short: "p95 seconds", kinds: [list, fields, packet, packet_fields]}
+  pages_per_minute: {name: "Pages per minute", kinds: [list, fields, packet, packet_fields]}
+  docs_per_minute: {name: "Documents per minute", kinds: [list, fields, packet, packet_fields]}
 
 # The configuration we recommend (docs/benchmark-guidance/index.md, "What we recommend").
 # An ablation that names it changes one setting from it rather than from the preset.
@@ -213,7 +228,7 @@ ablations:
   # ---------------------------------------------------------------- digitization
   - id: DG-01
     page: digitization
-    notes: "On OmniAI bank checks, Textract with Layout only got every field right on 47% of checks, against 16% with Amazon Nova 2 Lite, which cost less ($4.84 against $7.76 per 1,000)."
+    notes: "On OmniAI bank checks, Textract with Layout only got every field right on 50% of checks, against 17% with Amazon Nova 2 Lite, which cost less ($4.75 against $7.94 per 1,000)."
     question: "Does the OCR reader make a difference to extraction accuracy?"
     heading: "OCR reader and extraction accuracy"
     takeaway: "Textract Layout only matches the other readers"
@@ -432,7 +447,7 @@ ablations:
     strata: {by: list_rows, bands: [0, 1, 21, 101, 301], noun: line items, score: list_score, documents: invoices}
   - id: EX-02
     page: extraction
-    notes: "On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amazon Nova 2 Lite 0.86. xAI Grok 4.6 took about 9 minutes per W-2 form, against 30 seconds for the others."
+    notes: "On W-2 forms every Claude, OpenAI and xAI model scored 0.995 or better, and Amazon Nova 2 Lite 0.85. Claude Sonnet 5.6 and Claude Opus 5.6 got every field right on 95% of W-2 forms, against 78% for Claude Haiku 5.5, for $25 and $45 per 1,000 forms against $7. xAI Grok 4.6 took 44 seconds per W-2 form at the median, against 24 to 28 seconds for the others."
     question: "Which extraction model should I use?"
     heading: "Extraction model"
     takeaway: "Claude Haiku 5.5 scores as well as any model, for the least"
@@ -583,7 +598,7 @@ ablations:
     short_values: {"Validation and coercion on": "On", "Validation and coercion off": "Off"}
   - id: EX-11
     page: extraction
-    notes: "Differences in the table are run-to-run noise."
+    notes: "On W-2 forms escalation never ran, so the differences there are run-to-run variation, including a cost difference wider than its standard errors."
     question: "Should I retry failed fields with a stronger model?"
     heading: "Retrying failed fields with a stronger model"
     takeaway: "Escalation never ran: validation never failed"
@@ -598,7 +613,7 @@ ablations:
     metrics: ["weighted_accuracy", "all_fields_right", "extraction_tokens", "total_tokens", "median_seconds"]
   - id: EX-12
     page: extraction
-    notes: "Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On W-2 forms it does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used a pre-release build of structured output and have not been repeated with the shipped setting, `extraction.structured_output.enabled`."
+    notes: "Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On W-2 forms it does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used the shipped setting, `extraction.structured_output.enabled`, on the 0.7.1 development build."
     question: "Does schema enforcement improve accuracy or cost?"
     heading: "Schema enforcement"
     takeaway: "The forced tool costs W-2 accuracy; structured output matches the prompt"
@@ -612,6 +627,23 @@ ablations:
     datasets: ["realkie", "fake_w2"]
     runs: 3
     metrics: ["weighted_accuracy", "all_fields_right", "extraction_tokens", "total_tokens"]
+  - id: EX-16
+    page: extraction
+    question: "How does Blueprint mode compare with Pipeline mode?"
+    heading: "Blueprint mode"
+    takeaway: "Blueprint mode matched Pipeline accuracy at five to seven times the cost"
+    changes: "The processing mode (`use_aws_blueprints`) and, in Blueprint mode, the AWS managed service that runs the blueprints (`blueprint_service`)"
+    varies: "the processing mode and, in Blueprint mode, the managed service"
+    values: ["Pipeline mode (recommended)", "Blueprint · Bedrock Data Automation", "Blueprint · Textract Insights"]
+    set: [{"hitl.enabled": false}, {"use_aws_blueprints": true, "blueprint_service": "bedrock-data-automation", "hitl.enabled": false}, {"use_aws_blueprints": true, "blueprint_service": "textract-insights", "hitl.enabled": false}]
+    sync_blueprints: [false, true, true]
+    holds: "Pipeline mode runs the baseline setup. A Blueprint mode value hands OCR, classification and extraction to the managed service, with one blueprint per class made from the preset's classes by a blueprint sync; its confidence is the service's own. Human review is off for every value (`hitl.enabled: false`): with the preset's review setting on, Blueprint mode held every document for review, which Pipeline mode did not"
+    baseline: recommended
+    reference: "Pipeline mode (recommended)"
+    datasets: [realkie, fake_w2]
+    runs: 3
+    metrics: [weighted_accuracy, all_fields_right, median_seconds]
+    plot: [weighted_accuracy, all_fields_right]
   - id: EX-13
     page: extraction
     question: "How should I extract sections that hold several records?"
@@ -643,7 +675,7 @@ ablations:
     metrics: [auroc, calibration_error, alert_rate, errors_caught]
   - id: CF-02
     page: confidence-assessment
-    notes: "Amazon Nova Lite, the preset's scoring model, caught 18%, fewer than reviewing a random 30%. Amazon Nova 2 Lite caught 48%, fewer than Claude Haiku 5.5's 71% at the same cost, and varied more between runs. W-2 forms aren't shown: after Claude Haiku 5.5 extraction a run has about one wrong value, too few to compare scoring models."
+    notes: "Amazon Nova Lite, the preset's scoring model, caught 31%, what reviewing a random 30% finds. Amazon Nova 2 Lite caught 45%, fewer than Claude Haiku 5.5's 79%, and cost more ($31 against $26 per 1,000 invoices). Claude Sonnet 5.6 caught 81%, as many as Claude Sonnet 5.5, for $125. W-2 forms aren't shown: after Claude Haiku 5.5 extraction a run has about one wrong value, too few to compare scoring models."
     question: "Which scoring model should I use?"
     heading: "Scoring model"
     takeaway: "Haiku 5.5 catches errors like Sonnet 5.5, at a fifth the cost"
@@ -663,7 +695,7 @@ ablations:
     families: true
   - id: CF-03
     page: confidence-assessment
-    notes: "Integrated scoring lowered W-2 accuracy from 1.00 to 0.96 to save $0.81 per 1,000 forms. On RealKIE invoices it ran as a separate pass anyway: the accelerator scores a document with line items in a separate pass even when integrated scoring is on."
+    notes: "Integrated scoring lowered W-2 accuracy from 0.997 to 0.98 to save $1.09 per 1,000 forms. On RealKIE invoices it ran as a separate pass anyway: the accelerator scores a document with line items in a separate pass even when integrated scoring is on."
     question: "Separate scoring pass or integrated into extraction?"
     heading: "Separate or integrated scoring"
     takeaway: "Integrated scoring costs W-2 accuracy; off is cheapest"
@@ -728,7 +760,7 @@ ablations:
     metrics: [classification_tokens, extraction_tokens, scoring_tokens, total_tokens]
   - id: TU-04
     page: token-use
-    notes: "On W-2 forms it cost $5 per 1,000 against $32 for the default, and scored higher (0.998 against 0.966). Scoring with Claude Haiku 5.5 added $7 per 1,000 invoices and gave confidence that separates right from wrong values (AUROC 0.84, against 0.51 for the default)."
+    notes: "On W-2 forms it cost $5 per 1,000 against $34 for the default, and scored higher (0.998 against 0.966). Scoring with Claude Haiku 5.5 added $8 per 1,000 invoices and gave confidence that separates right from wrong values better than the default's (AUROC 0.71, against 0.47)."
     question: "What is the cheapest configuration that keeps accuracy?"
     heading: "Lowest-cost configuration"
     takeaway: "Claude Haiku 5.5 and Layout only: same accuracy, a sixth the cost"
@@ -740,6 +772,24 @@ ablations:
     runs: 3
     metrics: [weighted_accuracy, all_fields_right, total_tokens, median_seconds]
     reference: "Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring"
+  - id: TU-06
+    page: token-use
+    question: "How long does a document take, and how many pages per minute does a stack process?"
+    heading: "Latency and throughput"
+    takeaway: "Most documents finish in under a minute"
+    changes: "Nothing: the baseline setup, timed"
+    varies: "dataset"
+    values: ["Baseline setup"]
+    set: [{}]
+    holds: "The baseline setup. Each run sends its documents at once to a stack running nothing else, one run at a time, so a run's documents run concurrently (20 at a time, under the stack's limit of 100)"
+    baseline: recommended
+    reference: "Baseline setup"
+    datasets: [realkie, fake_w2, docsplit]
+    runs: 3
+    metrics: [p50_seconds, p95_seconds, pages_per_minute, docs_per_minute]
+    plot: p95_seconds
+    concurrency: 1
+    notes: "The cost here is higher than the same setup's cost on the other pages ($26 against $22 per 1,000 RealKIE invoices in EX-16), and is not comparable with it: with 20 documents sent at once, each writes its prompt to the cache instead of reading the entry an earlier document wrote."
   - id: TU-05
     page: token-use
     question: "How many tokens does each extraction model use for the same document?"

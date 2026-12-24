@@ -621,6 +621,7 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
   - **Statistics** — attribute counts and type distribution for the selected class.
 - **Export**: download the schema as JSON — **Export all** (every document type) or **Export "&lt;class&gt;"** (the currently-selected document type plus only the shared classes it references).
 - **Reorder / edit / remove**: drag attributes to reorder; click any class or attribute to edit its properties, constraints, few-shot examples, and per-class overrides in the inspector.
+- **References that resolve to nothing**: the inspector warns about an attribute whose `$ref` nothing in the configuration defines, or that is not a `#/$defs/` reference, because neither the editor nor extraction can tell what such an attribute holds. A `#/$defs/` reference that names neither a definition of the class nor a class of the configuration also blocks saving the whole configuration, whichever class is being edited, with a message naming the class, the reference and its location, until it points at a class that exists or is removed.
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
@@ -1317,8 +1318,8 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a
-  queue) are shown in the chosen language, with the document, queue and test set names as
-  stored;
+  queue) and the notice that an MCP credential expires soon are shown in the chosen language,
+  with the document, queue, test set and credential names as stored;
 - in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
   Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
   that names a button, menu item or tab in a sentence names it as the screen shows it: in

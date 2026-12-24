@@ -48,6 +48,8 @@ interface ProfileScope {
   scopeTenant: string | null;
   /** The tenants the user may choose between (`TenantSelection=UserSelect`); empty otherwise. */
   eligibleTenants: string[];
+  /** The server resolves the caller's configuration scope to no profile (`configScopeDenied`). */
+  configScopeDenied: boolean;
 }
 
 /**
@@ -81,6 +83,7 @@ const fetchProfileScopeUncached = async (): Promise<ProfileScope> => {
     allowedTestSets: sets.length > 0 ? sets : null,
     scopeTenant: profile?.scopeTenant ?? null,
     eligibleTenants: eligible,
+    configScopeDenied: profile?.configScopeDenied === true,
   };
 };
 
@@ -160,6 +163,13 @@ interface UserRoleReturn {
   eligibleTenants: string[];
   /** The tenant currently active for the caller, or `null` when none is. */
   activeTenant: string | null;
+  /**
+   * True when the server resolves the caller's configuration scope to one no profile
+   * matches, though `allowedConfigVersions` (the stored scope) is empty: an unscoped
+   * non-admin on a stack with `TenantIsolationMode=Strict` or an external tenant grant.
+   * Always false for an Admin, and false until the profile has been read.
+   */
+  configScopeDenied: boolean;
   /** The signed-in user's Cognito `sub`, or `null` before the session is read. */
   subject: string | null;
   /**
@@ -220,6 +230,7 @@ const useUserRole = (): UserRoleReturn => {
   const [allowedTestSets, setAllowedTestSets] = useState<string[] | null>(null);
   const [eligibleTenants, setEligibleTenants] = useState<string[]>([]);
   const [activeTenant, setActiveTenant] = useState<string | null>(null);
+  const [configScopeDenied, setConfigScopeDenied] = useState(false);
   const [sessionSubject, setSessionSubject] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -302,6 +313,7 @@ const useUserRole = (): UserRoleReturn => {
             if (scope.allowedTestSets) setAllowedTestSets(scope.allowedTestSets);
             setEligibleTenants(scope.eligibleTenants);
             setActiveTenant(scope.scopeTenant);
+            setConfigScopeDenied(scope.configScopeDenied);
           } catch (profileErr) {
             console.warn('Could not fetch user profile for scope:', profileErr);
             // Non-critical - default to unrestricted
@@ -391,6 +403,7 @@ const useUserRole = (): UserRoleReturn => {
     allowedTestSets,
     eligibleTenants,
     activeTenant,
+    configScopeDenied,
     subject: sessionSubject,
     hasNoRole,
     sessionError,

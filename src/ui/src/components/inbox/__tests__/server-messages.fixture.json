@@ -210,5 +210,15 @@
     },
     "title": "w2-0001.pdf: still to complete",
     "body": "**w2-0001.pdf** in test set **w2-set** was assigned to you and is still open. Annotate and complete it from Home › Tasks."
+  },
+  {
+    "messageKey": "mcp.credentialExpiring",
+    "messageArgs": {
+      "name": "claims-bot",
+      "clientId": "4abc0def1ghi2jkl3mno4pqr5s",
+      "expiresAt": "2027-01-07T00:00:00Z"
+    },
+    "title": "MCP credential claims-bot expires soon",
+    "body": "The MCP credential claims-bot (4abc0def1ghi2jkl3mno4pqr5s) expires on 2027-01-07T00:00:00Z. Rotate it on the MCP Configuration page to keep its callers working."
   }
 ]

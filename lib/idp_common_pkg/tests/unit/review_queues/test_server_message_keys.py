@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 import pytest
 
+from idp_common import mcp_credentials, notifications
 from idp_common.review_queues import notify as review_notify
 from idp_common.review_queues import testset_docs
 from idp_common.review_queues.bulk_jobs import job_view
@@ -83,6 +84,12 @@ _DOC = {
     "assignedAt": "2026-12-24T00:00:00Z",
 }
 
+_MCP_ROW = {
+    "clientId": "4abc0def1ghi2jkl3mno4pqr5s",
+    "name": "claims-bot",
+    "expiresAt": "2027-01-07T00:00:00Z",
+}
+
 #: Every notice, sent once for each wording it has.
 SENDS = [
     lambda: review_notify.queue_items_waiting(
@@ -124,6 +131,12 @@ SENDS = [
     lambda: testset_docs.notify_assigned(dict(_DOC), ""),
     lambda: testset_docs.notify_unassigned(dict(_DOC)),
     lambda: testset_docs.notify_reminder(dict(_DOC)),
+    # Not a review notice, but on the same fixture so the web UI words it too.
+    lambda: notifications.notify(
+        type_id="mcp.credential_expiring",
+        **mcp_credentials.expiry_notice(_MCP_ROW),
+        users=["owner@example.com"],
+    ),
 ]
 
 

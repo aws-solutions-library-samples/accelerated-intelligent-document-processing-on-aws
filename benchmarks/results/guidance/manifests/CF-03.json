@@ -1,65 +1,70 @@
 {
   "ablation": "CF-03",
-  "verdict": "A separate scoring pass is a good place to start if people review by confidence; if nobody does, turn confidence off, which kept accuracy and cut cost by 13% to 28%. Test it on your own documents.",
+  "verdict": "If people review values by confidence, a separate scoring pass is a good place to start. If nobody does, turn confidence off: accuracy stayed the same and cost fell 13% to 33%. Test it on your own documents.",
   "runs": {
     "realkie": {
-      "Off": [
-        "RealKIE-FCC-Verified-20261116-181051",
-        "RealKIE-FCC-Verified-20261116-181112",
-        "RealKIE-FCC-Verified-20261116-181508"
+      "Integrated": [
+        "RealKIE-FCC-Verified-20261224-095955",
+        "RealKIE-FCC-Verified-20261224-100235",
+        "RealKIE-FCC-Verified-20261224-100230"
       ],
       "Separate (recommended)": [
-        "RealKIE-FCC-Verified-20261116-181017",
-        "RealKIE-FCC-Verified-20261116-181101",
-        "RealKIE-FCC-Verified-20261116-181027"
+        "RealKIE-FCC-Verified-20261224-095938",
+        "RealKIE-FCC-Verified-20261224-095944",
+        "RealKIE-FCC-Verified-20261224-095950"
       ],
-      "Integrated": [
-        "RealKIE-FCC-Verified-20261116-181125",
-        "RealKIE-FCC-Verified-20261116-181038",
-        "RealKIE-FCC-Verified-20261116-181135"
+      "Off": [
+        "RealKIE-FCC-Verified-20261224-100320",
+        "RealKIE-FCC-Verified-20261224-100326",
+        "RealKIE-FCC-Verified-20261224-100453"
       ]
     },
     "fake_w2": {
       "Separate (recommended)": [
-        "Fake-W2-Tax-Forms-20261116-181544",
-        "Fake-W2-Tax-Forms-20261116-181821",
-        "Fake-W2-Tax-Forms-20261116-181746"
+        "Fake-W2-Tax-Forms-20261224-100459",
+        "Fake-W2-Tax-Forms-20261224-100508",
+        "Fake-W2-Tax-Forms-20261224-100514"
       ],
       "Integrated": [
-        "Fake-W2-Tax-Forms-20261116-182100",
-        "Fake-W2-Tax-Forms-20261116-182200",
-        "Fake-W2-Tax-Forms-20261116-182227"
+        "Fake-W2-Tax-Forms-20261224-100615",
+        "Fake-W2-Tax-Forms-20261224-100622",
+        "Fake-W2-Tax-Forms-20261224-100629"
       ],
       "Off": [
-        "Fake-W2-Tax-Forms-20261116-182241",
-        "Fake-W2-Tax-Forms-20261116-182336",
-        "Fake-W2-Tax-Forms-20261116-182315"
+        "Fake-W2-Tax-Forms-20261224-100635",
+        "Fake-W2-Tax-Forms-20261224-100738",
+        "Fake-W2-Tax-Forms-20261224-100745"
       ]
     }
   },
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:1a170d048549"
+  },
   "max_failed": {},
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
   "cache_isolated": [
-    "Fake-W2-Tax-Forms-20261116-181544",
-    "Fake-W2-Tax-Forms-20261116-181746",
-    "Fake-W2-Tax-Forms-20261116-181821",
-    "Fake-W2-Tax-Forms-20261116-182100",
-    "Fake-W2-Tax-Forms-20261116-182200",
-    "Fake-W2-Tax-Forms-20261116-182227",
-    "Fake-W2-Tax-Forms-20261116-182241",
-    "Fake-W2-Tax-Forms-20261116-182315",
-    "Fake-W2-Tax-Forms-20261116-182336",
-    "RealKIE-FCC-Verified-20261116-181017",
-    "RealKIE-FCC-Verified-20261116-181027",
-    "RealKIE-FCC-Verified-20261116-181038",
-    "RealKIE-FCC-Verified-20261116-181051",
-    "RealKIE-FCC-Verified-20261116-181101",
-    "RealKIE-FCC-Verified-20261116-181112",
-    "RealKIE-FCC-Verified-20261116-181125",
-    "RealKIE-FCC-Verified-20261116-181135",
-    "RealKIE-FCC-Verified-20261116-181508"
+    "Fake-W2-Tax-Forms-20261224-100459",
+    "Fake-W2-Tax-Forms-20261224-100508",
+    "Fake-W2-Tax-Forms-20261224-100514",
+    "Fake-W2-Tax-Forms-20261224-100615",
+    "Fake-W2-Tax-Forms-20261224-100622",
+    "Fake-W2-Tax-Forms-20261224-100629",
+    "Fake-W2-Tax-Forms-20261224-100635",
+    "Fake-W2-Tax-Forms-20261224-100738",
+    "Fake-W2-Tax-Forms-20261224-100745",
+    "RealKIE-FCC-Verified-20261224-095938",
+    "RealKIE-FCC-Verified-20261224-095944",
+    "RealKIE-FCC-Verified-20261224-095950",
+    "RealKIE-FCC-Verified-20261224-095955",
+    "RealKIE-FCC-Verified-20261224-100230",
+    "RealKIE-FCC-Verified-20261224-100235",
+    "RealKIE-FCC-Verified-20261224-100320",
+    "RealKIE-FCC-Verified-20261224-100326",
+    "RealKIE-FCC-Verified-20261224-100453"
   ]
 }

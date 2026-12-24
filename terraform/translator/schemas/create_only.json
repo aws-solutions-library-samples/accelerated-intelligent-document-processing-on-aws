@@ -281,6 +281,20 @@
   "AWS::S3::BucketPolicy": [
    "Bucket"
   ],
+  "AWS::S3Vectors::Index": [
+   "DataType",
+   "Dimension",
+   "DistanceMetric",
+   "EncryptionConfiguration",
+   "IndexName",
+   "MetadataConfiguration",
+   "VectorBucketArn",
+   "VectorBucketName"
+  ],
+  "AWS::S3Vectors::VectorBucket": [
+   "EncryptionConfiguration",
+   "VectorBucketName"
+  ],
   "AWS::SNS::Subscription": [
    "Endpoint",
    "Protocol",

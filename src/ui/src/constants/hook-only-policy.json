@@ -144,6 +144,13 @@
       "values": [
         true
       ]
+    },
+    "section_vectors": {
+      "reason": "section search embeds each section with the stack's pinned Bedrock embedding model, which no profile setting can route through a LambdaHook",
+      "setting": "classification.section_vectors.enabled",
+      "values": [
+        true
+      ]
     }
   },
   "setting": "model_routing.require_lambda_hook",

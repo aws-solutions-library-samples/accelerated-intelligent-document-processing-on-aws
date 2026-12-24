@@ -2651,6 +2651,10 @@
     "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
     "sourceHash": "9ae72cd8a04ce784"
   },
+  "configuration.profileCreate.noTenantReason": {
+    "message": "Vous ne pouvez pas créer de profil : cette pile garde les locataires séparés, et votre compte ne correspond à aucun profil, soit parce qu’il n’a ni locataire ni périmètre de configuration, soit parce que son périmètre n’a pas pu être vérifié. Rechargez la page pour vérifier de nouveau, ou demandez à un administrateur de vous accorder un périmètre.",
+    "sourceHash": "c9ec2a8d4f7e4d13"
+  },
   "configuration.profileCreate.patternsHint": {
     "message": "Vous pouvez créer des profils nommés {patterns}.",
     "sourceHash": "f5890de1521d988f"
@@ -8823,6 +8827,10 @@
     "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe sous une forme que ces commandes peuvent lire.",
     "sourceHash": "4e7f5242e29ae61c"
   },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "message": "Le schéma {documentClass} renvoie à {refs}, qu’il ne définit pas; les champs à cet endroit n’offrent donc ni Ajouter un article ni Ajouter un champ, et Enregistrer ne les vérifie pas. Un administrateur peut corriger la classe dans la configuration.",
+    "sourceHash": "928e6d3cdfbfa720"
+  },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "Vous avez des modifications de vérité terrain non enregistrées. Voulez-vous les abandonner et changer de section?",
     "sourceHash": "793881ced049ac0b"
@@ -11194,6 +11202,14 @@
   "inbox.serverMessage.itemReassigned.body": {
     "message": "Un administrateur vous a attribué **{item}** dans la file d’attente **{queue}**.",
     "sourceHash": "c460a15760781aa2"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "message": "L’identifiant MCP {name} ({clientId}) expire le {expiresAt}. Renouvelez-le à la page Configuration MCP pour que ses appelants continuent de fonctionner.",
+    "sourceHash": "4fae5d13dd4c7f48"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "message": "L’identifiant MCP {name} expire bientôt",
+    "sourceHash": "7ed34829d3b53477"
   },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "message": "Des documents attendent une révision dans **{queue}** ({profile}).",
@@ -16570,6 +16586,14 @@
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "message": "Cet attribut renvoie à {refs}, qui {count, plural, one {n’est pas résolu} other {ne sont pas résolus}} ici : aucune définition de cette classe et aucune classe de la configuration ne porte ce nom, ou la référence ne pointe pas vers les définitions de cette classe (#/$defs/…). L’éditeur et l’extraction ne peuvent pas savoir ce qu’il contient.",
+    "sourceHash": "2894ee37671b34fd"
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "message": "La classe {className} renvoie à {ref} à l’emplacement {location}, mais aucune définition de cette classe et aucune classe de la configuration ne porte ce nom; la configuration ne peut donc pas être enregistrée. Faites-le pointer vers une classe qui existe, ou retirez la référence.",
+    "sourceHash": "bf7f95e6340c2a47"
   },
   "schemaBuilder.rowKey.description": {
     "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
