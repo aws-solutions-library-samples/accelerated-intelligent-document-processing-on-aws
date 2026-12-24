@@ -390,6 +390,12 @@ def main() -> int:
     ab = next((a for a in reg["ablations"] if a["id"] == args.ablation), None)
     if ab is None or "set" not in ab:
         raise SystemExit(f"{args.ablation}: not in the registry, or has no `set` list")
+    for key in ("set", "transform", "sync_blueprints"):
+        if ab.get(key) is not None and len(ab[key]) != len(ab["values"]):
+            raise SystemExit(
+                f"{args.ablation}: `{key}` has {len(ab[key])} entries for "
+                f"{len(ab['values'])} values"
+            )
     if ab.get("baseline"):
         ab["_baseline_set"] = reg["baselines"][ab["baseline"]]["set"]
     keys = args.datasets.split(",") if args.datasets else ab["datasets"]

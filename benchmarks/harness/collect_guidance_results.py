@@ -432,6 +432,9 @@ def run_latency(
     `starts` is each document's WorkflowStartTime. Throughput is the run's pages, and
     documents, over the span from the first document's start to the last one's end,
     so it is a figure for the whole run at the concurrency its documents ran at.
+    The start comes from the tracking table and the seconds from the execution's own
+    start, two timestamps the workflow's starter writes moments apart; that skew is in
+    the span, and is small against a span of minutes.
     """
     docs = [d for d in seconds if d in starts]
     if not docs:
@@ -934,6 +937,45 @@ def document_pages(
         ),
         default=0,
     )
+
+
+#: The cost-breakdown step a Blueprint mode run bills its pages under, per service.
+BLUEPRINT_STEPS = {
+    "bedrock-data-automation": "BDAProject",
+    "textract-insights": "TextractInsights",
+}
+
+
+def blueprint_path_error(result: dict[str, Any], cfg: dict[str, Any]) -> str | None:
+    """Why a run asked to run Blueprint mode did not, or None when it did (or was
+    not asked to).
+
+    The product falls back to Pipeline mode, with no error, when a profile has no
+    Blueprint mode project linked, so a run's own billing is the evidence: a Blueprint
+    mode run bills pages to its service's step and makes no Bedrock call of its own.
+    """
+    if not cfg.get("use_aws_blueprints"):
+        return None
+    service = str(cfg.get("blueprint_service") or "bedrock-data-automation")
+    step = BLUEPRINT_STEPS.get(service)
+    breakdown = result.get("costBreakdown") or {}
+    if not breakdown:
+        return "it has no cost breakdown to tell which path it took"
+    pages = sum(
+        float(item.get("value") or 0)
+        for key, item in (breakdown.get(step or "") or {}).items()
+        if isinstance(item, dict) and item.get("unit") == "pages"
+    )
+    if not pages:
+        return f"it billed no {service} pages (step {step})"
+    bedrock = sorted(
+        s
+        for s, items in breakdown.items()
+        if any(str(k).startswith("bedrock/") for k in (items or {}))
+    )
+    if bedrock:
+        return f"it made Bedrock calls in {', '.join(bedrock)}, as Pipeline mode does"
+    return None
 
 
 def registry_config(ablation: str, value: str) -> dict[str, Any]:
@@ -1770,6 +1812,13 @@ def main() -> int:
                     raise SystemExit(
                         f"{run_id}: not a clean run ({result.get('status')})"
                     )
+                wrong_path = blueprint_path_error(
+                    result, registry_config(str(man["ablation"]), value)
+                )
+                if wrong_path:
+                    raise SystemExit(
+                        f"{run_id} ({value}): asked for Blueprint mode, but {wrong_path}"
+                    )
                 failed_total += failed
                 run_ids.append(run_id)
                 scored.append(len(done) if seq_run else scored_docs(result))
@@ -1968,8 +2017,10 @@ def main() -> int:
                 cells[cell + "total_tokens"] = mean_se(tokens["total"])
             if medians:
                 cells[cell + "median_seconds"] = mean_se(medians)
+            # As the per-run packet metrics below: every run but one, and at least two.
             for metric, vals in latency.items():
-                cells[cell + metric] = mean_se(vals)
+                if len(vals) >= max(2, len(ids) - 1):
+                    cells[cell + metric] = mean_se(vals)
             # Test Studio sometimes leaves a run's packet metrics empty; two runs are
             # enough for a mean and an SE, so a cell needs all its runs but one.
             for metric, vals in per_run.items():

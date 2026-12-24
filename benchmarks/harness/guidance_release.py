@@ -131,8 +131,8 @@ def select(reg: dict[str, Any], only: str | None) -> list[dict[str, Any]]:
     if not only:
         return found
     wanted = {w.strip() for w in only.split(",") if w.strip()}
-    picked = [ab for ab in found if ab["id"] in wanted or ab["page"] in wanted]
-    known = {ab["id"] for ab in found} | {ab["page"] for ab in found}
+    picked = [ab for ab in found if ab["id"] in wanted or ab.get("page") in wanted]
+    known = {ab["id"] for ab in found} | {ab["page"] for ab in found if ab.get("page")}
     unknown = sorted(wanted - known)
     if unknown:
         raise SystemExit(f"--only names no measured benchmark or page: {unknown}")
@@ -348,7 +348,7 @@ def compare_one(
 ) -> list[str]:
     pin = current.get("finding") or {}
     moved = not is_current(current)
-    lines = [f"### {ab['id']} ({ab['page']})", ""]
+    lines = [f"### {ab['id']} ({ab.get('page') or 'no page'})", ""]
     lines.append(
         f"- Results: {current.get('release')}, {current.get('measured')}, "
         f"data `{fingerprint(current)}`"
@@ -371,7 +371,7 @@ def compare_one(
     if previous is None:
         lines += ["- No previous results to compare.", ""]
         return lines
-    for metric in (plotted_metric(ab, current), "cost"):
+    for metric in dict.fromkeys((plotted_metric(ab, current), "cost")):
         if not metric:
             continue
         old, new = metric_cells(previous, metric), metric_cells(current, metric)

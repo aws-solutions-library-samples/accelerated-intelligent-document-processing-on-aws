@@ -349,11 +349,21 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     original_call = strands.Agent.__call__
 
+    # An agent's `accumulated_usage` is cumulative over its lifetime, so each call
+    # books only what it added since the agent's previous call.
+    booked: dict[int, dict[str, int]] = {}
+
     def counted_call(self: Any, *a: Any, **kw: Any) -> Any:
         result = original_call(self, *a, **kw)
         metrics = getattr(result, "metrics", None)
-        acc = getattr(metrics, "accumulated_usage", None) or {}
-        usage.add(analysis_model, dict(acc))
+        acc = {
+            k: int(v or 0)
+            for k, v in dict(getattr(metrics, "accumulated_usage", None) or {}).items()
+            if isinstance(v, (int, float))
+        }
+        before = booked.get(id(self), {})
+        usage.add(analysis_model, {k: v - before.get(k, 0) for k, v in acc.items()})
+        booked[id(self)] = acc
         return result
 
     strands.Agent.__call__ = counted_call  # type: ignore[method-assign]
@@ -380,9 +390,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"  {step}", flush=True)
 
     started = time.time()
-    result = discovery.run_local_pipeline(
-        document_dir=str(collection / "documents"), progress_callback=progress
-    )
+    try:
+        result = discovery.run_local_pipeline(
+            document_dir=str(collection / "documents"), progress_callback=progress
+        )
+    finally:
+        # The counters replace library methods on the class; put them back.
+        strands.Agent.__call__ = original_call  # type: ignore[method-assign]
+        BedrockClient.invoke_model = original_invoke  # type: ignore[method-assign]
     seconds = time.time() - started
     valid = [Path(k).name for k in seen["embeddings_complete"]["valid_keys"]]
     labels = [int(x) for x in seen["clustering_complete"]["cluster_labels"]]

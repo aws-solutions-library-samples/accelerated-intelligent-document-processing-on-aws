@@ -21,6 +21,7 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
 from harness_import import harness_module
 
 pin = harness_module("finding_pin")
@@ -233,3 +234,73 @@ def test_a_fresh_manifest_keeps_hand_set_keys(tmp_path, monkeypatch):
     # The Finding comes from the results file, which is where it is edited.
     assert man["verdict"] == data["verdict"]
     assert man["finding"] == data["finding"]
+
+
+runner = harness_module("run_guidance_ablation")
+
+
+def test_a_blueprint_sync_that_does_not_report_success_stops_the_run(monkeypatch):
+    args = runner.argparse.Namespace(stack="s", checkout=".", region="us-west-2")
+    monkeypatch.setattr(
+        runner, "cli", lambda *a, **k: "⚠ Blueprint sync completed with issues"
+    )
+    with pytest.raises(SystemExit, match="blueprint sync of bench-x failed"):
+        runner.sync_blueprints(args, "bench-x")
+    calls = []
+    monkeypatch.setattr(
+        runner,
+        "cli",
+        lambda *a, **k: (
+            calls.append(a[1:]) or "✓ Blueprint sync completed successfully"
+        ),
+    )
+    runner.sync_blueprints(args, "bench-x")
+    assert calls == [
+        (
+            "config-sync-blueprints",
+            "--stack-name",
+            "s",
+            "--config-profile",
+            "bench-x",
+            "--direction",
+            "idp-to-bda",
+        )
+    ]
+
+
+def page_breakdown(step: str, pages: int, bedrock: bool = False) -> dict:
+    out = {step: {"x/documents-custom_pages": {"unit": "pages", "value": pages}}}
+    if bedrock:
+        out["Extraction"] = {"bedrock/m_inputTokens": {"unit": "inputTokens"}}
+    return {"costBreakdown": out}
+
+
+def test_a_blueprint_value_that_ran_pipeline_mode_is_refused():
+    """The product falls back to Pipeline mode when no project is linked, with no
+    error; the run's own billing is what shows which path it took."""
+    bda = {"use_aws_blueprints": True, "blueprint_service": "bedrock-data-automation"}
+    ti = {"use_aws_blueprints": True, "blueprint_service": "textract-insights"}
+    assert cgr.blueprint_path_error(page_breakdown("BDAProject", 81), bda) is None
+    assert cgr.blueprint_path_error(page_breakdown("TextractInsights", 20), ti) is None
+    assert "no textract-insights pages" in cgr.blueprint_path_error(
+        page_breakdown("BDAProject", 81), ti
+    )
+    assert "Bedrock calls in Extraction" in cgr.blueprint_path_error(
+        page_breakdown("BDAProject", 81, bedrock=True), bda
+    )
+    assert "no cost breakdown" in cgr.blueprint_path_error({}, bda)
+    # A Pipeline mode value is not checked.
+    assert cgr.blueprint_path_error({}, {"use_aws_blueprints": False}) is None
+
+
+def test_the_committed_blueprint_runs_ran_blueprint_mode():
+    """Every EX-16 Blueprint value's committed results bill only its service."""
+    data = json.loads((RESULTS / "EX-16.json").read_text(encoding="utf-8"))
+    for key, runs in data["usage"].items():
+        names = {n for run in runs for n, v in run.items() if v}
+        if "Data Automation" in key:
+            assert names and all(n.startswith("bda/") for n in names), key
+        elif "Textract Insights" in key:
+            assert names and all(n.startswith("textract-insights/") for n in names), key
+        else:
+            assert any(n.startswith("bedrock/") for n in names), key
