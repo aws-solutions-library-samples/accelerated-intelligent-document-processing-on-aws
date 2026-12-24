@@ -1088,7 +1088,7 @@ const SchemaInspector = ({
 
             <ArrayConstraints attribute={selectedAttribute} onUpdate={onUpdate} availableClasses={availableClasses} />
             {!!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE] && (
-              <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses} onUpdate={onUpdate} />
+              <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses} selectedClass={selectedClass} onUpdate={onUpdate} />
             )}
           </>
         )}
@@ -1102,7 +1102,7 @@ const SchemaInspector = ({
             availableClasses &&
             availableClasses.length > 0 &&
             !!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE]
-          ) && <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses || []} onUpdate={onUpdate} />}
+          ) && <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses || []} selectedClass={selectedClass} onUpdate={onUpdate} />}
 
         {isRuleSchema && (
           <FormField label="Description" description="Describe what information this rule validates and provide specific instructions.">

@@ -135,6 +135,8 @@ SPDX-License-Identifier: MIT-0
 
 - **A Test Studio label's edit history records a removed list item as one change.** The history compares a list's items by their content rather than by position, so removing or adding one item records that item, and an edit inside an item records the values that changed; it used to record every value of every later item as changed. ([#2994](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2994))
 
+- **The schema editor's Row key field reads rows defined in the class's own `$defs`.** It offers their fields and no longer reports a valid row key as unknown there, and it does not judge a key on rows it cannot resolve, which Save accepts. ([#2990](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2990))
+
 - **The deploy-time build resources keep their physical id when a stack or Terraform deployment is updated.** The web UI build, the container-image builds and the image repository cleanup reported a newly generated id whenever an update ran them again, so CloudFormation and the Terraform bridge treated each such update as a replacement and sent a delete for the old id; for the repository cleanup that delete removes the images the stack's functions run from. They now report the id they were sent, so an update replaces none of them, and every custom resource built on crhelper is checked for the same shape. **Action:** none. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
 
 ## [0.7.0]

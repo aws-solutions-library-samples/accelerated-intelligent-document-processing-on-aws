@@ -72,6 +72,13 @@ const readShape = (cls: Record<string, unknown>): { properties: Record<string, u
 };
 
 /**
+ * The root a class's local `$ref`s resolve against (its `$defs`, in either shape), as
+ * the save check reads it. For a caller outside this file that resolves the same refs.
+ */
+export const classDefsRoot = (cls: unknown): Record<string, unknown> =>
+  cls && typeof cls === 'object' ? readShape(cls as Record<string, unknown>).defsRoot : {};
+
+/**
  * Why `x-aws-idp-instance-array: <name>` on this class would be rejected, or
  * `null` if it would be accepted.
  *
