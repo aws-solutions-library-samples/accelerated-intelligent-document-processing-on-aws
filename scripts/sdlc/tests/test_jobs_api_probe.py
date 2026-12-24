@@ -11,6 +11,7 @@ created, and report a teardown leftover as a failure.
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import jobs_api_probe as jap
 import jobs_api_probe_handler as handler_mod
@@ -731,10 +732,11 @@ def test_every_control_plane_call_goes_through_the_retrying_client(monkeypatch):
 def test_a_create_that_landed_before_its_retry_is_still_torn_down(monkeypatch):
     """With retries, CreateFunction can succeed, lose its response, and meet its own
     function on the retry (ResourceConflictException). The function exists, so the
-    probe goes on and its teardown deletes it."""
+    probe goes on and its teardown deletes it. The fake conflicts on every call,
+    because the probe makes only the one."""
     from botocore.exceptions import ClientError
 
-    class _ConflictOnce(_FakeLambda):
+    class _AlwaysConflicts(_FakeLambda):
         def create_function(self, **kwargs):
             self.calls.append(("create_function", kwargs))
             raise ClientError(
@@ -743,7 +745,7 @@ def test_a_create_that_landed_before_its_retry_is_still_torn_down(monkeypatch):
             )
 
     monkeypatch.setattr(jap.time, "sleep", lambda s: None)
-    session = _TwoLambdaSession(control=_ConflictOnce(propagation_failures=0))
+    session = _TwoLambdaSession(control=_AlwaysConflicts(propagation_failures=0))
     probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
     probe.create()
     assert probe.function_created
@@ -783,3 +785,54 @@ def test_a_role_create_that_landed_before_its_retry_is_still_used_and_torn_down(
     assert created[-1][1]["Role"].endswith(f":role/{probe.name}")
     assert probe.delete() == []
     assert [c[0] for c in session.clients["iam"].calls][-1] == "delete_role"
+
+
+def _attempts_for_one_throttled_call(config, monkeypatch):
+    """How many HTTP attempts botocore makes under `config` for a call every
+    attempt of which is throttled. Answered locally, so nothing leaves the host."""
+    import time
+
+    import botocore.session
+    from botocore.awsrequest import AWSResponse
+
+    class _Raw:
+        def stream(self, **_kwargs):
+            yield b'{"__type":"ThrottlingException","message":"Rate exceeded"}'
+
+    sent = []
+
+    def throttle(request, **_kwargs):
+        sent.append(request.url)
+        return AWSResponse(
+            request.url, 400, {"x-amzn-ErrorType": "ThrottlingException"}, _Raw()
+        )
+
+    import botocore.retries.bucket
+
+    # Neither the backoff nor the adaptive mode's client-side rate limiter is
+    # under test, only the count, so neither waits.
+    monkeypatch.setattr(time, "sleep", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        botocore.retries.bucket.TokenBucket, "acquire", lambda *_a, **_k: True
+    )
+    client = botocore.session.get_session().create_client(
+        "logs",
+        region_name="us-east-1",
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="fake-secret-key-EXAMPLE",
+        config=config,
+    )
+    client.meta.events.register("before-send", throttle)
+    with pytest.raises(Exception, match="Throttling"):
+        client.describe_log_groups()
+    return len(sent)
+
+
+def test_the_retry_comment_counts_the_attempts_botocore_makes(monkeypatch):
+    """The comment on THROTTLE_RETRY_CONFIG says ten retries, eleven attempts
+    (#2788): `max_attempts` in a Config's `retries` counts retries, not attempts."""
+    assert (
+        _attempts_for_one_throttled_call(jap.THROTTLE_RETRY_CONFIG, monkeypatch) == 11
+    )
+    source = Path(jap.__file__).read_text(encoding="utf-8")
+    assert "ten retries (eleven attempts)" in " ".join(source.replace("#:", "").split())

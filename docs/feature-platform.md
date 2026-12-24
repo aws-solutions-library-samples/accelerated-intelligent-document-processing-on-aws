@@ -1254,6 +1254,8 @@ keeps the old value until its stack is applied again. Update the host with
   template its stack runs now and its current parameters, and reports each result.
   `--allow-stale-extensions` updates anyway and prints which extensions and values
   stay stale. `idp-cli deploy --terraform` does the same from the Terraform plan.
+  Once the host publishes its values in Parameter Store, the re-apply also switches
+  every extension still on `HostValueSource=exports` to `ssm`.
 - After an update made in the CloudFormation console (the web UI's **Update**
   link), run `idp-cli upgrade reapply-extensions --stack-name <host>`. It finds every
   extension holding a value other than the one the host publishes now and applies

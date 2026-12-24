@@ -358,7 +358,24 @@ def test_reapply_extensions_command(client):
     )
     assert result.exit_code == 0, result.output
     client.upgrade.reapply_extensions.assert_called_once_with(
-        stack_name="S", extension_ids=None, host_value_source=None, stale=True
+        stack_name="S",
+        extension_ids=None,
+        host_value_source=None,
+        stale=True,
+        switch_to_ssm=True,
+    )
+    client.upgrade.reapply_extensions.reset_mock()
+    # --keep-exports leaves the extensions still on HostValueSource=exports (#2883).
+    result = CliRunner().invoke(
+        cli, ["upgrade", "reapply-extensions", "--stack-name", "S", "--keep-exports"]
+    )
+    assert result.exit_code == 0, result.output
+    client.upgrade.reapply_extensions.assert_called_once_with(
+        stack_name="S",
+        extension_ids=None,
+        host_value_source=None,
+        stale=True,
+        switch_to_ssm=False,
     )
     client.upgrade.reapply_extensions.reset_mock()
     result = CliRunner().invoke(
@@ -376,7 +393,11 @@ def test_reapply_extensions_command(client):
     )
     assert result.exit_code == 0, result.output
     client.upgrade.reapply_extensions.assert_called_once_with(
-        stack_name="S", extension_ids=["sample"], host_value_source="ssm", stale=False
+        stack_name="S",
+        extension_ids=["sample"],
+        host_value_source="ssm",
+        stale=False,
+        switch_to_ssm=True,
     )
     refused = CliRunner().invoke(
         cli,
