@@ -13,7 +13,8 @@ rerun, which gets a new runner and usually a new address, passes.
 
 ``.github/workflows/rerun-registry-limited-jobs.yml`` runs this when a
 "Developer Tests" run fails. It reads the logs of the attempt's failed jobs and
-asks GitHub to rerun the failed jobs only when **every** failed job's log carries
+asks GitHub to rerun the failed jobs only when **every** failed job is one that
+pulls from ECR Public (``JOBS_THAT_PULL_FROM_ECR_PUBLIC``) and its log carries
 that message. A run with any other failure is left alone, so a real failure is
 never rerun until it happens to pass. Runs already on their ``MAX_ATTEMPT``-th
 attempt are left alone too, which bounds the reruns of a run that keeps landing on
@@ -42,6 +43,11 @@ from dataclasses import dataclass
 #: The message ECR Public returns once an address has used its anonymous monthly
 #: data allowance. Docker and BuildKit print it verbatim in the job log.
 DATA_LIMIT_MARKER = "Data limit exceeded"
+
+#: The jobs that pull from ECR Public. A failed job outside this set is a real
+#: failure whatever its log says, so a log that merely echoes the marker (a test
+#: fixture, a CHANGELOG line) cannot get a run rerun.
+JOBS_THAT_PULL_FROM_ECR_PUBLIC = frozenset({"Image Build Smoke"})
 
 #: A run is rerun only from attempts before this one, so at most
 #: ``MAX_ATTEMPT - 1`` reruns follow one push.
@@ -138,7 +144,8 @@ def decide(
     other = [
         job.name
         for job in failed
-        if not log_shows_data_limit(transport, api, repo, job)
+        if job.name not in JOBS_THAT_PULL_FROM_ECR_PUBLIC
+        or not log_shows_data_limit(transport, api, repo, job)
     ]
     if other:
         return False, (

@@ -14,8 +14,9 @@ name: Rerun Registry-Limited Jobs
 # them authenticated. ("DMN Engine Build and Tests" no longer pulls an image.)
 #
 # What scripts/sdlc/rerun_registry_limited_jobs.py decides, and its bounds: it
-# reruns the failed jobs only when every failed job's log carries that message,
-# so a run with a real failure is never rerun, and never from the third attempt
+# reruns the failed jobs only when every failed job is one that pulls from ECR
+# Public (today only "Image Build Smoke") and its log carries that message, so a
+# run with a real failure is never rerun, and never from the third attempt
 # of a run, so one push gets at most two reruns. GitLab needs no counterpart:
 # its runners run in AWS, and ECR Public transfers to AWS compute are not metered.
 #

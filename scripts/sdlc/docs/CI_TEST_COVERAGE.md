@@ -1438,8 +1438,8 @@ names all nine for that reason.
 
 `rerun-registry-limited-jobs.yml` produces no context on a pull request: it runs
 on `workflow_run` when a `Developer Tests` run fails, and reruns the failed jobs
-when every failed job's log shows Amazon ECR Public's `Data limit exceeded`
-refusal, never from a run's third attempt (#2939). ECR Public allows an
+when every failed job is one that pulls from Amazon ECR Public (today only
+`Image Build Smoke`) and its log shows ECR Public's `Data limit exceeded` refusal, never from a run's third attempt (#2939). ECR Public allows an
 unauthenticated client 500 GB a month per address, GitHub-hosted runners share
 addresses, and a rerun on a new runner is what gets past it; a fork pull request
 has no credentials to pull authenticated. `Image Build Smoke` is the job it is for,

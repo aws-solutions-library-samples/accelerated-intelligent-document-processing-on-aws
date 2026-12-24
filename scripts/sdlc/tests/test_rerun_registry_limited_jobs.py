@@ -84,15 +84,31 @@ def test_reruns_when_every_failed_job_was_refused_by_the_data_limit():
         [
             job(1, "Image Build Smoke", "failure"),
             job(2, "Static Checks", "success"),
-            job(3, "DMN Engine Build and Tests", "failure"),
         ],
-        {1: b"log...\n" + REFUSAL, 3: b"Error response from daemon: " + REFUSAL},
+        {1: b"log...\n" + REFUSAL},
     )
     assert run(api) == 0
     assert (
         "POST",
         f"{API}/repos/{REPO}/actions/runs/42/rerun-failed-jobs",
     ) in api.calls
+
+
+def test_a_job_that_does_not_pull_from_ecr_public_is_not_rerun_on_the_marker():
+    # A log can echo the marker without a pull: a failing test printing its
+    # fixture, a job that prints the CHANGELOG. Only the job that pulls counts.
+    api = FakeApi(
+        [job(1, "Image Build Smoke", "failure"), job(3, "Unit Tests", "failure")],
+        {1: REFUSAL, 3: b"AssertionError: " + REFUSAL},
+    )
+    assert run(api) == 0
+    assert not api.reran
+
+
+def test_the_jobs_that_pull_are_jobs_developer_tests_runs():
+    jobs = yaml.safe_load(DEVELOPER_TESTS.read_text())["jobs"]
+    names = {spec.get("name", job_id) for job_id, spec in jobs.items()}
+    assert rerun.JOBS_THAT_PULL_FROM_ECR_PUBLIC <= names
 
 
 def test_a_run_with_any_other_failure_is_not_rerun():
