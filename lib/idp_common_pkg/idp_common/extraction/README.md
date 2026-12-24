@@ -1014,7 +1014,8 @@ integer property (`IDPDocumentInstanceCount`) to a **copy** of the class schema 
 on, for the `toolSpec`. `self._class_schema` is untouched, so the off-schema
 filter, the JSON-Schema validator and every downstream stage still see exactly
 the declared fields. (Advanced extraction carries the probe on the transport
-model of the unsharded call instead — see "Covered paths" below.)
+model instead, of the single agent and of every shard — see "Covered paths"
+below.)
 
 `_read_instance_probe` pops the value **before** the off-schema filter, and pops
 it unconditionally — even when detection was not requested for the section — so an
@@ -1077,17 +1078,45 @@ has it). A test asserts the two are byte-identical, and another pins the two
 load-bearing clauses, because dropping either quietly degrades detection rather
 than failing.
 
-Covered paths: Simple extraction (prompt and forced-tool) and the **unsharded**
-Advanced (agentic) call. Agentic is driven by a generated Pydantic model rather than
-the wire schema dict, so `_agentic_probe_model` generates the probe onto the
-transport model (the same `augment_schema_with_probe` copy, through
-`_transport_model`) and the answer is popped from the dumped fields immediately
-after the call — before validation/escalation and before the integrated field
-assessment is lifted, from which the probe key is also removed. Sharded agentic
-sections are not probed: each shard would answer for its own pages, and neither
-sum (double-counts a record spanning a shard boundary) nor max (under-counts records
-spread across shards) is right (#772, options 2/3 remain open). A resumed run keeps
-its existing model.
+Covered paths: Simple extraction (prompt and forced-tool) and both Advanced
+(agentic) routes. Agentic is driven by a generated Pydantic model rather than the
+wire schema dict, so the probe is generated onto the transport model (the same
+`augment_schema_with_probe` copy):
+
+* **One agent.** `_agentic_probe_model` puts it on the `_transport_model` of the
+  unsharded call, and the answer is popped from the dumped fields immediately after
+  the call — before validation/escalation and before the integrated field
+  assessment is lifted, from which the probe key is also removed. A resumed run
+  keeps its existing model.
+* **Sharded (#772).** `_agentic_shard_model` puts it on the shard transport model
+  and marks the model with `runtime.attach_instance_probe`. `runtime.extract_one_shard`
+  then removes each shard's answer from that shard's fields and from its inline
+  field assessment before the shard is assessed, persisted or merged, and keeps it
+  beside the fields: on the response as `_shard_instance_probe`, and in the
+  persisted shard record as `instance_probe` (an integer, or null when the shard
+  gave no usable answer). Both runtimes go through it, so the in-process scheduler
+  and the Step Functions route (`run_one_section_shard`, then
+  `merge_section_shards` reading the records back) agree. The merge
+  (`_merge_shard_results`) reports the **largest** shard answer under
+  `_merged_instance_probe`, which the service removes from metering. Each shard
+  counts only its own pages, so the section holds **at least** that many records:
+  the maximum can only under-count, so a warning it raises is real, while summing
+  would count a record that spans a shard boundary twice. The section's metadata
+  then carries `instance_probe` as usual plus `instance_probe_lower_bound: true`
+  and `instance_probe_shards` (`per_shard`, `shards_probed`, `num_shards`), and
+  `extraction_multi_instance_suspected` says "at least N" with
+  `details.lower_bound: true`. A shard record persisted before this change has no
+  `instance_probe` and counts as not probed, never as 0; a section none of whose
+  shards was probed reports no count. The model is marked rather than the field
+  popped unconditionally, so a class that declares a property named
+  `IDPDocumentInstanceCount` (for which no probe is added) keeps its field on the
+  sharded path. The correction pass runs after the probe is removed and rejects
+  any correction to it.
+
+A lower bound answers the question the detector exists for — whether the class
+needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least
+2" cannot tell 2 from 11. The web UI's record-count badge shows the number
+without "at least"; the issue's message in the Processing issues popover says it.
 
 ## Synthesize mode (`x-aws-idp-multi-instance`, #715)
 

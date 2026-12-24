@@ -1471,7 +1471,7 @@ lists every document it touched so that work is visible.
 | Z3 rules | address a record explicitly: `…inference_result.instances[0].NetPay`. A rule whose path no longer resolves logs what to write instead — a miss otherwise reads as "optional parameter absent" and the rule quietly stops firing |
 | Public SDK | `fields` is unchanged (the raw shape), plus a new `instances` list; `confidence` now walks lists and groups |
 | Blueprint mode | not applicable — this is a pipeline-mode (`use_aws_blueprints: false`) feature |
-| Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on the **single-agent** path (a section short enough not to be sharded) and not yet on sharded sections, where per-shard counts have no sound reconciliation (#772) |
+| Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on both routes. A section one agent reads reports that agent's count. On a **sharded** section each shard counts the records on its own pages and the section reports the **largest** count as a lower bound: the warning says "at least N", and the section metadata adds `instance_probe_lower_bound: true` and the per-shard counts under `instance_probe_shards` (#772). The record-count badge in the Document Sections table shows N without "at least" |
 
 #### What DEGRADES with the flag on — read this before turning it on
 

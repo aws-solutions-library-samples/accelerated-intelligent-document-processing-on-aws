@@ -228,7 +228,15 @@ class ExtractionResult(BaseModel):
     ``extracted_fields``. None when detection is off, unsupported on this path,
     or the model did not answer. Greater than the number of records actually in
     the result means records were silently lost — see
-    ``extraction_multi_instance_suspected``."""
+    ``extraction_multi_instance_suspected``.
+
+    On a sharded Advanced section it is the largest answer any shard gave for its
+    own pages (#772), which is a lower bound: see ``instance_probe_shards``."""
+    instance_probe_shards: dict[str, Any] | None = None
+    """Set when ``instance_probe`` came from the shards of a sharded section
+    (#772): ``{"per_shard": [...], "shards_probed": int, "num_shards": int}``.
+    Each shard counted only its own pages, so the section holds AT LEAST
+    ``instance_probe`` documents, possibly more."""
 
 
 _ESCALATION_FAILED_PREFIX = "escalation call failed: "
@@ -2184,7 +2192,7 @@ class ExtractionService:
         # is added to a COPY, so the off-schema filter, the JSON-Schema
         # validator and every downstream stage still see only the declared
         # fields. (Agentic extraction carries the same probe on its transport
-        # model for the unsharded call instead — see _agentic_probe_model.)
+        # models instead — see _agentic_probe_model and _agentic_shard_model.)
         wire_schema, probe_added = self._build_wire_schema(class_schema, class_label)
         attribute_descriptions = self._format_schema_for_prompt(wire_schema)
 
@@ -4000,21 +4008,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         Skipped when detection is disabled. Also skipped when Advanced (agentic)
         extraction is in use — not because agentic is uncovered, but because it
-        does not read this schema: ``_agentic_probe_model`` puts the same probe
-        onto the generated transport model for the UNSHARDED agentic call
-        (GitHub #772, option 1). Two things made agentic more than a one-line
-        change, and the second is why the sharded path is still not probed:
-
-        * The agentic path is driven by a generated **Pydantic model**
-          (``create_pydantic_model_from_json_schema(self._class_schema, …)`` →
-          ``structured_output_async(data_format=…)``), not by a JSON-Schema dict,
-          so a property added to the schema copy here never reaches the wire. The
-          probe would have to be generated onto the model and stripped off the
-          validated object.
-        * Agentic **shards by page range** when a section is long enough, so each
-          shard would answer the count for its own pages. Summing double-counts a
-          document that spans a shard boundary and taking the max under-counts, so
-          the reconciliation rule is a real decision rather than a detail.
+        does not read this schema. The agentic path is driven by a generated
+        **Pydantic model** (``create_pydantic_model_from_json_schema`` →
+        ``structured_output_async(data_format=…)``), not by a JSON-Schema dict, so
+        a property added to the schema copy here never reaches the wire. The probe
+        is generated onto the model instead: ``_agentic_probe_model`` for the
+        unsharded call (#772, option 1) and ``_agentic_shard_model`` for every
+        shard (#772, option 2). A shard answers the count for its own pages only,
+        so the section reports the largest shard answer as a lower bound
+        ("at least N"); summing would double-count a document that spans a shard
+        boundary.
 
         Simple extraction — the default, and the mode in which the silent loss was
         reported — is covered on both its prompt and forced-tool paths. Note the
@@ -4112,10 +4115,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         the integrated-assessment lift and every downstream stage see only the
         declared fields.
 
-        Only the single-agent path is probed (option 1 of #772). A sharded
-        section would answer per shard, and neither sum (double-counts a document
-        spanning a boundary) nor max (under-counts records spread across shards)
-        is right; that reconciliation is a separate decision. A run resumed from
+        This is the single-agent path (option 1 of #772); a sharded section is
+        probed per shard through ``_agentic_shard_model`` and reports the largest
+        shard answer as a lower bound (option 2). A run resumed from
         a VALIDATED checkpoint (``existing_data`` present) keeps its existing
         model, since that data was validated against it; a resume from a raw
         buffer checkpoint has no existing model and is probed like a fresh run.
@@ -4136,6 +4138,80 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             return dynamic_model, False
         self._instance_probe_requested = True
         return self._transport_model(wire, class_label), True
+
+    def _agentic_shard_model(self, class_label: str) -> Any:
+        """The SHARD transport model, with the multi-instance detection probe on
+        it when detection is enabled (#772, option 2).
+
+        Both shard runtimes use it: the in-process scheduler for every shard and
+        the merge, and the Step Functions route through ``_build_agentic_shard_plan``
+        for each shard Lambda and the merge step. The model is marked with
+        ``runtime.attach_instance_probe``, which is what tells ``extract_one_shard``
+        to remove each shard's answer from its fields and persist it beside them.
+        Without detection, or for a class that declares a property of the probe's
+        name, this is exactly ``_shard_transport_model(self._class_schema, …)``.
+        """
+        schema = self._class_schema
+        added = False
+        if self.config.extraction.multi_instance_detection.enabled:
+            from idp_common.extraction.instance_probe import augment_schema_with_probe
+
+            wire, added = augment_schema_with_probe(
+                self._class_schema,
+                class_label,
+                self.config.extraction.multi_instance_detection.question,
+            )
+            if added and isinstance(wire, dict):
+                schema = wire
+            else:
+                added = False
+        model = self._shard_transport_model(schema, class_label)
+        if added:
+            from idp_common.extraction.runtime import attach_instance_probe
+
+            attach_instance_probe(model)
+            self._instance_probe_requested = True
+        return model
+
+    def _take_merged_instance_probe(
+        self, metering: Any
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        """Remove the shard merge's probe marker from ``metering`` (#772).
+
+        Returns ``(lower_bound, shards)``: the largest count any shard gave for
+        its own pages and ``{"per_shard", "shards_probed", "num_shards"}``, or
+        ``(None, None)`` when the section was not sharded or no shard was probed.
+        A shard persisted before the probe reached the sharded path reads as not
+        probed, never as a count. Also removes the probe field from the collated
+        per-shard assessment, so it is never scored as a declared field.
+        """
+        if not isinstance(metering, dict):
+            return None, None
+        from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+        from idp_common.extraction.runtime import MERGED_INSTANCE_PROBE_KEY
+
+        merged_assessment = metering.get("_merged_assessment")
+        if isinstance(merged_assessment, dict):
+            merged_assessment.pop(INSTANCE_PROBE_FIELD, None)
+        marker = metering.pop(MERGED_INSTANCE_PROBE_KEY, None)
+        if not isinstance(marker, dict):
+            return None, None
+        shards = {
+            "per_shard": marker.get("per_shard"),
+            "shards_probed": marker.get("shards_probed"),
+            "num_shards": marker.get("num_shards"),
+        }
+        value = marker.get("value")
+        if isinstance(value, int) and value >= 1:
+            logger.info(
+                "Multi-instance probe: the shards of this section report at least "
+                "%d '%s' document(s) (per shard: %s)",
+                value,
+                self._class_label,
+                shards["per_shard"],
+            )
+            return value, shards
+        return None, shards
 
     def _read_instance_probe(self, extracted_fields: Any) -> int | None:
         """Pop the multi-instance probe from a parsed result and return its value.
@@ -4322,6 +4398,15 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         probe = result.instance_probe
         if probe is not None:
             meta["instance_probe"] = probe
+        if result.instance_probe_shards is not None:
+            # #772: the count came from the shards, each of which saw only its own
+            # pages, so it is "at least N". A one-shard plan saw every page.
+            meta["instance_probe_shards"] = result.instance_probe_shards
+            if (
+                probe is not None
+                and (result.instance_probe_shards.get("num_shards") or 0) > 1
+            ):
+                meta["instance_probe_lower_bound"] = True
         if probe is not None and probe > max(instance_count, 1):
             meta["instance_extracted_count"] = instance_count
             instance_count = probe
@@ -5553,22 +5638,27 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if instance_source == "suspected" and instance_count > 1:
             extracted_n = int(metadata.get("instance_extracted_count") or 1)
             missing = max(instance_count - extracted_n, 0)
+            # #772: on a sharded section the count is the largest any shard gave
+            # for its own pages, so the section holds at least that many.
+            lower_bound = bool(metadata.get("instance_probe_lower_bound"))
+            at_least = "at least " if lower_bound else ""
             issues.append(
                 ProcessingIssue(
                     stage="extraction",
                     severity="warning",
                     code="extraction_multi_instance_suspected",
                     message=(
-                        f"These pages appear to contain {instance_count} separate "
-                        f"'{self._class_label}' records, but extraction returned "
-                        f"{extracted_n}. {missing} record(s) are NOT in the "
+                        f"These pages appear to contain {at_least}{instance_count} "
+                        f"separate '{self._class_label}' records, but extraction "
+                        f"returned {extracted_n}. {at_least.capitalize()}{missing} "
+                        f"record(s) are NOT in the "
                         f"result. Review the section, then either split it "
                         f"(classification sectionSplitting) or turn on "
                         f"multi-instance extraction for this class so every "
                         f"record is extracted."
                     ),
                     root_cause=(
-                        f"the extraction model reported {instance_count} "
+                        f"the extraction model reported {at_least}{instance_count} "
                         f"instance(s) in this section while returning "
                         f"{extracted_n}; the class schema describes a single "
                         f"record, so the additional records had nowhere to go "
@@ -5580,6 +5670,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "instance_count": instance_count,
                         "extracted_instance_count": extracted_n,
                         "detection": "model_self_report",
+                        "lower_bound": lower_bound,
                         "agentic": is_agentic,
                     },
                 )
@@ -7282,10 +7373,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         instance_count = 0
         recovered_instances: list[dict[str, Any]] | None = None
         # The model's own answer to "how many documents of this class are in
-        # these pages" (#753). Set by the shared pop below on the Simple path, and
-        # by the immediate pop after the unsharded agentic call (#772); None when
-        # detection is off, on sharded agentic sections, and on resumed runs.
+        # these pages" (#753). Set by the shared pop below on the Simple path, by
+        # the immediate pop after the unsharded agentic call, and from the shards'
+        # answers on a sharded agentic section, where it is a lower bound (#772).
+        # None when detection is off and on resumed runs.
         instance_probe: int | None = None
+        instance_probe_shards: dict[str, Any] | None = None
 
         # Initialize analysis tracking
         schema_analysis: dict[str, Any] | None = None
@@ -7574,9 +7667,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # explicitly asks for null (#1078). Used for the shard tools and for
                 # the merge; `dynamic_model` stays the whole-section model and is what
                 # escalation and the completeness check below read.
-                shard_model = self._shard_transport_model(
-                    self._class_schema, section_info.class_label
-                )
+                shard_model = self._agentic_shard_model(section_info.class_label)
                 structured_data, response_with_metering = _asyncio.run(
                     concurrent_structured_output_async(
                         model_id=model_id,
@@ -7643,6 +7734,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             agentic_probe = self._read_instance_probe(extracted_fields)
             if agentic_probe is not None:
                 instance_probe = agentic_probe
+            # The sharded path: each shard's answer was removed in the runtime and
+            # the merge left the lower bound on metering (#772).
+            shard_probe, instance_probe_shards = self._take_merged_instance_probe(
+                metering
+            )
+            if shard_probe is not None:
+                instance_probe = shard_probe
             # #2876: the opt-in correction pass, for a sharded section only, after
             # the probe is removed. Not after a time-limited shard: this
             # invocation is then nearly spent.
@@ -8250,6 +8348,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             instance_count=instance_count,
             recovered_instances=recovered_instances,
             instance_probe=instance_probe,
+            instance_probe_shards=instance_probe_shards,
         )
 
     def _split_inline_confidence(
@@ -10515,10 +10614,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # SHARD transport model — scalar leaves nullable so the agent can abstain on
         # a cell (#782), and a required array or nested object nullable too because a
         # shard is told to leave an out-of-shard field null (#1078). `required` is
-        # KEPT in both, so an omitted key or an empty tool call still fails.
-        shard_model = self._shard_transport_model(
-            self._class_schema, section_info.class_label
-        )
+        # KEPT in both, so an omitted key or an empty tool call still fails. It
+        # carries the multi-instance detection probe when detection is on (#772).
+        shard_model = self._agentic_shard_model(section_info.class_label)
 
         schema_analysis = self._analyze_schema_for_table_requirements(
             self._class_schema
@@ -10841,6 +10939,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         )
         structured_data = shard_model(**merged_dict)
         extracted_fields = structured_data.model_dump(mode="json")
+        # #772: as on the in-process path, the probe field comes off the merged
+        # result before the correction pass, and the shards' persisted answers give
+        # the section its lower-bound count.
+        self._read_instance_probe(extracted_fields)
+        instance_probe, instance_probe_shards = self._take_merged_instance_probe(
+            merged_metering
+        )
         if conflicts:
             merged_metering["_shard_scalar_conflicts"] = conflicts
         # #2876: the opt-in correction pass. This merge runs in its own
@@ -10912,6 +11017,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             metering=merged_metering,
             parsing_succeeded=parsing_succeeded,
             total_duration=time.time() - t0,
+            instance_probe=instance_probe,
+            instance_probe_shards=instance_probe_shards,
         )
         self._save_results(document, section, result, section_info, section_id, t0)
         return document
