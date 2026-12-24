@@ -149,9 +149,9 @@ def _cuts_a_word(text: str, start: int, end: int) -> bool:
     after = text[end] if end < len(text) else ""
     if _WORD_CHAR.match(before) or _WORD_CHAR.match(after):
         return True
-    if before in ".," and start >= 2 and text[start - 2].isdigit():
+    if before in (".", ",") and start >= 2 and text[start - 2].isdigit():
         return True
-    return after in ".," and end + 1 < len(text) and text[end + 1].isdigit()
+    return after in (".", ",") and end + 1 < len(text) and text[end + 1].isdigit()
 
 
 def is_implausible_address(text: str, start: int, end: int) -> bool:
@@ -174,7 +174,12 @@ def is_implausible_address(text: str, start: int, end: int) -> bool:
     value = text[start:end]
     if regex.search(r"\p{L}", value):
         return False
-    if _US_ZIP.fullmatch(value.strip()) and not _cuts_a_word(text, start, end):
+    # Judge the value without the whitespace Comprehend may include around it, so
+    # the word-cut test reads the characters beside the number itself.
+    body = value.strip()
+    body_start = start + len(value) - len(value.lstrip())
+    body_end = body_start + len(body)
+    if _US_ZIP.fullmatch(body) and not _cuts_a_word(text, body_start, body_end):
         return False
     return True
 

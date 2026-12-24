@@ -245,6 +245,24 @@ def test_only_a_letterless_address_that_is_not_a_whole_zip_is_dropped(
     assert (detector(line) == []) is dropped
 
 
+@pytest.mark.parametrize(
+    "line, begin, end, dropped",
+    [
+        # "44735" and the line break after it: a whole ZIP, although the next line
+        # starts with a digit.
+        ("ZIP 44735\n9061.93", 4, 10, False),
+        # " 67588" with the space before it, out of "Wages 67588.01": still a piece.
+        ("Wages 67588.01", 5, 11, True),
+    ],
+)
+def test_whitespace_comprehend_includes_does_not_hide_a_cut_number(
+    line, begin, end, dropped
+):
+    from pii_tokenize.detect import is_implausible_address
+
+    assert is_implausible_address(line, begin, end) is dropped
+
+
 def test_the_address_filter_leaves_other_entity_types_alone():
     detector, _ = _comprehend([("8500", "BANK_ACCOUNT_NUMBER"), ("8500", "ADDRESS")])
     assert [s.entity_type for s in detector("Account 8500")] == ["BANK_ACCOUNT_NUMBER"]
