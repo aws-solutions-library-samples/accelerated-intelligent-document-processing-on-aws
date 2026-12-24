@@ -541,8 +541,8 @@ data are bounded in code rather than by the prompt:
   `SUBMODULE_NAMES` to the installed packages, and `TestEveryListEntryIsEnforced`
   checks each list member on its own. The walk follows modules, not classes or
   instances, and covers the library versions the tests install: the standard
-  library, pandas, numpy and SciPy always, and matplotlib and seaborn only where they
-  are installed (the `[test]` extra does not install them). A library version in the
+  library and the pandas, numpy, SciPy, matplotlib and seaborn versions the `[test]`
+  extra pins. A library version in the
   sandbox that adds a route under a new name is covered only once that name is added.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and

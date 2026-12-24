@@ -1001,8 +1001,8 @@ def reachable_leaks(start: str, max_depth: int = 6) -> list[str]:
 
 
 #: Libraries the ``[test]`` extra installs, so a walk from them must run rather
-#: than skip. matplotlib and seaborn are walked where they are installed.
-_INSTALLED_FOR_TESTS = {"pandas", "numpy", "scipy"}
+#: than skip. Only a library outside the extra (none, today) is skipped.
+_INSTALLED_FOR_TESTS = {"pandas", "numpy", "scipy", "matplotlib", "seaborn"}
 
 
 @pytest.mark.unit
@@ -1016,8 +1016,8 @@ _INSTALLED_FOR_TESTS = {"pandas", "numpy", "scipy"}
 def test_no_route_from_an_importable_module_is_accepted(start):
     """Universe closure over the installed libraries: walk every module attribute
     the code could reach from each importable module, and fail on any route the
-    check accepts. The standard library, pandas, numpy and SciPy must be present; another
-    library this environment does not install is skipped, not passed."""
+    check accepts. The standard library and every library the [test] extra installs
+    must be present, so a missing one fails rather than skips."""
     top = start.split(".")[0]
     if top not in _INSTALLED_FOR_TESTS and top not in sys.stdlib_module_names:
         pytest.importorskip(top)

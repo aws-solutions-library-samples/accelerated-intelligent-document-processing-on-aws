@@ -330,6 +330,11 @@ test = [
   # them here makes the dependency explicit rather than accidental.
   "scikit-learn>=1.5.0",
   "scipy>=1.14.0",
+  # tests/unit/agents/analytics/test_sandbox_code_checks.py walks the module
+  # attributes of every library the analytics agent may import, and skips one
+  # that is not installed; these two are the charting libraries it names.
+  "matplotlib==3.11.2",
+  "seaborn==0.13.2",
   # benchmarks/tests/test_typed_scoring.py exec's the corpus generators in
   # benchmarks/corpus/generators/, which render their PDFs with reportlab. That
   # root is registered in scripts/run_all_tests.py, so `make test` needs the
