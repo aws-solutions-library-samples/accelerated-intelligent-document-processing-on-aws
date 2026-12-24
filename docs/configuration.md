@@ -2547,7 +2547,7 @@ limit binds on the images in one *request*, not on the section:
 | Advanced, `max_concurrent_batches: 5` | about 51 or more pages |
 | Advanced, `max_concurrent_batches: 2` | about 21 or more pages |
 | Advanced, `max_concurrent_batches: 1` (sharding off) | 11 or more pages |
-| Advanced, `single_agent_token_limit` set and the section's text within it | 11 or more pages, as with sharding off, because that section is not sharded |
+| Advanced, a section that goes to one agent (its text within `single_agent_token_limit`, default 12,000, and its pages within the page rules in [Extraction and confidence](extraction-and-confidence.md)) | 11 or more pages, as with sharding off, because that section is not sharded |
 | Advanced, `max_images_per_agent: 10` or lower | never — the request cannot reach 11 attached images |
 
 Advanced mode halves whatever the per-request figure is, because the agent re-sends
