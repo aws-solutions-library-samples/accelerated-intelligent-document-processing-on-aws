@@ -128,7 +128,9 @@ def _reporting_lambda_client(read_timeout_s: int) -> Any:
             config=BotoConfig(
                 connect_timeout=2,
                 read_timeout=read_timeout_s,
-                retries={"max_attempts": 1, "mode": "standard"},
+                # `total_max_attempts`, not `max_attempts`: botocore reads the
+                # latter as a retry count, so 1 there means two attempts.
+                retries={"total_max_attempts": 1, "mode": "standard"},
             ),
         )
     return _REPORTING_CLIENTS[read_timeout_s]
@@ -141,7 +143,8 @@ events = boto3.client(
     config=BotoConfig(
         connect_timeout=2,
         read_timeout=4,
-        retries={"max_attempts": 1, "mode": "standard"},
+        # `total_max_attempts`: `max_attempts: 1` would allow one retry.
+        retries={"total_max_attempts": 1, "mode": "standard"},
     ),
 )
 # The tracking-table writes, with the library's retries for this table

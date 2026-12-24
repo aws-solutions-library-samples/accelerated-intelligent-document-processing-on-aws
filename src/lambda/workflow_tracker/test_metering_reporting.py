@@ -257,7 +257,20 @@ class TestReportingCallTimeouts:
         config = kwargs["config"]
         assert config.read_timeout == 7
         assert config.connect_timeout == 2
-        assert config.retries["max_attempts"] == 1
+        assert config.retries == {"total_max_attempts": 1, "mode": "standard"}
+        # What botocore makes of it: one attempt in all, no retry. Built with
+        # botocore directly, since the fixture patches boto3.client.
+        import botocore.session
+        from botocore.config import Config
+
+        built = botocore.session.get_session().create_client(
+            "lambda",
+            region_name="us-east-1",
+            config=Config(retries=config.retries),
+            aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+            aws_secret_access_key="1234abcd" * 5,
+        )
+        assert built.meta.config.retries["total_max_attempts"] == 1
         assert module._real_reporting_lambda_client(7) is client
 
     def test_every_module_client_times_out_inside_the_function(self, tracker):
@@ -353,3 +366,14 @@ class TestReportingRequestNotBuilt:
         assert any("its request could not be built" in m for m in messages)
         assert not any("No reporting data available" in m for m in messages)
         assert module.lambda_client.invoke.call_count == 0
+
+
+@pytest.mark.unit
+def test_the_status_event_client_makes_one_attempt(tracker):
+    """Its own bounded loop retries it; the SDK must not add a second attempt."""
+    module = tracker["module"]
+    (call,) = [c for c in module.boto3.client.call_args_list if c.args[0] == "events"]
+    assert call.kwargs["config"].retries == {
+        "total_max_attempts": 1,
+        "mode": "standard",
+    }
