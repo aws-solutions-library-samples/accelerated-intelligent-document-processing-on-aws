@@ -371,7 +371,7 @@ you own, with SES's sending quota, set two optional stack parameters:
 
 | Parameter | Terraform variable | Value |
 |---|---|---|
-| `CognitoEmailSesIdentityArn` | `cognito_email_ses_identity_arn` | The ARN of a verified SES identity in the stack's account, `arn:aws:ses:<region>:<account>:identity/<email address or domain>`. Empty (the default) keeps Cognito's default email. |
+| `CognitoEmailSesIdentityArn` | `cognito_email_ses_identity_arn` | The ARN of a verified SES identity in the stack's account, `arn:<partition>:ses:<region>:<account>:identity/<email address or domain>`. Empty (the default) keeps Cognito's default email. |
 | `CognitoEmailFromAddress` | `cognito_email_from_address` | The From address, `idp@example.com` or `IDP Admin <idp@example.com>`, an address of that identity. Required when the identity is a domain; for an email-address identity, empty sends from that address. Setting it without `CognitoEmailSesIdentityArn` is refused. |
 
 With the identity set, the user pool's `EmailConfiguration` uses
@@ -402,7 +402,7 @@ Before you set it:
    {
      "Effect": "Allow",
      "Action": "iam:CreateServiceLinkedRole",
-     "Resource": "arn:aws:iam::<account>:role/aws-service-role/email.cognito-idp.amazonaws.com/AWSServiceRoleForAmazonCognitoIdpEmailService",
+     "Resource": "arn:<partition>:iam::<account>:role/aws-service-role/email.cognito-idp.amazonaws.com/AWSServiceRoleForAmazonCognitoIdpEmailService",
      "Condition": {"StringEquals": {"iam:AWSServiceName": "email.cognito-idp.amazonaws.com"}}
    }
    ```
@@ -410,6 +410,9 @@ Before you set it:
    The [CloudFormation service role](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md)
    in `iam-roles/` already allows service-linked roles. Once the role exists, later
    deployments need nothing more.
+
+A headless or GovCloud template (`idp-cli` `--headless`, `--govcloud`) has no user
+pool, and the transform removes both parameters.
 
 The stack itself grants no SES permission, and needs no sending authorization policy on
 the identity: those policies are for Cognito's default email with a custom From address,
@@ -426,6 +429,9 @@ What is checked, and when:
 - Cognito checks the identity when it applies the user pool change: an ARN naming no
   SES identity in the account fails the `UserPool` resource with
   `Invalid FROM email address ARN`, and the update rolls back.
+- Nothing at deploy time checks that a domain identity has a From address: the
+  stack's rules cannot tell a domain identity from an email-address one. Set
+  `CognitoEmailFromAddress` whenever the identity is a domain.
 - Nothing checks whether the account is out of the sandbox. In the sandbox the update
   succeeds, and emails to addresses SES has not verified are not delivered.
 

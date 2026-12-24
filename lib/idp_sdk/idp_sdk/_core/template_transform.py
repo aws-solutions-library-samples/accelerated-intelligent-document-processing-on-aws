@@ -557,6 +557,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ExternalIdPEmailMutable",
             # The web UI client's refresh-token lifetime; no client in headless
             "RefreshTokenValidityHours",
+            # How the web UI's user pool sends email (#2794); no pool in headless
+            "CognitoEmailSesIdentityArn",
+            "CognitoEmailFromAddress",
             # Public-template version-check (UI-only feature — resolver
             # removed above in self.appsync_resources). Drop the params so
             # the headless template doesn't expose unused UI configuration.
@@ -610,6 +613,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "CreateExternalAppClient",
             # Reads RefreshTokenValidityHours, a web UI client setting (removed below)
             "HasCustomRefreshTokenValidity",
+            # Read the user pool's email parameters (removed above); the pool was
+            # their only consumer
+            "UseSesForCognitoEmail",
+            "HasCognitoEmailFromAddress",
             # Used only by the removed VersionCheckResolverFunction (AppSync UI feature)
             "HasPublicArtifactsBucket",
             # Tests the AdminEmail parameter against the CI sentinel to suppress
@@ -635,6 +642,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         self.rules_to_remove: Set[str] = {
             # Asserts ExternalIdPGroupAttributeName, removed with the IdP parameters
             "TenantGrantFromIdpClaimNeedsGroupAttribute",
+            # Reads the user pool's email parameters, removed with the pool. An
+            # older idp-cli that leaves all three in place still produces a valid
+            # template, so this needs no IdpTransformFormat change.
+            "CognitoEmailFromAddressNeedsSesIdentity",
         }
 
         # ---- Parameter groups to remove ----

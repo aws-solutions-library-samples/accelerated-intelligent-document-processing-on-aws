@@ -15,8 +15,8 @@ properties that matter, each asserted here against ``template.yaml``:
 * a From address without an identity is refused by a rule rather than ignored;
 * the parameters' patterns accept the ARNs and addresses SES and Cognito take and
   refuse the shapes that would fail only at deploy time;
-* no template grants an ``ses:`` action: Cognito sends with its own service-linked
-  role, so the stack needs no SES permission at all.
+* the root template grants no ``ses:`` action: Cognito sends with its own
+  service-linked role, so the stack needs no SES permission at all.
 
 A small evaluator resolves ``Fn::If``, ``Ref`` and ``AWS::NoValue`` for a given
 set of parameter values, so each case reads the property CloudFormation would
@@ -227,7 +227,7 @@ def _actions(node: Any):
             yield from _actions(item)
 
 
-def test_no_template_grants_an_ses_action(template):
+def test_the_root_template_grants_no_ses_action(template):
     # Cognito sends with AWSServiceRoleForAmazonCognitoIdpEmailService, which AWS
     # defines; a grant here would be a permission nothing in the stack uses.
     granted = [
