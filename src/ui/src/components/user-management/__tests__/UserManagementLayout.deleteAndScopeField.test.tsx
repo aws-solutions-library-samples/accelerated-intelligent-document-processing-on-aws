@@ -96,6 +96,8 @@ describe('UserManagementLayout delete and scope field', () => {
       .find((m) => m.isVisible())!;
     expect(modal.findHeader().getElement().textContent).toBe('Delete user');
     expect(modal.findFooter()!.findAllButtons().at(-1)!.findLoadingIndicator()).not.toBeNull();
+    // Cancel is off while the delete runs, so the dialog cannot be closed over it.
+    expect(modal.findFooter()!.findAllButtons()[0].isDisabled()).toBe(true);
 
     settle({ data: {} });
     await waitFor(() => expect(screen.queryByText(/Delete the user viewer@example.com\?/)).not.toBeInTheDocument());

@@ -381,6 +381,24 @@ class TestDelete:
         assert env.service.delete_job(SCOPED, job_id) is False
         assert env.service.get_job(REV, job_id) is not None
 
+    def test_a_job_deleted_between_documents_skips_no_further_document(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+
+        def delete_after_first(job, result, *a, **kw):
+            recorded = real(job, result, *a, **kw)
+            if result.object_key == "d0.pdf":
+                # Deleted after d0 is recorded and before the next document starts.
+                env.service.cancel_job(ADMIN, job_id)
+                env.jobs.delete(env.jobs.get(job_id))
+            return recorded
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_after_first):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        # d0 finished before the job was deleted; no later document is skipped.
+        assert [k for k in keys if env.status(k) == "Review Skipped"] == ["d0.pdf"]
+
     def test_deleting_a_cancelled_job_frees_the_lock_it_held(self, env):
         job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
         left = iter([800.0, 10.0])

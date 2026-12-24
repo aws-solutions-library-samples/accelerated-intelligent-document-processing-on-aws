@@ -538,6 +538,33 @@ describe('Load more', () => {
     expect(document.body.textContent).not.toContain('s000.pdf');
   });
 
+  it('keeps an item a poll pushed off a short first page that has a next page', async () => {
+    // A scoped caller's page can be short and still have a token: the server skipped items it may not see.
+    const at = (n: number) => `2026-10-22T00:00:${String(n).padStart(2, '0')}.000Z`;
+    const item = (n: number) => ({ ...firstPage().items[0], objectKey: `in/k${n}.pdf`, cycleId: `k${n}`, enqueuedAt: at(n) });
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1'
+          ? { items: [item(20)], nextToken: null }
+          : { items: [item(1), item(2)], nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 2);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(3));
+
+    // An older item arrives; the short first page now ends before k2.
+    fetchQueueItems.mockResolvedValue({ items: [item(0), item(1)], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(4);
+    expect(document.body.textContent).toContain('k2.pdf');
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

@@ -550,7 +550,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // it onto page 2, which the poll does not read. An old first-page item that
           // would still sort within the first page and is missing from it has left the
           // queue, so it is dropped.
-          const firstFull = firstItems.length >= PAGE;
+          // The server's token, not the page's length, says whether there is a page 2:
+          // a scoped caller's page can be short, or empty, and still have one.
+          const firstFull = first.nextToken != null;
           const lastAt = firstItems.at(-1)?.enqueuedAt ?? null;
           const pushedOff = (item: WorkItem) => firstFull && lastAt != null && item.enqueuedAt != null && item.enqueuedAt >= lastAt;
           const stays = (item: WorkItem) => fresh.has(item.id) || !previousFirst.has(item.id) || pushedOff(item);

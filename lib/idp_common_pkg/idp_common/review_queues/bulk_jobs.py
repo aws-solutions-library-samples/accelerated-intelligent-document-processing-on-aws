@@ -912,8 +912,9 @@ class BulkSkipService:
                 "JOB_ACTIVE", "cancel the job, or wait for it to finish, first"
             )
         # Release is conditional on this job id, so it frees the lock only if this
-        # job still holds it: a cancelled job holds it until its worker next runs,
-        # and a deleted job's worker stops at its next write.
+        # job still holds it: a cancelled job holds it until its worker next runs.
+        # A deleted job's worker checks for the job before each document, so at
+        # most the document already in flight is finished after the delete.
         self.jobs.release_lock(job_id)
         logger.info("event=bulk_job_deleted")
         return True
@@ -1170,6 +1171,8 @@ class BulkSkipService:
             for key in page_keys:
                 if self.jobs.has_result(job_id, key):
                     continue
+                if self.jobs.get(job_id) is None:
+                    raise BulkJobGone(job_id)
                 result = skip_document(
                     deps,
                     caller,

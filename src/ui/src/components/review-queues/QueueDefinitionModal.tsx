@@ -688,7 +688,7 @@ const QueueDefinitionModal = ({
   const nameError = name.trim() ? undefined : intl.formatMessage(messages.nameRequired);
   const priorityNumber = Number(priority);
   const priorityError =
-    Number.isInteger(priorityNumber) && priorityNumber >= MIN_PRIORITY && priorityNumber <= MAX_PRIORITY
+    priority.trim() !== '' && Number.isInteger(priorityNumber) && priorityNumber >= MIN_PRIORITY && priorityNumber <= MAX_PRIORITY
       ? undefined
       : intl.formatMessage(messages.priorityWhole);
   const timeLimitNumber = Number(timeLimit);
