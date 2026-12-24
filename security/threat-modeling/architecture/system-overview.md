@@ -555,6 +555,8 @@ Admin supervises.
 - **New write grants** worth knowing: the test-set resolver can write the
   UsersTable (it records an assignee's `allowedTestSets`), and the review-queues
   resolver can update any tracking row and read the whole Output bucket (HITL.T04).
+  The test-set resolver also reads the ConfigurationTable, to check a saved label
+  against its class schema, and loads only a profile within the writer's scope.
 - **Outbound:** `<document>/review/status.json` records the review result, reason,
   reviewer and review note (which may hold personal data), any questionnaire
   results, and the routing reason (which can hold extracted values); Skip review
