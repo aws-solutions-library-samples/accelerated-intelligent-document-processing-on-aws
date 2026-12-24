@@ -1210,13 +1210,15 @@ The procedure, what each phase checks and how to back out of it are in
 
 Run the phases in this order. Each takes `--stack-name` (the **new** deployment's
 name), `--region`, `--terraform-dir` (the new deployment's root configuration
-directory, default `./idp-terraform/<stack-name>`) and `--json` (the phase's result
+directory, default `./idp-terraform/<stack-name>`; not `remove-mcp`, which runs before
+that directory exists and takes `--old-terraform-dir` instead) and `--json` (the phase's result
 as JSON on stdout; progress and the human-readable report go to stderr). A phase that
 changes something only lists the changes unless given `--apply`, and every phase exits
 1 when it finds something that blocks the next step.
 
 | Phase | Changes | Options |
 |---|---|---|
+| `remove-mcp` | Before `plan`, only for an old deployment with upstream's MCP integration: a checked, targeted `terraform destroy` of it in the old directory, after backing up the old state (see [MCP](./terraform-migration.md#mcp)) | `--old-terraform-dir` (required), `--apply`, `--terraform-bin` |
 | `plan` | Local files only: `main.tf`, `terraform.tfvars`, `adopt.tf` and `genai-idp-terraform-migration/`; runs `terraform init` | `--old-state` (the old `terraform.tfstate` or `terraform state pull` output), `--admin-email` (an existing user of exactly this name in the old pool is adopted), `--parameters`, `--terraform-module-url` (default: the region's latest module), `--terraform-bin`, `--terraform-assume-role-arn` |
 | `check-retention` | Nothing (lists every object, and every object version of a versioned bucket, in each kept bucket) | `--accept-expiry KIND` (repeatable) |
 | `freeze` | Disables the old deployment's EventBridge upload rule | `--apply`, `--wait`, `--timeout` (seconds, default 1800), `--ignore-document KEY` (repeatable) |

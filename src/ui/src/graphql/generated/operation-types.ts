@@ -3115,6 +3115,7 @@ export type QueryValidateTestSetForFinetuningArgs = {
 export type QueueReference = {
   profile: Scalars['String']['output'];
   published: Scalars['Boolean']['output'];
+  reviewRoutingEnabled: Scalars['Boolean']['output'];
   revision?: Maybe<Scalars['Int']['output']>;
   ruleId: Scalars['String']['output'];
   ruleLabel?: Maybe<Scalars['String']['output']>;
@@ -5313,7 +5314,7 @@ export type GetReviewQueueReferencesQueryVariables = Exact<{
 }>;
 
 
-export type GetReviewQueueReferencesQuery = { getReviewQueueReferences: { nextToken?: string | null, items: Array<{ profile: string, revision?: number | null, published: boolean, ruleId: string, ruleLabel?: string | null }> } };
+export type GetReviewQueueReferencesQuery = { getReviewQueueReferences: { nextToken?: string | null, items: Array<{ profile: string, revision?: number | null, published: boolean, ruleId: string, ruleLabel?: string | null, reviewRoutingEnabled: boolean }> } };
 
 export type GetReviewQueuesOverviewQueryVariables = Exact<{ [key: string]: never; }>;
 
