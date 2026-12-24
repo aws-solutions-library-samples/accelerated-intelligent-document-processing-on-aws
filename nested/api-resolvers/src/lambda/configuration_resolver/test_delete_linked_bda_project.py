@@ -3,6 +3,10 @@
 """
 Deleting a profile deletes its linked BDA project only when the profile owns it.
 
+The delete itself is ``idp_common.blueprints.profile_delete.delete_profile``, which
+the SDK's ``config.delete`` runs too; the cases of its own are in
+``lib/idp_common_pkg/tests/unit/blueprints/test_profile_delete.py``.
+
 A profile's ``BdaProjectArn`` can name any project in the account and Region, so
 the project is deleted with the profile only when this deployment created it for
 that profile (its ``BdaProject#<profile>`` row names the ARN) and no other profile
@@ -40,6 +44,8 @@ ARN_A = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/aaaa1111
 ARN_ELSEWHERE = (
     "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/bbbb2222"
 )
+BLUEPRINT_A = "arn:aws:bedrock:us-east-1:123456789012:blueprint/own-1"
+STACK = "delete-linked-stack"
 
 
 def _load_index():
@@ -83,7 +89,31 @@ def bda_client(monkeypatch):
         def delete_project(self, project_arn):
             client.delete_data_automation_project(projectArn=project_arn)
 
+        def list_blueprints(self, projectArn, projectStage="LIVE"):
+            return client.list_blueprints(projectArn, projectStage)
+
+        def list_all_blueprints_with_prefix(self, prefix, strict=False):
+            return [
+                bp
+                for bp in client.list_all_blueprints_with_prefix.return_value
+                if bp["blueprintName"].startswith(prefix)
+            ]
+
+        def delete_blueprint(self, blueprint_arn, blueprint_version=None):
+            client.delete_blueprint(blueprint_arn, blueprint_version)
+            return True
+
     monkeypatch.setattr(bda_blueprint_service, "BDABlueprintCreator", _Creator)
+    # Profile a's project associates one blueprint this stack created.
+    client.list_blueprints.side_effect = lambda arn, stage: (
+        {"blueprints": [{"blueprintArn": BLUEPRINT_A, "blueprintVersion": "3"}]}
+        if arn == ARN_A
+        else {"blueprints": []}
+    )
+    client.list_all_blueprints_with_prefix.return_value = [
+        {"blueprintArn": BLUEPRINT_A, "blueprintName": f"{STACK}-Invoice-1a2b3c4d"}
+    ]
+    monkeypatch.setenv("STACK_NAME", STACK)
     return client
 
 
@@ -184,6 +214,29 @@ def test_the_owners_project_is_deleted_with_it(stack, bda_client):
     bda_client.delete_data_automation_project.assert_called_once_with(projectArn=ARN_A)
     assert not _exists(manager, "a")
     assert _tracking_row(table, "a") is None
+
+
+def test_the_owners_project_blueprints_are_deleted_after_it(stack, bda_client):
+    """#3030: the blueprints this stack created for the project go with it."""
+    result = _delete("a")
+
+    assert result["success"] is True, result
+    assert "Deleted 1 of its blueprints." in result["message"]
+    bda_client.delete_blueprint.assert_called_once_with(BLUEPRINT_A, "3")
+
+
+def test_a_refused_delete_of_the_active_profile_keeps_its_project(stack, bda_client):
+    """The project used to be deleted before the profile delete was refused."""
+    manager, table = stack
+    manager.activate_version("a")
+
+    result = _delete("a")
+
+    assert result["success"] is False, result
+    assert _exists(manager, "a")
+    bda_client.delete_data_automation_project.assert_not_called()
+    bda_client.delete_blueprint.assert_not_called()
+    assert _tracking_row(table, "a")["ProjectArn"] == ARN_A
 
 
 def test_a_failed_project_delete_is_a_warning_not_a_deletion(stack, bda_client):

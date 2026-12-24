@@ -21,6 +21,7 @@ from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
 from .static_files import bridge_tf, label_tf, versions_tf
 from .translate import (
+    ENI_RELEASE_SLEEP,
     EXTENSION_STACK_NAME_MAX_LENGTH,
     LIFECYCLE_OVERRIDES,
     MODES,
@@ -179,6 +180,9 @@ def write_module(
             kms_key=tr.bridge_kms_key(),
             access_log_bucket=tr.bridge_access_log_bucket(),
             vpc=tr.bridge_vpc_config(),
+            eni_release=(
+                f"time_sleep.{ENI_RELEASE_SLEEP}" if tr.bridge_eni_holds() else None
+            ),
             access_log_optional=tr.bridge_access_log_optional(),
         )
     out.mkdir(parents=True, exist_ok=True)

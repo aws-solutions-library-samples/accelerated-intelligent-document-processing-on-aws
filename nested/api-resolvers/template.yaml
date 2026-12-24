@@ -490,7 +490,7 @@ Mappings:
   # quotes are correct as written - do NOT "fix" or escape them.
   WebUiSecurity:
     ContentSecurityPolicy:
-      Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
+      Value: "'script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
     # The response template of WebUIRootMethod's 302 (see there). It sets the
     # Location header to /<stage>/index.html plus the request's query string,
     # each key and value re-encoded. Velocity only: a Java string method
@@ -1086,6 +1086,8 @@ Resources:
                 - ssm:PutParameter
               Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/FlowDefinitionArn"
             # BDA permissions for project lifecycle (delete linked BDA project when version is deleted)
+            # and its blueprints (idp_common.blueprints.profile_delete): the
+            # project's blueprint list, this stack's blueprint names, the deletes.
             - Effect: Allow
               Action:
                 - bedrock:DeleteDataAutomationProject
@@ -1102,6 +1104,7 @@ Resources:
                 - textract:DeleteProject
                 - textract:GetProject
                 - textract:DeleteBlueprint
+                - textract:ListBlueprints
               Resource:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"

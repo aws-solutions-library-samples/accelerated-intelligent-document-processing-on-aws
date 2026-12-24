@@ -229,7 +229,9 @@ class BlueprintBackend(Protocol):
         self, blueprint_arn: str, blueprint_version: Any = None
     ) -> bool: ...
 
-    def list_all_blueprints_with_prefix(self, prefix: str) -> List[Dict[str, Any]]: ...
+    def list_all_blueprints_with_prefix(
+        self, prefix: str, *, strict: bool = False
+    ) -> List[Dict[str, Any]]: ...
 
 
 def create_backend(backend: str, region: Optional[str] = None) -> BlueprintBackend:
