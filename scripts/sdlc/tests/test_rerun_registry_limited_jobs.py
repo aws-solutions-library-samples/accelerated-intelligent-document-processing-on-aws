@@ -120,13 +120,33 @@ def test_a_run_with_any_other_failure_is_not_rerun():
     assert not api.reran
 
 
-def test_a_similar_but_different_refusal_is_not_rerun():
-    # ECR Public's per-second rate refusal, or Docker Hub's pull limit, is not the
-    # monthly data limit this rerunner exists for.
+def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
+    # The shape of a real Image Build Smoke log refused this way (#3039).
     api = FakeApi(
         [job(1, "Image Build Smoke", "failure")],
-        {1: b"toomanyrequests: Rate exceeded\n"},
+        {
+            1: b"#6 ERROR: failed to copy: httpReadSeeker: failed open: unexpected "
+            b"status from GET request to https://public.ecr.aws/v2/awsguru/"
+            b"aws-lambda-adapter/manifests/sha256:0: 429 Too Many Requests\n"
+            b"toomanyrequests: Rate exceeded\n"
+        },
     )
+    assert run(api) == 0
+    assert api.reran
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        # Docker Hub's pull limit: no job here pulls from Docker Hub.
+        b"toomanyrequests: You have reached your unauthenticated pull rate limit\n",
+        # An AWS API throttle, which is not a registry refusal of the runner.
+        b"botocore.exceptions.ClientError: (ThrottlingException) Rate exceeded\n",
+        b"Data limit exceeded in the test fixture\n",
+    ],
+)
+def test_a_similar_but_different_refusal_is_not_rerun(log):
+    api = FakeApi([job(1, "Image Build Smoke", "failure")], {1: log})
     assert run(api) == 0
     assert not api.reran
 
@@ -216,3 +236,57 @@ def test_the_dmn_job_pulls_no_container_image():
     assert "services" not in dmn
     uses = [step.get("uses", "") for step in dmn["steps"]]
     assert any(u.startswith("actions/setup-java@") for u in uses)
+
+
+PAYLOADS = Path(__file__).parent / "fixtures" / "workflow_run_payloads.json"
+
+
+def evaluate_job_condition(condition: str, workflow_run: dict) -> bool:
+    """Evaluate the job's ``if:`` against a ``workflow_run`` object.
+
+    Only the one form the workflow uses is understood, a conjunction of
+    ``github.event.workflow_run.<field> == '<value>'`` terms, so a change to the
+    expression fails here until this evaluator is taught the new form, rather than
+    being evaluated wrongly.
+    """
+    terms = [term.strip() for term in condition.split("&&")]
+    prefix = "github.event.workflow_run."
+    result = True
+    for term in terms:
+        left, sep, right = term.partition("==")
+        left, right = left.strip(), right.strip()
+        assert sep and left.startswith(prefix), f"unsupported if: term {term!r}"
+        assert right.startswith("'") and right.endswith("'"), term
+        field = left[len(prefix) :]
+        assert field in workflow_run, f"workflow_run has no field {field!r}"
+        result = result and workflow_run[field] == right[1:-1]
+    return result
+
+
+def test_the_job_condition_admits_exactly_the_failed_runs_of_real_payloads():
+    # Captured from real "Developer Tests" runs: a failure, a success and a
+    # cancellation. The run object of the REST API is the object the
+    # workflow_run event carries as `workflow_run`.
+    payloads = json.loads(PAYLOADS.read_text())
+    assert {p["conclusion"] for p in payloads} == {"failure", "success", "cancelled"}
+    developer_tests = yaml.safe_load(DEVELOPER_TESTS.read_text())["name"]
+    (only,) = yaml.safe_load(WORKFLOW.read_text())["jobs"].values()
+    for payload in payloads:
+        assert payload["name"] == developer_tests
+        assert payload["status"] == "completed"
+        admitted = evaluate_job_condition(only["if"], payload)
+        assert admitted is (payload["conclusion"] == "failure"), payload["id"]
+
+
+def test_the_step_reads_fields_a_real_payload_carries():
+    # A misspelt field renders as an empty string, which the script refuses, so
+    # every run would fail with nothing rerun.
+    payload = json.loads(PAYLOADS.read_text())[0]
+    (only,) = yaml.safe_load(WORKFLOW.read_text())["jobs"].values()
+    env = only["steps"][-1]["env"]
+    prefix = "${{ github.event.workflow_run."
+    for name in ("RUN_ID", "RUN_ATTEMPT"):
+        value = env[name]
+        assert value.startswith(prefix) and value.endswith(" }}"), value
+        field = value[len(prefix) : -len(" }}")]
+        assert isinstance(payload[field], int), (name, field)

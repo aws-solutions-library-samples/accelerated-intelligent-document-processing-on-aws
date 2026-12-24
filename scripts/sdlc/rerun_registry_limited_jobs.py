@@ -1,28 +1,30 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Rerun a GitHub Actions run whose jobs failed only on ECR Public's data limit.
+"""Rerun a GitHub Actions run whose jobs failed only on an ECR Public pull limit.
 
 Amazon ECR Public lets an unauthenticated client transfer 500 GB a month to the
 internet, counted per address. GitHub-hosted runners share addresses with every
 other GitHub customer, so some of them have used it up, and a pull from one of
-them is refused with ``toomanyrequests: Data limit exceeded`` (#2939). The refusal
-belongs to the runner's address, not to the change under test, so retrying on the
-same runner does not help (the runner's own three pull attempts all fail), while a
-rerun, which gets a new runner and usually a new address, passes.
+them is refused with ``toomanyrequests: Data limit exceeded`` (#2939). ECR Public
+also refuses anonymous pulls from a busy shared address with ``toomanyrequests:
+Rate exceeded`` (#3039). Either refusal belongs to the runner's address, not to the
+change under test, so retrying on the same runner does not help (the runner's own
+three pull attempts all fail), while a rerun, which gets a new runner and usually a
+new address, passes.
 
 ``.github/workflows/rerun-registry-limited-jobs.yml`` runs this when a
 "Developer Tests" run fails. It reads the logs of the attempt's failed jobs and
 asks GitHub to rerun the failed jobs only when **every** failed job is one that
 pulls from ECR Public (``JOBS_THAT_PULL_FROM_ECR_PUBLIC``) and its log carries
-that message. A run with any other failure is left alone, so a real failure is
+one of those messages (``REGISTRY_LIMIT_MARKERS``). A run with any other failure is left alone, so a real failure is
 never rerun until it happens to pass. Runs already on their ``MAX_ATTEMPT``-th
 attempt are left alone too, which bounds the reruns of a run that keeps landing on
 exhausted addresses.
 
 It never executes code from the pull request: the workflow checks out the default
 branch, and the job logs, which a pull request can write into, are only searched
-for a fixed string.
+for fixed strings.
 
 Environment: ``GITHUB_TOKEN`` (``actions: write``), ``GITHUB_REPOSITORY``,
 ``RUN_ID`` and ``RUN_ATTEMPT``; ``GITHUB_API_URL`` defaults to
@@ -40,9 +42,15 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 
-#: The message ECR Public returns once an address has used its anonymous monthly
-#: data allowance. Docker and BuildKit print it verbatim in the job log.
-DATA_LIMIT_MARKER = "Data limit exceeded"
+#: The messages ECR Public returns when it refuses an anonymous pull from the
+#: runner's address: the monthly data allowance used up, and the request rate
+#: exceeded. Docker and BuildKit print them verbatim in the job log. Docker Hub's
+#: pull limit ("You have reached your unauthenticated pull rate limit") is not one
+#: of them: no job here pulls from Docker Hub, so seeing it means something changed.
+REGISTRY_LIMIT_MARKERS = (
+    "toomanyrequests: Data limit exceeded",
+    "toomanyrequests: Rate exceeded",
+)
 
 #: The jobs that pull from ECR Public. A failed job outside this set is a real
 #: failure whatever its log says, so a log that merely echoes the marker (a test
@@ -120,8 +128,10 @@ def failed_jobs(
     return [job for job in jobs if job.conclusion == "failure"]
 
 
-def log_shows_data_limit(transport: Transport, api: str, repo: str, job: Job) -> bool:
-    """Whether the job's log carries ECR Public's data-limit refusal.
+def log_shows_registry_limit(
+    transport: Transport, api: str, repo: str, job: Job
+) -> bool:
+    """Whether the job's log carries one of ECR Public's address-limit refusals.
 
     A log that cannot be read counts as not showing it, so the run is not rerun.
     """
@@ -129,7 +139,7 @@ def log_shows_data_limit(transport: Transport, api: str, repo: str, job: Job) ->
     if status != 200:
         print(f"  {job.name}: log not readable (HTTP {status}); not rerunning")
         return False
-    return DATA_LIMIT_MARKER.encode() in body
+    return any(marker.encode() in body for marker in REGISTRY_LIMIT_MARKERS)
 
 
 def decide(
@@ -145,15 +155,15 @@ def decide(
         job.name
         for job in failed
         if job.name not in JOBS_THAT_PULL_FROM_ECR_PUBLIC
-        or not log_shows_data_limit(transport, api, repo, job)
+        or not log_shows_registry_limit(transport, api, repo, job)
     ]
     if other:
         return False, (
-            "these jobs failed without ECR Public's data limit, so the run is left "
-            f"for a person: {', '.join(sorted(other))}"
+            "these jobs failed without an ECR Public address limit, so the run is "
+            f"left for a person: {', '.join(sorted(other))}"
         )
     names = ", ".join(sorted(job.name for job in failed))
-    return True, f"every failed job was refused by ECR Public's data limit: {names}"
+    return True, f"every failed job was refused by an ECR Public address limit: {names}"
 
 
 def rerun_failed_jobs(transport: Transport, api: str, repo: str, run_id: int) -> None:
