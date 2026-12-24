@@ -1106,6 +1106,46 @@ def test_snapshot_and_changed_names_leave_out_the_contract_version():
     ) == {"B", "C"}
 
 
+def test_snapshot_leaves_out_the_contract_revision_and_the_client_values():
+    """No extension can read them, so a host update that adds or changes one
+    (0.7.0 to 0.7.1 adds five) leaves no extension on a stale value (#2880).
+    EvaluationBaselineBucketName, added beside them, is a host value and stays."""
+    ssm = FakeSsm(
+        {
+            "UserPoolId": "a",
+            "ContractRevision": "2",
+            "StateMachineArn": "arn",
+            "LookupFunctionName": "f",
+            "DocumentQueueUrl": "q",
+            "HITLTableName": "t",
+            "EvaluationBaselineBucketName": "b",
+        }
+    )
+    assert drift.snapshot(ssm, HOST) == {
+        "UserPoolId": "a",
+        "EvaluationBaselineBucketName": "b",
+    }
+    template = {
+        "Resources": {
+            "Revision": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": "/idp/${MainStackName}/ContractRevision"},
+                    "Value": "2",
+                },
+            },
+            "Machine": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": "/idp/${MainStackName}/StateMachineArn"},
+                    "Value": {"Ref": "StateMachineArn"},
+                },
+            },
+        }
+    }
+    assert drift.host_parameters(template) == {}
+
+
 def test_stale_extensions_compares_the_value_at_the_last_apply_with_now():
     applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
     name = f"/idp/{HOST}/UserPoolClientId"

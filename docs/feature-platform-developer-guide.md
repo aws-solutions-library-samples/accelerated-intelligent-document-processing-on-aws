@@ -175,6 +175,7 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | Names | Present |
 | --- | --- |
 | `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
+| `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
@@ -316,9 +317,42 @@ The names are append-only within contract version 1: a later host release does n
 remove or rename one. CloudFormation refuses to delete an export another stack
 imports, and it does not refuse deleting a parameter, so this rule is what stands in
 for that. `scripts/tests/test_feature_stack_host_contract.py` compares the host's
-set with the previous release's. The previous release, 0.6.18, published none, so
-until a release that publishes the set has been tagged that comparison has nothing
-to compare against and passes by construction.
+set with a pinned earlier release's. That pin is still 0.6.18, which published
+none, so the comparison has nothing to compare against and passes by construction
+until the pin moves to 0.7.0, the first release that publishes the set.
+
+#### Contract revisions and the client values
+
+Within contract version 1 the contract grows by **revisions**. A revision adds
+names and never removes or renames one, so it leaves `ContractVersion` at `1`: an
+`idp-feature-cli` refuses a host whose `ContractVersion` is not the one it reads,
+so raising it would stop every earlier `idp-feature-cli` from installing on the
+host. A host publishes its revision as `/idp/<MainStackName>/ContractRevision`, and
+a host that does not publish it is revision 1.
+
+| Revision | Published by | Adds |
+| --- | --- | --- |
+| 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
+| 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
+
+The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
+the SDK need, together with six of the host values, to address a host by its name
+without CloudFormation. They are published unconditionally on every host with the
+Feature Platform, by the CloudFormation template and the Terraform module alike.
+They are not host values: they have no export, so an extension template cannot read
+them through the pair, and `idp-feature-cli validate` refuses a template that names
+one. See [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)
+for how they are read.
+
+Compatibility rule: a reader that needs a name added in revision *N* checks that
+`ContractRevision` is *N* or later, reads the names it needs, and treats an older
+revision, another `ContractVersion`, or any missing name as "this host does not
+publish what I need", falling back whole to the source it used before the revision
+existed. A host of an earlier release therefore keeps working with a later client,
+and a later host with an earlier client, which ignores names it does not know. An
+extension that reads `EvaluationBaselineBucketName` needs a 0.7.1 or later host: an
+earlier one has neither the parameter nor the export, so the extension's stack
+fails to create there.
 
 ### When a host update changes a host value
 
