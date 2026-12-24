@@ -29,7 +29,12 @@ from typing import Any
 # Through the module, so the path rules are read where they are defined, per call.
 from idp_common.evaluation import curve_store
 
-__all__ = ["MAX_ALIGNMENT_CELLS", "aligned_rows", "diff_field_values"]
+__all__ = [
+    "MAX_ALIGNMENT_CELLS",
+    "aligned_rows",
+    "diff_field_values",
+    "row_gaps",
+]
 
 #: The most row comparisons a list alignment makes (rows left after the unchanged
 #: head and tail are set aside, before times after). Beyond it the remaining rows
@@ -120,11 +125,33 @@ def aligned_rows(before: list, after: list) -> list:
 
     An unchanged row is matched with its copy on the other side and left out; a
     pair with ``None`` on one side is a row removed or added; a pair of two indices
-    is a row that changed in place. Rows are matched on their content: the
-    unchanged head and tail first, then a longest common subsequence of the rest,
-    and the rows between two matches are paired by position, the surplus on the
-    longer side being removed or added. Beyond :data:`MAX_ALIGNMENT_CELLS` the
-    middle is paired by position alone.
+    is a row that changed in place. Rows are matched on their content
+    (:func:`row_gaps`), and the rows of each gap between two matches are paired by
+    position, the surplus on the longer side being removed or added.
+    """
+    out: list = []
+    for gap_b, gap_a in row_gaps(before, after):
+        paired = min(len(gap_b), len(gap_a))
+        out.extend(zip(gap_b[:paired], gap_a[:paired]))
+        out.extend((b, None) for b in gap_b[paired:])
+        out.extend((None, a) for a in gap_a[paired:])
+    return out
+
+
+def row_gaps(before: list, after: list) -> list:
+    """The rows of two lists that are not matched by content, gap by gap.
+
+    Each entry is ``(before indices, after indices)``: the rows that lie between
+    two consecutive matched rows (or before the first, or after the last), in
+    order. Gaps where neither side has a row are left out. Rows are matched on
+    their content: the unchanged head and tail first, then a longest common
+    subsequence of the rest. Beyond :data:`MAX_ALIGNMENT_CELLS` the middle is one
+    gap, so its rows are paired by position alone.
+
+    A gap with rows on one side only is rows removed or added; a gap with the same
+    number on each side is rows changed in place. A gap with a different number on
+    each side does not say which row became which: pairing it by position is a
+    guess, which an edit history can afford and a step that writes values cannot.
     """
     ids_b = [_row_identity(r) for r in before]
     ids_a = [_row_identity(r) for r in after]
@@ -163,14 +190,12 @@ def aligned_rows(before: list, after: list) -> list:
             else:
                 j += 1
 
-    out: list = []
+    gaps: list = []
     prev_b, prev_a = head - 1, head - 1
     for b_match, a_match in [*matches, (n - tail, m - tail)]:
         gap_b = list(range(prev_b + 1, b_match))
         gap_a = list(range(prev_a + 1, a_match))
-        paired = min(len(gap_b), len(gap_a))
-        out.extend(zip(gap_b[:paired], gap_a[:paired]))
-        out.extend((b, None) for b in gap_b[paired:])
-        out.extend((None, a) for a in gap_a[paired:])
+        if gap_b or gap_a:
+            gaps.append((gap_b, gap_a))
         prev_b, prev_a = b_match, a_match
-    return out
+    return gaps
