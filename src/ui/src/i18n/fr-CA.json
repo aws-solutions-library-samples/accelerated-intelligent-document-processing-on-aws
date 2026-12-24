@@ -6359,6 +6359,10 @@
     "message": "Classe non configurée pour l’extraction",
     "sourceHash": "169db143524d7d62"
   },
+  "documents.processingIssue.code.extractionDuplicateCheckIncomplete": {
+    "message": "Vérification des doublons incomplète",
+    "sourceHash": "0258a1dda5f27945"
+  },
   "documents.processingIssue.code.extractionFailed": {
     "message": "échec de l’extraction",
     "sourceHash": "9e45a16f005eab3f"
