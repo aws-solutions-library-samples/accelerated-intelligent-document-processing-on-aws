@@ -5,9 +5,11 @@
 working directory in the Python process the analytics code runs in, whatever the
 code's text says, and leaves data and charting code working.
 
-Each case runs the guarded code in a fresh interpreter, the way the Code Interpreter
-session runs it, so what is measured is the hook's effect on real calls rather than
-a reading of the guard's source.
+The refused cases run in one real interpreter started with the guard, each in its
+own namespace, as a session that keeps its context runs successive calls, and again
+in one started without it; the other tests start an interpreter each. So what is
+measured is the hook's effect on real calls rather than a reading of the guard's
+source.
 """
 
 import json

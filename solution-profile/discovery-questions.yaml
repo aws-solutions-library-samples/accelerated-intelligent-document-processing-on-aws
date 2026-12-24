@@ -692,8 +692,8 @@ questions:
         then: >-
           Use the private-network deployment: the web UI is served by a private
           REST API through an execute-api VPC endpoint, and the MCP Gateway and
-          Knowledge Base are turned off. Browsers still need to reach Cognito and
-          the jsDelivr CDN for the configuration editors. See
+          Knowledge Base are turned off. Browsers still need to reach Cognito; the
+          configuration editors are served with the web UI. See
           docs/deployment-private-network.md.
         refs: [deployment:private-network, capability:mcp-server, capability:knowledge-base]
     follow_ups: [identity-federation, aws-partition]

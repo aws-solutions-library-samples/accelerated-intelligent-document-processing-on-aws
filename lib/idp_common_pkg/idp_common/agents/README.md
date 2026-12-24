@@ -568,8 +568,10 @@ data are bounded in code rather than by the prompt:
   `us-west-2` session: a pandas, matplotlib, seaborn and SciPy chart runs, and
   `os.system`, `os.popen`, sockets (including to the instance metadata address and a
   raw socket), name resolution and reads of `/proc` are refused.
-  `tests/unit/agents/analytics/test_sandbox_runtime_guard.py` runs the guarded code
-  in a fresh interpreter for each refusal, and each case without the guard.
+  `tests/unit/agents/analytics/test_sandbox_runtime_guard.py` runs every refused
+  case, each in its own namespace, in one interpreter started with the guard (as a
+  session that keeps its context runs successive calls), and the same cases in one
+  started without it, so each refusal is shown to be the guard's.
   `test_sandbox_code_checks.py::test_no_route_from_an_importable_module_is_accepted`
   walks the module attributes and submodules reachable from each importable module
   and fails on any module the check accepts as a value and on any route it accepts to
