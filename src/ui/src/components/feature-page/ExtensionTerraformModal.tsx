@@ -485,7 +485,7 @@ const downloadFile = (file: ExtensionTerraformFile): void => {
 };
 
 /** A block of code or commands with a Copy button. */
-const CodeBlock = ({
+export const CodeBlock = ({
   header,
   description,
   text,

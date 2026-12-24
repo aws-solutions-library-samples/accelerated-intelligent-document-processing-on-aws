@@ -9,6 +9,7 @@ real, built from a manifest the translator would write.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import zipfile
@@ -76,6 +77,12 @@ class _Runner:
 
     def init(self, upgrade: bool = False):
         self.calls.append(("init", upgrade))
+
+    def check_version(self):
+        self.calls.append(("version",))
+
+    def run(self, *args):
+        self.calls.append(tuple(args))
 
     def plan(self, plan_file):
         self.calls.append(("plan",))
@@ -535,3 +542,443 @@ def test_a_sensitive_variable_stays_sensitive_in_main_tf():
         }
     }
     assert "sensitive = true" in ext.render_main_tf("r", manifest, "u", "s", ["token"])
+
+
+# ------------------------------------------- the runner's state location (#2888)
+HOST = "h"
+STACK = "h-feature-x"
+RUNNER_BUCKET = "h-runner-state"
+STATE_KEY = f"extensions/{STACK}/terraform.tfstate"
+MODULE_KEY = f"extensions/{STACK}/installed-module.zip"
+#: A runner state holding the extension, and the one an uninstall leaves.
+HELD_STATE = json.dumps(
+    {"version": 4, "resources": [{"mode": "managed", "type": "aws_s3_bucket"}]}
+).encode()
+EMPTIED_STATE = json.dumps({"version": 4, "resources": []}).encode()
+#: The boundary the host's runner puts on every role (the host's boundary policy).
+RUNNER_BOUNDARY = "arn:aws:iam::111122223333:policy/h-extension-role-boundary"
+#: A module that takes a permissions boundary, as every bundled extension does.
+BOUNDED_MANIFEST = {
+    **MANIFEST,
+    "parameters": {
+        **MANIFEST["parameters"],
+        "PermissionsBoundaryArn": {
+            "variable": "permissions_boundary_arn",
+            "type": "String",
+            "required": False,
+            "sensitive": False,
+        },
+    },
+}
+
+
+@pytest.fixture
+def runner_host(monkeypatch):
+    """A Terraform host whose runner is on: its bucket published at
+    /idp/<host>/ExtensionTerraformStateBucketName, its key, and its
+    installed-features table."""
+    import boto3
+    from moto import mock_aws
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-west-2")
+        s3.create_bucket(
+            Bucket=RUNNER_BUCKET,
+            CreateBucketConfiguration={"LocationConstraint": "us-west-2"},
+        )
+        ssm = boto3.client("ssm", region_name="us-west-2")
+        ssm.put_parameter(
+            Name=f"/idp/{HOST}/ExtensionTerraformStateBucketName",
+            Value=RUNNER_BUCKET,
+            Type="String",
+        )
+        ssm.put_parameter(
+            Name=f"/idp/{HOST}/ExtensionTerraformPermissionsBoundaryArn",
+            Value=RUNNER_BOUNDARY,
+            Type="String",
+        )
+        ssm.put_parameter(
+            Name=f"/idp/{HOST}/CustomerManagedEncryptionKeyArn",
+            Value="arn:aws:kms:us-west-2:111122223333:key/k",
+            Type="String",
+        )
+        ssm.put_parameter(
+            Name=f"/{HOST}/feature-platform/installed-features-table",
+            Value="installed",
+            Type="String",
+        )
+        boto3.client("dynamodb", region_name="us-west-2").create_table(
+            TableName="installed",
+            KeySchema=[{"AttributeName": "featureId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "featureId", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        yield s3
+
+
+def _all_calls(runner):
+    return [c for r in runner.instances for c in r.calls]
+
+
+def _deploy_runner(directory, monkeypatch, manifest=MANIFEST, optional=None):
+    monkeypatch.setattr(tf, "load_module_zip", lambda url, sha: _zip(manifest))
+    return IDPClient(region="us-west-2").terraform.deploy_extension(
+        stack_name=STACK,
+        parameters={"MainStackName": HOST, "FeatureBucket": "b"},
+        optional_parameters=optional,
+        terraform_dir=str(directory),
+        module_url="https://s3.us-west-2.amazonaws.com/b/m.zip",
+        terraform_state="runner",
+    )
+
+
+def test_runner_state_applies_the_runners_permissions_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The runner puts the host's boundary on every role it creates; a deploy
+    sharing its state without --permissions-boundary-arn would plan its removal
+    from those roles. The host publishes the runner's value, and it is applied."""
+    _deploy_runner(tmp_path / "d", monkeypatch, manifest=BOUNDED_MANIFEST)
+    tfvars = (tmp_path / "d" / "terraform.tfvars").read_text()
+    assert f'permissions_boundary_arn = "{RUNNER_BOUNDARY}"' in tfvars
+
+
+def test_runner_state_takes_the_runners_boundary_when_given_the_same(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    _deploy_runner(
+        tmp_path / "d",
+        monkeypatch,
+        manifest=BOUNDED_MANIFEST,
+        optional={"PermissionsBoundaryArn": RUNNER_BOUNDARY},
+    )
+    assert RUNNER_BOUNDARY in (tmp_path / "d" / "terraform.tfvars").read_text()
+
+
+def test_runner_state_refuses_another_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    with pytest.raises(IDPConfigurationError, match="differs from"):
+        _deploy_runner(
+            tmp_path / "d",
+            monkeypatch,
+            manifest=BOUNDED_MANIFEST,
+            optional={"PermissionsBoundaryArn": "arn:aws:iam::111122223333:policy/x"},
+        )
+    assert runner.instances == []
+
+
+def test_runner_state_refuses_a_host_that_publishes_no_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """Fail closed: without the runner's boundary the plan could strip it."""
+    import boto3
+
+    boto3.client("ssm", region_name="us-west-2").delete_parameter(
+        Name=f"/idp/{HOST}/ExtensionTerraformPermissionsBoundaryArn"
+    )
+    with pytest.raises(IDPConfigurationError, match="no /idp/h/ExtensionTerraform"):
+        _deploy_runner(tmp_path / "d", monkeypatch, manifest=BOUNDED_MANIFEST)
+    assert runner.instances == []
+
+
+def _local_state(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "terraform.tfstate").write_text(
+        json.dumps({"version": 4, "resources": [{"type": "aws_s3_bucket"}]})
+    )
+
+
+def test_runner_state_is_the_runners_location_tagged_and_recorded(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    _deploy_runner(tmp_path / "d", monkeypatch)
+    backend = (tmp_path / "d" / "backend.tf").read_text()
+    assert f'bucket  = "{RUNNER_BUCKET}"' in backend
+    assert f'key     = "{STATE_KEY}"' in backend
+    assert "use_lockfile = true" in backend
+    assert 'kms_key_id = "arn:aws:kms:us-west-2:111122223333:key/k"' in backend
+    assert '"idp:extension-runner" = "h"' in (tmp_path / "d" / "main.tf").read_text()
+    # The module is recorded as the runner records it, so its update guards
+    # what this release protects and its uninstall destroys with it.
+    recorded = runner_host.get_object(Bucket=RUNNER_BUCKET, Key=MODULE_KEY)
+    data = recorded["Body"].read()
+    assert data == _zip(MANIFEST)
+    assert recorded["Metadata"]["sha256"] == hashlib.sha256(data).hexdigest()
+    assert recorded["Metadata"]["featurebucket"] == "b"
+    # A plain init: nothing to move.
+    assert [c[0] for c in _all_calls(runner) if c[0] == "init"] == ["init"]
+    assert not any("-migrate-state" in c for c in _all_calls(runner))
+
+
+def test_a_local_state_is_moved_to_the_runners(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    directory = tmp_path / "d"
+    _local_state(directory)
+    _deploy_runner(directory, monkeypatch)
+    calls = _all_calls(runner)
+    assert any(
+        c[:4] == ("init", "-input=false", "-migrate-state", "-force-copy")
+        for c in calls
+    )
+    assert not [c for c in calls if c[:1] == ("init",) and len(c) == 2]
+    assert not (directory / "terraform.tfstate").exists()
+    assert (directory / "terraform.tfstate.before-move").is_file()
+
+
+def test_the_generated_configuration_is_updated_with_runner_state(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """Installed from the dialog's configuration and applied, then updated with
+    the dialog's own `--terraform-state runner` command in the same directory:
+    the backend there is the runner's under the host's comment header, which is
+    the same location, so the update is neither refused nor a state move."""
+    from idp_sdk._core import extension_terraform_host as eth
+
+    directory = tmp_path / "d"
+    directory.mkdir()
+    location = eth.RunnerState(
+        RUNNER_BUCKET, "arn:aws:kms:us-west-2:111122223333:key/k"
+    ).location(STACK, "us-west-2")
+    (directory / "backend.tf").write_text(
+        location.backend_tf(header=["# generated by the host's web UI"])
+    )
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=HELD_STATE)
+    _deploy_runner(directory, monkeypatch)
+    assert ("apply",) in _all_calls(runner)
+    assert not any("-migrate-state" in c for c in _all_calls(runner))
+
+
+def test_a_plain_s3_state_never_force_copies_a_local_state_over_it(tmp_path, runner):
+    """`--terraform-state s3://bucket/key` checks nothing at that key, so a
+    resource-bearing local state is not copied over whatever is there: init is
+    Terraform's own, which refuses a changed backend, and the local state stays
+    where Terraform reads it."""
+    d = _deployment(
+        tmp_path,
+        state=ext.StateLocation.parse("s3://bucket/key", "us-west-2"),
+    )
+    _local_state(d.directory)
+    assert d.state_kept_elsewhere() is True
+    manifest = d.write(
+        _zip(MANIFEST), "u", {"MainStackName": "h", "FeatureBucket": "b"}
+    )
+    assert d.moves_state is False
+    d.apply(manifest)
+    calls = _all_calls(runner)
+    assert not any("-migrate-state" in c or "-force-copy" in c for c in calls)
+    assert [c for c in calls if c[0] == "init"] == [("init", True)]
+    assert (d.directory / "terraform.tfstate").is_file()
+    assert not (d.directory / "terraform.tfstate.before-move").exists()
+
+
+def test_a_state_in_both_places_is_never_moved_over(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    directory = tmp_path / "d"
+    _local_state(directory)
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=HELD_STATE)
+    with pytest.raises(IDPConfigurationError, match="holds one too"):
+        _deploy_runner(directory, monkeypatch)
+    assert runner.instances == []
+    assert not (directory / "backend.tf").exists()
+
+
+def test_an_extension_installed_elsewhere_is_not_installed_again(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    import boto3
+
+    boto3.resource("dynamodb", region_name="us-west-2").Table("installed").put_item(
+        Item={"featureId": "x", "installedVersion": "1.0.0"}
+    )
+    with pytest.raises(IDPConfigurationError, match="already installed"):
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert runner.instances == []
+
+
+def test_an_extension_the_runner_installed_is_updated_from_a_new_directory(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The CLI updating what Run in this account installed: the runner's state,
+    and the module it recorded installed first, so the plan guards it."""
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=HELD_STATE)
+    v1 = _zip({**MANIFEST, "version": "1.0.0"})
+    runner_host.put_object(
+        Bucket=RUNNER_BUCKET,
+        Key=MODULE_KEY,
+        Body=v1,
+        Metadata={"sha256": hashlib.sha256(v1).hexdigest(), "featurebucket": "b"},
+    )
+    seen = {}
+    real = ext.ExtensionDeployment.write
+
+    def write(self, data, url, values):
+        seen["previous"] = self._installed_manifest()
+        return real(self, data, url, values)
+
+    monkeypatch.setattr(ext.ExtensionDeployment, "write", write)
+    _deploy_runner(tmp_path / "d", monkeypatch)
+    assert seen["previous"]["version"] == "1.0.0"
+    assert not any("-migrate-state" in c for c in _all_calls(runner))
+
+
+def test_an_emptied_runner_state_is_no_state(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """An uninstall empties the runner's state. An object left behind with no
+    resources in it holds nothing, so an extension the host lists, installed from
+    another directory, is refused as installed elsewhere rather than installed a
+    second time against the empty state."""
+    import boto3
+
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=EMPTIED_STATE)
+    boto3.resource("dynamodb", region_name="us-west-2").Table("installed").put_item(
+        Item={"featureId": "x", "installedVersion": "1.0.0"}
+    )
+    with pytest.raises(IDPConfigurationError, match="already installed"):
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert runner.instances == []
+
+
+def test_a_local_state_moves_over_an_emptied_runner_state(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    directory = tmp_path / "d"
+    _local_state(directory)
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=EMPTIED_STATE)
+    _deploy_runner(directory, monkeypatch)
+    assert any("-migrate-state" in c for c in _all_calls(runner))
+
+
+def test_an_unreadable_runner_state_is_refused_not_read_as_empty(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=b"not json")
+    with pytest.raises(IDPConfigurationError, match="not a Terraform state"):
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert runner.instances == []
+
+
+def test_a_host_without_the_runner_is_refused(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    import boto3
+
+    boto3.client("ssm", region_name="us-west-2").delete_parameter(
+        Name=f"/idp/{HOST}/ExtensionTerraformStateBucketName"
+    )
+    with pytest.raises(
+        IDPConfigurationError, match="has no extension Terraform runner"
+    ):
+        _deploy_runner(tmp_path / "d", monkeypatch)
+
+
+def test_runner_state_destroys_from_a_new_directory_with_the_recorded_module(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """What Run in this account installed, uninstalled from the command line."""
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=HELD_STATE)
+    runner_host.put_object(Bucket=RUNNER_BUCKET, Key=f"{STATE_KEY}.tflock", Body=b"")
+    data = _zip(BOUNDED_MANIFEST)
+    runner_host.put_object(
+        Bucket=RUNNER_BUCKET,
+        Key=MODULE_KEY,
+        Body=data,
+        Metadata={"sha256": hashlib.sha256(data).hexdigest(), "featurebucket": "b"},
+    )
+    _Runner.state = ["module.idp.aws_s3_bucket.kept"]
+    kept = IDPClient(region="us-west-2").terraform.destroy_extension(
+        stack_name=STACK,
+        terraform_dir=str(tmp_path / "new"),
+        terraform_state="runner",
+        host=HOST,
+    )
+    assert kept == ["module.idp.aws_s3_bucket.kept"]
+    assert ("destroy",) in _all_calls(runner)
+    tfvars = (tmp_path / "new" / "terraform.tfvars").read_text()
+    assert "feature_bucket" in tfvars and '"b"' in tfvars
+    # The runner's boundary, as the runner's own destroy would write it.
+    assert RUNNER_BOUNDARY in tfvars
+    assert f'key     = "{STATE_KEY}"' in (tmp_path / "new" / "backend.tf").read_text()
+    # The record, the emptied state and its lock file all go, so a later install
+    # from either side starts from nothing.
+    for key in (MODULE_KEY, STATE_KEY, f"{STATE_KEY}.tflock"):
+        with pytest.raises(Exception):
+            runner_host.head_object(Bucket=RUNNER_BUCKET, Key=key)
+
+
+def test_runner_state_destroy_of_a_local_install_destroys_it_there(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    directory = tmp_path / "d"
+    _local_state(directory)
+    monkeypatch.setattr(tf, "read_manifest_from_dir", lambda d: MANIFEST)
+    IDPClient(region="us-west-2").terraform.destroy_extension(
+        stack_name=STACK,
+        terraform_dir=str(directory),
+        terraform_state="runner",
+        host=HOST,
+    )
+    assert ("destroy",) in _all_calls(runner)
+    assert not (directory / "backend.tf").exists()
+
+
+def test_runner_state_destroy_with_no_state_anywhere_is_refused(
+    tmp_path, runner, runner_host
+):
+    with pytest.raises(IDPConfigurationError, match="nothing this can destroy"):
+        IDPClient(region="us-west-2").terraform.destroy_extension(
+            stack_name=STACK,
+            terraform_dir=str(tmp_path / "d"),
+            terraform_state="runner",
+            host=HOST,
+        )
+
+
+def _deny(monkeypatch, operation):
+    import botocore.client
+    from botocore.exceptions import ClientError
+
+    real = botocore.client.BaseClient._make_api_call
+
+    def call(self, name, params):
+        if name == operation:
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, name
+            )
+        return real(self, name, params)
+
+    monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", call)
+
+
+def test_a_denied_runner_parameter_names_its_exact_arn(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The grant the refusal names is the contract's /idp/<host>/ path, as an ARN
+    in the caller's partition, Region and account."""
+    _deny(monkeypatch, "GetParameter")
+    with pytest.raises(IDPConfigurationError) as err:
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert (
+        "ssm:GetParameter on arn:aws:ssm:us-west-2:123456789012:parameter/idp/h/"
+        "ExtensionTerraformStateBucketName"
+    ) in str(err.value)
+
+
+def test_an_unreadable_registration_names_the_parameters_exact_arn(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The installed-features table parameter is the host's own, outside the
+    /idp/<host>/ contract: /<host>/feature-platform/installed-features-table."""
+    _deny(monkeypatch, "GetItem")
+    with pytest.raises(IDPConfigurationError) as err:
+        _deploy_runner(tmp_path / "d", monkeypatch)
+    assert (
+        "ssm:GetParameter on arn:aws:ssm:us-west-2:123456789012:parameter/h/"
+        "feature-platform/installed-features-table"
+    ) in str(err.value)
