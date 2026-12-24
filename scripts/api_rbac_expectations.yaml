@@ -351,6 +351,14 @@ operations:
       reader would learn it. The live matrix does not exercise it either: its
       `args` bucket is substituted with the input bucket, which no axis
       partitions.
+      `groups: ANY_GROUP` also understates what it refuses for a document's
+      review data in the Output bucket and its copies in the Evaluation Baseline
+      bucket (`<ObjectKey>/review/...`: the review
+      status object, saved reviewer drafts and base copies, and a workflow case's
+      `cases/<case>/<step>/review/...` result). Those are served only to Admin,
+      Reviewer and Annotator, the groups getReviewItem admits, by
+      `document_scope.assert_not_review_artifact`, whatever the caller's profile
+      scope; asserted offline in get_file_contents_resolver/test_review_data_scope.py.
   getFilePresignedUrl:
     strict_refusal: unrecorded_object
     groups: ANY_GROUP
@@ -414,7 +422,11 @@ operations:
       Caller-supplied executionArn. The resolver requires it to name this
       deployment's state machine (STATE_MACHINE_ARN) before calling Step
       Functions, then enforces the caller's allowedConfigVersions against the
-      config_version in the execution input. Formerly GAP-01. The args here are
+      config_version in the execution input. Formerly GAP-01. The processing
+      functions' stack traces in failure detail (step errors, and the inputs and
+      outputs that carry a caught error's cause) are returned to an Admin only;
+      every other group gets the error type and message without them
+      (`withhold_stack_traces`). The args here are
       a placeholder the resolver correctly refuses; the dynamic harness replaces
       them with a live execution ARN read from listDocuments (see
       apply_dynamic_args in scripts/test_api_rbac.py) and SKIPs the op when the
@@ -889,14 +901,25 @@ operations:
   listDiscoveryJobs:
     groups: [Admin, Author]
     kind: read
+    ownership: true
     enforced_in: *ddb
     args: {}
+    note: >-
+      An Admin lists every job; an Author only the jobs they started (the row's
+      createdBy is their verified Cognito sub), and a scoped caller only jobs whose
+      profile is in scope.
   deleteDiscoveryJob:
     strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
+    ownership: true
+    scope_checked: true
+    scope_enforced_in: _delete_discovery_job
     enforced_in: *ddb
     args: { jobId: "__nope__" }
+    note: >-
+      An Author deletes only a job they started, an Admin any job; a refused job
+      gets the out-of-scope refusal.
   updateDiscoveryJobStatus:
     groups: IAM_ONLY
     kind: mutation

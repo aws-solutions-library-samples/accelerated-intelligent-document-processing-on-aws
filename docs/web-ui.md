@@ -788,7 +788,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 The Document Process Flow visualization is particularly useful for troubleshooting processing issues:
 
 - Quickly identify which step in the workflow failed
-- View detailed error messages and stack traces
+- View detailed error messages (an Admin also sees the stack traces of failed processing functions)
 - Understand the sequence of processing steps
 - Analyze execution times to identify performance bottlenecks
 - Inspect the input and output of each step to verify data transformation
