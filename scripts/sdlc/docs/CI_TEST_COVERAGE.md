@@ -1709,8 +1709,12 @@ GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
 probe below; it is not required there, so it skips rather than fails if the CLI is
 missing. The measured
 cases, with and without the flags, are in the script's docstring. The worktree also
-has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
-`AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
+has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md` and
+`.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`. `AGENTS.md` is in
+that list twice: pinned to the target branch's copy where it has one (the root
+`AGENTS.md` is a symlink to `CLAUDE.md`, so its pinned copy is the target branch's
+`CLAUDE.md`), and removed where it does not, so an `AGENTS.md` an MR adds is never in
+force.
 
 **The CI failure agent's session is scoped the same way.** `failure_agent.py`'s
 argv carries the same two flags plus `--strict-mcp-config` and
