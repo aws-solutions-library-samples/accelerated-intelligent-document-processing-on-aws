@@ -513,8 +513,13 @@ class TextractInsightsBlueprintCreator:
             logger.error(f"Failed to delete blueprint {blueprint_arn}: {e}")
             return False
 
-    def list_all_blueprints_with_prefix(self, prefix: str) -> List[Dict[str, Any]]:
-        """The account's own blueprints whose name starts with ``prefix``."""
+    def list_all_blueprints_with_prefix(
+        self, prefix: str, *, strict: bool = False
+    ) -> List[Dict[str, Any]]:
+        """The account's own blueprints whose name starts with ``prefix``.
+
+        ``strict`` raises a failed listing instead of answering an empty list.
+        """
         found: List[Dict[str, Any]] = []
         token = None
         try:
@@ -538,6 +543,8 @@ class TextractInsightsBlueprintCreator:
                     break
         except ClientError as e:
             logger.error(f"Error listing blueprints with prefix '{prefix}': {e}")
+            if strict:
+                raise
         return found
 
 

@@ -3423,6 +3423,23 @@ signals make both loud without changing what is extracted:
   with a larger output budget or Advanced extraction. The confidence pass shares the
   function (see the [assessment README](../assessment/README.md#truncation-aware-adaptive-batch-splitting)).
 
+  **A reply that ends in a repetition loop is collapsed** (`repetition.py`, GitHub
+  issue #3031). At temperature 0 a model can repeat one block of rows until the output
+  ceiling stops it, or for a while before it stops. Amazon Nova 2 Lite did both on a
+  RealKIE invoice of 80 line items, measured on 2026-12-24: 64,000 output tokens and
+  1,021 rows, 83 of them distinct, the last ~900 a block of 25 rows over and over; and,
+  in another run, `end_turn` after 19,209 tokens with 286 rows, 85 distinct. Once its
+  ceiling rose from 10,000 to 64,000 (#2048), every repeated row reached the confidence
+  pass, which roughly tripled that pass's tokens. A list that ends in at least three full
+  copies of one block keeps every row before the point where all rows belong to that
+  block, duplicates included, and from there each row the first time it appears. On a
+  truncated reply (`output_truncated`) the loop must cover at least ten rows; on a
+  finished one, at least 30, with at least three distinct rows in the block. The rows
+  removed per list are in `metadata["repeated_rows_removed"]`, and the section carries an
+  `extraction_repeated_rows_removed` warning. A list re-emitted out of order, with no
+  repeating block at its end, is not detected, and the extraction call itself still
+  spends its tokens.
+
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the
   measurement to keep in mind.** On `benchmarks/corpus` `large_narrow` (800 rows, 17 pages)
   at v0.6.11, the Simple-mode runs that returned 43 rows spent 2,289–2,477 extraction
