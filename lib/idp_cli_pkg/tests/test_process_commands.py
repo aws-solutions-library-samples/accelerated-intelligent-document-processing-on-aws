@@ -77,13 +77,26 @@ def process_result(
 
 
 def reprocess_result(
-    queued: int = 2, failed: int = 0, failed_documents=None
+    queued: int = 2, failed: int = 0, failed_documents=None, results=None
 ) -> BatchReprocessResult:
+    """A reprocess answer. ``results`` maps document id to whether it was queued;
+    the SDK always fills the list, and the monitor watches its queued entries."""
+    from idp_sdk.models import DocumentReprocessResult
+
     return BatchReprocessResult(
         documents_queued=queued,
         documents_failed=failed,
         failed_documents=failed_documents or [],
         step="extraction",
+        results=[
+            DocumentReprocessResult(
+                document_id=document_id,
+                step="extraction",
+                queued=was_queued,
+                status="QUEUED" if was_queued else "REFUSED",
+            )
+            for document_id, was_queued in (results or {}).items()
+        ],
     )
 
 
@@ -1649,20 +1662,17 @@ class TestRerunResults:
         assert result.exit_code == 1
         assert "Error: throttled after 3 of 10 documents" in result.output
 
-    def test_monitoring_a_document_id_rerun_watches_a_batch_called_rerun(self, runner):
-        """Pinned as it behaves today (`cli.py:2286-2291`).
-
-        With `--document-ids` there is no batch to watch, and the literal string
-        `"rerun"` is passed as the batch id. `get_status("rerun")` then reports on
-        whatever documents happen to match that substring — normally none — so
-        `--monitor` on a document-id rerun watches an empty batch and sits through
-        the monitor's 60-second grace period before printing a summary of nothing.
-        With `--batch-id` the real batch id is used and monitoring works.
+    def test_monitoring_a_document_id_rerun_watches_those_documents(self, runner):
+        """With `--document-ids` there is no batch, so the queued documents are
+        watched as documents. The monitor used to be handed the literal batch id
+        `"rerun"`, which `batch.get_status` answered with "Batch not found" (#3008).
         """
         patcher = patch("idp_sdk.IDPClient")
         mock_cls = patcher.start()
         client = MagicMock()
-        client.batch.reprocess.return_value = reprocess_result(queued=2)
+        client.batch.reprocess.return_value = reprocess_result(
+            queued=2, results={"a.pdf": True, "b.pdf": True}
+        )
         mock_cls.return_value = client
         try:
             with patch("idp_cli.cli._monitor_progress") as monitor:
@@ -1684,15 +1694,28 @@ class TestRerunResults:
             patcher.stop()
 
         monitor.assert_called_once_with(
-            client=client, batch_id="rerun", refresh_interval=5
+            client=client,
+            batch_id=None,
+            refresh_interval=5,
+            document_ids=["a.pdf", "b.pdf"],
         )
 
-    def test_monitoring_a_batch_rerun_watches_that_batch(self, runner):
+    def test_monitoring_a_batch_rerun_watches_the_documents_it_queued(self, runner):
+        """A document the server refused keeps its previous run's status, which is
+        not this reprocess's outcome, so only the queued ones are watched; the batch
+        id stays, for the hints."""
         patcher = patch("idp_sdk.IDPClient")
         mock_cls = patcher.start()
         client = MagicMock()
-        client.batch.get_document_ids.return_value = ["batch-7/a.pdf"]
-        client.batch.reprocess.return_value = reprocess_result(queued=1)
+        client.batch.get_document_ids.return_value = ["batch-7/a.pdf", "batch-7/b.pdf"]
+        client.batch.reprocess.return_value = reprocess_result(
+            queued=1,
+            failed=1,
+            failed_documents=[
+                {"object_key": "batch-7/b.pdf", "error": "refused", "reason": "refused"}
+            ],
+            results={"batch-7/a.pdf": True, "batch-7/b.pdf": False},
+        )
         mock_cls.return_value = client
         try:
             with patch("idp_cli.cli._monitor_progress") as monitor:
@@ -1716,7 +1739,10 @@ class TestRerunResults:
             patcher.stop()
 
         monitor.assert_called_once_with(
-            client=client, batch_id="batch-7", refresh_interval=9
+            client=client,
+            batch_id="batch-7",
+            refresh_interval=9,
+            document_ids=["batch-7/a.pdf"],
         )
 
     def test_nothing_queued_means_nothing_monitored(self, runner):

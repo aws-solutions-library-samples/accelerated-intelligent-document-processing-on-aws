@@ -55,10 +55,21 @@ MANIFEST = {
 
 
 def _zip(manifest: dict) -> bytes:
+    """A module zip whose bytes depend only on ``manifest``.
+
+    Entries carry a fixed timestamp: ``writestr`` with a bare name stamps the
+    current time, so two zips of one manifest built either side of a two-second
+    boundary differed, and a test comparing the bytes the runner recorded with a
+    fresh ``_zip`` failed now and then. The publisher's
+    ``deterministic_module_zip`` uses the same fixed timestamp.
+    """
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("idp-terraform.json", json.dumps(manifest))
-        zf.writestr("main.tf", "")
+        for name, body in (
+            ("idp-terraform.json", json.dumps(manifest)),
+            ("main.tf", ""),
+        ):
+            zf.writestr(zipfile.ZipInfo(name, date_time=tf._ZIP_EPOCH), body)
     return buf.getvalue()
 
 

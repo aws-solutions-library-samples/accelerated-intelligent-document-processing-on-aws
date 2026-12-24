@@ -401,7 +401,7 @@ roles:
     template: nested/api-resolvers/template.yaml
     object_access:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
-         uses: "auto_detect_sections reads the uploaded document
+         uses: "auto_detect_sections reads the caller's own uploaded document
            (discovery_upload_resolver/index.py, handle_auto_detect_sections)"}
       - {kind: write, bucket: DiscoveryBucket, key: /*,
          uses: "presigned POST and PUT uploads of discovery documents, signed with this
@@ -996,7 +996,10 @@ entries:
       returned (normalize_detected_sections): each entry keeps only a page range
       within the document's pages and a label reduced to the class-name
       characters and cut to 64 of them; any other key is dropped, as is any entry
-      without a usable range or label, and the number of entries is bounded. The
+      without a usable range or label, and entries are returned in page order and
+      never overlap, so there is at most one per page. The resolver reads only a
+      discovery-bucket key in the caller's own upload areas (keyed by the
+      uploader's Cognito sub, _assert_own_discovery_object). The
       Discovery panel renders the labels as React text. The user submits each label, as shown or edited, with
       the upload, and class discovery places it in its prompt as the class name to
       use, reduced to the class-name characters, or as submitted when nothing of
@@ -1080,8 +1083,9 @@ entries:
       retry loads that checkpoint back into the agent with a resume instruction,
       so the model's own earlier output can re-enter its context. The prompt is
       built by the same code as traditional extraction: it can include few-shot
-      example images read from an S3 location or configuration-bucket key the
-      configuration names (few_shot_example_builder.py), and, when the
+      example images read from a Configuration-bucket key or folder the
+      configuration names, and from no other bucket
+      (few_shot_example_builder.py, _get_image_files_from_path), and, when the
       configuration names a custom prompt Lambda (a GENAIIDP-* function), the
       system prompt and task content that Lambda returns
       (extraction/service.py, _build_extraction_content). That Lambda content
@@ -1161,7 +1165,10 @@ entries:
       profile's chat.model_lambda_hook_arn names instead of to Bedrock
       (chat_models.invoke_chat_lambda_hook), and its reply is rendered as a model's.
       With chat.enabled false the processor refuses the turn before any model or
-      hook is called.
+      hook is called. For a caller holding none of Admin, Author and Annotator, a
+      document a Test Studio run submitted is answered as a key that tracks
+      nothing, by the processor and by the model check before it, so the model
+      never reads it.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
     inputs: [user_prompt, document_content, configuration]
@@ -1169,10 +1176,13 @@ entries:
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_models.py::check_requested_chat_model,
          limits: this_document}
+      - {symbol: lib/idp_common_pkg/idp_common/document_scope.py::hides_test_run_document,
+         limits: this_document}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/test_chat_models.py::TestCheck::test_anything_else_is_refused
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorRBAC::test_a_test_run_document_is_answered_as_a_missing_one
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
       - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream
       - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorModelChoice::test_an_unoffered_model_is_refused_and_bedrock_is_not_called
@@ -1448,7 +1458,10 @@ entries:
       Return a batch's status, or a document's processing results, to an MCP caller.
       For a caller scoped to configuration profiles, get_results refuses the whole
       request when one named document is outside the scope, and status counts only
-      the documents inside it.
+      the documents inside it. For a Viewer or Reviewer, scoped or not, a document
+      a Test Studio run submitted is withheld as getDocument withholds it:
+      get_results refuses it by name and both tools leave it out of a batch, and
+      a batch holding nothing else is answered as one that does not exist.
     roles: [AgentCoreMCPHandlerFunction]
     reads: [document_store, tracking_and_logs]
     inputs: [mcp_tool_arguments]
@@ -1462,11 +1475,18 @@ entries:
          limits: document_store}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::document_keys_in_scope,
          limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::require_document_keys_not_withheld,
+         limits: document_store}
+      - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::document_keys_not_withheld,
+         limits: tracking_and_logs}
     test:
       - *mcp_provenance_test
       - *mcp_signature_test
       - *mcp_unverified_test
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_refuses_a_document_outside_scope
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_refuses_a_test_run_document_to_a_role_without_test_studio
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_batch_leaves_out_test_run_documents
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_leaves_out_test_run_documents
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_counts_only_documents_in_scope
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_batch_pages_over_documents_in_scope_only
 

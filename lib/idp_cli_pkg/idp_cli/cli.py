@@ -3096,7 +3096,9 @@ def _reprocess_options(command):
         ),
         click.option("--force", is_flag=True, help="Skip confirmation prompt"),
         click.option(
-            "--monitor", is_flag=True, help="Monitor progress until completion"
+            "--monitor",
+            is_flag=True,
+            help="Monitor the documents this reprocess queued until they finish",
         ),
         click.option(
             "--refresh-interval",
@@ -3548,12 +3550,18 @@ def _rerun_inference_impl(
 
         console.print()
 
-        if monitor and result.documents_queued > 0:
+        # The documents this reprocess queued, and only those: one the server
+        # refused keeps the status of its previous run, which is not this
+        # reprocess's outcome. They are read as documents, so a `--document-ids`
+        # reprocess, which has no batch, is not looked up as one (#3008).
+        queued_ids = [queued.document_id for queued in result.results if queued.queued]
+        if monitor and queued_ids:
             # Not propagated, for the reason given at the `process --monitor` call.
             _monitor_progress(
                 client=client,
-                batch_id=batch_id or "rerun",
+                batch_id=batch_id,
                 refresh_interval=refresh_interval,
+                document_ids=queued_ids,
             )
 
     except Exception as e:
@@ -3787,7 +3795,9 @@ def status(
             sys.exit(
                 _monitor_progress(
                     client=_client,
-                    batch_id=identifier,
+                    # A document id is not a batch id: the hints would name
+                    # `--batch-id <document id>`, which is not found.
+                    batch_id=None if document_id else identifier,
                     refresh_interval=refresh_interval,
                     document_id=document_id,
                 )
@@ -5113,9 +5123,10 @@ def _batch_status_to_display_dicts(batch_status):
 
 def _monitor_progress(
     client,
-    batch_id: str,
+    batch_id: Optional[str],
     refresh_interval: int,
-    # Legacy keyword arguments kept for backward-compat callers not yet migrated
+    # stack_name, region and resources are legacy, kept for callers not yet
+    # migrated; document_ids and document_id say which documents to watch.
     stack_name: Optional[str] = None,
     document_ids: Optional[list] = None,
     region: Optional[str] = None,
@@ -5127,14 +5138,19 @@ def _monitor_progress(
 
     Args:
         client: IDPClient instance (preferred) OR pass stack_name+region for legacy callers
-        batch_id: Batch identifier, or the label shown when ``document_id`` is given
+        batch_id: Batch identifier. ``None`` when the documents watched belong to
+            no batch the caller knows of, such as ``reprocess --document-ids``;
+            the hints then name each document instead of a batch.
         refresh_interval: Seconds between status checks
         stack_name: (legacy) CloudFormation stack name
-        document_ids: (legacy, unused) kept for signature compatibility
+        document_ids: Watch these documents instead of the whole batch, read with
+            ``batch.get_documents_status``. A document id is never passed to
+            ``batch.get_status``, which reads it as a batch id and answers
+            "Batch not found" (#2961, #3008).
         region: (legacy) AWS region
         resources: (legacy, unused) kept for signature compatibility
-        document_id: Watch this one document (``status --document-id --wait``)
-            instead of a batch; read with ``batch.get_documents_status``
+        document_id: Watch this one document (``status --document-id --wait``);
+            the same as ``document_ids=[document_id]``
 
     Returns:
         The exit code the batch's outcome implies, on the same scale
@@ -5165,7 +5181,24 @@ def _monitor_progress(
     else:
         idp_client = client
 
-    display.show_monitoring_header(batch_id)
+    watched = [str(d) for d in (document_ids or []) if d]
+    if document_id and document_id not in watched:
+        watched.append(document_id)
+    if not watched and not batch_id:
+        raise ValueError("_monitor_progress needs a batch id or document ids")
+    # One document is named; several are counted, since the label is a heading.
+    label = batch_id or (
+        watched[0] if len(watched) == 1 else f"{len(watched)} documents"
+    )
+    kind = "Batch" if batch_id else "Documents"
+
+    def show_hints() -> None:
+        if batch_id:
+            display.show_monitoring_instructions(hint_stack_name, batch_id)
+        else:
+            display.show_document_monitoring_instructions(hint_stack_name, watched)
+
+    display.show_monitoring_header(label, kind=kind)
     # The stack the hints below name. Every current caller passes a client and no
     # `stack_name`, so the client's stack is the one the command ran against.
     # A visible placeholder when there is none, so the hint reads as incomplete
@@ -5181,8 +5214,8 @@ def _monitor_progress(
             while True:
                 # Get current status via SDK
                 batch_status = (
-                    idp_client.batch.get_documents_status([document_id])
-                    if document_id
+                    idp_client.batch.get_documents_status(watched)
+                    if watched
                     else idp_client.batch.get_status(batch_id)
                 )
                 status_data, stats = _batch_status_to_display_dicts(batch_status)
@@ -5190,7 +5223,8 @@ def _monitor_progress(
 
                 # Update display (display.py receives legacy dict format)
                 layout = display.create_live_display(
-                    batch_id=batch_id,
+                    batch_id=label,
+                    kind=kind,
                     status_data=status_data,
                     stats=stats,
                     elapsed_time=elapsed_time,
@@ -5231,14 +5265,14 @@ def _monitor_progress(
         console.print(
             "[yellow]Monitoring stopped. Processing continues in background.[/yellow]"
         )
-        display.show_monitoring_instructions(hint_stack_name, batch_id)
+        show_hints()
         return 2
     except Exception as e:
         logger.error(f"Monitoring error: {e}", exc_info=True)
         console.print()
         console.print(f"[red]Monitoring error: {e}[/red]")
         console.print("[yellow]You can check status later with:[/yellow]")
-        display.show_monitoring_instructions(hint_stack_name, batch_id)
+        show_hints()
         return 2
 
     # Show final summary

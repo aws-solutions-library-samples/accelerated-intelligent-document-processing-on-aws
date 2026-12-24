@@ -201,6 +201,36 @@ def _system_caller() -> CallerContext:
     )
 
 
+def _tracking_table() -> Any:
+    """The tracking table, for :func:`_refuse_hidden_test_run_document`'s reads."""
+    return _DYNAMODB.Table(os.environ["TRACKING_TABLE"])
+
+
+def _refuse_hidden_test_run_document(caller: CallerContext, object_key: Any) -> None:
+    """Refuse a caller without Test Studio an operation on a Test Studio run's document.
+
+    Review queues are meant for production documents (routing leaves out a
+    document marked by ``TestSetId`` or ``SubmissionSource``, and Send to review
+    any run's document), so this answers an operation that names a run's document
+    as every other read of a document does (``document_scope``): with its refusal,
+    before the item is looked up. A caller holding Admin, Author or Annotator is
+    answered with no read. The listing operations name no document and are not
+    checked here.
+    """
+    if not isinstance(object_key, str) or not object_key:
+        return
+    from idp_common import document_scope
+
+    if document_scope.hides_test_run_document(
+        caller.groups, object_key, tracking_table=_tracking_table
+    ):
+        logger.warning(
+            "Denied a review-queue operation: the document was submitted by a Test "
+            "Studio run, and the caller has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
+
+
 def _ref(profile, name):
     """A queue named by the call; queues are system-wide, the profile is ignored."""
     return None if not name else QueueRef(queue=name)
@@ -627,6 +657,7 @@ def handler(event, context):
     if _SERVICE is None:
         raise RuntimeError("Review queues are not configured")
     caller = _system_caller() if direct else _caller_context(event)
+    _refuse_hidden_test_run_document(caller, args.get("objectKey"))
     try:
         return fn(caller, args)
     except ValidationError as e:

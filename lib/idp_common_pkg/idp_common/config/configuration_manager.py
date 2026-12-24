@@ -2171,9 +2171,13 @@ class ConfigurationManager:
             version: Version to activate
 
         Raises:
-            ValueError: If version doesn't exist
+            ValueError: If version doesn't exist, or is a reserved name
             ClientError: If DynamoDB operation fails
         """
+        if version in RESERVED_VERSION_NAMES:
+            raise ValueError(
+                f"'{version}' is a reserved name, not a configuration profile"
+            )
         try:
             # Verify the version exists
             response = self.table.get_item(
@@ -2645,6 +2649,10 @@ class ConfigurationManager:
             if config_type == CONFIG_TYPE_CONFIG:
                 if version is None:
                     raise ValueError("Version is required for Config type")
+                if version in RESERVED_VERSION_NAMES:
+                    raise ValueError(
+                        f"'{version}' is a reserved name, not a configuration profile"
+                    )
 
                 # Prevent deletion of default version
                 if version.lower() == DEFAULT_VERSION.lower():
@@ -3080,6 +3088,7 @@ class ConfigurationManager:
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
             self._reject_multi_doc_analysis_hook(config_dict)
+            self._reject_invalid_patterns(config_dict, version)
             self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
@@ -3129,6 +3138,9 @@ class ConfigurationManager:
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3160,6 +3172,9 @@ class ConfigurationManager:
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3229,6 +3244,7 @@ class ConfigurationManager:
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
         self._reject_multi_doc_analysis_hook(config_dict)
+        self._reject_invalid_patterns(config_dict, version)
         self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
@@ -3275,6 +3291,58 @@ class ConfigurationManager:
         refusal = multi_doc_analysis_hook_refusal(delta)
         if refusal:
             raise ConfigurationValidationError(refusal)
+
+    def _reject_invalid_patterns(
+        self,
+        delta: Any,
+        version: str,
+        *,
+        check_length: bool = True,
+        copy_of: Any = None,
+    ) -> None:
+        """Refuse a write that carries a new document name or page-content
+        pattern that is too long or does not compile.
+
+        Scoped to ``delta``, what this write submitted, and within it to
+        patterns that ``version``, the default profile and ``copy_of`` (the
+        profile a Save as copies) do not already store: copying a stored
+        value is not a new write.
+        The web UI resends every policy class and class on each save, and the
+        raw writers resend whole lists, so a pattern stored before this check
+        existed would otherwise refuse every edit to the profile. Every pattern
+        key is read wherever it sits (classes, policy classes, page types, and
+        the legacy spellings); see ``stored_patterns.pattern_refusals``. The
+        stored profiles are read only when the write carries a pattern that
+        would be refused.
+
+        Classes discovery, whose classes a model writes, drops such a
+        pattern from the class before it saves
+        (``stored_patterns.drop_invalid_patterns``), so a discovery run is
+        not failed by it.
+
+        This is the WRITE boundary only, not an ``IDPConfig`` validator. A
+        stored pattern that does not compile is ignored, and logged as an
+        error, where it is compiled (``stored_patterns.compile_stored_pattern``),
+        so the profile still loads and its documents still process.
+
+        Raises:
+            ConfigurationValidationError: naming every refused pattern.
+        """
+        from .stored_patterns import pattern_refusals, stored_pattern_values
+
+        if not pattern_refusals(delta, check_length=check_length):
+            return
+        sources = [version, DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in sources:
+            sources.append(copy_of)
+        stored = stored_pattern_values(
+            *(self.get_raw_configuration(CONFIG_TYPE_CONFIG, v) for v in sources)
+        )
+        refusals = pattern_refusals(delta, stored, check_length=check_length)
+        if refusals:
+            raise ConfigurationValidationError(
+                "Invalid pattern: " + "; ".join(refusals)
+            )
 
     @staticmethod
     def _reject_inert_gating_hooks(
@@ -3980,6 +4048,18 @@ class ConfigurationManager:
                     f"Cannot reset version {version}: default config not found"
                 )
             return
+
+        # Every writer through here (classes discovery, the blueprint optimizer,
+        # the synthesis bootstrap, the discovery upload) is refused over a
+        # new pattern it writes that does not compile, as an edit is. The
+        # length limit is for a person's edit and is not applied to them, so
+        # a long pattern that works is never refused or dropped here.
+        try:
+            self._reject_invalid_patterns(config_dict, version, check_length=False)
+        except ConfigurationValidationError as e:
+            raise ConfigurationValidationError(
+                f"Configuration profile '{version}' was not saved: {e}"
+            ) from e
 
         # If it's a full config, save through normal path
         if _is_full_config(config_dict):

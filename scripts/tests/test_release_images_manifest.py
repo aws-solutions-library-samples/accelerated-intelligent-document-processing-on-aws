@@ -130,6 +130,7 @@ def test_the_artifact_verification_includes_the_comparison(monkeypatch, release)
     monkeypatch.setattr(
         release, "images_manifest_problems", lambda version: ["images differ"]
     )
+    monkeypatch.setattr(release, "terraform_module_problems", lambda version: [])
 
     def fetch(url):
         if url.endswith("idp-main-latest.json"):

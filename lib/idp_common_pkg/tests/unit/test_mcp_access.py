@@ -598,3 +598,45 @@ def test_an_unscoped_caller_may_act_on_any_document():
         ["anything/at/all.pdf"],
         config_version_of=lambda _k: pytest.fail("no lookup for an unscoped caller"),
     )
+
+
+# --- Test Studio run documents ---------------------------------------------------
+
+
+class _RunTracking:
+    """A tracking table holding one test run, run-1, and no document rows."""
+
+    def __init__(self):
+        self.reads = 0
+
+    def get_item(self, Key, **_kwargs):
+        self.reads += 1
+        return {"Item": {"PK": Key["PK"]}} if Key["PK"] == "testrun#run-1" else {}
+
+
+@pytest.mark.parametrize("roles", [("Viewer",), ("Reviewer",)])
+def test_a_test_run_document_is_withheld_from_a_viewer_or_reviewer(roles):
+    table = _RunTracking()
+    who = caller(roles=roles)
+    assert ma.withholds_test_run_documents(who)
+    keys = ["run-1/a.pdf", "up/b.pdf", "run-1/missing.pdf"]
+    assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == [
+        "up/b.pdf"
+    ]
+    # A missing key under a run's folder is refused like a present one.
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        ma.require_document_keys_not_withheld(
+            who, ["run-1/missing.pdf"], tracking_table=table
+        )
+    ma.require_document_keys_not_withheld(who, ["up/b.pdf"], tracking_table=table)
+
+
+@pytest.mark.parametrize("roles", [("Admin",), ("Author",), ("Viewer", "Author")])
+def test_a_role_with_test_studio_is_not_looked_up(roles):
+    table = _RunTracking()
+    who = caller(roles=roles)
+    assert not ma.withholds_test_run_documents(who)
+    keys = ["run-1/a.pdf"]
+    assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == keys
+    ma.require_document_keys_not_withheld(who, keys, tracking_table=table)
+    assert table.reads == 0

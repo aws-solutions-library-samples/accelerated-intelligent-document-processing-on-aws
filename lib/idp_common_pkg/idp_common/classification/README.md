@@ -1039,7 +1039,7 @@ classes:
 
 The regex system includes comprehensive error handling:
 
-- **Compilation Errors**: Invalid regex patterns are logged and ignored, fallback to LLM
+- **Compilation Errors**: a pattern that does not compile is ignored and logged as an error, and the class falls back to LLM classification. `DocumentType` compiles through `idp_common.config.stored_patterns.compile_stored_pattern`, which catches every error `re.compile` raises for a bad pattern (`re.error`, and also `OverflowError` for an oversized repetition count and `RecursionError` for groups nested too deeply), as `PolicyClass` and the page-type resolver do. A profile save refuses such a pattern, and one over `MAX_PATTERN_LENGTH` characters (`stored_patterns.pattern_refusals`, called by `ConfigurationManager` and `validate_config`)
 - **Runtime Errors**: Regex matching failures fallback to standard classification
 - **Graceful Degradation**: System continues to work normally even with invalid patterns
 - **Detailed Logging**: Debug and error logs help with pattern troubleshooting
@@ -1810,6 +1810,15 @@ The system uses these environment variables for resolving relative paths:
 - **`ROOT_DIR`**: Root directory for local file resolution
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
+
+Classification examples and the embeddings labeler resolve image paths through the
+same check as extraction (`_get_image_files_from_path` in
+`idp_common.utils.few_shot_example_builder`): with `CONFIGURATION_BUCKET` set, an
+`s3://` path must be in that bucket and a key or folder must be a non-empty
+canonical relative path; inside Lambda with no `CONFIGURATION_BUCKET` every `s3://`
+path is refused; a `ROOT_DIR` path must resolve inside `ROOT_DIR`. A refused path
+becomes a text-only example (the labeler skips it). See
+[Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
 
 ### Benefits
 

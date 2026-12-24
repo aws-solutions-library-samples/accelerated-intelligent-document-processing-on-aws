@@ -214,6 +214,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
     outputUri: selectedSection?.resultUri || null,
     evaluationStatus: doc?.evaluationStatus,
     reviewerOnly: adapter.reviewerOnly,
+    testRunDocument: !!doc?.isTestRunDocument,
   });
   const buildFieldLink = useCallback(
     (fieldPath: string) => `${window.location.origin}/${documentEditHref(objectKey, { field: fieldPath })}`,
