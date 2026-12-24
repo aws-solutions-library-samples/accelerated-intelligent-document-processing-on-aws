@@ -3750,8 +3750,8 @@ idp-cli test-result [OPTIONS]
 - `--region`: AWS region (optional)
 
 The summary names the **Test Set Version** the run was pinned to (or `current labels`,
-with the draft version when an annotation transition was open) and the
-**Configuration** profile and revision it ran under, so two runs can be checked for the same
+with the draft version when an annotation transition was open) and, for a run started
+under a configuration profile, the **Configuration** profile and revision it ran under, so two runs can be checked for the same
 version before they are compared (see `--test-set-version` on
 [`process`](#process--run-inference)). A run pinned to a version with no stored labels
 was scored against the current labels all the same, and the run record does not show

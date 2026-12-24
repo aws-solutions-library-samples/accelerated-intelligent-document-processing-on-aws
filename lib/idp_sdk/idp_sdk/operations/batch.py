@@ -654,8 +654,9 @@ class BatchOperation:
                 f"TestRunnerFunction not found for stack {stack_name}"
             )
 
-        # Step 2: the TestRunnerFunction payload (see run_request). An optional field is left out rather than sent as null, which
-        # the runner would read as a value, and a limit of 0 is sent as given.
+        # Step 2: the TestRunnerFunction payload (see run_request). An optional
+        # field is left out rather than sent as null, which the runner would read
+        # as a value, and a limit of 0 is sent as given.
         # Pinning must reach the run, or the caller believes they scored r7 (or test
         # set version 3) while the run actually used whatever the profile or the
         # labels currently hold — a silently wrong answer that then goes into a
@@ -678,6 +679,14 @@ class BatchOperation:
                 )
             }
         }
+        # The bucket the run's files are listed from, checked before the run starts:
+        # failing after it would leave a run going whose id the caller never gets.
+        if resources is None:
+            resources = processor.resources
+        test_set_bucket = resources.get("TestSetBucket")
+        if not test_set_bucket:
+            raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
+
         if test_set_version is not None:
             # A version with no stored labels is scored against the current ones
             # while the run records the version, so say so before it starts, as the
@@ -706,14 +715,6 @@ class BatchOperation:
                     test_set_version=test_set_version,
                     message=message,
                 )
-
-        # The bucket the run's files are listed from, checked before the run starts:
-        # failing after it would leave a run going whose id the caller never gets.
-        if resources is None:
-            resources = processor.resources
-        test_set_bucket = resources.get("TestSetBucket")
-        if not test_set_bucket:
-            raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
 
         report("run_starting", test_set=test_set, number_of_files=number_of_files)
         response = lambda_client.invoke(
