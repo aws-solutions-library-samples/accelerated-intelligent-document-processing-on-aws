@@ -1079,6 +1079,19 @@ class StackDeployer:
             self.cfn, boto3.client("glue", region_name=self.region), stack_name
         )
 
+        # The Textract Insights projects the stack's blueprint syncs created are
+        # recorded in its configuration table, which answers only while the stack
+        # stands, so they are read now and deleted once the stack is gone (#2978).
+        from idp_sdk._core import textract_insights_cleanup as ti_cleanup
+
+        ti_projects, ti_findings = ti_cleanup.read_owned_projects(
+            self.cfn,
+            lambda: boto3.client("dynamodb", region_name=self.region),
+            stack_name,
+        )
+        for finding in ti_findings:
+            logger.warning(finding)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
@@ -1102,6 +1115,23 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+
+                if ti_projects and result.get("status") == "DELETE_COMPLETE":
+                    try:
+                        textract = boto3.client("textract", region_name=self.region)
+                    except Exception as e:  # noqa: BLE001 - the stack is deleted
+                        logger.warning(f"Textract Insights cleanup skipped: {e}")
+                    else:
+                        ti_cleanup.delete_owned_projects(
+                            textract, stack_name, ti_projects
+                        )
+            elif ti_projects:
+                logger.warning(
+                    f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
+                    f"Textract Insights project(s) of {stack_name} and their "
+                    "blueprints are left in place: "
+                    + ", ".join(p.name for p in ti_projects)
+                )
 
             return result
 
