@@ -892,18 +892,25 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
   whose document key's first folder names a test run, for a caller holding none of
   Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
-  `document_scope.hides_test_run_document`). `claim_next` reads past such items, as
-  past items outside the scope, and so does the one-queue `list_queue_items` when it
-  reads the queue in order; read through `QueueProfileIndex` (a scoped caller), and
-  in the all-queues listing, `get_my_queues` and `list_my_work`, they are left out of
-  the page read, which can then be short (the token still pages on). That costs one
-  projected run-record
-  read per distinct folder per request, none for a key with no folder and none for
-  a caller with Test Studio; the tracking row's markers are not read, since no route
-  places an item for a document carrying one. The counts are not adjusted, and an
-  item a Reviewer already holds stays counted against their claim cap (a claim does
-  not expire) until an Admin unassigns or reassigns it, since they no longer see it.
-  The
+  `document_scope.hides_test_run_document`). `claim_next`, the one-queue
+  `list_queue_items` and the all-queues listing (and so the items of
+  `get_my_queues`) read past such items, as past items outside the scope, within
+  their bounded reads; read through `QueueProfileIndex` (a scoped caller's one-queue
+  listing) they are left out of the page read, which can then be short, with a token
+  that pages on. That costs one projected run-record read per distinct folder per
+  request, none for a key with no folder and none for a caller with Test Studio; the
+  tracking row's markers are not read, since no route places an item for a document
+  carrying one. The queue counts are not adjusted.
+- **A run's leftover items are withdrawn** (`withdrawn_reason` `test_run_document`,
+  `WITHDRAWN_TEST_RUN_DOCUMENT`). Such an item was placed before routing read the
+  run's folder. Routing withdraws it when the document runs again
+  (`routing.withdraw_test_run_item`, from `route_for_review` and `decide` step 6).
+  An item its holder is not shown is withdrawn by that holder's own `get_my_queues`
+  and `list_my_work`, and by a claim of theirs that meets the claim cap, before the
+  counter is repaired (`_withdraw_held_test_run_items`, `_release_hidden_claims`).
+  `withdraw` decrements the holder's counter in the same conditional write, so a
+  claim that nobody without Test Studio can see does not hold a slot of their cap.
+  An item being finalized is left to finish. The
   service reads the run record from the `tracking_table` it is given
   (`create_review_queue_service` passes `TRACKING_TABLE`).
 - **Page tokens are sealed.** Every `nextToken` these listings return
