@@ -3187,8 +3187,24 @@ class BlueprintService:
 
         try:
             # Get all blueprints with our prefix from BDA (account-wide, not project-specific)
+            # `<stack>-`, as the blueprints are named (and as the profile delete
+            # lists them): the bare stack name also matches another stack whose
+            # name starts with this one's. Strict, so a listing that failed is
+            # reported as a failed cleanup rather than as no orphans (#3030).
+            if not self.blueprint_name_prefix:
+                return {
+                    "success": False,
+                    "message": (
+                        "The stack name is not known, so this stack's blueprints "
+                        "cannot be told apart; no blueprint was deleted"
+                    ),
+                    "deleted_count": 0,
+                    "failed_count": 0,
+                    "details": [],
+                }
+            # A failed listing raises into the "Cleanup failed" answer below.
             all_bda_blueprints = self.blueprint_creator.list_all_blueprints_with_prefix(
-                self.blueprint_name_prefix
+                f"{self.blueprint_name_prefix}-", strict=True
             )
 
             if not all_bda_blueprints:

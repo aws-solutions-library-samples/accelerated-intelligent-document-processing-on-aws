@@ -428,3 +428,65 @@ class TestOrphanCleanupKeepsBlueprintsInUse:
 
         assert result["success"] is False
         assert deleted == []
+
+
+def _not_found():
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}},
+        "GetDataAutomationProject",
+    )
+
+
+def test_a_tracked_project_that_no_longer_exists_uses_no_blueprint(stack, monkeypatch):
+    """A tracking row can outlive its project; it must not block every later delete."""
+    manager, table, world = stack
+    table.put_item(Item={"Configuration": "BdaProject#gone", "ProjectArn": ARN_B})
+    real = FakeCreator.list_blueprints
+
+    def listing(self, projectArn, projectStage="LIVE"):
+        if projectArn == ARN_B:
+            raise _not_found()
+        return real(self, projectArn, projectStage)
+
+    monkeypatch.setattr(FakeCreator, "list_blueprints", listing)
+
+    result = _delete(manager, world, "a")
+
+    assert sorted(result.blueprints_deleted) == [_bp("own-1"), _bp("own-2")]
+
+
+class TestOrphanCleanupListing:
+    def _svc(self, manager, world):
+        from idp_common.blueprints import service as service_module
+
+        svc = service_module.BlueprintService.__new__(service_module.BlueprintService)
+        svc.dataAutomationProjectArn = ARN_A
+        svc.blueprint_name_prefix = PREFIX
+        svc.config_manager = manager
+        svc.blueprint_creator = FakeCreator(world)
+        return svc
+
+    def test_it_lists_with_the_stacks_name_and_a_dash(self, stack, monkeypatch):
+        manager, _, world = stack
+        seen: List[tuple] = []
+        monkeypatch.setattr(
+            FakeCreator,
+            "list_all_blueprints_with_prefix",
+            lambda self, prefix, strict=False: seen.append((prefix, strict)) or [],
+        )
+        result = self._svc(manager, world).cleanup_orphaned_blueprints(version="a")
+        assert result["success"] is True
+        assert seen == [(f"{PREFIX}-", True)]
+
+    def test_a_failed_listing_is_a_failure_not_no_orphans(self, stack, monkeypatch):
+        manager, _, world = stack
+
+        def unreadable(self, prefix, strict=False):
+            raise RuntimeError("AccessDenied")
+
+        monkeypatch.setattr(FakeCreator, "list_all_blueprints_with_prefix", unreadable)
+        result = self._svc(manager, world).cleanup_orphaned_blueprints(version="a")
+        assert result["success"] is False
+        assert result["deleted_count"] == 0

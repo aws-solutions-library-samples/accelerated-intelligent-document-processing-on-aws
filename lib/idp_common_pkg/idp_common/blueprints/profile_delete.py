@@ -125,8 +125,28 @@ def blueprints_in_use_elsewhere(
     factory = service_factory or (lambda arn: _service_for(arn, region))
     in_use: Set[str] = set()
     for other in _other_project_arns(manager, project_arn or ""):
-        in_use.update(_blueprint_arns(factory(other), other))
+        try:
+            in_use.update(_blueprint_arns(factory(other), other))
+        except Exception as e:  # noqa: BLE001 - only "not found" is skipped
+            # A project that no longer exists uses no blueprint. A tracking row
+            # can outlive its project (BlueprintService.delete_project keeps
+            # going when the row's removal fails), and failing on it would stop
+            # every later delete from removing a blueprint. Any other failure
+            # still means "cannot tell".
+            if not _is_not_found(e):
+                raise
+            logger.info(f"Project {other} no longer exists; it uses no blueprint")
     return in_use
+
+
+def _is_not_found(error: BaseException) -> bool:
+    response = getattr(error, "response", None)
+    code = (
+        (response or {}).get("Error", {}).get("Code")
+        if isinstance(response, dict)
+        else None
+    )
+    return code in ("ResourceNotFoundException", "NotFoundException")
 
 
 def _plan(manager: Any, version: str, service_factory: Callable[[str], Any]) -> _Plan:
