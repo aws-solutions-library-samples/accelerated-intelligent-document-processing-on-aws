@@ -332,6 +332,20 @@ class TestOtherObjects:
         assert result["statusCode"] == 409
         assert _keys(s3, "metering/") == []
 
+    def test_a_bucket_that_cannot_be_listed_still_takes_writes(self, aws):
+        s3, _ = aws
+        doc = _document("acme/W2.pdf")
+        doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        saver = _saver(s3)
+        forbidden = ClientError({"Error": {"Code": "403", "Message": ""}}, "HeadObject")
+        with (
+            patch.object(s3, "head_object", side_effect=forbidden),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            result = saver.save_metering_data(doc)
+        assert result["statusCode"] == 200
+        assert len(_keys(s3, "metering/")) == 1
+
     def test_a_refused_metering_write_is_reported_as_not_saved(self, aws):
         s3, _ = aws
         doc = _document("acme/W2.pdf")

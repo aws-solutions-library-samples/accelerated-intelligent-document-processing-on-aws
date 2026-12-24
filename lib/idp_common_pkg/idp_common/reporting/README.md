@@ -677,7 +677,9 @@ release has no such metadata, so its `document_id` column is read instead. When
 this document's rows, it is deleted, so a reprocessed document is not counted twice
 (within one `date=` partition: a run with a new event time writes a new partition, as
 before). An object that cannot be checked (a `ClientError` on `GetObject`, or on `HeadObject`
-other than a 404) is treated as another document's, so only that one write is refused. A writer that declines returns `statusCode: 409`, and
+other than a 404 or 403, after botocore's own retries) is treated as another
+document's, so only that one write is refused. A 403 on `HeadObject` is how S3 answers
+for a missing object when the caller may not list the bucket, so that write goes ahead. A writer that declines returns `statusCode: 409`, and
 the `save_reporting_data` Lambda returns that status to its caller, which logs a warning
 (the workflow tracker then does not record the metering as reported). The sections,
 document-review and rule-validation

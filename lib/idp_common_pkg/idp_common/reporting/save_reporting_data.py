@@ -186,7 +186,7 @@ class SaveReportingData:
         Rows of more than one document return ``_MIXED``, and an object S3
         refuses to return (for example one encrypted with a key this function
         cannot use) returns ``_UNREADABLE``, as does a ``HeadObject`` that fails
-        other than with a 404.
+        other than with a 404 or a 403 (a 403 returns None: see below).
         """
         try:
             head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
@@ -194,8 +194,20 @@ class SaveReportingData:
             code = str(error.response.get("Error", {}).get("Code", ""))
             if code in ("404", "NoSuchKey", "NotFound"):
                 return _ABSENT
-            # Whether an object is there is unknown, so this one write is
-            # refused; the document's other writes go ahead.
+            if code in ("403", "AccessDenied", "Forbidden"):
+                # S3 answers 403 rather than 404 for a missing object when the
+                # caller may not list the bucket, as on a supplied bucket whose
+                # policy withholds ListBucket. Refusing here would refuse every
+                # write to such a bucket, so the write goes ahead, as before
+                # this check existed; the injective names still keep documents
+                # apart.
+                logger.warning(
+                    f"Could not check whether {s3_key} exists ({code}); writing it"
+                )
+                return None
+            # Any other failure has outlasted botocore's own retries. Whether
+            # an object is there is unknown, so this one write is refused; the
+            # document's other writes go ahead.
             logger.warning(f"Could not check {s3_key} before writing it: {error}")
             return _UNREADABLE
         metadata = head.get("Metadata") if isinstance(head, dict) else None
