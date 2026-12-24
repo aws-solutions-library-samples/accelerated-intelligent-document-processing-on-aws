@@ -2060,8 +2060,11 @@ Destroying the layer versions and those resources goes through `awscc`, so for t
 one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
 and deletes the file at the end of the deploy whose apply leaves no `awscc` resource in
 state, so the directory no longer declares the `awscc` provider once the upgrade is
-done. When the state cannot be read after the apply the file stays, and the next deploy
-removes it.
+done. The file stays when the state cannot be read after the apply, or still holds an
+`awscc` resource, and the deploy's output then includes a warning that names the file,
+the reason and any remaining `awscc` addresses (the SDK returns it in
+`StackDeploymentResult.notes`). The next deploy decides again and removes the file once
+the state holds no `awscc` resource.
 
 A root configuration you wrote yourself needs the same preparation once, before the
 first `terraform plan` against the new module:
