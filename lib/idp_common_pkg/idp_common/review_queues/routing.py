@@ -662,6 +662,11 @@ def route_for_review(
             cycle_id=finalized_item.cycle_id,
             queue=finalized_item.queue,
         )
+    # A run's document is in queue mode only to finish an item placed before
+    # routing read its folder; nothing new is placed for it. The answer is
+    # memoised for this process, so this costs no further read.
+    if is_test_studio_document(document):
+        return ReviewDecision(mode="queues", hold=False)
 
     # A production document that raised confidence alerts goes to the Default
     # queue, when HITL is enabled in its configuration.

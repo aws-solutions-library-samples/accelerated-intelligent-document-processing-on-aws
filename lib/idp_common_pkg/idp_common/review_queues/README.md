@@ -891,10 +891,11 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
   whose document key's first folder names a test run, for a caller holding none of
   Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
-  `document_scope.hides_test_run_document`). `claim_next` and the one-queue
-  `list_queue_items` read past such items, as past items outside the scope; the
-  all-queues listing, `get_my_queues` and `list_my_work` leave them out of the page
-  they read, which can then be short (the token still pages on). That costs one
+  `document_scope.hides_test_run_document`). `claim_next` reads past such items, as
+  past items outside the scope, and so does the one-queue `list_queue_items` when it
+  reads the queue in order; read through `QueueProfileIndex` (a scoped caller), and
+  in the all-queues listing, `get_my_queues` and `list_my_work`, they are left out of
+  the page read, which can then be short (the token still pages on). That costs one
   projected run-record
   read per distinct folder per request, none for a key with no folder and none for
   a caller with Test Studio; the tracking row's markers are not read, since no route

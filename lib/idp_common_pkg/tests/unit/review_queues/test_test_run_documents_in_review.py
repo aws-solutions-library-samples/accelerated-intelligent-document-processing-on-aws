@@ -96,6 +96,33 @@ class TestRoutingRecognisesARunsFolder:
         document = _document(f"{RUN}/w2.pdf")
         assert routing.review_mode(CONFIG, MagicMock(), document) == "queues"
 
+    def test_another_run_of_a_finalizing_runs_document_places_nothing(
+        self, monkeypatch
+    ):
+        """Queue mode for a leftover FINALIZING item finishes that item only: a run
+        that is not its finalize run places nothing, whatever reasons it has."""
+        use_tracking_table(monkeypatch, RunTable({RUN}))
+        _queues_on(monkeypatch)
+        monkeypatch.setattr(routing, "_finalizing", lambda store, document: True)
+        monkeypatch.setattr(routing, "_finalize_of", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            routing, "build_reasons", lambda *args, **kwargs: ["a reason"]
+        )
+        placed = []
+        monkeypatch.setattr(
+            routing, "place_for_review", lambda *args, **kwargs: placed.append(args)
+        )
+        store = MagicMock()
+        decision = routing.route_for_review(
+            _document(f"{RUN}/w2.pdf"),
+            CONFIG,
+            mode="pipeline",
+            execution_arn="arn:another-run",
+            store=store,
+        )
+        assert decision.mode == "queues" and not decision.hold
+        assert placed == []
+
     def test_a_production_document_still_reads_queues(self, monkeypatch):
         runs = use_tracking_table(monkeypatch, RunTable({RUN}))
         _queues_on(monkeypatch)
