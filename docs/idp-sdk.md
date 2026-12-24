@@ -260,6 +260,13 @@ in an account of any size, and `batch.process(test_set=...)` and `idp-cli proces
 the account. `idp_sdk.ADAPTIVE_RETRIES` is the botocore `Config` (adaptive mode, ten
 attempts) those commands give their CloudFormation and Lambda clients.
 
+`idp_sdk.test_runner_input(test_set, *, context=None, number_of_files=None,
+config_version=None, config_revision=None, test_set_version=None)` returns the
+`arguments.input` object those two send to the test runner, leaving out every field
+that was not given. Both build it with this function, so they pin the same
+configuration revision and test set version. It raises `ValueError` for a
+`test_set_version` that is not a positive integer.
+
 ### Terraform deployments
 
 `stack_name` also accepts the name of a [Terraform deployment](./terraform.md)

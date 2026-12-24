@@ -66,7 +66,9 @@ cost-per-page ceiling. In the paper's experiments the agent optimizes only on th
 and a separate test set it never sees is used for the final evaluation (Section 4).
 
 The configuration it recommends is chosen because it scored best on the documents it
-was tuned on, so confirm it on documents it did not see before you promote it:
+was tuned on. The paper reports that its improvements carried over to unseen documents
+on the paper's own datasets (see [Scientific validation](#scientific-validation)); a
+held-out run is how you confirm that on yours before you promote it:
 
 1. Keep a **held-out test set** in Test Studio: documents of the same kinds that are
    not in the set you give the optimizer. Publish a version of it.
