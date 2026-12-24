@@ -136,24 +136,6 @@ DEFAULT_MAX_TURNS = 150
 DEFAULT_ARTIFACT_ROOT = Path("test-reports") / "ux-translation-review"
 #: Of a session's even share of what is left, what ``claude`` is told it may spend.
 SESSION_SHARE = 0.9
-
-_GLOSSARY_NAME_RE = re.compile(r"^glossary\.([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})*)\.csv$")
-
-
-def glossary_path(given: Path, locale: str) -> Path:
-    """The glossary file of ``locale`` given the ``--glossary`` argument.
-
-    ``--glossary`` names one translated locale's file: the one its name carries
-    (``glossary.<locale>.csv``), or ``fr-CA`` when the name says nothing, as every
-    earlier run passed it. Every other translated locale reads
-    ``glossary.<locale>.csv`` beside that file, which is where the UI keeps them
-    (``src/ui/src/i18n/``) and where ``run_in_docker.py`` binds them.
-    """
-    match = _GLOSSARY_NAME_RE.match(given.name)
-    named = match.group(1) if match else "fr-CA"
-    return given if named == locale else given.with_name(f"glossary.{locale}.csv")
-
-
 #: The least budget left for which another locale starts.
 MIN_SESSION_USD = 2.0
 #: The largest screenshot copied out of a session.
@@ -169,6 +151,22 @@ _TOOLCHAIN_KEYS = ("chrome", "node", "chrome_devtools_mcp", "claude_code")
 #: Every file and directory the run makes is created under this umask, whatever
 #: the caller's, as the MR UX test does.
 _UMASK = 0o022
+#: The name of a translated locale's glossary file, ``glossary.<locale>.csv``.
+_GLOSSARY_NAME_RE = re.compile(r"^glossary\.([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})*)\.csv$")
+
+
+def glossary_path(given: Path, locale: str) -> Path:
+    """The glossary file of ``locale`` given the ``--glossary`` argument.
+
+    ``--glossary`` names one translated locale's file: the one its name carries
+    (``glossary.<locale>.csv``), or ``fr-CA`` when the name says nothing, as every
+    earlier run passed it. Every other translated locale reads
+    ``glossary.<locale>.csv`` beside that file, which is where the UI keeps them
+    (``src/ui/src/i18n/``) and where ``run_in_docker.py`` binds them.
+    """
+    match = _GLOSSARY_NAME_RE.match(given.name)
+    named = match.group(1) if match else "fr-CA"
+    return given if named == locale else given.with_name(f"glossary.{locale}.csv")
 
 
 class ReviewError(Exception):

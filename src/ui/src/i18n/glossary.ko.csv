@@ -60,7 +60,7 @@ custom model,사용자 지정 모델,Noun phrase; AWS console usage for custom.
 data extraction,데이터 추출,Noun phrase.
 date range,날짜 범위,Noun phrase.
 default configuration,기본 구성,Noun phrase.
-discovery,디스커버리,"Noun; feature name, transliterated. 탐색 is what Cloudscape's Korean uses for navigation (탐색 창), so it is not reused here. Team to confirm."
+discovery,디스커버리,"Noun; feature name, transliterated. 탐색 is what Cloudscape's Korean uses for navigation (탐색 창), so it is not reused here; the two would collide on the same screens."
 document,문서,Noun.
 document attributes,문서 속성,Noun phrase. Key-value attributes a caller attaches to a document.
 document class,문서 클래스,Noun phrase.

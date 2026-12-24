@@ -892,8 +892,8 @@ for setting the parameters.
 ### Optional: follow the web UI's language
 
 The host passes the web UI's language as `FeatureContext.locale`, a BCP 47 tag:
-`en`, `fr-CA`, `ko`, or `en-XA` on test builds with the pseudo-locale. It is always one of the languages the stack offers,
-resolved by the host from the user's choice and the browser, never read from
+`en`, `fr-CA`, `ko`, or `en-XA` on test builds with the pseudo-locale. It is
+always one of the languages the stack offers, resolved by the host from the user's choice and the browser, never read from
 the URL. When the user switches language, the host re-renders your component
 with the new value; it does not remount it, so your component keeps its state.
 
