@@ -7219,8 +7219,10 @@ def config_delete(
         # blueprints, worded as the web UI reports it.
         message = getattr(result, "message", None)
         if isinstance(message, str) and message:
-            style = "yellow" if "Warning" in message else "green"
-            console.print(f"[{style}]{escape(message)}[/{style}]")
+            if "Warning" in message:
+                console.print(f"[yellow]{escape(message)}[/yellow]")
+            else:
+                console.print(f"[green]{escape(message)}[/green]")
 
     except Exception as e:
         logger.error(f"Error deleting config profile: {e}", exc_info=True)
