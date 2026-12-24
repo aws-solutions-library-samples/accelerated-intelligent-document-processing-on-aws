@@ -234,3 +234,22 @@ def test_the_guard_leaves_no_name_behind(tmp_path):
 @pytest.mark.unit
 def test_the_guard_source_is_plain_python():
     compile(GUARD_SOURCE, "<guard>", "exec")
+
+
+@pytest.mark.unit
+def test_a_process_function_of_an_already_imported_module_is_replaced(tmp_path):
+    """``_posixsubprocess.fork_exec`` raises no audit event, and importing a module
+    already in ``sys.modules`` raises none either, so for a session that imported it
+    before the guard the replacement is the only refusal."""
+    code = "import _posixsubprocess\n" + guarded_code(
+        "import _posixsubprocess as p\n"
+        "try:\n"
+        "    p.fork_exec([b'/bin/true'], [b'/bin/true'], True, (), None, None,"
+        " -1, -1, -1, -1, -1, -1, -1, -1, True, False, 0, None, None, None, -1,"
+        " None, True)\n"
+        "except PermissionError as e:\n"
+        "    print(e)\n"
+    )
+    result = _run(code, tmp_path, guard=False)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert f"_posixsubprocess.fork_exec {REFUSAL}" in result.stdout
