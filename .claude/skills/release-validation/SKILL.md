@@ -144,7 +144,7 @@ background children when memory is tight, and a killed deploy leaves a stack up.
 | Build + package | `<checkout>/.venv/bin/python3 publish.py … --clean-build`, written into a `scratch/` script and run in a **clean env** (`env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default bash -l scratch/run-publish.sh`). Name the venv interpreter by absolute path rather than putting the venv on `PATH` (that breaks SAM) or relying on the login `python3` (it can be an old interpreter with no pip). No shim directory is needed: the publisher runs the pinned ruff and cfn-lint itself, through `uv tool run` when `PATH` has another version or none, and hands its own interpreter to the makefile builds as `PYTHON`; recipe in `full-test-battery.md` | template validation passes, and the log shows `Using ruff <RUFF_VERSION>`, `Using cfn-lint <CFN_LINT_VERSION>` and `CloudFormation linting passed (N templates checked)`. A missing or mismatched linter now fails the publish instead of printing a skip | `full-test-battery.md` |
 | Agent capability audit | follow `agent-capability-review.md` (one subagent per manifest entry; reads code only, writes only under `scratch/`) | every entry in `scripts/tests/agent_capabilities.yaml` re-verified against the code, and the diff against the manifest is empty or each line of it is a manifest edit in this release's validation PR. The release record carries the counts only (entries checked; verified, inferred and unverified; diff lines), never the findings' text | `agent-capability-review.md` |
 | **Test coverage** | `make coverage-all` then `make check-coverage-debt` | every measurable tree measured, and the ratchet green. Record the per-tree table in the release record and diff it against PREV's — a tree that *lost* coverage is a finding even when the ratchet's 1% tolerance absorbs it | `full-test-battery.md` |
-| Translation coverage | `make ui-i18n-coverage` | `fr-CA` lists nothing missing or stale; if it does, the catch-up before the cut did not happen, which the record states as a finding. The figure itself belongs in the release's CHANGELOG section, not in the record | `prepare-changelog.md`, `ui-i18n.md` |
+| Translation coverage | `make ui-i18n-coverage` | `fr-CA` and `ko` list nothing missing or stale; if either does, the catch-up before the cut did not happen, which the record states as a finding. The figure itself belongs in the release's CHANGELOG section, not in the record | `prepare-changelog.md`, `ui-i18n.md` |
 
 The build is needed anyway: the transform tiers publish from source, and the
 self-deploy stack-tests take its `idp-main.yaml` URL as `TEMPLATE_URL`.
@@ -383,7 +383,8 @@ Run the same flows again in French (Canada), switching the language as
 makes), and report what only the French shows.
 `make ai-ux-translation-review STACK=<the stack> LOCALE=fr-CA` adds an unattended,
 look-only review of every screen a URL reaches, on Bedrock within its `MAX_USD` cap
-(see the i18n README's "Reviewing translated screens").
+(see the i18n README's "Reviewing translated screens"), and the same command with
+`LOCALE=ko` reviews the Korean screens.
 
 Optionally record it (`scripts/ux_recorder.py start … mark … stop`, then `render`) —
 useful when a finding is easier to show than to describe. The session directory
