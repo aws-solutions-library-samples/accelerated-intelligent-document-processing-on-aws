@@ -198,8 +198,10 @@ def _delete_blueprint(textract: Any, arn: str, known_versions: Set[int]) -> str:
     except Exception as exc:  # noqa: BLE001 - the deletes below decide
         if _error_code(exc) == "ResourceNotFoundException":
             return ""
-    top = min(max(known_versions or {1}), BLUEPRINT_VERSION_LIMIT)
-    for version in range(top, 0, -1):
+    # From the highest version down, at most BLUEPRINT_VERSION_LIMIT of them: the
+    # bound limits the number of calls, not which version they start from.
+    top = max(known_versions or {1})
+    for version in range(top, max(0, top - BLUEPRINT_VERSION_LIMIT), -1):
         try:
             textract.delete_blueprint(BlueprintArn=arn, BlueprintVersion=str(version))
         except Exception as exc:  # noqa: BLE001 - a missing version is expected

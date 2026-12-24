@@ -1133,18 +1133,14 @@ class StackDeployer:
 
                 if ti_projects and result.get("status") == "DELETE_COMPLETE":
                     try:
-                        # The blueprint and project operations are rate limited
-                        # tightly, as `idp_common.blueprints.textract_insights.
-                        # textract_client` notes, so the same adaptive retries.
-                        from botocore.config import Config as _TextractConfig
-
-                        textract = boto3.client(
-                            "textract",
-                            region_name=self.region,
-                            config=_TextractConfig(
-                                retries={"mode": "adaptive", "max_attempts": 10}
-                            ),
+                        # The client the blueprint sync uses: adaptive retries for
+                        # these tightly rate-limited operations, and a clear error
+                        # from a botocore that lacks them.
+                        from idp_common.blueprints.textract_insights import (
+                            textract_client,
                         )
+
+                        textract = textract_client(region=self.region)
                     except Exception as e:  # noqa: BLE001 - the stack is deleted
                         logger.warning(f"Textract Insights cleanup skipped: {e}")
                     else:

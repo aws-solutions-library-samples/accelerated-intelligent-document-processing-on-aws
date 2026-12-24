@@ -305,6 +305,11 @@ def _deployer(monkeypatch, *, delete_status: str, textract: FakeTextract, rows):
     monkeypatch.setattr(
         stack_mod.boto3, "client", lambda service, **kw: clients[service]
     )
+    # The cleanup takes its client from the blueprint sync's factory.
+    monkeypatch.setattr(
+        "idp_common.blueprints.textract_insights.textract_client",
+        lambda region=None, **kw: textract,
+    )
     return deployer, events
 
 
@@ -354,48 +359,59 @@ def test_a_delete_not_waited_for_deletes_no_project(monkeypatch):
 def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     monkeypatch,
 ):
-    """The stack is already deleted by then, so the cleanup only logs."""
+    """The stack is already deleted by then, so the cleanup only logs, as it
+    does for a botocore without the insights operations, which the factory
+    refuses with a clear error."""
     rows, textract = _world()
     deployer, events = _deployer(
         monkeypatch, delete_status="DELETE_COMPLETE", textract=textract, rows=rows
     )
-    from idp_sdk._core import stack as stack_mod
 
-    real = stack_mod.boto3.client
+    def _refuse(region=None, **kw):
+        raise RuntimeError("this botocore has no Amazon Textract Insights operations")
 
-    def _client(service, **kw):
-        if service == "textract":
-            raise RuntimeError("no textract here")
-        return real(service, **kw)
-
-    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    monkeypatch.setattr(
+        "idp_common.blueprints.textract_insights.textract_client", _refuse
+    )
     result = deployer.delete_stack(STACK, wait=True)
     assert result["status"] == "DELETE_COMPLETE"
     assert events[:2] == ["delete_stack", "waited:DELETE_COMPLETE"]
     assert not any(c.startswith("delete_") for c in textract.calls)
 
 
-def test_the_cleanup_client_retries_like_the_blueprint_sync(monkeypatch):
-    """Project and blueprint calls are throttled tightly; one throttled version
-    delete would otherwise abandon that blueprint."""
+def test_the_cleanup_uses_the_blueprint_syncs_client(monkeypatch):
+    """Project and blueprint calls are throttled tightly, so the cleanup uses the
+    factory the sync uses (adaptive retries), for the stack's Region."""
     rows, textract = _world()
     deployer, _events = _deployer(
         monkeypatch, delete_status="DELETE_COMPLETE", textract=textract, rows=rows
     )
-    from idp_sdk._core import stack as stack_mod
+    regions = []
 
-    real = stack_mod.boto3.client
-    configs = []
+    def _factory(region=None, **kw):
+        regions.append(region)
+        return textract
 
-    def _client(service, **kw):
-        if service == "textract":
-            configs.append(kw.get("config"))
-        return real(service, **kw)
-
-    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    monkeypatch.setattr(
+        "idp_common.blueprints.textract_insights.textract_client", _factory
+    )
     deployer.delete_stack(STACK, wait=True)
-    (config,) = configs
-    assert config.retries == {"mode": "adaptive", "max_attempts": 10}
+    assert regions == ["us-west-2"]
+    assert "arn:p1" not in textract.projects
+
+
+def test_a_blueprint_with_more_versions_than_the_bound_is_still_deleted():
+    """The bound limits how many versions are tried, from the highest down; it
+    does not cap the version the deletes start from."""
+    textract = FakeTextract(
+        projects={"arn:p": {"name": "S1-v", "pins": [("arn:big", "60")]}},
+        blueprints={"arn:big": {"name": "S1-Big-x", "versions": list(range(15, 61))}},
+    )
+    report = ti.delete_owned_projects(
+        textract, STACK, [ti.OwnedProject(arn="arn:p", name="S1-v", row="r")]
+    )
+    assert report.blueprints_deleted == ["S1-Big-x"]
+    assert "arn:big" not in textract.blueprints
 
 
 def test_a_deleted_project_the_listing_still_reports_does_not_hold_its_blueprints():
