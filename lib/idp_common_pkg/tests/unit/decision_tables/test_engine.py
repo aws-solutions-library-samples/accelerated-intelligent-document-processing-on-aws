@@ -147,9 +147,12 @@ class TestFloatThresholds:
         )
         assert result.matched_rule_id == "r"
 
-    def test_a_value_outside_the_allowed_values_does_not_apply_the_table(self):
+    def test_a_float_is_not_allowed_by_its_binary_value(self):
+        # The exact binary value of the double 0.1. Read as written, 0.1 is not
+        # it, so the table does not apply; read as its binary value it would be.
+        double = "0.1000000000000000055511151231257827021181583404541015625"
         result = evaluate(
-            self._one_input("-", allowed_values="0.1, 0.5"), {"confidence": 0.3}
+            self._one_input("-", allowed_values=double), {"confidence": 0.1}
         )
         assert result.matched_rule_id == ""
         assert result.default_used is False
