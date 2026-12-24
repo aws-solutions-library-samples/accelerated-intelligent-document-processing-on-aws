@@ -174,6 +174,9 @@ class TestUserResponseShape:
             patch.object(index, "sync_cognito_users_to_dynamodb"),
             patch.object(index, "_get_caller_identity", return_value=caller),
             patch.object(index, "sync_user_to_cognito"),
+            patch.object(
+                index, "_annotator_group_members", return_value=(set(), set())
+            ),
         ):
             listed = index.list_users({})["users"][0]
             profile = index.get_my_profile({})
@@ -184,9 +187,110 @@ class TestUserResponseShape:
                 }
             )
 
-        assert set(listed) == set(profile) == set(updated)
+        # isAnnotator is the one field only the Admin's list carries: it is read
+        # from the Annotator group for every row at once (TestAnnotatorMembership).
+        assert set(listed) - {"isAnnotator"} == set(profile) == set(updated)
+        assert listed["isAnnotator"] is True  # the row's persona is Annotator
         for path in (listed, profile, updated):
             assert path["allowedTestSets"] == ["w2-synth-freelance-misclassified"]
+
+
+ADMIN_CALLER = {
+    "is_admin": True,
+    "email": "admin@example.com",
+    "username": "admin",
+    "groups": ["Admin"],
+}
+
+
+def _member(sub, email):
+    return {
+        "Username": sub,
+        "Attributes": [
+            {"Name": "sub", "Value": sub},
+            {"Name": "email", "Value": email},
+        ],
+    }
+
+
+class TestAnnotatorMembership:
+    """#2896: ``persona`` is a user's highest role, so a Reviewer who also holds
+    Annotator reads as a Reviewer, and User Management hid the test sets they are
+    scoped to. ``listUsers`` therefore reports Annotator membership itself."""
+
+    def _list(self, index, users_table, rows, pages):
+        for row in rows:
+            users_table.put_item(Item=row)
+        cognito = MagicMock()
+        cognito.list_users_in_group.side_effect = pages
+        with (
+            patch.object(index, "sync_cognito_users_to_dynamodb"),
+            patch.object(index, "_get_caller_identity", return_value=ADMIN_CALLER),
+            patch.object(index, "cognito", cognito),
+        ):
+            users = index.list_users({})["users"]
+        return {u["email"]: u for u in users}, cognito
+
+    @staticmethod
+    def _row(uid, email, persona, sub=None):
+        row = {
+            "PK": f"USER#{uid}",
+            "SK": f"USER#{uid}",
+            "userId": uid,
+            "email": email,
+            "persona": persona,
+            "createdAt": "2026-08-03T19:16:47Z",
+        }
+        if sub:
+            row["cognitoSub"] = sub
+        return row
+
+    def test_a_reviewer_in_the_annotator_group_is_reported_as_one(self, users_table):
+        index = _load_index()
+        rows = [
+            self._row("u-1", "both@example.com", "Reviewer", sub="sub-both"),
+            self._row("u-2", "reviewer@example.com", "Reviewer", sub="sub-rev"),
+            self._row("u-3", "annotator@example.com", "Annotator", sub="sub-ann"),
+            # No sub yet: matched on the address, whatever its case.
+            self._row("u-4", "Legacy@Example.com", "Reviewer"),
+        ]
+        pages = [
+            {
+                "Users": [_member("sub-both", "both@example.com")],
+                "NextToken": "page-2",
+            },
+            {"Users": [_member("sub-other", "legacy@example.com")]},
+        ]
+
+        users, cognito = self._list(index, users_table, rows, pages)
+
+        assert users["both@example.com"]["isAnnotator"] is True
+        assert users["reviewer@example.com"]["isAnnotator"] is False
+        assert users["annotator@example.com"]["isAnnotator"] is True
+        assert users["Legacy@Example.com"]["isAnnotator"] is True
+        assert cognito.list_users_in_group.call_count == 2, "the group is paginated"
+        assert cognito.list_users_in_group.call_args_list[1].kwargs["NextToken"] == (
+            "page-2"
+        )
+
+    def test_a_row_with_a_sub_is_not_matched_on_its_address(self, users_table):
+        """Another account on the same address is not this user."""
+        index = _load_index()
+        rows = [self._row("u-1", "shared@example.com", "Reviewer", sub="sub-mine")]
+        pages = [{"Users": [_member("sub-theirs", "shared@example.com")]}]
+
+        users, _ = self._list(index, users_table, rows, pages)
+
+        assert users["shared@example.com"]["isAnnotator"] is False
+
+    def test_a_group_that_cannot_be_listed_leaves_the_field_out(self, users_table):
+        """Unknown is not "no": the page then falls back to the persona."""
+        index = _load_index()
+        rows = [self._row("u-1", "both@example.com", "Reviewer", sub="sub-both")]
+
+        users, _ = self._list(index, users_table, rows, RuntimeError("denied"))
+
+        assert "isAnnotator" not in users["both@example.com"]
 
 
 class TestCreateUserResponse:
