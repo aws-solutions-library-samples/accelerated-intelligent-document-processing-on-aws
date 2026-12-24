@@ -1,0 +1,213 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Remove the Lambda network interfaces a CloudFormation stack delete leaves behind.
+
+With ``DeployInVPC=true`` every function of the solution is in the VPC (#2572).
+Lambda gives the functions on the same subnets and security groups one shared
+Hyperplane network interface per subnet, and deletes it some time after the last
+of those functions is gone (up to 20 minutes, according to the Lambda Developer
+Guide), with the permissions of the execution role of the function that created
+it, the one its description names (``AWS Lambda VPC ENI-<function>``). A stack
+delete deletes each role seconds after its function, so by the time Lambda comes
+to delete the interface the role is gone, and the interface is left as an
+orphaned interface: type ``interface``, status ``available``. It keeps an
+address in its subnet and keeps the subnet and the security group from being
+deleted, and nothing removes it (#3071).
+
+The template cannot keep the roles long enough itself. CloudFormation has no
+resource that waits on delete (``AWS::CloudFormation::WaitCondition`` waits only
+on create), so a wait would be a Lambda-backed custom resource. That function
+would be in the VPC too, since every function is and an account can require it
+with the ``lambda:VpcIds`` condition key, so it would use the same interfaces:
+they cannot be released until it is deleted, and its role goes with it. The
+Terraform module waits with a ``time_sleep`` instead (#3044).
+
+So ``idp-cli delete`` removes them once the stack is gone.
+:func:`stack_functions` reads the name of every Lambda function in the stack and
+its nested stacks **before** the delete, and :func:`release_stack_enis` then
+waits for the interfaces whose description names one of those functions exactly
+to come free, and deletes each one once it is ``available``. Nothing is selected
+by a name prefix, so the interfaces of a stack whose name starts with this one's
+are never touched, and an interface still attached is never forced.
+
+It never raises: what it cannot do is logged and returned as a finding, and the
+stack delete is not affected.
+
+The integration-test harness has the same sweep, with the same description
+pattern and bounds, in ``scripts/sdlc/teardown_sweeps.py`` (``sweep_lambda_enis``),
+which does not depend on this package; fix both copies together.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+#: Lambda's description of a VPC network interface it created for a function:
+#: the function name, optionally followed by a UUID (the same pattern as
+#: ``LAMBDA_ENI_DESCRIPTION_RE`` in ``scripts/sdlc/teardown_sweeps.py``).
+DESCRIPTION_RE = re.compile(
+    r"^AWS Lambda VPC ENI-(?P<function>.+?)"
+    r"(?:-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+)
+DESCRIPTION_FILTER = "AWS Lambda VPC ENI-*"
+
+#: The Lambda Developer Guide's bound on releasing a Hyperplane interface (20
+#: minutes) plus a margin: in a destroy measured in December 2026 Lambda started
+#: deleting the interfaces 19 minutes after the last function was deleted.
+DEFAULT_WAIT_SECONDS = 25 * 60
+POLL_SECONDS = 30
+
+
+def _stack_resources(cfn: Any, stack: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    kwargs: Dict[str, Any] = {"StackName": stack}
+    while True:
+        page = cfn.list_stack_resources(**kwargs)
+        out += page.get("StackResourceSummaries") or []
+        token = page.get("NextToken")
+        if not token:
+            return out
+        kwargs["NextToken"] = token
+
+
+def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
+    """The physical names of every Lambda function in the stack tree.
+
+    Call it before the delete, with the stack's id: afterwards a nested stack can
+    still be read by its id, but this is the record of which functions were the
+    stack's own. Returns ``(functions, findings)``; a nested stack that cannot be
+    read is a finding, and the rest of the tree is still read. Never raises.
+    """
+    functions: List[str] = []
+    findings: List[str] = []
+    pending = [stack_id]
+    seen = set()
+    while pending:
+        stack = pending.pop(0)
+        if stack in seen:
+            continue
+        seen.add(stack)
+        try:
+            resources = _stack_resources(cfn, stack)
+        except Exception as e:  # noqa: BLE001 - reported, the rest is still read
+            findings.append(f"functions of {stack} not read: {e}")
+            continue
+        for res in resources:
+            physical = res.get("PhysicalResourceId") or ""
+            if not physical:
+                continue
+            kind = res.get("ResourceType")
+            if kind == "AWS::CloudFormation::Stack":
+                pending.append(physical)
+            elif kind == "AWS::Lambda::Function":
+                functions.append(physical)
+    return functions, findings
+
+
+def _named_enis(ec2: Any, functions: Iterable[str]) -> List[Dict[str, Any]]:
+    """The Region's Lambda interfaces whose description names one of ``functions``
+    exactly."""
+    wanted = set(functions)
+    out = []
+    kwargs: Dict[str, Any] = {
+        "Filters": [{"Name": "description", "Values": [DESCRIPTION_FILTER]}]
+    }
+    while True:
+        page = ec2.describe_network_interfaces(**kwargs)
+        for eni in page.get("NetworkInterfaces") or []:
+            match = DESCRIPTION_RE.match(eni.get("Description") or "")
+            if match and match.group("function") in wanted:
+                out.append(eni)
+        token = page.get("NextToken")
+        if not token:
+            return out
+        kwargs["NextToken"] = token
+
+
+def release_stack_enis(
+    ec2: Any,
+    stack_name: str,
+    functions: List[str],
+    wait_seconds: int = DEFAULT_WAIT_SECONDS,
+    poll_seconds: int = POLL_SECONDS,
+    sleep: Optional[Callable[[float], None]] = None,
+    clock: Optional[Callable[[], float]] = None,
+) -> List[str]:
+    """Delete the ``available`` network interfaces of ``functions``, waiting up to
+    ``wait_seconds`` for those still attached to come free.
+
+    Call it once the stack is deleted. An interface Lambda is still releasing is
+    attached (``in-use``) until Lambda detaches it; it is never forced, and one
+    still attached at the deadline is a finding, as is an interface that would
+    not delete. ``wait_seconds=0`` makes one pass. Returns the findings, each
+    also logged. Never raises.
+    """
+    if not functions:
+        return []
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + wait_seconds
+    findings: List[str] = []
+    deleted: List[str] = []
+    announced = False
+    while True:
+        try:
+            enis = _named_enis(ec2, functions)
+        except Exception as e:  # noqa: BLE001 - reported, the delete is done
+            finding = f"network interfaces of {stack_name}'s functions not read: {e}"
+            logger.warning(finding)
+            return findings + [finding]
+        attached = []
+        for eni in enis:
+            eni_id = eni.get("NetworkInterfaceId") or ""
+            if eni.get("Status") != "available":
+                attached.append(eni)
+                continue
+            try:
+                ec2.delete_network_interface(NetworkInterfaceId=eni_id)
+            except Exception as e:  # noqa: BLE001 - reported per interface
+                if "InvalidNetworkInterfaceID.NotFound" in str(e):
+                    continue  # Lambda deleted it first
+                if not any(eni_id in f for f in findings):
+                    finding = f"network interface {eni_id} not deleted: {e}"
+                    logger.warning(finding)
+                    findings.append(finding)
+                continue
+            deleted.append(eni_id)
+            logger.info(
+                f"Deleted the network interface Lambda left behind: {eni_id} "
+                f"({eni.get('Description')})"
+            )
+        if not attached or clock() >= deadline:
+            break
+        if not announced:
+            logger.info(
+                f"Waiting up to {wait_seconds // 60} minutes for Lambda to release "
+                f"{len(attached)} network interface(s) of {stack_name}'s functions "
+                "in the VPC, so that none is left behind"
+            )
+            announced = True
+        sleep(poll_seconds)
+    if attached:
+        ids = ", ".join(sorted(e.get("NetworkInterfaceId") or "" for e in attached))
+        finding = (
+            f"network interface(s) of {stack_name}'s functions still attached after "
+            f"{wait_seconds // 60} minutes, so not deleted: {ids}. An interface is "
+            "shared by every function in the account on the same subnet and "
+            "security groups, so one another deployment's functions still use stays "
+            "attached until they are gone too; see 'Network interfaces after a "
+            "delete' in docs/deployment-private-network.md"
+        )
+        logger.warning(finding)
+        findings.append(finding)
+    if deleted:
+        logger.info(
+            f"Deleted {len(deleted)} network interface(s) of {stack_name}'s functions"
+        )
+    return findings

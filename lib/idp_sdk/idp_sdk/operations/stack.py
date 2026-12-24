@@ -275,6 +275,7 @@ class StackOperation:
                 stack_id=result.get("stack_id"),
                 error=result.get("error"),
                 cleanup_result=cleanup_result,
+                warnings=list(result.get("warnings") or []),
             )
 
         except Exception as e:

@@ -1746,7 +1746,7 @@ Delete an IDP CloudFormation stack.
 - `force_delete_all` (bool, optional): Force delete all retained resources after deletion (default: False)
 - `wait` (bool, optional): Wait for deletion to complete (default: True)
 
-**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, and `cleanup_result`
+**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`
 
 Before the delete, any running Glue crawler in the stack or its nested stacks is
 stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
@@ -1770,6 +1770,15 @@ are deleted, and then the blueprints they pinned that are named for the stack an
 that no other project still pins, versions first. Nothing is deleted when the stack
 delete fails or is not waited for. The permissions are listed under
 [`delete`](./idp-cli.md#delete) in the CLI reference.
+
+With `wait`, the network interfaces Lambda left behind for the stack's functions in a
+VPC are deleted too: the functions of the stack and its nested stacks are read before
+the delete, and once the stack is `DELETE_COMPLETE` the interfaces whose description
+names one of them exactly are deleted as each becomes `available`, waiting up to 25
+minutes while one is still attached; after a failed delete, one pass is made without
+waiting (`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one
+that would not delete, is listed in `warnings`. See
+[Network interfaces after a delete](./deployment-private-network.md#network-interfaces-after-a-delete).
 
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
 

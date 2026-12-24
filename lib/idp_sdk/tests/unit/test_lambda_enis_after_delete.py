@@ -1,0 +1,398 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""``delete_stack`` removes the Lambda network interfaces the stack delete leaves.
+
+A stack delete removes each VPC function's role seconds after the function, and
+Lambda releases the function's Hyperplane interface only later, with that role, so
+the interface was left behind (#3071). The functions are read before the delete,
+and only interfaces whose description names one of them exactly are touched.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from idp_sdk._core import lambda_enis
+from idp_sdk._core import stack as stack_mod
+from idp_sdk._core.lambda_enis import release_stack_enis, stack_functions
+
+pytestmark = pytest.mark.unit
+
+UUID = "0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7"
+
+
+class _ClientError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class FakeCfn:
+    """list_stack_resources over a tree, paginated one resource per page."""
+
+    def __init__(self, tree: Dict[str, List[Dict[str, str]]], broken=()):
+        self.tree = tree
+        self.broken = set(broken)
+        self.calls: List[str] = []
+
+    def list_stack_resources(self, StackName: str, NextToken: Optional[str] = None):  # noqa: N803
+        self.calls.append(f"list:{StackName}")
+        if StackName in self.broken:
+            raise _ClientError("AccessDenied")
+        resources = self.tree.get(StackName, [])
+        index = int(NextToken or 0)
+        page: Dict[str, Any] = {"StackResourceSummaries": resources[index : index + 1]}
+        if index + 1 < len(resources):
+            page["NextToken"] = str(index + 1)
+        return page
+
+
+def _fn(name: str) -> Dict[str, str]:
+    return {"ResourceType": "AWS::Lambda::Function", "PhysicalResourceId": name}
+
+
+def _nested(arn: str) -> Dict[str, str]:
+    return {"ResourceType": "AWS::CloudFormation::Stack", "PhysicalResourceId": arn}
+
+
+TREE = {
+    "arn:S1": [
+        _fn("S1-ImageBootstrapFunction-AAA"),
+        {"ResourceType": "AWS::IAM::Role", "PhysicalResourceId": "S1-Role"},
+        _nested("arn:S1-PATTERN"),
+    ],
+    "arn:S1-PATTERN": [_fn("S1-PATTERN-OcrFunction-BBB"), _nested("arn:S1-DEEP")],
+    "arn:S1-DEEP": [_fn("S1-DEEP-Fn-CCC")],
+}
+
+
+class FakeEc2:
+    """Interfaces that detach after ``detach_after`` reads, then delete on request.
+
+    ``enis`` maps an id to ``[description, status, reads_until_available]``; a
+    negative count never detaches.
+    """
+
+    def __init__(self, enis: Dict[str, List[Any]], refuse=(), vanish=()):
+        self.enis = {k: list(v) for k, v in enis.items()}
+        self.refuse = set(refuse)
+        self.vanish = set(vanish)
+        self.deleted: List[str] = []
+        self.reads = 0
+
+    def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+        assert Filters == [{"Name": "description", "Values": ["AWS Lambda VPC ENI-*"]}]
+        self.reads += 1
+        out = []
+        for eni_id, state in sorted(self.enis.items()):
+            description, status, left = state
+            if status == "in-use" and left == 0:
+                state[1] = status = "available"
+            elif status == "in-use" and left > 0:
+                state[2] = left - 1
+            out.append(
+                {
+                    "NetworkInterfaceId": eni_id,
+                    "Description": description,
+                    "Status": status,
+                    "InterfaceType": "lambda" if status == "in-use" else "interface",
+                }
+            )
+        # Two pages, so pagination is exercised.
+        half = len(out) // 2
+        if NextToken is None and half:
+            return {"NetworkInterfaces": out[:half], "NextToken": "p2"}
+        return {"NetworkInterfaces": out[half:] if NextToken else out}
+
+    def delete_network_interface(self, NetworkInterfaceId: str) -> None:  # noqa: N803
+        if NetworkInterfaceId in self.refuse:
+            raise _ClientError("UnauthorizedOperation")
+        if NetworkInterfaceId in self.vanish:
+            del self.enis[NetworkInterfaceId]
+            raise _ClientError("InvalidNetworkInterfaceID.NotFound")
+        assert self.enis[NetworkInterfaceId][1] == "available", "forced an attached ENI"
+        del self.enis[NetworkInterfaceId]
+        self.deleted.append(NetworkInterfaceId)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = 0
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.sleeps += 1
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _release(ec2, functions, wait=lambda_enis.DEFAULT_WAIT_SECONDS):
+    clock = Clock()
+    findings = release_stack_enis(
+        ec2, "S1", functions, wait_seconds=wait, sleep=clock.sleep, clock=clock
+    )
+    return findings, clock
+
+
+def test_functions_are_read_from_the_stack_and_every_nested_stack():
+    functions, findings = stack_functions(FakeCfn(TREE), "arn:S1")
+    assert findings == []
+    assert functions == [
+        "S1-ImageBootstrapFunction-AAA",
+        "S1-PATTERN-OcrFunction-BBB",
+        "S1-DEEP-Fn-CCC",
+    ]
+
+
+def test_an_unreadable_nested_stack_is_a_finding_and_the_rest_is_read():
+    functions, findings = stack_functions(
+        FakeCfn(TREE, broken={"arn:S1-PATTERN"}), "arn:S1"
+    )
+    assert functions == ["S1-ImageBootstrapFunction-AAA"]
+    assert len(findings) == 1 and "arn:S1-PATTERN" in findings[0]
+
+
+def test_only_interfaces_naming_a_function_exactly_are_deleted():
+    ec2 = FakeEc2(
+        {
+            "eni-own": ["AWS Lambda VPC ENI-S1-Fn-AAA", "available", 0],
+            "eni-own-uuid": [f"AWS Lambda VPC ENI-S1-Fn-AAA-{UUID}", "available", 0],
+            # Another stack whose name and function name start with this one's.
+            "eni-prefix": ["AWS Lambda VPC ENI-S1-Fn-AAA2", "available", 0],
+            "eni-longer": ["AWS Lambda VPC ENI-S1-Fn-AAA-extra", "available", 0],
+            "eni-other": ["AWS Lambda VPC ENI-S10-Fn-AAA", "available", 0],
+        }
+    )
+    findings, clock = _release(ec2, ["S1-Fn-AAA"])
+    assert findings == []
+    assert sorted(ec2.deleted) == ["eni-own", "eni-own-uuid"]
+    assert set(ec2.enis) == {"eni-prefix", "eni-longer", "eni-other"}
+    assert clock.sleeps == 0
+
+
+def test_an_attached_interface_is_waited_for_and_deleted_once_free():
+    ec2 = FakeEc2({"eni-1": ["AWS Lambda VPC ENI-S1-Fn-AAA", "in-use", 3]})
+    findings, clock = _release(ec2, ["S1-Fn-AAA"])
+    assert findings == []
+    assert ec2.deleted == ["eni-1"]
+    assert 1 <= clock.sleeps <= 4
+
+
+def test_an_interface_lambda_deletes_itself_is_not_a_finding():
+    ec2 = FakeEc2(
+        {"eni-1": ["AWS Lambda VPC ENI-S1-Fn-AAA", "available", 0]}, vanish={"eni-1"}
+    )
+    findings, _ = _release(ec2, ["S1-Fn-AAA"])
+    assert findings == [] and ec2.enis == {}
+
+
+def test_an_interface_still_attached_at_the_deadline_is_reported_not_forced():
+    ec2 = FakeEc2({"eni-1": ["AWS Lambda VPC ENI-S1-Fn-AAA", "in-use", -1]})
+    findings, clock = _release(ec2, ["S1-Fn-AAA"])
+    assert "eni-1" in ec2.enis and ec2.deleted == []
+    assert len(findings) == 1 and "eni-1" in findings[0]
+    assert "still attached" in findings[0]
+    assert clock.now >= lambda_enis.DEFAULT_WAIT_SECONDS
+
+
+def test_a_refused_delete_is_one_finding_and_the_wait_is_not_spent_on_it():
+    ec2 = FakeEc2(
+        {"eni-1": ["AWS Lambda VPC ENI-S1-Fn-AAA", "available", 0]}, refuse={"eni-1"}
+    )
+    findings, clock = _release(ec2, ["S1-Fn-AAA"])
+    assert len(findings) == 1 and "eni-1" in findings[0]
+    assert clock.sleeps == 0
+
+
+def test_a_single_pass_does_not_wait():
+    ec2 = FakeEc2(
+        {
+            "eni-free": ["AWS Lambda VPC ENI-S1-Fn-AAA", "available", 0],
+            "eni-held": ["AWS Lambda VPC ENI-S1-Fn-BBB", "in-use", -1],
+        }
+    )
+    findings, clock = _release(ec2, ["S1-Fn-AAA", "S1-Fn-BBB"], wait=0)
+    assert ec2.deleted == ["eni-free"]
+    assert clock.sleeps == 0
+    assert len(findings) == 1 and "eni-held" in findings[0]
+
+
+def test_no_functions_reads_nothing():
+    ec2 = FakeEc2({})
+    assert _release(ec2, [])[0] == [] and ec2.reads == 0
+
+
+def test_an_unreadable_interface_list_is_a_finding_not_an_error():
+    class Broken:
+        def describe_network_interfaces(self, **kw):
+            raise _ClientError("UnauthorizedOperation")
+
+    findings, _ = _release(Broken(), ["S1-Fn-AAA"])
+    assert len(findings) == 1 and "UnauthorizedOperation" in findings[0]
+
+
+# --- through the real delete_stack -------------------------------------------
+
+
+def _deployer(monkeypatch, delete_status: str, ec2: FakeEc2, in_vpc: bool = True):
+    events: List[str] = []
+    tree = {k: list(v) for k, v in TREE.items()}
+
+    class Cfn(FakeCfn):
+        def describe_stacks(self, StackName: str):  # noqa: N803
+            return {
+                "Stacks": [
+                    {
+                        "StackId": "arn:S1",
+                        "StackStatus": "CREATE_COMPLETE",
+                        "Parameters": [
+                            {
+                                "ParameterKey": "DeployInVPC",
+                                "ParameterValue": "true" if in_vpc else "false",
+                            }
+                        ],
+                    }
+                ]
+            }
+
+        def delete_stack(self, StackName: str) -> None:  # noqa: N803
+            events.append("delete_stack")
+            # Afterwards the root lists its resources as deleted, and they are
+            # still listed by id; the record was taken before this point anyway.
+            self.tree["arn:S1"] = []
+
+    class Glue:
+        def get_crawler(self, Name):  # noqa: N803
+            return {"Crawler": {"State": "READY"}}
+
+    deployer = stack_mod.StackDeployer.__new__(stack_mod.StackDeployer)
+    deployer.region = "us-west-2"
+    deployer.cfn = Cfn(tree)
+    monkeypatch.setattr(deployer, "_stack_exists", lambda *a, **k: True)
+    monkeypatch.setattr(deployer, "_get_stack_buckets", lambda name: [])
+    monkeypatch.setattr(deployer, "_cleanup_additional_resources", lambda sid: None)
+
+    def _wait(name):
+        events.append(f"waited:{delete_status}")
+        return {"stack_name": name, "status": delete_status, "success": True}
+
+    monkeypatch.setattr(deployer, "_wait_for_deletion", _wait)
+    clients = {"ec2": ec2, "glue": Glue()}
+
+    def _client(service, **kw):
+        if service not in clients:
+            raise RuntimeError(f"no {service} client in this test")
+        return clients[service]
+
+    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    clock = Clock()
+    monkeypatch.setattr(lambda_enis.time, "sleep", clock.sleep)
+    monkeypatch.setattr(lambda_enis.time, "monotonic", clock)
+    return deployer, events, clock
+
+
+def _world() -> FakeEc2:
+    return FakeEc2(
+        {
+            "eni-root": [
+                "AWS Lambda VPC ENI-S1-ImageBootstrapFunction-AAA",
+                "in-use",
+                2,
+            ],
+            "eni-nested": [
+                f"AWS Lambda VPC ENI-S1-DEEP-Fn-CCC-{UUID}",
+                "available",
+                0,
+            ],
+            "eni-neighbour": ["AWS Lambda VPC ENI-S1-2-Fn-DDD", "available", 0],
+        }
+    )
+
+
+def test_delete_stack_removes_the_stacks_left_interfaces_after_the_delete(
+    monkeypatch,
+):
+    ec2 = _world()
+    deployer, events, clock = _deployer(monkeypatch, "DELETE_COMPLETE", ec2)
+    result = deployer.delete_stack("S1", wait=True)
+    assert events == ["delete_stack", "waited:DELETE_COMPLETE"]
+    assert sorted(ec2.deleted) == ["eni-nested", "eni-root"]
+    assert set(ec2.enis) == {"eni-neighbour"}
+    assert clock.sleeps >= 1
+    assert not result.get("warnings")
+
+
+def test_a_failed_delete_makes_one_pass_without_waiting(monkeypatch):
+    ec2 = _world()
+    deployer, _events, clock = _deployer(monkeypatch, "DELETE_FAILED", ec2)
+    result = deployer.delete_stack("S1", wait=True)
+    assert ec2.deleted == ["eni-nested"]
+    assert clock.sleeps == 0
+    assert any("eni-root" in w for w in result["warnings"])
+
+
+def test_a_delete_not_waited_for_touches_no_interface_and_says_so(monkeypatch, caplog):
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(monkeypatch, "DELETE_COMPLETE", ec2)
+    with caplog.at_level("WARNING"):
+        deployer.delete_stack("S1", wait=False)
+    assert ec2.reads == 0 and ec2.deleted == []
+    assert any(
+        "Network interfaces after a delete" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_a_stack_outside_a_vpc_is_not_warned_about(monkeypatch, caplog):
+    ec2 = FakeEc2({})
+    deployer, _events, _clock = _deployer(
+        monkeypatch, "DELETE_COMPLETE", ec2, in_vpc=False
+    )
+    with caplog.at_level("WARNING"):
+        deployer.delete_stack("S1", wait=False)
+    assert not any("network interface" in r.getMessage() for r in caplog.records)
+
+
+def test_an_ec2_client_that_cannot_be_built_leaves_the_delete_as_it_was(
+    monkeypatch,
+):
+    deployer, events, _clock = _deployer(monkeypatch, "DELETE_COMPLETE", FakeEc2({}))
+
+    def _client(service, **kw):
+        if service == "ec2":
+            raise RuntimeError("no ec2")
+        return type("G", (), {"get_crawler": lambda self, Name: {"Crawler": {}}})()
+
+    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    result = deployer.delete_stack("S1", wait=True)
+    assert result["status"] == "DELETE_COMPLETE"
+    assert events == ["delete_stack", "waited:DELETE_COMPLETE"]
+
+
+def test_the_sdk_result_carries_the_warnings(monkeypatch):
+    from idp_sdk.operations.stack import StackOperation
+
+    class Client:
+        _region = "us-west-2"
+
+        def _require_stack(self, name):
+            return name
+
+    def _delete_stack(self, stack_name, empty_buckets, wait):
+        return {
+            "stack_name": stack_name,
+            "stack_id": "arn:S1",
+            "status": "DELETE_COMPLETE",
+            "success": True,
+            "warnings": ["network interface eni-1 not deleted: refused"],
+        }
+
+    monkeypatch.setattr(stack_mod.StackDeployer, "__init__", lambda self, region: None)
+    monkeypatch.setattr(stack_mod.StackDeployer, "delete_stack", _delete_stack)
+    result = StackOperation(Client()).delete("S1", wait=True)
+    assert result.success
+    assert result.warnings == ["network interface eni-1 not deleted: refused"]

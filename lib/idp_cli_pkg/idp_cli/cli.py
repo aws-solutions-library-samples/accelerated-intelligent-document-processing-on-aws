@@ -2273,6 +2273,11 @@ def delete(
                     "[yellow]Stack deletion failed, but continuing with force cleanup...[/yellow]"
                 )
 
+        # What the delete could not clean up once the stack was gone, such as a
+        # Lambda network interface still attached after the wait (#3071).
+        for warning in getattr(result, "warnings", None) or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
+
         # Post-deletion cleanup results from --force-delete-all.
         # The SDK already ran cleanup_retained_resources(); we just display the results.
         if force_delete_all:

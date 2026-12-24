@@ -472,6 +472,8 @@ def lambda_manages(eni: Dict[str, Any]) -> bool:
     )
 
 
+# The product copy of this sweep, with the same description pattern and bounds, is
+# idp_sdk/_core/lambda_enis.py, which idp-cli delete uses (#3071); fix both together.
 def sweep_lambda_enis(
     record: StackRecord,
     ec2: Any,

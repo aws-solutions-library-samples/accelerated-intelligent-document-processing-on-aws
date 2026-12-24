@@ -1074,9 +1074,15 @@ class StackDeployer:
         try:
             response = self.cfn.describe_stacks(StackName=stack_name)
             stack_id = response["Stacks"][0]["StackId"]
+            in_vpc = any(
+                p.get("ParameterKey") == "DeployInVPC"
+                and p.get("ParameterValue") == "true"
+                for p in response["Stacks"][0].get("Parameters") or []
+            )
         except Exception as e:
             logger.warning(f"Could not get stack ID: {e}")
             stack_id = stack_name  # Fallback to name
+            in_vpc = False
 
         # Get stack resources to find buckets
         bucket_info = self._get_stack_buckets(stack_name)
@@ -1120,6 +1126,16 @@ class StackDeployer:
         for finding in ti_findings:
             logger.warning(finding)
 
+        # The stack's functions, read now because the stack's resource list is
+        # the record of which network interfaces are its own: Lambda releases a
+        # VPC function's interface after the delete, with a role the delete has
+        # already removed, and the interface is then left behind (#3071).
+        from idp_sdk._core import lambda_enis
+
+        functions, function_findings = lambda_enis.stack_functions(self.cfn, stack_id)
+        for finding in function_findings:
+            logger.warning(finding)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
@@ -1143,6 +1159,7 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+                self._release_lambda_enis(stack_name, functions, result)
 
                 if ti_projects and result.get("status") == "DELETE_COMPLETE":
                     try:
@@ -1174,19 +1191,57 @@ class StackDeployer:
                         f"{stack_name} and their blueprints are left in place: "
                         + ", ".join(p.name for p in ti_projects)
                     )
-            elif ti_projects:
-                logger.warning(
-                    f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
-                    f"Textract Insights project(s) of {stack_name} and their "
-                    "blueprints are left in place: "
-                    + ", ".join(p.name for p in ti_projects)
-                )
+            else:
+                if in_vpc:
+                    logger.warning(
+                        "Not waiting for the delete, so the network interfaces "
+                        f"Lambda releases after it for {stack_name}'s functions "
+                        "may be left behind in the VPC; see 'Network interfaces "
+                        "after a delete' in docs/deployment-private-network.md"
+                    )
+                if ti_projects:
+                    logger.warning(
+                        f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
+                        f"Textract Insights project(s) of {stack_name} and their "
+                        "blueprints are left in place: "
+                        + ", ".join(p.name for p in ti_projects)
+                    )
 
             return result
 
         except Exception as e:
             logger.error(f"Error deleting stack: {e}")
             raise
+
+    def _release_lambda_enis(
+        self, stack_name: str, functions: List[str], result: Dict
+    ) -> None:
+        """Delete the network interfaces Lambda left behind for ``functions``.
+
+        After a complete delete it waits for those still attached to come free
+        (lambda_enis.DEFAULT_WAIT_SECONDS at most, and only while one of them is
+        still there); after a failed one it makes one pass, because functions the
+        stack still holds keep theirs. Findings go to ``result["warnings"]``.
+        Never raises: the stack delete is done either way.
+        """
+        if not functions:
+            return
+        from idp_sdk._core import lambda_enis
+
+        try:
+            ec2 = boto3.client("ec2", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - the stack is deleted
+            logger.warning(f"Lambda network interfaces not checked: {e}")
+            return
+        complete = result.get("status") == "DELETE_COMPLETE"
+        findings = lambda_enis.release_stack_enis(
+            ec2,
+            stack_name,
+            functions,
+            wait_seconds=lambda_enis.DEFAULT_WAIT_SECONDS if complete else 0,
+        )
+        if findings:
+            result.setdefault("warnings", []).extend(findings)
 
     def _get_stack_buckets(self, stack_name: str) -> List[Dict]:
         """

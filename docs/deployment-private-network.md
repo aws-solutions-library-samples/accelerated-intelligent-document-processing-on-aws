@@ -838,6 +838,74 @@ Things to know before relying on it:
   as one measurement, not a bound. Delete the IDP stack, and wait for it to finish,
   before deleting the endpoints stack, the security groups or the subnets: they
   cannot be deleted while an interface Lambda has not released is still in them.
+  `idp-cli delete --wait` also waits for those interfaces after the stack is gone, as
+  [Network interfaces after a delete](#network-interfaces-after-a-delete) describes.
+
+### Network interfaces after a delete
+
+Lambda gives the functions on the same subnets and security groups one shared network
+interface per subnet, and deletes it some time after the last of those functions is
+gone, up to 20 minutes later according to the Lambda Developer Guide. It deletes it
+with the permissions of the execution role of the function that created it, the one
+its description names (`AWS Lambda VPC ENI-<function>`). A CloudFormation stack delete
+deletes each function's role seconds after the function, so when Lambda comes to
+delete the interface the role is already gone, and the interface is left behind as an
+orphaned interface: type `interface`, status `available`. It keeps an address in the
+subnet and keeps the subnet and the security group from being deleted, and nothing
+removes it.
+
+The template cannot keep the roles long enough itself. CloudFormation has no resource
+that waits on delete (`AWS::CloudFormation::WaitCondition` waits only on create), so a
+wait would have to be a Lambda-backed custom resource. That function would be in the
+VPC too, like every function of the solution, and would use the same interfaces, so
+they could not be released until it was deleted, and its role would go with it. A
+function outside the VPC is not an option either: an account can require every
+function to be in a VPC with the `lambda:VpcIds` condition key.
+
+So `idp-cli delete` removes them once the stack is gone. Before the delete it reads
+the name of every function in the stack and its nested stacks. When the delete is
+waited for (`--wait`, which `--force-delete-all` implies) and completes, it then waits
+up to 25 minutes, only while one of those functions' interfaces is still attached, and
+deletes each interface whose description names one of them exactly once it is
+`available`. It never selects an interface by a name prefix, so another stack whose
+name starts with this one's is not touched, and it never detaches one. After a delete
+that fails it makes one pass without waiting. This needs
+`ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`; what it cannot do is
+printed as a warning and does not change the result of the delete.
+
+Two cases are left to you:
+
+- **A delete from the console, or `idp-cli delete` without `--wait`.** Nothing waits,
+  so the interfaces are left behind.
+- **An interface another deployment's functions also use.** Lambda shares an interface
+  among all the functions in the account on the same subnet and security groups, so a
+  second deployment on the same `PrivateSubnetIds` and `LambdaSecurityGroupId` uses the
+  interfaces the first one's functions created. They stay attached until that
+  deployment is deleted too, and are then left behind, because the role that created
+  them went with the first deployment. `idp-cli delete` names any that are still
+  attached when its wait ends. Give each deployment its own Lambda security group to
+  keep their interfaces apart.
+
+To remove what was left, at least 25 minutes after the delete, list the deployment's
+subnets' orphaned interfaces:
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=subnet-id,Values=<subnet-1>,<subnet-2> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-<stack name>-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+Check that the function each description names no longer exists
+(`aws lambda get-function --function-name <name>` answers
+`ResourceNotFoundException`), because the pattern also matches another stack whose name
+starts with this one's, and delete each with
+`aws ec2 delete-network-interface --network-interface-id <id>`.
+
+A Terraform deployment does not need any of this: its module waits before it deletes
+the roles (see
+[Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)).
 
 ### Monaco editor CDN egress (browser-only consideration)
 
