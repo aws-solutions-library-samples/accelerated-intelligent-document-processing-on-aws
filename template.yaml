@@ -15297,10 +15297,9 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Account-principal resource permission for the Function URL. For a caller in
-  # the same account the Lambda guide accepts either this resource policy or the
-  # caller's identity policy; the identity grant (both invoke actions, see
-  # CognitoAuthorizedRole's ChatStreamInvoke) is what authorizes the browser.
+  # Resource permission for the Function URL. Its principal is the account,
+  # which delegates to the account's IAM, so the caller's identity policy decides
+  # (CognitoAuthorizedRole's ChatStreamInvoke, which grants both invoke actions).
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -17224,10 +17223,11 @@ Resources:
         #
         # Both actions are required. The Lambda Developer Guide ("Control access
         # to Lambda function URLs", AWS_IAM auth type) states that a function URL
-        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction, and
-        # function URLs created from October 2025 enforce both. A live check on
-        # an older URL returned 403 for InvokeFunctionUrl alone and 200 for
-        # InvokeFunction alone, so neither action may be dropped.
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. A live check on this stack's URL returned 403
+        # for InvokeFunctionUrl alone and 200 for InvokeFunction alone, so neither
+        # action may be dropped.
         # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:

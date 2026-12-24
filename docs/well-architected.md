@@ -329,8 +329,8 @@ mappings, so group membership plays no part in which role a signed-in user assum
 which is why that role, `CognitoAuthorizedRole`, is held identically by every signed-in
 user, group or no group. It grants **nothing** on the Input and Output buckets, **no**
 `s3:GetObject`, `s3:GetObjectVersion` or `s3:ListBucket` on any bucket at all, and **no**
-KMS action; its two inline policies are `lambda:InvokeFunction` on the chat-streaming
-Function URL and `ssm:GetParameter` on the UI's settings parameter, and
+KMS action; its two inline policies are `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`
+on the chat-streaming function and `ssm:GetParameter` on the UI's settings parameter, and
 `scripts/tests/test_browser_s3_grants.py` fails if an S3 statement returns to it. A
 caller refused `getFileContents` therefore cannot read the object another way: the web UI
 asks `getFileContents`, `getFilePresignedUrl` or `getFilePresignedUrls` for every document

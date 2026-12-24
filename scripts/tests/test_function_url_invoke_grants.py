@@ -24,6 +24,12 @@ These tests read every CloudFormation template found by content
 
 The generated Terraform module is checked for the same property in
 ``terraform/translator/tests/test_offline_templates.py``.
+
+The reach is bounded: a caller is recognised by a reference to the target
+function's logical id in the same template, so a grant written against a
+constructed or wildcard ARN, or held by a role in another template, is not matched
+as a caller. Each of those fails loudly here (a URL with no recognised caller, or a
+target that is not one in-template function) rather than passing.
 """
 
 from __future__ import annotations
@@ -66,7 +72,7 @@ _Loader.add_multi_constructor("!", _construct)
 
 def _relevant_templates() -> list[str]:
     out = subprocess.run(
-        [str(DISCOVER), "cfn"],
+        ["bash", str(DISCOVER), "cfn"],
         cwd=REPO,
         check=True,
         capture_output=True,
