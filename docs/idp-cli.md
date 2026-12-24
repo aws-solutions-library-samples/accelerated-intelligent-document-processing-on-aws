@@ -3676,7 +3676,12 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
    it; anything that could not be read or deleted is left in place and printed as a warning
 
 The project and blueprint handling is the Web UI's (`idp_common.blueprints.profile_delete`),
-run with your AWS credentials. Two of the Web UI's refusals are not applied here: a
+run with your AWS credentials, which therefore need what the Web UI's resolver role has
+for it: `bedrock:GetDataAutomationProject`, `bedrock:DeleteDataAutomationProject`,
+`bedrock:ListBlueprints` and `bedrock:DeleteBlueprint` for a Bedrock Data Automation
+project, or `textract:GetProject`, `textract:DeleteProject`, `textract:ListBlueprints`
+and `textract:DeleteBlueprint` for a Textract Insights project. Without them the profile
+is still deleted, and the project or its blueprints are left in place with a warning. Two of the Web UI's refusals are not applied here: a
 stack-managed profile is deleted after a warning, and a profile that a configuration
 prefix mapping or attribute mapping still names is not refused, so delete or repoint
 such a mapping first. For full details on configuration profiles, see
