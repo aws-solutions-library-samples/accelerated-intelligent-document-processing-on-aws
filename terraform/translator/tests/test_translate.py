@@ -258,6 +258,10 @@ def test_iam_role_splits_policies_and_dependents_wait_for_them(schema):
     # in place (aws_mappers.ROLE_SLEEP_SUFFIX).
     assert 'resource "time_sleep" "r_iam" ' not in out
     assert "create_before_destroy = true" in sleep
+    # Longer than the slowest IAM propagation measured for a new role passed to
+    # Lambda (14.2 s, aws_mappers.ROLE_SLEEP_DURATION), which the provider does not
+    # retry.
+    assert 'create_duration = "20s"' in sleep
     # A function name is required by the provider and absent here.
     assert "function_name = " in fn
 

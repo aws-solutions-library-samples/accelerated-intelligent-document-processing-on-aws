@@ -1243,7 +1243,11 @@ def _awscc_before_rewrite(
     )
 
 
-def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
+def _write_state_backup(
+    directory: Path,
+    state: Dict[str, Any],
+    kind: str = "idp-rewrite-dependencies-backup",
+) -> Path:
     """Write ``state`` to a new file in :func:`state_backup_directory`, readable
     by its owner only: it holds every value in the state."""
     from idp_sdk._core import terraform_deploy as tf
@@ -1251,7 +1255,7 @@ def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
 
     folder = state_backup_directory(directory)
     _private_directory(folder)
-    path = folder / f"idp-rewrite-dependencies-backup-{tm.timestamp()}.tfstate"
+    path = folder / f"{kind}-{tm.timestamp()}.tfstate"
     tf.write_private(path, json.dumps(state, indent=1))
     return path.resolve()
 
@@ -1379,6 +1383,238 @@ class GenaiIdpTerraformMigration:
         )
         return tm.UserLookup(
             exists=True, groups=[g["GroupName"] for g in groups.get("Groups", [])]
+        )
+
+    # -- remove-mcp (before plan) ----------------------------------------------
+
+    def remove_mcp(
+        self,
+        old_terraform_dir: str,
+        terraform_bin: str = "terraform",
+        *,
+        apply: bool = False,
+    ) -> TerraformMigrationStepResult:
+        """Destroy the old deployment's MCP integration, before ``plan``.
+
+        ``plan`` refuses an old state holding upstream's MCP integration
+        (``module.mcp_integration``): its AgentCore gateway is a CloudFormation
+        stack whose custom resource runs on delete, and its OAuth resource server
+        would stay in the adopted user pool, where Cognito refuses the new
+        deployment's resource server of the same identifier. The new deployment
+        creates its own gateway, app clients and resource server with
+        ``EnableMCP=true``.
+
+        Plans a targeted destroy of every ``module.mcp_integration`` instance in
+        ``old_terraform_dir`` (``terraform plan -destroy -target=...``) and refuses
+        the plan when it would delete anything but a delete of a type the migration
+        recreates anyway, or, inside the MCP module, the gateway stack and the
+        resource server. A targeted destroy also destroys what depends on its
+        target: with upstream ``v0.6.9-tf.0`` that is the old deployment's API
+        dispatcher and API Gateway stage, so the old web UI has no API from then on.
+        The result lists those resources. Without ``apply`` that is all it does
+        (the saved plan is removed again). With ``apply`` the old state is saved to a
+        backup file under ``~/.idp-cli/terraform-backups/`` first (never in
+        ``old_terraform_dir``, which is typically a git checkout), the checked plan is applied, and
+        the gateway and the resource server are then looked up: the old gateway
+        manager reports success even when deleting the gateway failed, so the
+        stack's deletion alone does not show the gateway is gone.
+        """
+        from botocore.exceptions import ClientError
+
+        from idp_sdk._core import terraform_deploy as tf
+        from idp_sdk._core import terraform_migrate as tm
+
+        old = tf.TerraformRunner(terraform_bin, Path(old_terraform_dir).resolve())
+        binary = Path(terraform_bin).name
+        state = old.state_pull()
+        modules = tm.mcp_modules(state)
+        if not modules:
+            return TerraformMigrationStepResult(
+                phase="remove-mcp",
+                applied=False,
+                ok=True,
+                notes=[
+                    f"the state in {old.directory} holds no {tm.MCP_MODULE} module, "
+                    "so there is nothing to remove"
+                ],
+            )
+        parts = tm.mcp_parts(state, modules)
+        plan_file = "idp-remove-mcp.tfplan"
+        plan_path = old.directory / plan_file
+        backup: Optional[Path] = None
+        try:
+            old.run(
+                "plan",
+                "-destroy",
+                "-input=false",
+                f"-out={plan_file}",
+                *(f"-target={m}" for m in modules),
+            )
+            destroy = old.show_plan(plan_file)
+            problems, deleted, outside = tm.mcp_destroy_problems(destroy, modules)
+            details: Dict[str, Any] = {
+                "modules": modules,
+                "deletions": deleted,
+                "outsideMcp": outside,
+                "gatewayIds": parts.gateway_ids,
+            }
+            changes = [f"destroy {a}" for a in deleted]
+            notes: List[str] = []
+            if outside:
+                types = sorted({a.rsplit(".", 2)[-2] for a in outside})
+                notes.append(
+                    f"{len(outside)} of the {len(deleted)} resources destroyed are "
+                    "outside the MCP module, because they depend on it: "
+                    + ", ".join(outside)
+                    + f" (types {', '.join(types)}). With upstream's configurations "
+                    "these are the old deployment's API (dispatcher, configuration "
+                    "resolver, API Gateway stage), so the old web UI has no API from "
+                    "this step until users move to the new deployment's. Read the "
+                    "list: the command refuses queues, state machines, event rules "
+                    "and event source mappings outside the MCP module, but not a "
+                    "function the processing path might share."
+                )
+            if parts.stacks and not parts.gateway_ids:
+                notes.append(
+                    f"the state records no {tm.MCP_GATEWAY_OUTPUT} output for the "
+                    "gateway stack, so this command cannot check that the AgentCore "
+                    "gateway is deleted; look it up afterwards with `aws "
+                    "bedrock-agentcore-control list-gateways` (it is named "
+                    "<prefix>-<suffix>-api-analytics-gateway)"
+                )
+            if problems or not apply:
+                return TerraformMigrationStepResult(
+                    phase="remove-mcp",
+                    applied=False,
+                    ok=not problems,
+                    changes=changes,
+                    findings=problems,
+                    notes=notes,
+                    details=details,
+                )
+            # Never inside the old root configuration, which is typically a git
+            # checkout, while the state holds the deployment's secret values.
+            backup = _write_state_backup(
+                old.directory, state, "old-state-backup-before-remove-mcp"
+            )
+            old.apply_plan(plan_file)
+        finally:
+            plan_path.unlink(missing_ok=True)
+
+        findings: List[str] = []
+        left = tm.mcp_modules(old.state_pull())
+        if left:
+            findings.append(f"the old state still holds {', '.join(left)}")
+        # The lookups below use this client's credentials and Region, which are not
+        # necessarily the old configuration's providers'. In another account or
+        # Region every lookup answers "not found", which would read as deleted, so
+        # they run only when the gateway stack's ARN puts it in this account and
+        # Region and every resource server's pool id is in this Region. With no
+        # stack ARN recorded the account cannot be confirmed, so nothing is looked
+        # up and the result says so.
+        account = self._boto("sts").get_caller_identity()["Account"]
+        region = self._region()
+        located = [arn.split(":") for arn in parts.stack_arns]
+        elsewhere = sorted(
+            {
+                f"account {p[4]} in {p[3]}" if len(p) > 4 else "an unreadable stack id"
+                for p in located
+                if len(p) <= 4 or (p[3], p[4]) != (region, account)
+            }
+            | {
+                f"a user pool in {pool.split('_', 1)[0]}"
+                for pool, _ in parts.resource_servers
+                if pool.split("_", 1)[0] != region
+            }
+        )
+        if (parts.gateway_ids or parts.resource_servers) and not located:
+            elsewhere.append("an account the old state does not record")
+        if elsewhere:
+            lookups = [
+                f"`aws bedrock-agentcore-control get-gateway --gateway-identifier {g}`"
+                for g in parts.gateway_ids
+            ] + [
+                f"`aws cognito-idp describe-resource-server --user-pool-id {pool} "
+                f"--identifier {ident}`"
+                for pool, ident in parts.resource_servers
+            ]
+            findings.append(
+                f"the old MCP integration is in {', '.join(elsewhere)}, and this "
+                f"command's credentials and Region are account {account} in "
+                f"{region}, so whether the gateway and the resource server are gone "
+                "was not checked. A second run cannot check either, because the "
+                "destroy has removed them from the old state. With credentials for "
+                "the old deployment's account and Region, run "
+                + (
+                    " and ".join(lookups)
+                    if lookups
+                    else "`aws bedrock-agentcore-control list-gateways`"
+                )
+                + "; each should answer not found"
+            )
+            parts.gateway_ids, parts.resource_servers = [], []
+        if parts.stacks and not parts.gateway_ids and not elsewhere:
+            findings.append(
+                "the old state recorded no gateway id, so whether the AgentCore "
+                "gateway was deleted is unchecked: run `aws bedrock-agentcore-control "
+                "list-gateways` and delete a leftover "
+                "<prefix>-<suffix>-api-analytics-gateway (its targets first)"
+            )
+        agentcore = self._boto("bedrock-agentcore-control")
+        for gateway in parts.gateway_ids:
+            try:
+                agentcore.get_gateway(gatewayIdentifier=gateway)
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                findings.append(f"cannot read the old AgentCore gateway {gateway}: {e}")
+                continue
+            findings.append(
+                f"the old AgentCore gateway {gateway} still exists (upstream's gateway "
+                "manager reports success when deleting it fails). Delete its targets "
+                "(`aws bedrock-agentcore-control list-gateway-targets` and "
+                "`delete-gateway-target`), then the gateway (`delete-gateway "
+                f"--gateway-identifier {gateway}`). It does not collide with the new "
+                "deployment's gateway, but nothing would manage it."
+            )
+        cognito = self._boto("cognito-idp")
+        for pool, identifier in parts.resource_servers:
+            try:
+                cognito.describe_resource_server(UserPoolId=pool, Identifier=identifier)
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                findings.append(
+                    f"cannot read the resource server {identifier} in the user pool "
+                    f"{pool}: {e}"
+                )
+                continue
+            findings.append(
+                f"the resource server {identifier} is still in the user pool {pool}; "
+                "the new deployment's apply would fail creating its own"
+            )
+        notes.append(
+            f"Save the old state again before `plan`: `{binary} state pull > "
+            "../old-idp.tfstate` in the old deployment's directory, the file `plan "
+            "--old-state` reads."
+        )
+        return TerraformMigrationStepResult(
+            phase="remove-mcp",
+            applied=True,
+            ok=not findings,
+            changes=changes,
+            findings=findings,
+            notes=notes,
+            back_out=[
+                f"{binary} apply  # in {old.directory}: creates a new gateway, app "
+                "clients and resource server, with new values"
+            ],
+            backup_path=str(backup),
+            details=details,
         )
 
     # -- plan ---------------------------------------------------------------
@@ -1555,9 +1791,12 @@ class GenaiIdpTerraformMigration:
         noncurrent version, older than the rule is a finding unless its kind is in
         ``accept_expiry``. So is a rule whose period cannot be evaluated, a
         lifecycle configuration whose bucket cannot be resolved, and a module
-        directory that cannot be read. The result's notes say what was not
-        checked. Reads only (``ListObjectsV2``, ``GetBucketVersioning`` and, for a
-        versioned bucket, ``ListObjectVersions`` over every version).
+        directory that cannot be read. A rule whose filter names one literal key
+        prefix is compared with the objects under that prefix only (each bucket
+        row's ``prefixRules``); any other filter counts for the whole bucket. The
+        result's notes say what was not checked. Reads only (``ListObjectsV2``,
+        ``GetBucketVersioning`` and, for a versioned bucket, ``ListObjectVersions``
+        over every version).
         """
         from idp_sdk._core import terraform_migrate as tm
 
