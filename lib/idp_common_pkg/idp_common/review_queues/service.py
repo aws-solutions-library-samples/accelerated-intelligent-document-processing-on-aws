@@ -1285,7 +1285,7 @@ class ReviewQueueService:
         for priority in sorted(tiers, reverse=True):
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
-                candidates.extend(self._claimable_peek(caller, r))
+                candidates.extend(self._claimable_peek(caller, r, now_ms))
             # Oldest first, except that an item the caller just released goes behind
             # the others: Release keeps its enqueue time, so it would be next again.
             candidates.sort(
@@ -1314,7 +1314,7 @@ class ReviewQueueService:
         return ClaimNextResult(item=None, reason="CONTENDED" if saw_open else "EMPTY")
 
     def _claimable_peek(
-        self, caller: CallerContext, ref: QueueRef
+        self, caller: CallerContext, ref: QueueRef, now_ms: int
     ) -> list[ReviewItemRecord]:
         """A queue's oldest open items within the caller's scope, for Claim next.
 
@@ -1322,6 +1322,7 @@ class ReviewQueueService:
         claim; the queue is read past the items left out, a bounded number of pages.
         """
         found: list[ReviewItemRecord] = []
+        released: list[ReviewItemRecord] = []
         start: Optional[dict] = None
         for page in range(CLAIM_NEXT_MAX_PAGES):
             # The first read is the peek itself, so a queue whose oldest items are
@@ -1331,10 +1332,18 @@ class ReviewQueueService:
             items, start = self.store.query_queue(
                 ref, open_only=True, limit=limit, start_key=start
             )
-            found.extend(i for i in items if self._sees(caller, i))
+            for item in items:
+                if not self._sees(caller, item):
+                    continue
+                # An item the caller just released is not counted towards the peek,
+                # so the queue is read on past a run of them to an item they did not.
+                if self._recently_released_by(caller, item, now_ms):
+                    released.append(item)
+                else:
+                    found.append(item)
             if len(found) >= CLAIM_NEXT_TIER_PEEK or not start:
                 break
-        return found[:CLAIM_NEXT_TIER_PEEK]
+        return (found + released)[:CLAIM_NEXT_TIER_PEEK]
 
     @staticmethod
     def _recently_released_by(

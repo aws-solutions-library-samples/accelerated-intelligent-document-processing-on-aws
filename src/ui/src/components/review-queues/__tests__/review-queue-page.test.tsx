@@ -476,6 +476,36 @@ describe('Load more', () => {
     expect(itemsTable().findRowSelectionArea(2)!.find('input')!.getElement()).toHaveProperty('checked', true);
   });
 
+  it('keeps an item a poll pushed off a full first page', async () => {
+    const item = (key: string, at: string) => ({ ...firstPage().items[0], objectKey: key, cycleId: key, enqueuedAt: at });
+    const full = Array.from({ length: 100 }, (_, n) =>
+      item(`in/a${String(n).padStart(3, '0')}.pdf`, `2026-10-22T00:${String(n % 60).padStart(2, '0')}:00.000Z`),
+    );
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1' ? { items: [], nextToken: null } : { items: full, nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 25);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const pages = () => itemsTable().findPagination()!.findPageNumbers().length;
+    expect(pages()).toBe(4);
+
+    // An older item arrives at the front, so the last of the first page moves to page 2.
+    fetchQueueItems.mockResolvedValue({
+      items: [item('in/moved.pdf', '2026-10-21T00:00:00.000Z'), ...full.slice(0, 99)],
+      nextToken: 'pt1',
+    });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // 101 items: the one pushed off the first page is still listed.
+    expect(pages()).toBe(5);
+  });
+
   it('skips a poll tick while a read is still running', async () => {
     await loadTwoPages();
     let answer: (value: unknown) => void = () => undefined;

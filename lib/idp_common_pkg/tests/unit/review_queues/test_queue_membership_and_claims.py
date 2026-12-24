@@ -196,6 +196,22 @@ class TestNextItem:
         second = service.claim_next(_annotator())
         assert second.item is not None and second.item.object_key == "new.pdf"
 
+    def test_next_item_reads_past_a_run_of_items_the_caller_released(
+        self, directory, review_table
+    ):
+        service = _service(directory, review_table)
+        base = int(time.time() * 1000) - 60_000
+        for n in range(6):
+            _seed_at(service, f"d{n}.pdf", "listed", base + n)
+        # Release the five oldest, one after another: more than the peek holds.
+        for _ in range(5):
+            got = service.claim_next(_annotator())
+            assert got.item is not None
+            service.release(_annotator(), got.item.object_key, "0" * 21, "Out of time")
+
+        sixth = service.claim_next(_annotator())
+        assert sixth.item is not None and sixth.item.object_key == "d5.pdf"
+
     def test_a_released_item_is_still_offered_when_it_is_the_only_one(
         self, directory, review_table
     ):

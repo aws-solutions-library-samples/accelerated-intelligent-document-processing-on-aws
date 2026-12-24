@@ -539,8 +539,13 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         if (mode === 'poll' && pages > 1) {
           // Replace the first page and keep the later pages, and their token, as shown.
           const fresh = firstPageIds.current;
-          // A later page's item stays; one of the old first page stays only if it is still there.
-          const stays = (id: string) => fresh.has(id) || !previousFirst.has(id);
+          // A later page's item stays. One of the old first page stays if it is still
+          // there, or if the first page is full: an item that sorts earlier (a moved or
+          // released item keeps its enqueue time) can push it onto page 2, which the poll
+          // does not read. That keeps a finished item until the next Refresh rather than
+          // dropping one still in the queue, and its selection with it.
+          const firstFull = firstItems.length >= PAGE;
+          const stays = (id: string) => fresh.has(id) || !previousFirst.has(id) || firstFull;
           setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i.id))]);
           setSelected((prev) => prev.filter((sel) => stays(sel.id)));
           setError(null);
