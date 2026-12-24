@@ -756,6 +756,22 @@ def test_validate_show_merged_prints_the_merged_configuration():
 
 
 @pytest.mark.unit
+def test_validate_show_merged_prints_configuration_text_as_written():
+    """A description holding `[/INST]` and longer than a terminal line loads back
+    unchanged: Rich would raise on the unmatched tag and re-wrap the YAML (#3045)."""
+    description = "Use [bold] and [/INST] here. " + "x" * 250 + " end"
+    config = f"classes:\n  - name: invoice\n    description: '{description.strip()}'\n"
+    with write_config(config) as runner:
+        result = runner.invoke(
+            cli, ["config-validate", "--config-file", "config.yaml", "--show-merged"]
+        )
+    assert result.exit_code == 0, result.output
+    dump = result.output.split("Merged configuration:", 1)[1].split("-" * 60, 1)[1]
+    merged = yaml.safe_load(dump)
+    assert merged["classes"][0]["description"] == description.strip()
+
+
+@pytest.mark.unit
 def test_validate_rejects_a_missing_file_before_it_starts():
     """click's `exists=True` answers this, and exit 2 is the usage-error code."""
     result = CliRunner().invoke(

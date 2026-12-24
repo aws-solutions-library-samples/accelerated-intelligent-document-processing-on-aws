@@ -562,7 +562,7 @@ class TestDisplayResults:
         """A batch id, object key or status holding brackets is not read as markup.
 
         `[red]x` lost its first word, and `[/INST]` raised `MarkupError`, which the
-        search reported as a failed search (#3014).
+        search reported as a failed search (#3045).
         """
         with mock_aws():
             searcher, _ = build_searcher(monkeypatch)

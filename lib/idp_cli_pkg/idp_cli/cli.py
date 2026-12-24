@@ -6390,9 +6390,9 @@ def config_validate(
                     sort_keys=False,
                     allow_unicode=True,
                 )
-                # Configuration text (prompts, rule text) holds brackets, which
-                # Rich would read as markup: printed as written.
-                console.print(merged_yaml, markup=False)
+                # Configuration text (prompts, rule text) holds brackets and long
+                # lines, which Rich would read as markup and re-wrap: written raw.
+                emit_raw(merged_yaml)
 
         else:
             console.print("[red]✗ Validation failed[/red]")
