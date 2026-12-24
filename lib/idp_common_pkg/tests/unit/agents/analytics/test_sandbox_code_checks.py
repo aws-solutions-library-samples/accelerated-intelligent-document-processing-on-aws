@@ -1262,7 +1262,7 @@ class TestEveryListEntryIsEnforced:
             (f"df.to_csv({kw}=p)", "to_csv() of a path other than")
             for kw in sorted(sandbox_code_checks.PATH_KEYWORDS)
         ] + [
-            (f"df.{n}('to_clipboard')", f"{n}() with a function")
+            (f"df.{n}('to_clipboard')", f"{n}() with an argument that is neither")
             for n in sorted(sandbox_code_checks.AGGREGATION_CALLS)
         ]
         assert _misses(cases) == []

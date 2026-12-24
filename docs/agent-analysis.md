@@ -169,7 +169,7 @@ The analytics agent has access to four specialized tools:
   analysis needs: it may import only those modules and a listed set of their
   submodules (such as `matplotlib.pyplot`, `numpy.random` and `scipy.stats`), and may
   reach into a module only through a listed path, so a module's internals and the
-  modules it imported (`pandas.io`, `numpy.lib`, `numpy.ctypeslib`) are refused
+  modules it imported are refused
   however they are spelled. It may read and write only literal file names in the
   working directory with a data or image suffix (`.csv`, `.json`, `.png`, ...), and
   pandas' `agg`, `apply`, `transform` and `aggfunc=` take a function or a name such

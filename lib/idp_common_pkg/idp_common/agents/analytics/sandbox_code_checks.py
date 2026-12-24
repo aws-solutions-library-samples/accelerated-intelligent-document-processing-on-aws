@@ -75,7 +75,9 @@ on any route it accepts to a process, native, import, lookup, deserialisation or
 file function. The walk follows modules, not classes or instances. The standard
 library, pandas, numpy and SciPy are always walked; matplotlib and seaborn only
 where the test environment installs them. A library version in the sandbox that
-adds a route under a new name is not covered until that name is added.
+adds a route under a new name is not covered until that name is added, and the
+standard-library half of :data:`REFUSED_MODULE_NAMES` follows the interpreter that
+runs this check, which need not be the session's.
 """
 
 from __future__ import annotations
@@ -290,7 +292,8 @@ DYNAMIC_NAMES = frozenset(
     }
 )
 
-#: Functions that open a file by the path given as their first argument, besides the
+#: Functions that open a file or a URL by the path given as their first argument,
+#: besides the
 #: readers. Their first argument must be a literal file name in the working
 #: directory, and they may only be called, not passed around.
 PATH_OPENERS = frozenset(
@@ -1228,8 +1231,9 @@ def _aggregation_refusals(node: ast.Call, name: str, ctx: _Context) -> list[str]
     if all(_aggregation_spec_ok(s, ctx) for s in specs):
         return []
     return [
-        f"{name}() with a function that is neither a callable nor one of "
-        + ", ".join(sorted(AGGREGATION_NAMES))
+        f"{name}() with an argument that is neither a function named in the code nor "
+        "a literal aggregation name. pandas' agg, apply and transform take a function "
+        "or one of " + ", ".join(sorted(AGGREGATION_NAMES))
     ]
 
 
