@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -159,6 +160,10 @@ CLAIM_NEXT_MAX_PAGES = 10
 #: The most pages one queue listing reads to fill a page, when the items it reads
 #: are outside the caller's scope.
 LIST_MAX_PAGES = 10
+#: How long a container trusts a queue's ``QueueProfileIndex`` ready mark before
+#: reading it again: the sweeper removes the mark when it finds an item without the
+#: key (one a release without the index wrote, after a rollback).
+PROFILE_INDEX_READY_TTL_S = 300
 #: An item the caller released (Release) this recently is offered to them by Claim next
 #: only after every other candidate, so Next item does not hand it straight back.
 RECENT_RELEASE_MS = 15 * 60_000
@@ -489,9 +494,10 @@ class ReviewQueueService:
         self.document_service = document_service
         self.configuration_of = configuration_of
         self.retention_days = retention_days
-        #: Queues whose ``QueueProfileIndex`` reads are usable. Once ready, a queue
-        #: stays ready: items written since carry their ``QueueProfilePK``.
-        self._profile_index_ready: set[str] = set()
+        #: Queues whose ``QueueProfileIndex`` reads are usable, with when the mark
+        #: was read; re-read after ``PROFILE_INDEX_READY_TTL_S``, because the sweeper
+        #: removes a mark when it finds an item without the key.
+        self._profile_index_ready: dict[str, float] = {}
 
     # --------------------------------------------------------------- helpers
 
@@ -750,14 +756,17 @@ class ReviewQueueService:
     def _profile_index_usable(self, queue: str, client: Any = None) -> bool:
         """Whether ``QueueProfileIndex`` holds every OPEN and CLAIMED item of
         ``queue``: the sweeper has been through the queue and marked it ready."""
-        if queue in self._profile_index_ready:
+        seen = self._profile_index_ready.get(queue)
+        now = time.monotonic()
+        if seen is not None and now - seen < PROFILE_INDEX_READY_TTL_S:
             return True
         try:
             if self.store.queue_profile_index_ready(queue, client=client):
-                self._profile_index_ready.add(queue)
+                self._profile_index_ready[queue] = now
                 return True
         except Exception:  # noqa: BLE001 — the bounded read still answers
             logger.warning("event=review_profile_index_state_failed", exc_info=True)
+        self._profile_index_ready.pop(queue, None)
         return False
 
     def _scoped_profiles(

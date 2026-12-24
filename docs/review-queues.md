@@ -305,7 +305,9 @@ and a queue's list find them however many items of other profiles are ahead of t
 After an upgrade from 0.7.0 or earlier that holds only once the review-queue sweeper
 has indexed the items already waiting (it runs every five minutes, a few thousand
 items per run); until then a list for a scoped user reads a bounded number of other
-profiles' items, as before, and can come back short with more to load.
+profiles' items, as before, and can come back short with more to load. After a
+rollback to an earlier release and an update forward again, the sweeper finds the
+items the earlier release wrote and indexes them in the same way.
 
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item

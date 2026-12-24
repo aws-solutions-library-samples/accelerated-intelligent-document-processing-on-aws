@@ -1218,7 +1218,8 @@ _LIB = "lib/idp_common_pkg/idp_common/"
 #: pool id comes from and added it.
 #:
 #: Where each takes its pool id from, as read when it was pinned: ``mcp_access`` and
-#: ``annotators.cognito_account`` / ``annotator_emails`` from a ``user_pool_id``
+#: ``annotators.cognito_account`` / ``annotator_emails`` / ``cognito_groups_lookup``
+#: and ``_group_members`` (behind ``annotator_candidates``) from a ``user_pool_id``
 #: argument; ``mcp_credentials`` from ``services.user_pool_id``, which its handlers
 #: fill from ``USER_POOL_ID``; the two ``EXEMPT_WITHOUT_POOL_ID`` sites from library
 #: code reading ``USER_POOL_ID``.
@@ -1234,6 +1235,11 @@ PINNED_LIBRARY_COGNITO_CALLS = frozenset(
             "cognito-idp:AdminListGroupsForUser",
             _LIB + "review_queues/annotators.py",
             "cognito_user_lookup",
+        ),
+        (
+            "cognito-idp:AdminListGroupsForUser",
+            _LIB + "review_queues/annotators.py",
+            "cognito_groups_lookup",
         ),
         (
             "cognito-idp:CreateUserPoolClient",
@@ -1258,9 +1264,19 @@ PINNED_LIBRARY_COGNITO_CALLS = frozenset(
             "cognito_user_lookup",
         ),
         (
+            "cognito-idp:ListUsers",
+            _LIB + "review_queues/annotators.py",
+            "cognito_groups_lookup",
+        ),
+        (
             "cognito-idp:ListUsersInGroup",
             _LIB + "notifications/recipients.py",
             "list_group_members",
+        ),
+        (
+            "cognito-idp:ListUsersInGroup",
+            _LIB + "review_queues/annotators.py",
+            "_group_members",
         ),
         (
             "cognito-idp:ListUsersInGroup",

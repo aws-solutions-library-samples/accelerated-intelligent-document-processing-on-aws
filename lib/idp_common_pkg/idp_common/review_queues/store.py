@@ -531,6 +531,9 @@ class ReviewStore:
                     ready.add(str(row["SK"])[2:])
         return ready
 
+    def unmark_queue_profile_index_ready(self, queue: str) -> None:
+        self.client.delete_item(keys.profile_index_queue_key(queue))
+
     def mark_queue_profile_index_ready(self, queue: str, *, now_iso: str) -> None:
         self.client.put_item(
             {**keys.profile_index_queue_key(queue), "ReadyAt": now_iso}

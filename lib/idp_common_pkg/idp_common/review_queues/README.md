@@ -844,7 +844,10 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   (`ReviewStore.profile_index_queryable`), because a stack update can complete while
   DynamoDB is still building the index over the table's items and refuses every
   read of it until then. Readiness is per queue so that a queue defined later is read
-  by the sweeper before its scoped reads use the index. A read of the index that
+  by the sweeper before its scoped reads use the index. The sweeper's spare pages
+  re-read the ready queues in turn: one holding an item without the key (written by a
+  release without the index, after a rollback) gets the key and loses its mark until
+  a clean read, and a container re-reads a mark after `PROFILE_INDEX_READY_TTL_S`. A read of the index that
   fails anyway falls back to the bounded read. Until then, and always for Admins and
   unscoped callers, the queue is read in order as follows. A listing that leaves
   items out still pages

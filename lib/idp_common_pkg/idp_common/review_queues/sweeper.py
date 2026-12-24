@@ -491,78 +491,108 @@ class ReviewSweeper:
         """Give OPEN and CLAIMED items their ``QueueProfilePK``, queue by queue.
 
         Items written by this release derive the attribute themselves; only those
-        written before ``QueueProfileIndex`` existed lack it. Every queue (the
-        registry's and the defined ones) not yet marked ready is read in id order, a
-        bounded number of pages per run, resuming where the last run stopped. A queue
-        whose whole read updated no item is marked ready (``QPINDEX`` / ``Q#<id>``)
-        once DynamoDB answers a query of the index; one whose read updated items is
-        read again on a later run, to confirm none was written meanwhile without the
-        key. A scoped read of a queue uses the index only once the queue is ready, so
-        a queue defined later, or one whose items arrived before the index, is read
-        the bounded way until this has been through it.
+        written before ``QueueProfileIndex`` existed, or by an earlier release the
+        stack was rolled back to, lack it. Every queue (the registry's and the
+        defined ones) not yet marked ready is read first, in id order, a bounded
+        number of pages per run, resuming where the last run stopped. A queue whose
+        whole read updated no item is marked ready (``QPINDEX`` / ``Q#<id>``) once
+        DynamoDB answers a query of the index; one whose read updated items is read
+        again on a later run, to confirm none was written meanwhile without the key.
+
+        The pages a run has left then re-read the ready queues in turn (``Verify*``
+        in the state row). A ready queue whose read finds an item without the key,
+        which only a release without the index can have written, gives it the key
+        and loses its mark, so its scoped reads go back to the bounded read until a
+        clean read marks it again. ``QPROF#`` rows are kept deliberately: a profile
+        with no item left costs one empty read.
         """
         try:
             ready = self.store.profile_index_ready_queues()
-            queues = sorted(
-                (
-                    {
-                        QueueRef.from_partition(str(row.get("SK", ""))).queue
-                        for row in self.store.list_registry()
-                        if str(row.get("SK", "")).startswith("Q#")
-                    }
-                    | {d.id for d in self.store.queue_defs.list(fresh=True)}
-                )
-                - ready
-            )
-            if not queues:
-                return
+            known = {
+                QueueRef.from_partition(str(row.get("SK", ""))).queue
+                for row in self.store.list_registry()
+                if str(row.get("SK", "")).startswith("Q#")
+            } | {d.id for d in self.store.queue_defs.list(fresh=True)}
             state = dict(self.store.profile_index_state())
-            current = state.get("Queue")
-            index, start, updated = 0, None, 0
-            if current is not None:
-                index = next(
-                    (i for i, q in enumerate(queues) if q >= current), len(queues)
+            budget = {"pages": 0}
+            unready = sorted(known - ready)
+            finished, position = self._profile_index_walk(
+                unready, state, "", report, stop_at, budget, verify=False
+            )
+            out = dict(position)
+            if finished:
+                _, vposition = self._profile_index_walk(
+                    sorted(known & ready),
+                    state,
+                    "Verify",
+                    report,
+                    stop_at,
+                    budget,
+                    verify=True,
                 )
-                if index < len(queues) and queues[index] == current:
-                    start = (
-                        json.loads(state["StartKey"]) if state.get("StartKey") else None
-                    )
-                    updated = int(state.get("Updated") or 0)
-            queryable: Optional[bool] = None
-            pages = 0
-            while index < len(queues):
-                if pages >= BACKFILL_MAX_PAGES or self._now_ms() >= stop_at:
-                    self.store.put_profile_index_state(
-                        {
-                            "Queue": queues[index],
-                            "Updated": updated,
-                            **({"StartKey": json.dumps(start)} if start else {}),
-                        }
-                    )
-                    return
-                count, start = self.store.backfill_queue_profile_page(
-                    queues[index], start_key=start, limit=BACKFILL_PAGE
-                )
-                pages += 1
-                updated += count
-                report.profile_index_backfilled += count
-                if start:
-                    continue
-                if not updated:
-                    if queryable is None:
-                        queryable = self.store.profile_index_queryable()
-                    if queryable:
-                        # Ready once DynamoDB has built the index, which can still
-                        # be running after the stack update.
-                        self.store.mark_queue_profile_index_ready(
-                            queues[index], now_iso=_iso(self.clock())
-                        )
-                        logger.info("event=review_profile_index_queue_ready")
-                    else:
-                        logger.info("event=review_profile_index_building")
-                index, updated = index + 1, 0
-            # The pass reached the end: the next run starts from the first queue
-            # still not ready.
-            self.store.put_profile_index_state({})
+                out.update(vposition)
+            else:
+                out.update({k: v for k, v in state.items() if k.startswith("Verify")})
+            self.store.put_profile_index_state(out)
         except Exception:  # noqa: BLE001 — the pass never stops the sweep
             logger.warning("event=review_profile_index_backfill_failed", exc_info=True)
+
+    def _profile_index_walk(
+        self,
+        queues: list[str],
+        state: dict[str, Any],
+        prefix: str,
+        report: SweepReport,
+        stop_at: int,
+        budget: dict[str, int],
+        *,
+        verify: bool,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Read ``queues`` from the position ``state`` records under ``prefix``.
+
+        Returns whether the walk reached the end, and the position to record (empty
+        at the end, so the next walk starts again from the first queue). A queue
+        read whole with no update is marked ready, unless ``verify``: then it is
+        ready already, and one read whole with an update loses its mark.
+        """
+        current = state.get(f"{prefix}Queue")
+        index, start, updated = 0, None, 0
+        if current is not None:
+            index = next((i for i, q in enumerate(queues) if q >= current), len(queues))
+            if index < len(queues) and queues[index] == current:
+                raw = state.get(f"{prefix}StartKey")
+                start = json.loads(raw) if raw else None
+                updated = int(state.get(f"{prefix}Updated") or 0)
+        queryable: Optional[bool] = None
+        while index < len(queues):
+            if budget["pages"] >= BACKFILL_MAX_PAGES or self._now_ms() >= stop_at:
+                return False, {
+                    f"{prefix}Queue": queues[index],
+                    f"{prefix}Updated": updated,
+                    **({f"{prefix}StartKey": json.dumps(start)} if start else {}),
+                }
+            count, start = self.store.backfill_queue_profile_page(
+                queues[index], start_key=start, limit=BACKFILL_PAGE
+            )
+            budget["pages"] += 1
+            updated += count
+            report.profile_index_backfilled += count
+            if start:
+                continue
+            if verify and updated:
+                self.store.unmark_queue_profile_index_ready(queues[index])
+                logger.warning("event=review_profile_index_queue_unmarked")
+            elif not verify and not updated:
+                if queryable is None:
+                    queryable = self.store.profile_index_queryable()
+                if queryable:
+                    # Ready once DynamoDB has built the index, which can still be
+                    # running after the stack update.
+                    self.store.mark_queue_profile_index_ready(
+                        queues[index], now_iso=_iso(self.clock())
+                    )
+                    logger.info("event=review_profile_index_queue_ready")
+                else:
+                    logger.info("event=review_profile_index_building")
+            index, updated = index + 1, 0
+        return True, {}

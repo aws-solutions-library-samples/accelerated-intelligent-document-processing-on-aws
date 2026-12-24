@@ -360,6 +360,43 @@ class TestTheSweeperBackfill:
         assert _keys(page) == ["late.pdf"]
 
 
+class TestAReadyQueueIsReadAgain:
+    """After a rollback to a release without the index, items arrive without the
+    key in a queue already marked ready; the sweeper finds them and the mark goes."""
+
+    def test_an_item_without_the_key_in_a_ready_queue_is_found_and_fixed(
+        self, service, monkeypatch
+    ):
+        monkeypatch.setattr(service_module, "PROFILE_INDEX_READY_TTL_S", 0)
+        _ready(service)
+        _seed_legacy(service, "rolled-back.pdf", "profile-a")
+        sweeper = _sweeper(service)
+        far = int(time.time() * 1000) + 600_000
+        report = SweepReport()
+        sweeper._backfill_profile_index(report, far)
+        assert report.profile_index_backfilled == 1
+        assert "first" not in service.store.profile_index_ready_queues()
+        # The mark is read again, so the scoped read is the bounded one meanwhile.
+        page = service.list_queue_items(
+            SCOPED, FIRST, claimable=False, limit=10, cursor=None
+        )
+        assert _keys(page) == ["rolled-back.pdf"]
+        sweeper._backfill_profile_index(SweepReport(), far)
+        assert "first" in service.store.profile_index_ready_queues()
+        page = service.list_queue_items(
+            SCOPED, FIRST, claimable=False, limit=10, cursor=None
+        )
+        assert _keys(page) == ["rolled-back.pdf"]
+
+    def test_a_clean_ready_queue_keeps_its_mark(self, service):
+        _ready(service)
+        _seed(service, "a.pdf", "profile-a")
+        _sweeper(service)._backfill_profile_index(
+            SweepReport(), int(time.time() * 1000) + 600_000
+        )
+        assert _all_ready(service)
+
+
 class TestTheWritePath:
     def test_an_item_written_open_lists_its_profile_first(self, service):
         record = _record("w.pdf", "profile-w")
