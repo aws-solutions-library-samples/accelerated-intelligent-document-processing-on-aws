@@ -132,7 +132,9 @@ class TestAnAuthorCannotChangeRouting:
         with caplog.at_level("WARNING"), pytest.raises(PermissionError):
             _save({"routing": _routing()}, "Author")
 
-        (record,) = [r for r in caplog.records if "routing rules" in r.getMessage()]
+        (record,) = [
+            r for r in caplog.records if "Admin-only settings" in r.getMessage()
+        ]
         assert record.levelname == "WARNING"
         assert "Rejecting" in record.getMessage()
         assert record.exc_info is None
@@ -154,7 +156,7 @@ class TestAnAuthorCannotChangeRouting:
             stack.handle_update_custom_configuration(
                 {"routing": _routing(), "saveAsVersion": True},
                 version=PROFILE,
-                write_guard=index._routing_write_guard(False),
+                write_guard=index._admin_settings_write_guard(False),
             )
         assert _stored_routing(stack) == RoutingConfig()
 

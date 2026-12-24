@@ -37,10 +37,13 @@ and :func:`is_test_run_document_key` is the document half alone, for the writers
 of a document's evaluation baseline, which refuse a run's document to every role
 with :data:`TEST_RUN_BASELINE_REFUSAL`.
 
-This module reads one item per document (``GetItem`` on ``PK = doc#<key>``,
-``SK = none``), projected to the profile attributes. It deliberately does not walk
-key prefixes the way the object-read path's ``document_scope`` does: every caller
-here names a document by its own key, never an object underneath it.
+This module reads one item per key it is given (``GetItem`` on ``PK = doc#<key>``,
+``SK = none``), projected to the profile attributes, and does not walk key prefixes
+itself the way the object-read path's ``document_scope`` does. Most callers here
+name a document by its own key. The knowledge-base resolver is the exception: it
+walks a cited object's key prefixes longest-first and calls
+:func:`tracked_config_version` once per candidate, memoised across the answer's
+citations, so a key handed in need not be a tracked document.
 """
 
 from __future__ import annotations
