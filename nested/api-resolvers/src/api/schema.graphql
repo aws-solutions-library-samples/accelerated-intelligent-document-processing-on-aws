@@ -334,6 +334,10 @@ type User @aws_cognito_user_pools {
   # The tenants this user may choose between, when the identity provider's claim
   # grants two or more and TenantSelection is UserSelect. Absent otherwise.
   eligibleTenants: [String]
+  # Whether the user holds the Annotator role: the Annotator persona, or membership
+  # of the Annotator group whatever their persona (the highest role they hold).
+  # Returned by listUsers only, and absent when the group could not be read.
+  isAnnotator: Boolean
 }
 
 type UserList @aws_cognito_user_pools {

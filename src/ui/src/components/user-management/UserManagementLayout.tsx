@@ -37,6 +37,7 @@ import {
 } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { useFormatters } from '../../i18n/format';
+import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
 
@@ -63,7 +64,7 @@ const messages = defineMessages<{
   testSetsLabel: {
     id: 'userManagement.testSets.label',
     defaultMessage: 'Assigned test sets',
-    description: 'Label of the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+    description: 'Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
   },
   testSetsLabelOptional: {
     id: 'userManagement.testSets.labelOptional',
@@ -81,7 +82,7 @@ const messages = defineMessages<{
     id: 'userManagement.testSets.editDescription',
     defaultMessage:
       'Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.',
-    description: 'Help text under the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+    description: 'Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
   },
   testSetsNoneNote: {
     id: 'userManagement.testSets.noneNote',
@@ -172,6 +173,9 @@ interface User {
   // Set when an identity provider (idp) or entitlement push (api) granted the scope.
   scopeSource?: string | null;
   scopeTenant?: string | null;
+  // Whether the user holds the Annotator role (persona or group membership). Absent when
+  // listUsers could not read the group. See testSetScopeApplies.
+  isAnnotator?: boolean | null;
 }
 
 const UserManagementLayout = (): React.JSX.Element => {
@@ -411,7 +415,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditScopeTestSets(currentTestSets.map((v) => ({ label: v, value: v })));
     setShowEditScopeModal(true);
     fetchVersions();
-    if (user.persona === 'Annotator') loadTestSets();
+    if (testSetScopeApplies(user)) loadTestSets();
   };
 
   const saveEditScope = async () => {
@@ -424,15 +428,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     try {
       const client = generateClient();
       const allowedConfigVersions = editScopeVersions.length > 0 ? editScopeVersions.map((opt) => opt.value) : null;
-      // Only send the test-set axis for Annotators: the resolver treats an
+      // Only send the test-set axis when it applies (the user holds Annotator): the resolver treats an
       // argument's *presence* as "change this axis", so sending null for a
-      // non-annotator would clear a scope that was never shown.
+      // user it does not apply to would clear a scope that was never shown.
       // The config-profile axis is sent only when an Admin owns it: its presence
       // means "change this axis", which the server refuses under external grants.
       const variables: Record<string, unknown> = externalGrants
         ? { userId: editingUser.userId }
         : { userId: editingUser.userId, allowedConfigVersions };
-      if (editingUser.persona === 'Annotator') {
+      if (testSetScopeApplies(editingUser)) {
         variables.allowedTestSets = editScopeTestSets.length > 0 ? editScopeTestSets.map((opt) => opt.value) : null;
       }
       logger.debug('Updating user scope:', variables);
@@ -610,9 +614,9 @@ const UserManagementLayout = (): React.JSX.Element => {
       id: 'allowedTestSets',
       header: 'Test Set Scope',
       cell: (item: User) => {
-        // Only meaningful for Annotators; for every other role the axis is unused,
+        // Only meaningful for a user who holds Annotator; for every other role the axis is unused,
         // and rendering "All test sets" would wrongly imply they can annotate.
-        if (item.persona !== 'Annotator') {
+        if (!testSetScopeApplies(item)) {
           return (
             <Box color="text-body-secondary">
               <em>—</em>
@@ -883,11 +887,18 @@ const UserManagementLayout = (): React.JSX.Element => {
                   deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
-              {editingUser?.persona === 'Annotator' && (
+              {/* Shown to anyone holding Annotator; the no-test-set note below stays
+                  Annotator-only, because it says the user works only the Production
+                  queues that list them, which is not true of a higher role. */}
+              {editingUser && testSetScopeApplies(editingUser) && (
                 <FormField
                   label={intl.formatMessage(messages.testSetsLabel)}
                   description={intl.formatMessage(messages.testSetsEditDescription)}
-                  constraintText={editScopeTestSets.length === 0 ? intl.formatMessage(messages.testSetsNoneNote) : undefined}
+                  constraintText={
+                    editScopeTestSets.length === 0 && editingUser.persona === 'Annotator'
+                      ? intl.formatMessage(messages.testSetsNoneNote)
+                      : undefined
+                  }
                 >
                   <Multiselect
                     selectedOptions={editScopeTestSets}

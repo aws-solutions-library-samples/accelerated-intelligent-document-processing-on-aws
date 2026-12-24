@@ -138,7 +138,10 @@ most of it for you. Upload a few dozen of your documents to Test Studio, and the
 drafts the correct answers, ranks them worst-first, tells you how many to check, and saves
 the checked answers as a test set. From then on it scores every change field by field, and
 you decide what counts as a match for each field. See
-[Measure with ground truth](idp-fundamentals/index.md#4-measure-with-ground-truth).
+[Measure with ground truth](idp-fundamentals/index.md#4-measure-with-ground-truth), and
+[Measure, Tune, Re-measure](measure-tune-remeasure.md) for the loop step by step: pin
+what you measure, change one setting, and tell a real difference between two runs from
+run-to-run variation.
 
 Where to look first depends on your documents:
 
@@ -154,7 +157,8 @@ Where to look first depends on your documents:
 - **Business rules:** see [Rule Validation](idp-fundamentals/rule-validation.md).
 
 [Benchmarks by Problem Set](benchmark-guidance/index.md) has the measured trade-offs for
-each option and a recommended setup to start from.
+each option, and a [decision table](benchmark-guidance/index.md#choosing-a-configuration)
+that maps a kind of document to a configuration to start from.
 [Configuration guidance](benchmarking/config-guidance.md) has more on each option, and
 [Configuration Best Practices](idp-configuration-best-practices.md) covers prompt and schema
 design.
