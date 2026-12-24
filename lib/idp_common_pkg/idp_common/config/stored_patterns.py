@@ -139,25 +139,44 @@ def _label(node: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, Any]]:
-    """Every pattern value in ``node``, with where it is, empty ones excluded."""
+def _walk(
+    node: Any,
+    path: str,
+    label: Optional[str],
+    scope: Tuple[str, ...] = (),
+    in_list: bool = False,
+    unnamed: bool = False,
+) -> Iterator[Tuple[str, Any]]:
+    """Every pattern value in ``node``, with where it is, empty ones excluded.
+
+    Each value comes with its owner: the top-level key and the chain of entry
+    names down to it (``("classes", "Invoice", "Summary")``), plus its key.
+    Naming the entry rather than its position means inserting or reordering
+    named entries does not change the owner. A list entry with no name has no
+    such identity, so a pattern under one is owned by its path instead, which
+    does change when an earlier entry is removed.
+    """
     if isinstance(node, dict):
-        label = _label(node) or label
+        own = _label(node)
+        if own:
+            scope = scope + (own,)
+        elif in_list:
+            unnamed = True
+        label = own or label
         for key, value in node.items():
             child = f"{path}.{key}" if path else str(key)
+            child_scope = scope if scope else (str(key),)
             is_schema_key = key in SCHEMA_PATTERN_KEYS
             if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
                 if value is not None and value != "":
                     where = f"{child} (on '{label}')" if label else child
-                    # The entry is named by its label rather than its position,
-                    # so inserting or reordering entries does not move it.
-                    owner = (label, key) if label else (child, key)
-                    yield where, (owner, value)
+                    owner = (child,) if unnamed or not scope else scope
+                    yield where, ((owner, key), value)
                 continue
-            yield from _walk(value, child, label)
+            yield from _walk(value, child, label, child_scope, False, unnamed)
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            yield from _walk(value, f"{path}[{index}]", label)
+            yield from _walk(value, f"{path}[{index}]", label, scope, True, unnamed)
 
 
 def stored_pattern_values(*configs: Any) -> List[Any]:

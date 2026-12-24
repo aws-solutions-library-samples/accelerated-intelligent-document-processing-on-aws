@@ -234,7 +234,8 @@ def test_pattern_refusals_names_every_bad_pattern_and_only_those():
 def test_a_pattern_already_stored_is_not_refused():
     config = _policies(BAD["OverflowError"])
     stored = stored_pattern_values({"policy_classes": [config["policy_classes"][1]]})
-    assert stored == [(("Broken", X_AWS_IDP_DOCUMENT_NAME_REGEX), BAD["OverflowError"])]
+    owner = (("policy_classes", "Broken"), X_AWS_IDP_DOCUMENT_NAME_REGEX)
+    assert stored == [(owner, BAD["OverflowError"])]
     assert pattern_refusals(config, stored) == []
     assert len(pattern_refusals(config)) == 1
 
@@ -256,6 +257,50 @@ def test_a_stored_pattern_on_another_entry_or_key_is_refused():
     # Reordering the entries keeps each one's own pattern carried forward.
     reordered = {"policy_classes": list(reversed(_policies(bad)["policy_classes"]))}
     assert pattern_refusals(reordered, stored) == []
+
+
+def _class(name: str, **extra) -> dict:
+    return {X_AWS_IDP_DOCUMENT_TYPE: name, **extra}
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        pytest.param(
+            {"classes": [_class("A", **{X_AWS_IDP_PAGE_TYPES: [
+                {"name": "Summary", X_AWS_IDP_PAGE_CONTENT_REGEX: "X"}]})]},
+            {"classes": [_class("B", **{X_AWS_IDP_PAGE_TYPES: [
+                {"name": "Summary", X_AWS_IDP_PAGE_CONTENT_REGEX: "X"}]})]},
+            id="same page type name on another class",
+        ),
+        pytest.param(
+            {"classes": [_class("Invoice", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: "X"})]},
+            {"policy_classes": [_policy("Invoice", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: "X"})]},
+            id="policy class named like a class",
+        ),
+        pytest.param(
+            {"classes": [_class("C", **{X_AWS_IDP_PAGE_CONTENT_REGEX: "X"})]},
+            {"classes": [_class("C", **{X_AWS_IDP_PAGE_TYPES: [
+                {X_AWS_IDP_PAGE_CONTENT_REGEX: "X"}]})]},
+            id="unnamed page type under the class that stores it",
+        ),
+    ],
+)  # fmt: skip
+def test_an_entry_is_named_by_its_whole_scope(stored, written):
+    """The owner is the top-level list and every name down to the entry, so a
+    same-named entry elsewhere does not inherit a stored pattern."""
+    bad = BAD["OverflowError"]
+
+    def with_bad(node):
+        if isinstance(node, dict):
+            return {k: (bad if v == "X" else with_bad(v)) for k, v in node.items()}
+        if isinstance(node, list):
+            return [with_bad(v) for v in node]
+        return node
+
+    already = stored_pattern_values(with_bad(stored))
+    assert len(pattern_refusals(with_bad(written), already)) == 1
+    assert pattern_refusals(with_bad(stored), already) == []
 
 
 def test_a_legacy_key_name_holding_a_schema_is_not_read_as_a_pattern():
