@@ -86,11 +86,16 @@ NON_FILTERABLE_KEYS = ("document_id", "page_ids")
 
 #: Sections embedded at once. Each is one Bedrock call per embedded page.
 EMBED_WORKERS = 8
-#: Seconds a document's embedding may take. It runs inside the classification
-#: step's 900-second budget, so past this the store gives up (keeping the
-#: document's previous vectors) rather than risk the step's own timeout. At the
-#: measured ~1 s per call and 8 at a time, this is about 2,000 embedded pages.
+#: The most seconds a document's embedding may take. It runs inside the
+#: classification step's 900-second budget, so the store also stops
+#: :data:`INVOCATION_MARGIN_SECONDS` before the invocation's own deadline when the
+#: caller passes its remaining time, and gives up (keeping the document's previous
+#: vectors) rather than let the step time out and lose its classification. At the
+#: measured ~1 s per call and 8 at a time, 240 s is about 2,000 embedded pages.
 EMBED_BUDGET_SECONDS = 240
+#: Seconds left for the rest of the classification step (the write, the delete of
+#: stale keys, persisting the document) when embedding stops early.
+INVOCATION_MARGIN_SECONDS = 90
 #: Vectors per PutVectors or DeleteVectors call (the service limit).
 BATCH_SIZE = 500
 #: Results per QueryVectors page (the service limit).
@@ -385,6 +390,7 @@ def build_section_records(
     cfg: "SectionVectorsConfig",
     embedder: SectionEmbedder,
     expires_at: int,
+    budget_seconds: float = EMBED_BUDGET_SECONDS,
 ) -> List[Dict[str, Any]]:
     """One PutVectors record per section of ``document`` that has an image.
 
@@ -399,12 +405,12 @@ def build_section_records(
         for section in document.sections or []
     ]
     sections = [(section, page_ids) for section, page_ids in sections if page_ids]
-    deadline = time.monotonic() + EMBED_BUDGET_SECONDS
+    deadline = time.monotonic() + budget_seconds
 
     def embed(page_ids: List[str]) -> Optional[List[float]]:
         if time.monotonic() > deadline:
             raise TimeoutError(
-                f"embedding the sections took more than {EMBED_BUDGET_SECONDS} s; "
+                f"embedding the sections took more than {budget_seconds:.0f} s; "
                 "no section vector of this document was replaced"
             )
         return embedder.embed_section(document, page_ids, cfg)
@@ -452,8 +458,13 @@ def write_document_sections(
     client: Any = None,
     embedder: Optional[SectionEmbedder] = None,
     tracking_table: Any = None,
+    remaining_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Store ``document``'s section vectors, replacing any it already had.
+
+    ``remaining_seconds`` is the calling invocation's remaining time; embedding then
+    stops :data:`INVOCATION_MARGIN_SECONDS` before it, and is not started at all when
+    that leaves nothing.
 
     Returns ``{"written": n, "deleted": m, "metering": {...}}``. Does nothing (and
     returns ``written: 0``) when the profile has not enabled it or the stack has no
@@ -471,11 +482,23 @@ def write_document_sections(
             "deployed without SectionVectorSearch, so no section vectors are stored"
         )
         return result
+    budget = float(EMBED_BUDGET_SECONDS)
+    if remaining_seconds is not None:
+        budget = min(budget, float(remaining_seconds) - INVOCATION_MARGIN_SECONDS)
+    if budget <= 0:
+        raise TimeoutError(
+            "too little of the invocation is left to embed the sections; no "
+            "section vector of this document was replaced"
+        )
     embedder = embedder or SectionEmbedder()
     object_key = document.input_key or document.id
     try:
         records = build_section_records(
-            document, cfg, embedder, tracked_expiry(object_key, tracking_table)
+            document,
+            cfg,
+            embedder,
+            tracked_expiry(object_key, tracking_table),
+            budget_seconds=budget,
         )
     finally:
         result["metering"] = embedder.metering
@@ -608,7 +631,9 @@ def sweep_expired(
 WRITE_FAILURE_METRIC = "SectionVectorWriteFailures"
 
 
-def store_after_classification(document: "Document", config: Any) -> Dict[str, Any]:
+def store_after_classification(
+    document: "Document", config: Any, remaining_seconds: Optional[float] = None
+) -> Dict[str, Any]:
     """Store ``document``'s section vectors if its profile asks; return the metering.
 
     Called by the classification step once the document's sections are final. A
@@ -625,7 +650,9 @@ def store_after_classification(document: "Document", config: Any) -> Dict[str, A
         return {}
     embedder = SectionEmbedder()
     try:
-        result = write_document_sections(document, cfg, embedder=embedder)
+        result = write_document_sections(
+            document, cfg, embedder=embedder, remaining_seconds=remaining_seconds
+        )
         if result["written"] or result["deleted"]:
             logger.info(
                 "Section vectors for %s: %d written, %d stale deleted",

@@ -200,6 +200,34 @@ class TestWrite:
             _write(_doc(sections=(("1", "Letter", ["1"]),)), client)
         assert client.vectors == before
 
+    def test_too_little_invocation_time_left_stores_nothing_and_keeps_vectors(self):
+        client = FakeS3Vectors()
+        _write(_doc(), client)
+        before = dict(client.vectors)
+        embedder = FakeEmbedder()
+        with pytest.raises(TimeoutError):
+            sv.write_document_sections(
+                _doc(sections=(("1", "Letter", ["1"]),)),
+                ON,
+                arn=ARN,
+                client=client,
+                embedder=embedder,
+                tracking_table=_Table(),
+                remaining_seconds=sv.INVOCATION_MARGIN_SECONDS - 1,
+            )
+        assert client.vectors == before and embedder.calls == 0
+        # With time to spare the store runs as usual.
+        result = sv.write_document_sections(
+            _doc(),
+            ON,
+            arn=ARN,
+            client=client,
+            embedder=FakeEmbedder(),
+            tracking_table=_Table(),
+            remaining_seconds=800,
+        )
+        assert result["written"] == 2
+
     def test_more_sections_than_one_batch(self):
         sections = tuple((str(i), "Form", [str(i)]) for i in range(1, 651))
         client = FakeS3Vectors()

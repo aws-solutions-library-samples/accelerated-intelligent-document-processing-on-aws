@@ -119,8 +119,10 @@ rules and DynamoDB TTL, which do not pass through the delete path. Its vectors c
 the same expiry: a search never returns them after it, and a daily sweep
 (`SectionVectorSweepFunction`) deletes them.
 
-Disabling `SectionVectorSearch` on a stack deletes the bucket, the index and every
-vector in it. Deleting the stack does the same.
+Disabling `SectionVectorSearch` on a CloudFormation stack deletes the bucket, the
+index and every vector in it. Deleting the stack does the same. A Terraform
+deployment treats both as stateful, so `idp-cli deploy --terraform` refuses a plan
+that would destroy or replace them until you allow it explicitly.
 
 ## Encryption and permissions
 
@@ -169,8 +171,9 @@ variable. See [Terraform Deployment](terraform.md).
 The embedding runs in the classification step, after the sections are decided,
 eight sections at a time. A page took about one second to embed when measured, so a
 document adds roughly one second per eight embedded pages: a few seconds for a
-typical packet. Embedding is given at most 240 seconds per document, inside the
-step's 900-second limit. A document that would take longer (on the order of 2,000
+typical packet. Embedding is given at most 240 seconds per document, and stops
+90 seconds before the classification invocation's own 900-second limit when the
+step has already used most of it. A document that would take longer (on the order of 2,000
 embedded pages) stores no new vectors, keeps any it had, and is processed normally,
 with the failure logged and counted as above.
 

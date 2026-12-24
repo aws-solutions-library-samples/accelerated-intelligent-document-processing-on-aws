@@ -119,7 +119,9 @@ def _handle(event, context):
         # The sections may have been regrouped since the document's vectors were
         # last written, so they are written again here too (#2176).
         document.metering = merge_metering_data(
-            document.metering, section_vectors.store_after_classification(document, config)
+            document.metering, section_vectors.store_after_classification(
+            document, config, remaining_seconds=_remaining_seconds(context)
+        )
         )
 
         # Add Lambda metering for classification skip execution
@@ -242,7 +244,9 @@ def _handle(event, context):
     # Opt-in: store each section's embedding for agent search (#2176). Never fails
     # the document; see section_vectors.store_after_classification.
     document.metering = merge_metering_data(
-        document.metering, section_vectors.store_after_classification(document, config)
+        document.metering, section_vectors.store_after_classification(
+            document, config, remaining_seconds=_remaining_seconds(context)
+        )
     )
     
     # Add Lambda metering for successful classification execution
@@ -264,6 +268,15 @@ def _handle(event, context):
     
     logger.info(f"Response: {json.dumps(response, default=str)}")
     return response
+
+
+def _remaining_seconds(context):
+    """The invocation's remaining time, or None outside Lambda (tests)."""
+    try:
+        millis = context.get_remaining_time_in_millis()
+    except Exception:
+        return None
+    return millis / 1000 if isinstance(millis, (int, float)) else None
 
 
 def _record_transient_attempt(document_service, attempt_start, metering):
