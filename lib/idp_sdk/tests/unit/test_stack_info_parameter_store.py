@@ -67,7 +67,7 @@ OUTPUTS = {
 }
 CFN_TABLE = "cfn-tracking"
 
-EXPECTED_FROM_SSM = {
+SSM_ANSWER = {
     "InputBucket": "ssm-input",
     "OutputBucket": "ssm-output",
     "ConfigurationBucket": "ssm-configuration",
@@ -80,7 +80,7 @@ EXPECTED_FROM_SSM = {
     "HITLTable": "ssm-hitl",
     "SettingsParameter": f"{HOST}-Settings",
 }
-EXPECTED_FROM_CFN = {
+CFN_ANSWER = {
     "InputBucket": "cfn-input",
     "OutputBucket": "cfn-output",
     "ConfigurationBucket": "cfn-configuration",
@@ -172,7 +172,7 @@ def test_a_terraform_host_without_its_label_stack_is_addressable(aws):
     info = StackInfo(HOST, REGION)
     calls = count_cfn_calls(info)
 
-    assert info.get_resources() == EXPECTED_FROM_SSM
+    assert info.get_resources() == SSM_ANSWER
     assert info.source == si.SOURCE_PARAMETER_STORE
     assert calls == {}, "get_resources made a CloudFormation call"
     assert info.validate_stack() is True
@@ -184,7 +184,7 @@ def test_the_contract_is_preferred_to_the_stack_when_both_answer(aws):
     info = StackInfo(HOST, REGION)
     calls = count_cfn_calls(info)
 
-    assert info.get_resources() == EXPECTED_FROM_SSM
+    assert info.get_resources() == SSM_ANSWER
     assert calls == {}
     assert info.validate_stack() is True
 
@@ -199,7 +199,7 @@ def test_a_caller_denied_describe_stacks_still_resolves_and_validates(aws):
     info.cfn = cfn
 
     assert info.validate_stack() is True
-    assert info.get_resources() == EXPECTED_FROM_SSM
+    assert info.get_resources() == SSM_ANSWER
 
 
 def test_a_published_contract_does_not_validate_a_stack_in_a_failed_state(aws):
@@ -259,7 +259,7 @@ def test_a_cloudformation_host_with_an_older_contract_resolves_through_cloudform
     with caplog.at_level(logging.INFO, logger=si.__name__):
         info = StackInfo(HOST, REGION)
         assert info.validate_stack() is True
-        assert info.get_resources() == EXPECTED_FROM_CFN
+        assert info.get_resources() == CFN_ANSWER
     assert info.source == si.SOURCE_CLOUDFORMATION
     assert "contract revision 1" in caplog.text
 
@@ -267,7 +267,7 @@ def test_a_cloudformation_host_with_an_older_contract_resolves_through_cloudform
 def test_a_host_with_no_contract_resolves_through_cloudformation(aws):
     create_stack()
     info = StackInfo(HOST, REGION)
-    assert info.get_resources() == EXPECTED_FROM_CFN
+    assert info.get_resources() == CFN_ANSWER
     assert info.source == si.SOURCE_CLOUDFORMATION
 
 
@@ -276,7 +276,7 @@ def test_a_partial_contract_is_set_aside_whole_and_named(aws, caplog):
     create_stack()
     with caplog.at_level(logging.WARNING, logger=si.__name__):
         resources = StackInfo(HOST, REGION).get_resources()
-    assert resources == EXPECTED_FROM_CFN, "a partial contract was mixed in"
+    assert resources == CFN_ANSWER, "a partial contract was mixed in"
     assert f"/idp/{HOST}/HITLTableName" in caplog.text
 
 
@@ -295,14 +295,14 @@ def test_another_contract_version_resolves_through_cloudformation(aws, version):
             Name=f"/idp/{HOST}/ContractVersion", Value=version, Type="String"
         )
     create_stack()
-    assert StackInfo(HOST, REGION).get_resources() == EXPECTED_FROM_CFN
+    assert StackInfo(HOST, REGION).get_resources() == CFN_ANSWER
 
 
 @pytest.mark.parametrize("revision", ["1", "two"])
 def test_an_older_or_unreadable_revision_resolves_through_cloudformation(aws, revision):
     publish(revision=revision)
     create_stack()
-    assert StackInfo(HOST, REGION).get_resources() == EXPECTED_FROM_CFN
+    assert StackInfo(HOST, REGION).get_resources() == CFN_ANSWER
 
 
 def test_an_unreadable_contract_resolves_through_cloudformation(aws, caplog):
@@ -312,11 +312,11 @@ def test_an_unreadable_contract_resolves_through_cloudformation(aws, caplog):
     info.ssm = MagicMock()
     info.ssm.get_parameters.side_effect = denied("GetParameters")
     with caplog.at_level(logging.INFO, logger=si.__name__):
-        assert info.get_resources() == EXPECTED_FROM_CFN
+        assert info.get_resources() == CFN_ANSWER
     assert "AccessDenied" in caplog.text
 
 
 def test_a_later_revision_still_resolves_through_the_contract(aws):
     """Revisions only add names, so a later one still carries this set."""
     publish(revision="7")
-    assert StackInfo(HOST, REGION).get_resources() == EXPECTED_FROM_SSM
+    assert StackInfo(HOST, REGION).get_resources() == SSM_ANSWER
