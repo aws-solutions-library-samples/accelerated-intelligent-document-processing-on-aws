@@ -141,6 +141,13 @@ _NESTED_URL = re.compile(r"^\./(?P<dir>[^ ]+?)/\.aws-sam/packaged\.yaml$")
 #: ``test_without_a_pool_id_a_group_notice_never_reaches_cognito`` (the Inbox's group
 #: expansion) and ``test_without_a_pool_id_the_review_queue_service_has_no_user_lookup``
 #: (the review queues' assignment-time user lookup).
+#:
+#: The converse is deliberate: a function whose environment has the variable is held
+#: to ``cognito-idp:ListUsersInGroup`` whenever its code can reach the Inbox's group
+#: fan-out, even where no producer addresses a notice to a group today. A missing
+#: grant fails at run time with AccessDenied, which loses the notice; a grant the
+#: function holds and does not yet use costs nothing. The maintainers chose the
+#: grant (0.7.1, #2780).
 EXEMPT_WITHOUT_POOL_ID = frozenset(
     {
         (
