@@ -4111,15 +4111,20 @@ STDERR:
         # List of templates to lint (packaged templates after token replacement)
         templates_to_lint = []
 
-        # In headless or govcloud mode, the main template still contains UI/AppSync/
-        # CloudFront/Cognito resources that will be stripped by the headless/govcloud
-        # transformer later in the publish flow. Linting them here always fails for
-        # GovCloud regions because those resource types don't exist. Skip the main
-        # template and any nested templates that contain headless-stripped resources —
-        # the outer publish flow lints the generated idp-headless.yaml / idp-govcloud.yaml
-        # separately, with region-aware checks.
+        # The GovCloud template, and a headless publish for a GovCloud Region, keep
+        # resource types (CloudFront, AppSync) the transformer strips later in the
+        # publish flow and that do not exist in those Regions, so linting the main
+        # template there always fails and it is skipped. For a headless publish into
+        # a GovCloud Region an idp-headless.yaml already on disk is linted in its
+        # place; it is a previous run's, because the headless template is generated
+        # after this step. A headless publish for a commercial Region (every release
+        # Region publishes with --headless) lints the main and nested templates
+        # exactly as a standard publish does: they are the release's standard
+        # templates.
         main_packaged = ".aws-sam/idp-main.yaml"
-        if self.headless:
+        gov_region = str(self.region or "").startswith("us-gov-")
+        headless_in_gov = self.headless and gov_region
+        if headless_in_gov:
             headless_packaged = ".aws-sam/idp-headless.yaml"
             if os.path.exists(headless_packaged):
                 templates_to_lint.append(("Headless template", headless_packaged))
@@ -4134,10 +4139,11 @@ STDERR:
         elif os.path.exists(main_packaged):
             templates_to_lint.append(("Main template", main_packaged))
 
-        # Nested templates (packaged versions)
-        # In headless mode, skip nested templates that contain resources stripped by the
-        # headless transformer (currently: nested/api-resolvers, which contains AWS::AppSync::*).
-        headless_skip_nested = {"appsync"} if self.headless else set()
+        # Nested templates (packaged versions). A headless publish for a GovCloud
+        # Region skips a nested directory named appsync, which no longer exists
+        # (the stack is nested/api-resolvers; see
+        # test_the_headless_nested_skip_names_a_directory_that_no_longer_exists).
+        headless_skip_nested = {"appsync"} if headless_in_gov else set()
         nested_dir = "nested"
         if os.path.exists(nested_dir):
             for nested_name in os.listdir(nested_dir):

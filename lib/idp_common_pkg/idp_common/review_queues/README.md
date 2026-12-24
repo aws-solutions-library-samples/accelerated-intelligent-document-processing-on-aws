@@ -59,7 +59,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
 | `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
-| `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
+| `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `is_test_studio`, which `send_to_review` uses too (a run's document as `document_scope.is_test_run_document_key` recognises one, or a row in the test-document partition), and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
 | `bulk_models.py` | The bulk contracts: `BulkOutcome` (the per-document outcomes the UI mirrors), `BulkSkipRequest`, `SendToReviewRequest`, the result and job views, and the limits |
 | `bulk_selection.py` | `PendingReviewQuery`: a profile's pending production reviews in a submitted-date range, one paginated `TypeDateIndex` Query filtered by `pending_filter_expression` |
@@ -1292,6 +1292,7 @@ Rows in this table, none with a GSI key:
 | `BRJOB#<jobId>` | `R#<sha256(objectKey)[:32]>` | One document's outcome, put once (`attribute_not_exists(SK)`); the counters move only when the put succeeds |
 | `BRJOBS#U#<reviewerKey>`, `BRJOBS#ALL` | `<createdAt>#<jobId>` | The requester's and the all-jobs (Admin) lists |
 | `BRJOB#ACTIVE` | `LOCK` | The one-running-job lock, with a lease |
+| `BRJOB#REQ#<sha256(reviewerKey\|clientRequestId)[:32]>` | `REQ` | The job a requester's `clientRequestId` created, so the same request sent again returns that job |
 
 A request at or under the inline limit runs in the resolver and is recorded as a
 `SYNC` job; a larger one is an `ASYNC` job advanced by `BulkReviewWorkerFunction` from
@@ -1328,16 +1329,21 @@ more authority than its requester has now. A read that fails defers the step
 The worker reads the status before each page and stops, releasing the lock, so at most
 the page in progress is still skipped. Its start, finish and fail writes are
 conditional on the job still being active, so a cancel is never overwritten.
-`delete_job` deletes a finished job's `META` (conditional on a final status) and its two
-list entries; an active job is refused (`JOB_ACTIVE`). The chunk and result rows are
-unreachable without `META` and expire with it (`ExpiresAfter`), so a job of any size is
-deleted in a bounded number of writes. It then releases the one-running-job lock,
+`delete_job` deletes a finished job's `META` (conditional on a final status), its two
+list entries, every chunk and result row (paginated), and its request-id row; an
+active job is refused (`JOB_ACTIVE`). It also releases the one-running-job lock,
 conditional on this job id, so it frees the lock only if this job still holds it (a
-cancelled job holds it until its worker next runs). A worker whose job is deleted under
-it finds `META` gone at its next result write, which is conditional on `META` existing:
-it takes back the result row it just wrote, raises `BulkJobGone`, releases the lock and
-stops, so at most one more document is skipped after the delete. A worker woken for a
-deleted job releases the lock too.
+cancelled job holds it until its worker next runs). `META` goes first, and every
+counter and progress write is conditional on it, so a worker still finishing the page
+of a cancelled job writes no header back: its next result write fails, it takes back
+the result row it had just put, raises `BulkJobGone`, releases the lock and stops, so
+at most one more document is skipped after the delete. A worker woken for a deleted
+job releases the lock too.
+
+Job ids are random for every submission. A `clientRequestId` maps to the job it created
+through the request-id row, so the same request sent again returns that job while it
+exists; after the job is deleted the same `clientRequestId` starts a new job with no
+rows of the old one.
 
 ## Send to review
 

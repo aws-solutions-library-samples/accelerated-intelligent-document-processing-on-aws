@@ -577,9 +577,22 @@ class _Clock:
     def __init__(self):
         self.now = 1_000.0
         self.sleeps = []
+        self._reads = __import__("threading").local()
 
     def time(self):
+        self._reads.last = self.now
         return self.now
+
+    def last_read(self):
+        """What the calling thread last read from this clock, or None.
+
+        The abort invokes run on worker threads that share this clock, and each
+        invoke double advances it. So ``now`` read by one thread when its invoke
+        starts can already include another thread's latency charged after this
+        thread made its decision from ``time()``; the value the thread decided on is
+        this one.
+        """
+        return getattr(self._reads, "last", None)
 
     def sleep(self, seconds):
         # As time.sleep does: a negative length is an error, not a no-op, so a
@@ -1361,6 +1374,11 @@ def test_a_status_update_that_fails_is_counted_as_a_failure(timed_runs):
     )
 
 
+# Real seconds the abort invokes' doubles are given to answer. They answer at
+# once; this bounds only a test that would otherwise hang.
+_REAL_WAIT_SECONDS = 60
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("read_latency", "waited_for"),
@@ -1374,7 +1392,7 @@ def test_a_status_update_that_fails_is_counted_as_a_failure(timed_runs):
     ],
 )
 def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
-    timed_runs, read_latency, waited_for
+    timed_runs, read_latency, waited_for, monkeypatch
 ):
     """The abort-workflow answers are waited for only inside the budget (#1609).
 
@@ -1385,8 +1403,30 @@ def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
     the fake clock, so the later cases leave less of the budget when the invokes
     begin. Whatever the split, every batch is sent, and the request still ends
     inside the dispatcher's read timeout.
+
+    Two things here are not on the fake clock, and each made this flaky under load.
+    An invoke's start is the time its thread read when it chose to wait for the
+    answer (``_Clock.last_read``), not ``clock.now`` when the double is entered:
+    another worker can charge its own invoke latency to the shared clock between
+    the two, which put a start that was exactly on the bound 0.05s past it. And the
+    module waits for the invokes with a timeout that ``concurrent.futures`` reads
+    as real seconds, computed from the fake clock: under 3s per run that leaves
+    under 3 real seconds for fifteen threads to finish, and an invoke the wait
+    gives up on is reported as "no answer ... in time" rather than as sent without
+    waiting. The doubles answer at once, so the wait is given a real allowance
+    instead; how much of the fake budget the invokes spend is what this asserts.
     """
     index, table, run_ids, install, clock, dispatched, aborted = timed_runs
+    real_wait = index.wait
+    # (timeout the module computed, the fake time it computed it from: this thread's
+    # last read, since the invokes already running advance the clock before the wait)
+    asked = []
+
+    def real_seconds_wait(futures, timeout=None):
+        asked.append((timeout, clock.last_read()))
+        return real_wait(futures, timeout=_REAL_WAIT_SECONDS)
+
+    monkeypatch.setattr(index, "wait", real_seconds_wait)
     stub = install(lambda call, n: 0)
     recording = stub.recording
     get_item = recording.get_item
@@ -1400,7 +1440,7 @@ def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
     invoke = index.lambda_client.invoke.side_effect
 
     def recording_invoke(**kwargs):
-        starts.append((kwargs["InvocationType"], clock.now))
+        starts.append((kwargs["InvocationType"], clock.last_read()))
         return invoke(**kwargs)
 
     index.lambda_client.invoke.side_effect = recording_invoke
@@ -1415,6 +1455,18 @@ def test_every_synchronous_invoke_is_bounded_to_end_before_the_pause(
     pause_starts = (
         started + index.ABORT_WAIT_BUDGET_SECONDS - index.METRICS_START_PAUSE_SECONDS
     )
+    # The asynchronous group is empty here (15 batches, all within the concurrency),
+    # so every invoke's thread read the clock when it chose; a None would mean one
+    # did not, and the bound below could not be checked for it.
+    assert all(at is not None for _, at in starts), starts
+    # The grace the module computed for the wait, which the real allowance above
+    # replaces: until the pause, plus the connect bound.
+    assert [timeout for timeout, _ in asked] == [
+        pytest.approx(
+            max(0.0, pause_starts - now) + index.ABORT_INVOKE_CONNECT_TIMEOUT_SECONDS
+        )
+        for _, now in asked
+    ], asked
     sync = [at for kind, at in starts if kind == "RequestResponse"]
     late = [at for kind, at in starts if kind == "Event"]
     assert set(kind for kind, _ in starts) <= {"RequestResponse", "Event"}

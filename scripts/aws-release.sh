@@ -11,6 +11,12 @@ set -x
 # leaves them out on purpose; a value that is neither an opt-out nor empty is
 # refused, so a typo cannot change what the release contains.
 # Compared lower-cased, as the publisher compares it.
+#
+# --terraform --headless publishes the standard Terraform module and the headless
+# one beside it, each with its versions index and -latest.json pointer, so a
+# Terraform deployment without a web UI, Cognito or knowledge base can use the
+# released module (issue #2296). scripts/release.py checks both pointers in every
+# Region after the publish.
 images_choice=$(printf '%s' "${IDP_SKIP_DOCKERFILE_IMAGES:-}" | tr '[:upper:]' '[:lower:]')
 case "$images_choice" in
 1 | true | yes | y | on)
@@ -27,8 +33,8 @@ case "$images_choice" in
 	;;
 esac
 
-idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region us-west-2 --public --terraform
-idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region us-east-1 --public --terraform
-idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region eu-central-1 --public --terraform
-idp-cli publish --source-dir . --bucket-basename aws-bigdata-blog-replica --prefix artifacts/genai-idp --region ca-central-1 --public --terraform
+idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region us-west-2 --public --terraform --headless
+idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region us-east-1 --public --terraform --headless
+idp-cli publish --source-dir . --bucket-basename aws-ml-blog --prefix artifacts/genai-idp --region eu-central-1 --public --terraform --headless
+idp-cli publish --source-dir . --bucket-basename aws-bigdata-blog-replica --prefix artifacts/genai-idp --region ca-central-1 --public --terraform --headless
 

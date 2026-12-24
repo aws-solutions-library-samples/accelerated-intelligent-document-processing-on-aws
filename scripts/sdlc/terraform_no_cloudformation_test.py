@@ -112,6 +112,21 @@ dispatcher's ``POST <api>/op/<operation>``.
   phases these are; the leftover check also lists the extension's functions,
   repository, HTTP API and log groups, which the host's sweep does not reach.
 
+THE HEADLESS MODULE
+-------------------
+A ``--module-url`` naming the headless module (``idp-terraform-headless-<v>.zip``,
+which every release publishes beside the standard one) runs the same test of
+that module: the deploy, the re-plan, the label check, the document and the
+CloudTrail check, then the teardown, all under the same deny
+(:func:`phases_for`). The headless module has no web UI, Cognito or feature
+platform, so there is no extension to install and no runner: the extension and
+runner phases are left out, and so is the cli-process phase, because the
+Parameter Store host contract it resolves the deployment through is published by
+the feature platform's stack. The host is deployed with the caller's
+``--parameters`` only (asking for the feature platform is refused), and the
+CloudTrail check has no runner role to cover. This is the apply test of the
+headless module that the release validation runs (tier M).
+
 THE ONE-HOUR LIMIT
 ------------------
 Assuming a role from a role session is role chaining, and AWS caps a chained
@@ -135,8 +150,8 @@ WHAT IT DOES NOT COVER
   deploying identity, so the deployment's own roles keep whatever CloudFormation
   access the account gives them; the CloudTrail check on roles named after the
   deployment stands in for that, and finds a call only if one was made.
-* The headless and GovCloud variants, and an upgrade from a module that used
-  ``awscc`` (docs/terraform.md names it as the one exception).
+* The GovCloud variant, an upgrade of the headless module, and an upgrade from a
+  module that used ``awscc`` (docs/terraform.md names it as the one exception).
 * Extensions other than the sample one. The runner refuses two bundled ones
   (``RUNNER_CANNOT_CREATE``), and none of the others is installed here.
 * An update from one published version of an extension to another: CI publishes
@@ -239,6 +254,46 @@ PHASES = (
 #: teardown comes first: its resources are not in the host's state, and the
 #: host's destroy would take away the API and the runner that remove them.
 TEARDOWN_PHASES = ("extension-teardown", "destroy", "sweep", "leftover-check")
+
+#: The module variant this test also deploys (``idp-terraform-headless-<v>.zip``).
+#: The headless module has no web UI, no Cognito and no feature platform (the
+#: headless transform removes the feature platform's nested stack), so it has no
+#: API to install an extension through and no runner: its run is the deploy, the
+#: re-plan, the label check, one document, CloudTrail and the teardown. The
+#: GovCloud variant is not covered.
+HEADLESS = "headless"
+SUPPORTED_VARIANTS = (None, HEADLESS)
+#: The extension's and the runner's phases.
+EXTENSION_PHASES = (
+    "extension-deploy",
+    "extension-replan",
+    "extension-update",
+    "extension-destroy",
+    "runner-install",
+    "runner-uninstall",
+    "extension-teardown",
+)
+
+
+#: The phases that need the host's feature platform: the extension's, and
+#: ``cli-process``, which addresses the deployment by stack name through the
+#: Parameter Store host contract the feature platform's nested stack publishes.
+#: The headless transform removes that stack, so a headless run has none of them.
+FEATURE_PLATFORM_PHASES = (*EXTENSION_PHASES, "cli-process")
+
+
+def phases_for(variant: Optional[str]) -> Tuple[str, ...]:
+    """The phases a run of the module ``variant`` (None for the standard module)
+    runs, in order."""
+    if variant == HEADLESS:
+        return tuple(p for p in PHASES if p not in FEATURE_PLATFORM_PHASES)
+    return PHASES
+
+
+def module_variant(module_url: str) -> Optional[str]:
+    """The variant a module zip URL names, None for the standard module."""
+    return tut.module_coordinates(module_url)[1]
+
 
 #: The host parameters the extension phases need, merged into ``--parameters``.
 HOST_EXTENSION_PARAMETERS = (
@@ -736,12 +791,25 @@ def parse_parameters(text: Optional[str]) -> Dict[str, str]:
     return out
 
 
-def host_parameters(text: Optional[str]) -> str:
+def host_parameters(text: Optional[str], variant: Optional[str] = None) -> str:
     """The host deploy's ``--parameters``: the caller's, with
     :data:`HOST_EXTENSION_PARAMETERS` added. ValueError when the caller sets one of
     those to another value, which would leave the extension phases nothing to
-    test."""
+    test.
+
+    For the headless module, the caller's alone: it has no feature platform to
+    turn on, and ``EnableFeaturePlatform=true`` would make its condition true with
+    the nested stack it gates removed. ValueError when the caller asks for it."""
     pairs = parse_parameters(text)
+    if variant == HEADLESS:
+        for key, value in HOST_EXTENSION_PARAMETERS:
+            given = pairs.get(key)
+            if given is not None and given.lower() == value:
+                raise ValueError(
+                    f"--parameters sets {key}={given}, and the headless module has "
+                    "no feature platform"
+                )
+        return ",".join(f"{k}={v}" for k, v in pairs.items())
     for key, value in HOST_EXTENSION_PARAMETERS:
         given = pairs.get(key)
         if given is not None and given.lower() != value:
@@ -992,6 +1060,7 @@ def summarise(result: Dict[str, Any]) -> str:
     lines.append(
         f"  deployment {result['stackName']} in {result['region']}, module "
         f"{result.get('moduleVersion') or '?'}"
+        + (f" ({result['variant']})" if result.get("variant") else "")
     )
     lines.append(f"  moduleUrl: {result.get('moduleUrl')}")
     lines.append(f"  deploy role: {result.get('deployRoleArn') or '?'}")
@@ -1297,10 +1366,15 @@ class Run(tut.Run):
                 f"--module-url {self.s.module_url!r} does not end in "
                 "idp-terraform[-<variant>]-<version>.zip"
             )
-        if variant is not None:
+        if variant not in SUPPORTED_VARIANTS:
             problems.append(
                 f"the {variant} variant is not covered by this test; it deploys the "
-                "standard module"
+                "standard or the headless module"
+            )
+        if "variant" in self.ctx and self.ctx["variant"] != variant:
+            problems.append(
+                f"the module is the {variant or 'standard'} variant here but "
+                f"{self.ctx['variant'] or 'standard'} in this work directory's run"
             )
         if problems:
             raise PhaseFailed("; ".join(problems))
@@ -1353,6 +1427,7 @@ class Run(tut.Run):
         self.ctx["deployStarted"] = True
         self.ctx["created"] = True
         self.save()
+        parameters = host_parameters(self.s.parameters, self.variant)
         args = [
             "deploy",
             "--terraform",
@@ -1367,12 +1442,14 @@ class Run(tut.Run):
             str(self.dir),
             "--terraform-bin",
             self.s.terraform_bin,
+            # The headless module has no AdminEmail; idp-cli ignores it there.
             "--admin-email",
             self.s.admin_email,
-            # The feature platform and its runner, for the extension phases.
-            "--parameters",
-            host_parameters(self.s.parameters),
         ]
+        if parameters:
+            # The feature platform and its runner, for the extension phases (the
+            # caller's parameters alone for the headless module).
+            args += ["--parameters", parameters]
         started = time.monotonic()
         with self.denied_identity("deploy"):
             code, _ = self.idp_cli(*args, log="deploy.log", check=False)
@@ -1651,7 +1728,9 @@ class Run(tut.Run):
                 )
             time.sleep(CLOUDTRAIL_POLL_SECONDS)
         waited = round((datetime.now(timezone.utc) - marker_at).total_seconds())
-        coverage_problems, coverage = self.runner_coverage()
+        headless = self.variant == HEADLESS
+        # A headless host has no runner, so there is no runner role to cover.
+        coverage_problems, coverage = ([], {}) if headless else self.runner_coverage()
         self.ctx["runnerCoverage"] = coverage
         classified = classify_events(records, self.s.stack_name)
         (self.work / "cloudtrail-events.json").write_text(
@@ -1674,6 +1753,13 @@ class Run(tut.Run):
         problems = cloudtrail_problems(classified) + coverage_problems
         if problems:
             raise PhaseFailed("; ".join(problems))
+        if headless:
+            return (
+                "no CloudFormation or Cloud Control call by the deploy or re-plan "
+                f"sessions or the deployment's roles; "
+                f"{len(classified['probeDenied'])} refused probe call(s), every "
+                f"witness delivered after {waited // 60} min (headless: no runner)"
+            )
         return (
             f"no CloudFormation or Cloud Control call by the deploy, extension or "
             f"runner sessions or the deployment's roles; "
@@ -1737,6 +1823,11 @@ class Run(tut.Run):
         }
 
     # -- the extension -----------------------------------------------------------
+
+    @property
+    def variant(self) -> Optional[str]:
+        """The module variant the URL names: None, or :data:`HEADLESS`."""
+        return module_variant(self.s.module_url)
 
     @property
     def ext_stack(self) -> str:
@@ -2224,7 +2315,10 @@ class Run(tut.Run):
     def emergency_teardown(self) -> None:
         """After a failure: the extension first, then the host (as the upgrade
         driver's teardown)."""
-        if "extension-teardown" not in self.ctx["completed"]:
+        if (
+            "extension-teardown" in phases_for(self.variant)
+            and "extension-teardown" not in self.ctx["completed"]
+        ):
             self._attempt("extension-teardown")
         super().emergency_teardown()
 
@@ -2244,7 +2338,7 @@ class Run(tut.Run):
         failed = False
         stopped = False
         try:
-            for name in PHASES:
+            for name in phases_for(self.variant):
                 if name in self.ctx["completed"] and name != "preflight":
                     continue
                 if name not in TEARDOWN_PHASES and self.past_deadline():
@@ -2285,6 +2379,7 @@ class Run(tut.Run):
             "region": self.s.region,
             "moduleUrl": self.s.module_url,
             "moduleVersion": self.ctx.get("moduleVersion"),
+            "variant": self.variant,
             "deployRoleArn": self.ctx.get("deployRoleArn"),
             "terraformVersion": self.ctx.get("terraformVersion"),
             "startedAt": self.ctx.get("startedAt"),
@@ -2377,10 +2472,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> Settings:
     problems = tut.validate_stack_name(stack)
     if problems:
         p.error("; ".join(problems))
+    variant = module_variant(a.module_url)
     try:
-        host_parameters(a.parameters)
+        host_parameters(a.parameters, variant)
     except ValueError as e:
         p.error(str(e))
+    if a.stop_after and a.stop_after not in phases_for(variant):
+        p.error(f"--stop-after {a.stop_after}: a {variant} run has no such phase")
     work = (
         Path(a.work_dir).expanduser()
         if a.work_dir

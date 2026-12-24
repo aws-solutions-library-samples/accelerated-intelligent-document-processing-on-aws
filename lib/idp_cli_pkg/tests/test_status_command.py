@@ -517,6 +517,9 @@ class TestStatusCommandDocumentId:
             )
 
         assert monitor.call_args.kwargs["document_id"] == "batch-123/doc1.pdf"
+        # No batch id: the monitor's hints would otherwise name
+        # `--batch-id batch-123/doc1.pdf`, which is not found (#3008).
+        assert monitor.call_args.kwargs["batch_id"] is None
 
 
 class TestStatusCommandOptions:

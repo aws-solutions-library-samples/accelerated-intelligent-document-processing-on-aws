@@ -1287,7 +1287,16 @@ CloudTrail returned events of the task role and of a role the run created. Only 
 probe's own calls are expected, and the check waits until CloudTrail has delivered
 those for both services.
 
-What the live test covers is the deploy, the re-plan, the processing of one
+Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
+test deploys that module under the same deny, re-plans it, checks that no label
+stack exists, processes the document and reads CloudTrail, then tears it down. It leaves out the
+extension and runner phases, because the headless module has no web UI, Cognito or
+feature platform to install an extension through, and the run of `idp-cli` by stack
+name, because the Parameter Store host contract it resolves the deployment through is
+published by the feature platform's stack. Release validation runs it against
+each release's headless module.
+
+What the standard module's run covers is the deploy, the re-plan, the processing of one
 document and the sample extension's lifecycle by both routes, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
 evaluation and reporting, the other features and the extension's own page are not
@@ -2339,8 +2348,11 @@ CloudFormation deployment of the same version, but these things differ:
   host value as an `aws_ssm_parameter` data source, which Terraform reads again on
   every plan, so a re-apply picks up a value the host has changed; a stack picks
   it up only on an update that submits its template again.
-- A headless or GovCloud module is published only by a publish that also produced
-  that template variant (`idp-cli publish --terraform --headless --govcloud`). If
+- Each release from 0.7.1 on publishes the headless module to each of its Regions beside the
+  standard one (`idp-cli publish --terraform --headless`), so `idp-cli deploy
+  --terraform --headless` finds `idp-terraform-headless-latest.json` in the release
+  buckets. The GovCloud module is published only by a publish that also produced
+  that template variant (`idp-cli publish --terraform --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that
   variant has not been published there as a module.
 - `aws cloudformation list-stack-resources --stack-name <name>` shows only the label's
@@ -2392,8 +2404,12 @@ CloudFormation deployment of the same version, but these things differ:
   applied with `DeployInVPC=true` into a VPC with private subnets, NAT egress and an
   `execute-api` interface endpoint, in `us-east-1` with Terraform: it re-planned with no
   changes, processed a sample document end to end with the pipeline's functions in the
-  VPC, and was destroyed. The headless and GovCloud modules are validated offline on
-  every pull request, but neither has been applied.
+  VPC, and was destroyed. The headless module has been applied with every
+  `cloudformation:` action denied, re-planned with no changes, processed a sample
+  document end to end and destroyed, in `us-west-2` with Terraform, by `make
+  stacktest-terraform-no-cloudformation`, which release validation runs against each
+  release's headless module. The GovCloud module is validated offline on every pull
+  request but has not been applied.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.

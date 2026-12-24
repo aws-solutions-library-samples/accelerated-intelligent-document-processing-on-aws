@@ -769,6 +769,34 @@ def test_a_reviewer_is_refused_a_test_set_document_on_every_operation(
     assert "Forbidden: reviewer" in caplog.text
 
 
+#: A Test Studio run's document carrying no ``TestSetId``: marked by its
+#: ``SubmissionSource``, or by nothing but its key under a run that has a record.
+_RUN_DOCUMENT_WITHOUT_TEST_SET_ID = ["submission-source", "run-folder"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("marker", _RUN_DOCUMENT_WITHOUT_TEST_SET_ID)
+@pytest.mark.parametrize(
+    "field_name,arguments", _REVIEW_OPERATIONS, ids=[f for f, _ in _REVIEW_OPERATIONS]
+)
+def test_a_reviewer_is_refused_a_run_document_without_a_test_set_id(
+    mod, table, field_name, arguments, marker
+):
+    """Every review operation recognises a run's document as the document reads do,
+    by any of its three markers, not by ``TestSetId`` alone."""
+    if marker == "submission-source":
+        put_doc(table, SubmissionSource="test-studio", HITLReviewOwner="")
+    else:
+        put_doc(table, HITLReviewOwner="")
+        table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+    with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
+        with pytest.raises(
+            PermissionError, match="^Unauthorized: test-set documents are worked by"
+        ):
+            mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
+    worker.assert_not_called()
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "field_name,arguments", _REVIEW_OPERATIONS, ids=[f for f, _ in _REVIEW_OPERATIONS]

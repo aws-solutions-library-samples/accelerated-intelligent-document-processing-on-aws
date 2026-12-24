@@ -1575,7 +1575,11 @@ and refuse the same requests. See
   - `--document-ids`: Comma-separated document IDs
   - `--batch-id`: Batch ID to get all documents from
 - `--force`: Skip confirmation prompt (useful for automation)
-- `--monitor`: Monitor progress until completion
+- `--monitor`: Monitor the documents this reprocess queued until they finish. A
+  document the server refused is not watched, since its status is still that of its
+  previous run. With `--document-ids` there is no batch, so if monitoring stops, the
+  command it prints to check again is `idp-cli status --document-id <id>` for each
+  document
 - `--refresh-interval`: Seconds between status checks (default: 5)
 - `--region`: AWS region (optional)
 

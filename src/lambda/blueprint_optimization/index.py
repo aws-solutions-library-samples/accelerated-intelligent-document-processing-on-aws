@@ -8,6 +8,7 @@ from datetime import datetime
 
 import boto3
 import requests
+from botocore.exceptions import ClientError
 from aws_requests_auth.aws_auth import AWSRequestsAuth
 from idp_common.blueprints.bda_backend import BDABlueprintCreator
 from idp_common.blueprints.service import BlueprintService
@@ -326,15 +327,24 @@ def update_job_status_direct(
             update_expression += ", statusMessage = :status_message"
             expression_attribute_values[":status_message"] = status_message
 
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
         table.update_item(
             Key={"jobId": job_id},
             UpdateExpression=update_expression,
             ExpressionAttributeNames=expression_attribute_names,
             ExpressionAttributeValues=expression_attribute_values,
+            ConditionExpression="attribute_exists(jobId)",
         )
 
         logger.info(f"Updated job {job_id} status to {status} (direct DynamoDB)")
 
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code")
+        if code == "ConditionalCheckFailedException":
+            logger.info(f"Job {job_id} was deleted; status {status} not written")
+        else:
+            logger.error(f"Error updating job status directly: {str(e)}")
     except Exception as e:
         logger.error(f"Error updating job status directly: {str(e)}")
 

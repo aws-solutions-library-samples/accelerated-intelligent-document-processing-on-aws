@@ -81,6 +81,67 @@ class IDPTool(ABC):
         pass
 
 
+def tracking_table_resource() -> Any:
+    """The stack's tracking table, for the document checks the tools share."""
+    import boto3
+
+    return boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION")).Table(
+        os.environ["TRACKING_TABLE_NAME"]
+    )
+
+
+class TrackingRows:
+    """Each document's tracking row, read once for one request and shared by the
+    checks that need it.
+
+    The configuration-scope check reads a row's profile and the Test Studio rule
+    reads its run markers, so a tool applying both would otherwise read each row
+    twice. One projected read per key serves both: :meth:`config_version_of` gives
+    the profile in ``document_scope``'s three-way form, and :meth:`row` the row
+    itself (``None`` when there is none) for ``hides_test_run_document``'s
+    ``item``. Nothing is read until a check asks, so a caller neither check applies
+    to causes no read. ``table`` is the table, for the run-record lookups the Test
+    Studio rule makes for a row that names a run.
+    """
+
+    def __init__(self, tracking_table: Optional[Any] = None):
+        self.table = (
+            tracking_table if tracking_table is not None else tracking_table_resource()
+        )
+        self._rows: Dict[str, Any] = {}
+
+    def row(self, key: str) -> Any:
+        from idp_common import testrun_documents
+        from idp_common.document_scope import (
+            CONFIG_VERSION_ATTRIBUTES,
+            DOCUMENT_PK_PREFIX,
+            DOCUMENT_SK,
+        )
+
+        if key not in self._rows:
+            attributes = (
+                *CONFIG_VERSION_ATTRIBUTES,
+                *testrun_documents.MARKER_ATTRIBUTES,
+            )
+            names = {f"#a{i}": name for i, name in enumerate(attributes)}
+            self._rows[key] = self.table.get_item(
+                Key={"PK": f"{DOCUMENT_PK_PREFIX}{key}", "SK": DOCUMENT_SK},
+                ProjectionExpression="PK, " + ", ".join(names),
+                ExpressionAttributeNames=names,
+            ).get("Item")
+        return self._rows[key]
+
+    def config_version_of(self, key: str) -> Any:
+        from idp_common.document_scope import config_version_of_item
+
+        return config_version_of_item(self.row(key))
+
+
+def tracking_rows(tracking_table: Optional[Any] = None) -> TrackingRows:
+    """A :class:`TrackingRows` for one request."""
+    return TrackingRows(tracking_table)
+
+
 def config_version_lookup(
     tracking_table: Optional[Any] = None,
 ) -> Callable[[str], Any]:
@@ -91,11 +152,7 @@ def config_version_lookup(
     from idp_common.document_scope import tracked_config_version
 
     if tracking_table is None:
-        import boto3
-
-        tracking_table = boto3.resource(
-            "dynamodb", region_name=os.environ.get("AWS_REGION")
-        ).Table(os.environ["TRACKING_TABLE_NAME"])
+        tracking_table = tracking_table_resource()
     memo: Dict[str, Any] = {}
 
     def lookup(key: str) -> Any:

@@ -30,6 +30,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 DISCOVERY_BUCKET = "discovery-bucket"
+_OWN_SUB = "11111111-2222-3333-4444-555555555555"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -92,7 +93,11 @@ class TestAScopedCallerNamesOnlyAProfileInScope:
             _call(
                 index,
                 "startMultiDocDiscovery",
-                {"configVersion": "payroll", "s3Bucket": DISCOVERY_BUCKET},
+                {
+                    "configVersion": "payroll",
+                    "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+                },
             )
         index.sfn_client.start_execution.assert_not_called()
 
@@ -100,7 +105,11 @@ class TestAScopedCallerNamesOnlyAProfileInScope:
         result = _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "lending-v2", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "lending-v2",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
         )
         assert result["configVersion"] == "lending-v2"
         index.sfn_client.start_execution.assert_called_once()
@@ -170,7 +179,7 @@ class TestAScopedCallerNamesOnlyAProfileInScope:
             "uploadDiscoveryDocument",
             {"fileName": "a.pdf", "bucket": DISCOVERY_BUCKET, "version": "lending-v2"},
         )
-        assert result["objectKey"].startswith("document/")
+        assert result["objectKey"].startswith(f"discovery-uploads/{_OWN_SUB}/document/")
         jobs.assert_called_once()
         assert jobs.call_args.args[3] == "lending-v2"
 
@@ -226,7 +235,10 @@ class TestAScopedCallerNamesOnlyAProfileInScope:
         result = _call(
             index,
             "autoDetectSections",
-            {"documentKey": "k.pdf", "bucket": DISCOVERY_BUCKET},
+            {
+                "documentKey": f"discovery-uploads/{_OWN_SUB}/document/k.pdf",
+                "bucket": DISCOVERY_BUCKET,
+            },
         )
         assert result == '[{"start": 1}]'
         discovery.assert_called_once()
@@ -236,7 +248,11 @@ class TestAScopedCallerNamesOnlyAProfileInScope:
             _call(
                 index,
                 "startMultiDocDiscovery",
-                {"configVersion": "payroll", "s3Bucket": DISCOVERY_BUCKET},
+                {
+                    "configVersion": "payroll",
+                    "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+                },
             )
         assert str(excinfo.value).startswith("Unauthorized")
         assert "lending" not in str(excinfo.value)
@@ -249,7 +265,11 @@ class TestWhoIsLookedUp:
         result = _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "payroll", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "payroll",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
             groups=("Admin",),
         )
         assert result["configVersion"] == "payroll"
@@ -262,7 +282,11 @@ class TestWhoIsLookedUp:
         result = _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "payroll", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "payroll",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
         )
         assert result["configVersion"] == "payroll"
 
@@ -278,7 +302,11 @@ class TestWhoIsLookedUp:
             _call(
                 index,
                 "startMultiDocDiscovery",
-                {"configVersion": "lending-v2", "s3Bucket": DISCOVERY_BUCKET},
+                {
+                    "configVersion": "lending-v2",
+                    "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+                },
             )
         assert "could not be verified" in str(excinfo.value)
         index.sfn_client.start_execution.assert_not_called()
@@ -287,7 +315,11 @@ class TestWhoIsLookedUp:
         _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "lending-v2", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "lending-v2",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
         )
         args, kwargs = scoped.call_args
         assert args[0] == "author@example.com"
@@ -344,6 +376,7 @@ class TestReplaceIsRefusedOnTheActiveProfile:
                 {
                     "configVersion": "production",
                     "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
                     "saveMode": "replace",
                 },
                 groups=("Admin",),
@@ -382,6 +415,7 @@ class TestReplaceIsRefusedOnTheActiveProfile:
             {
                 "configVersion": "staging",
                 "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
                 "saveMode": "replace",
             },
             groups=("Admin",),
@@ -396,7 +430,11 @@ class TestReplaceIsRefusedOnTheActiveProfile:
         result = _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "production", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "production",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
             groups=("Admin",),
         )
         assert result["configVersion"] == "production"
@@ -464,7 +502,6 @@ class TestMultiDocumentSourceScope:
             ([], "lending/"),
             ([_mapping("payroll/", "payroll")], "payroll/"),
             ([_mapping("lending/", "lending-v1")], "lend"),
-            ([_mapping("lending/", "lending-v1")], ""),
             ([_mapping("lending/", "lending-v1", precedence="metadata")], "lending/"),
             (
                 [
@@ -486,7 +523,6 @@ class TestMultiDocumentSourceScope:
             "unmapped",
             "mapped-out-of-scope",
             "wider-than-mapping",
-            "whole-bucket",
             "metadata-precedence",
             "narrower-mapping-out-of-scope",
             "exact-kind-mapping",
@@ -521,7 +557,12 @@ class TestMultiDocumentSourceScope:
             self._start(index, INPUT_BUCKET, "lending/")
 
     def test_the_discovery_bucket_is_allowed(self, index, scoped, mappings):
-        assert self._start(index, DISCOVERY_BUCKET, "mine/")["status"] == "QUEUED"
+        assert (
+            self._start(
+                index, DISCOVERY_BUCKET, f"discovery-uploads/{_OWN_SUB}/batch/"
+            )["status"]
+            == "QUEUED"
+        )
 
     def test_an_admin_and_an_unscoped_author_are_unaffected(
         self, index, mappings, monkeypatch
@@ -721,7 +762,11 @@ class TestMultiDocDiscoveryNamesOnlyADeploymentBucket:
         _call(
             index,
             "startMultiDocDiscovery",
-            {"configVersion": "lending-v2", "s3Bucket": DISCOVERY_BUCKET},
+            {
+                "configVersion": "lending-v2",
+                "s3Bucket": DISCOVERY_BUCKET,
+                "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+            },
             groups=("Admin",),
         )
         index.sfn_client.start_execution.assert_called_once()

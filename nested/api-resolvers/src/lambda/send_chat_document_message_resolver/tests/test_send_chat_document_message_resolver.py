@@ -126,11 +126,16 @@ class TestResolverUIPath:
         assert payload["s3Uri"] == "uploads/x.pdf"
         # The two claims the processor's scope lookup reads: the immutable
         # Cognito sub, which finds the row via its pointer item, and the email,
-        # which finds it via EmailIndex. Nothing else from the claims is
-        # forwarded — the processor logs its event, and these two are all its
-        # check needs.
+        # which finds it via EmailIndex; and the groups, which decide whether a
+        # Test Studio run's document is withheld. Nothing else from the claims is
+        # forwarded — the processor logs its event, and these are all its checks
+        # need.
         assert payload["identity"] == {
-            "claims": {"email": _CALLER_EMAIL, "sub": "caller-sub"}
+            "claims": {
+                "email": _CALLER_EMAIL,
+                "sub": "caller-sub",
+                "cognito:groups": [],
+            }
         }
 
     @pytest.mark.unit
@@ -173,12 +178,13 @@ class TestResolverUIPath:
         assert payload["identity"] is None
 
     @pytest.mark.unit
-    def test_forwarded_identity_carries_only_the_two_lookup_claims(self):
-        """Forward the claims the processor's check reads, and nothing else.
+    def test_forwarded_identity_carries_only_the_claims_the_processor_reads(self):
+        """Forward the claims the processor's checks read, and nothing else.
 
         Those are the ``sub`` and the ``email`` — the two keys its scope lookup
-        puts to the two UsersTable key spaces. The processor logs its invocation
-        event, so a full claims dict would write the caller's tokens and group list
+        puts to the two UsersTable key spaces — and the groups, which decide
+        whether a Test Studio run's document is withheld. The processor logs its
+        invocation event, so a full claims dict would write the caller's tokens
         into its log group for no benefit.
         """
         import index
@@ -203,7 +209,13 @@ class TestResolverUIPath:
                 }
             }
         )
-        assert forwarded == {"claims": {"email": _CALLER_EMAIL, "sub": "caller-sub"}}
+        assert forwarded == {
+            "claims": {
+                "email": _CALLER_EMAIL,
+                "sub": "caller-sub",
+                "cognito:groups": ["Admin"],
+            }
+        }
 
     @pytest.mark.unit
     def test_forwarded_identity_substitutes_nothing_for_a_missing_email_claim(self):
@@ -239,6 +251,7 @@ class TestResolverUIPath:
             "claims": {
                 "email": "",
                 "sub": "d47cb94a-1c2e-4f3a-9b8d-0e1f2a3b4c5d",
+                "cognito:groups": ["Author"],
             }
         }
         # And NOT None: an identity that exists but carries no email is not the
@@ -258,10 +271,10 @@ class TestResolverUIPath:
         import index
 
         assert index._forwarded_identity({"identity": "not-a-dict"}) == {
-            "claims": {"email": "", "sub": ""}
+            "claims": {"email": "", "sub": "", "cognito:groups": []}
         }
         assert index._forwarded_identity({"identity": ["also", "wrong"]}) == {
-            "claims": {"email": "", "sub": ""}
+            "claims": {"email": "", "sub": "", "cognito:groups": []}
         }
         # Only an explicit null is the stand-down marker.
         assert index._forwarded_identity({"identity": None}) is None

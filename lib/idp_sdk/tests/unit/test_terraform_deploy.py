@@ -3726,8 +3726,14 @@ class TestPublishOperation:
             no_validate=True,
         )
         assert not result.success
-        assert "headless" in (result.error or "")
-        assert seen == [None]
+        # The failed transform stops the build before any Terraform module is
+        # published, so a run that could not produce the headless template does
+        # not publish the standard module either, and never reads a variant
+        # template it did not upload.
+        assert (result.error or "").startswith(
+            "Headless template transformation failed"
+        )
+        assert seen == []
 
     def test_publish_terraform_reads_the_variant_template(self, monkeypatch, tmp_path):
         from idp_sdk.operations import publish as pub
