@@ -5535,6 +5535,10 @@
     "message": "Page {page}",
     "sourceHash": "7b2478a95138b0b2"
   },
+  "documents.pageImage.earlierRunImageRemoved": {
+    "message": "L’image de page de cette version précédente n’est plus disponible. Si le document a été traité dans le mode « Tokenize and restore » de l’extension PII Anonymization, l’image a été supprimée lorsque le document a été jetonisé de nouveau. Les résultats actuels ne sont pas touchés.",
+    "sourceHash": "836a54dc81f1e2a1"
+  },
   "documents.pageImage.loadFailed": {
     "message": "Les images de page pour ce document n’ont pas pu être chargées.",
     "sourceHash": "a11ceb79e3d71b80"

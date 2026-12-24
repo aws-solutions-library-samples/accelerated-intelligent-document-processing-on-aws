@@ -243,10 +243,11 @@ of every output object in a per-run manifest, and the web UI shows a past run by
 those pinned versions. The deletion above also removes the versions that earlier
 runs pin, so after a reprocess that runs OCR again the version view of an earlier
 run can no longer show
-its page images or OCR text. The current results are unaffected. Keeping those
-versions would conflict with keeping no untokenized original, for example when a
-later run finds a value an earlier run missed; the trade-off is tracked in
-[issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869).
+its page images or OCR text; the page viewer says so in place of each page image. The
+current results are unaffected. The tokenizer keeps this behaviour on purpose: keeping
+those versions would conflict with keeping no untokenized original, for example when a
+later run finds a value an earlier run missed
+([issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869)).
 
 ### Settings
 
@@ -338,8 +339,10 @@ error naming it.
 ### Setting up a profile
 
 The **Config Pairing** wizard builds it: choose a base profile and the mode **Tokenize
-and restore**, the detection methods, the page-image mode and any custom patterns. It
-creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
+and restore**, the detection methods, the page-image mode and any custom patterns. When
+the methods include **LLM**, the wizard also asks for the detection model and writes it
+as the tokenizer's `llm_model_id` argument, which the tokenizer requires for that method.
+It creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
 checks custom patterns as you type: invalid JSON, a missing name, an over-long pattern
 or a nested quantifier blocks saving, and a pattern the browser cannot compile is only a
 warning, because the tokenizer's regex engine accepts syntax JavaScript does not. The
@@ -494,8 +497,11 @@ chosen base is hook-only, the wizard shows a warning before you save and lists i
 again with the saved profiles. Where IAM denies Bedrock to the extension, detection
 fails: under **Redact copy and stop** (`onError: fail`) every document processed
 under the profile fails, and under **Redact copy and continue** the original is
-processed with no redacted copy written. A tokenize profile the wizard builds
-selects no model, so it gets no warning. See
+processed with no redacted copy written. A tokenize profile is warned about only
+when its detection methods include **LLM**: the tokenizer then calls Bedrock directly
+with the chosen model, and because its hooks run with `onError: fail`, a denied call
+fails every document processed under the profile. Comprehend and regex call no model.
+See
 [the hook-only profile rules](../lambda-hook-inference.md#features-turned-off-while-the-active-profile-is-hook-only).
 
 ### Which documents are redacted
