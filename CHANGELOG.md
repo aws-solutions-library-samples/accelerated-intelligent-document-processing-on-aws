@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **The web UI in Korean.** The language menu offers **한국어** beside English and French (Canada), a browser whose first language is Korean opens in Korean, and dates, times and amounts follow the language (`2026년 10월 30일`, `오후 5:40`, `US$1,234.50`). Every entry of the UI's message catalog is translated (4,167 of 4,167); the 3,673 strings in 124 source files that are not yet in the catalog stay English in Korean as in French, and so do exports, agent replies and document data. One choice is a Korean decision rather than a gap: `Job`/`Jobs` and `Task`/`Tasks` stay English so the two concepts stay apart. Help text names a button, menu or tab as the screen shows it: in Korean once that control is translated, and in English while it is not. The sign-in form uses Amplify UI's Korean dictionary with corrections, and Korean text wraps at word boundaries. The translation tools (`make ui-i18n-todo`, `ui-i18n-ingest`, `ui-i18n-review`, `ui-i18n-revise`) take `LOCALE=ko` with their own Korean rules and glossary (`src/ui/src/i18n/glossary.ko.csv`), and `make ai-ux-translation-review LOCALE=ko` reviews the Korean screens. See [Interface language](docs/web-ui.md#interface-language) and the [i18n README](src/ui/src/i18n/README.md).
+
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
