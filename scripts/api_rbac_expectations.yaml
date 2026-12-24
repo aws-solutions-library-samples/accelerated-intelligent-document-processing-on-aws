@@ -2920,14 +2920,18 @@ mcp_tools:
     groups: [Admin, Author, Reviewer, Viewer]
     write: false
     unscoped_only: false
+    scope_checked: true
     scope_filtered: true
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_status.py
     note: >-
-      Counts and lists only the batch's documents inside the caller's scope,
-      leaving out a Test Studio run's documents for a Viewer or Reviewer, as
-      getDocument withholds them. A batch with none visible is answered exactly
-      as a batch that does not exist.
+      For a batch, counts and lists only the batch's documents inside the
+      caller's scope, leaving out a Test Studio run's documents for a Viewer or
+      Reviewer, as getDocument withholds them. A batch with none visible is
+      answered exactly as a batch that does not exist. For documents named by id
+      (document_ids), one outside the scope, or a Test Studio run's document for
+      a Viewer or Reviewer, refuses the whole request, as get_results does for a
+      named document.
       The four document roles, not ANY_GROUP: Annotator reaches documents only
       through test-set labelling, whose per-object control MCP does not have.
   get_results:

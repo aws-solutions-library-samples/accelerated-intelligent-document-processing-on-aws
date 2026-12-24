@@ -330,7 +330,8 @@ For a caller without Test Studio:
   key under a run's folder too, so the answer does not say which test-run documents
   exist. The MCP `status` tool and `get_results` for a batch leave them out of
   their counts and pages, and a batch holding nothing else reads as one that does
-  not exist.
+  not exist; `status` for documents named by id, like `get_results` for one
+  document, refuses the request when one of them is a run's document.
 - **Review operations refuse them.** A Reviewer who holds none of Admin, Author
   and Annotator is refused one by the legacy review operations, `processChanges`,
   `getProcessChangesPlan` and `updateDocumentSections` (see
@@ -1839,7 +1840,7 @@ the same roles and configuration scope as UI users.
 | Tool | Admin | Author | Reviewer | Viewer | Corresponds to |
 |---|---|---|---|---|---|
 | `search` | ✅ | ✅ | ❌ | ✅ | Agent Chat (`sendAgentChatMessage`); refused to any caller with a configuration scope |
-| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; counts only documents in scope, and for a Viewer or Reviewer leaves out a Test Studio run's documents |
+| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents (a batch omits them, named `document_ids` are refused) |
 | `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents |
 | `process` | ✅ | ✅ | ❌ | ❌ | `uploadDocument`; refuses a destination profile outside scope |
 | `reprocess` | ✅ | ✅ | ❌ | ❌ | `reprocessDocument`; refuses if any named document is outside scope |

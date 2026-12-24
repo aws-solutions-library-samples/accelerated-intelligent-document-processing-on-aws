@@ -167,17 +167,14 @@ class BatchStatusTool(IDPTool):
         if bool(batch_id) == bool(named):
             return dict(ONE_IDENTIFIER)
 
-        from idp_sdk.client import IDPClient
-
         if named:
             return self._documents_status(
-                IDPClient(stack_name=self.stack_name, region=region),
-                caller,
-                named,
-                options,
+                self.stack_name, region, caller, named, options
             )
 
         try:
+            from idp_sdk.client import IDPClient
+
             # Initialize SDK client
             client = IDPClient(stack_name=self.stack_name, region=region)
 
@@ -275,7 +272,11 @@ class BatchStatusTool(IDPTool):
 
     @staticmethod
     def _documents_status(
-        client: Any, caller: Any, named: List[str], options: Dict[str, Any]
+        stack_name: Optional[str],
+        region: Optional[str],
+        caller: Any,
+        named: List[str],
+        options: Dict[str, Any],
     ) -> Dict[str, Any]:
         """The status of the documents named by id, read with
         ``batch.get_documents_status``.
@@ -299,6 +300,9 @@ class BatchStatusTool(IDPTool):
                     mcp_access.require_document_keys_not_withheld(
                         caller, named, tracking_table=rows.table, item_of=rows.row
                     )
+            from idp_sdk.client import IDPClient
+
+            client = IDPClient(stack_name=stack_name, region=region)
             status = client.batch.get_documents_status(document_ids=named)
             return _response(
                 # The ids are the caller's own arguments, echoed so an agent
