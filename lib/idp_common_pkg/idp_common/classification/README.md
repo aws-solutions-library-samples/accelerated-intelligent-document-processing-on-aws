@@ -301,6 +301,38 @@ is the minimum across its pages, so building per-page sections from segments
 alone would report every page of a run as being as uncertain as its worst page —
 in the one strategy whose entire purpose is per-page granularity.
 
+### Schema enforcement on packet calls (`packet.schema_enforcement`)
+
+`schema_enforcement` on `combined.packet` and on
+`split_then_classify.splitting.llm.packet` (`none`, the default; `tool`;
+`native`) decides whether a packet call's request carries the shape of its reply.
+`idp_common.classification.schema_enforcement` owns it, and reuses the
+structured-outputs layer extraction uses rather than a second one:
+
+| Helper | Purpose |
+|---|---|
+| `build_segments_schema(class_names, require_class, confidence_mode)` | The `{"segments": [...]}` JSON Schema. Classes as an `enum` on `type` (combined call only), `ordinal_start_page` and `ordinal_end_page` as integers, `reason` (`boundary_reason` for the splitting call), and `candidates` (`topk`) or `confidence` (`verbalized`). Every key required. Property order follows the shipped prompts, because constrained decoding writes properties in schema order. |
+| `prepare_segments_schema(schema)` | `bedrock.structured_output.prepare_schema` with `max_union=0`, so every object gets `additionalProperties: false` and no required page number is made nullable. |
+| `plan_request(mode, model_id, class_names, ...)` | The extra `invoke_model` arguments: `tool_config` plus a forced `tool_choice` (tool `report_segments`), or `output_config` (`jsonSchema.name` `packet_segments`). `({}, None)` under `none`, so the default request is unchanged; `({}, reason)` when the mode cannot apply. |
+| `unsupported_reason(mode, model_id)` | The per-model gate, from `bedrock.client`: `tool_config_unsupported_reason` and `forced_tool_choice_unsupported_reason` for `tool`, `structured_output_unsupported_reason` for `native`. |
+| `structured_reply(response, request)` | The forced tool's `input`, or for `native` the reply text parsed as JSON when `stopReason` is `end_turn`; None otherwise, and the service then parses the text as under `none`. |
+| `record_rejection` / `rejected_reason` | Per-container memory of a request Bedrock rejected, keyed on the model and the request. |
+
+The service plans the request in `_packet_schema_enforcement_request` and sends it
+in `_invoke_packet_request`, both called from `_run_packet_window_call`, so the
+format re-prompt and the class re-prompt carry it too. A `ValidationException`
+on an enforced request that is not a content-filter block
+(`bedrock_utils.is_content_filter_block`), an input overflow
+(`is_input_token_overflow`) or an image rejection (`is_image_request_rejection`)
+is sent again once without enforcement and then remembered, as extraction does
+for structured outputs. A structured answer replaces only the text parse: the
+`segments` shape check, `_parse_model_segments`, class validation and
+`_place_pages_no_segment_holds` run on it unchanged.
+
+Release 0.7.0's config model ignores the key (unknown keys are dropped with a
+log line), so a stored configuration that carries it still loads after a
+rollback. Tests: `tests/unit/classification/test_packet_schema_enforcement.py`.
+
 ### Split-then-classify
 
 `strategy: split_then_classify` runs `_detect_boundaries` (the splitting call, metered
@@ -351,7 +383,12 @@ once.
 
 With `section_classification.method: decision_model`,
 `DecisionModelSectionLabeler` (`decision_model_labeler.py`) asks each section one
-`choice` question whose options are the classes and their descriptions. With
+`choice` question whose options are the classes and their descriptions. A class's
+criterion is its `x-aws-idp-decision-model-description`
+(`DocumentType.decision_model_description`) when that is set and not blank, and its
+`description` otherwise; no other reader uses the decision-model description, so the
+LLM prompt and the reporting table descriptions keep the class description (#2040).
+With
 `decision_model.input` `text` or `both` it joins the section's first `max_pages`
 pages into one state (`Page 1:` and its text, then `Page 2:`, and so on).
 

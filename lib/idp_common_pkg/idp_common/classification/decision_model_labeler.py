@@ -85,8 +85,15 @@ class DecisionModelSectionLabeler:
         self.service = service
         self.cfg = section_cfg.decision_model
         self.low_confidence = section_cfg.low_confidence
+        # A class's decision-model description when it has one, else its
+        # description: the LLM-oriented text cost this labeler about 14 points of
+        # accuracy against short visual wording (#2040).
         self.criteria: Dict[str, Optional[str]] = {
-            doc_type.type_name: (doc_type.description or None)
+            doc_type.type_name: (
+                (doc_type.decision_model_description or "").strip()
+                or doc_type.description
+                or None
+            )
             for doc_type in service.document_types
             if doc_type.type_name
         }
