@@ -719,9 +719,16 @@ def assert_replaceable_document(event, object_key):
     (``QUEUE_MANAGED``) for every role, since its reviewer's claim would be left
     on a run that no longer exists. A key with no tracking row is a new document
     and passes.
+
+    Fails closed: with no tracking table, whether the key is a tracked document
+    cannot be answered, so the upload is refused.
     """
     if _tracking_table is None:
-        return
+        logger.warning(
+            "Rejecting an upload to the Input bucket: TRACKING_TABLE is not "
+            "configured, so whether the key is a tracked document cannot be checked"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
     row = _owner_row(object_key)
     if not row:
         return

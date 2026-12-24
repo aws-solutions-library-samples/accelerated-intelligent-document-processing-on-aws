@@ -2108,6 +2108,19 @@ class TestAnUploadOverATrackedDocument:
     """An upload to a tracked document's key replaces it, so it is held to what
     reprocessing the document requires."""
 
+    def test_an_unset_tracking_table_refuses_the_upload(self, artifacts, monkeypatch):
+        # Whether the key is a tracked document cannot be answered, so nothing is
+        # minted, as the placement and document-artifact checks do.
+        index, _ = artifacts
+        monkeypatch.setattr(index, "_tracking_table", None)
+        minted = _spy_mint(index, monkeypatch)
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event("uploadDocument", {"fileName": "x.pdf", "version": "chosen"})
+            )
+        assert str(excinfo.value) == index._ARTIFACT_REFUSAL
+        assert minted == []
+
     def test_a_document_in_a_review_queue_is_refused_for_every_role(
         self, artifacts, monkeypatch
     ):
