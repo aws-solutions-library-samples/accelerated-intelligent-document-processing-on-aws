@@ -183,6 +183,7 @@
         "idp_common/config/rule_specificity.py": 100.0,
         "idp_common/config/schema_constants.py": 100.0,
         "idp_common/config/schema_utils.py": 100.0,
+        "idp_common/config/stored_patterns.py": 100.0,
         "idp_common/config/system_defaults/__init__.py": 100.0,
         "idp_common/config/tenants.py": 96.88,
         "idp_common/config_scope.py": 100.0,

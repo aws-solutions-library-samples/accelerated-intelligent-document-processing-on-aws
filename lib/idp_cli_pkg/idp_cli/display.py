@@ -8,9 +8,10 @@ Rich UI components for displaying batch processing progress and status.
 """
 
 import json
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import (
     BarColumn,
@@ -23,6 +24,10 @@ from rich.table import Table
 from rich.text import Text
 
 console = Console()
+
+# How many documents the monitoring hints name one by one; a reprocess of a few
+# hundred documents would otherwise print a few hundred commands.
+MAX_DOCUMENT_HINTS = 5
 
 
 def create_progress_bar(status_data: Dict) -> Progress:
@@ -477,15 +482,47 @@ def show_monitoring_instructions(stack_name: str, batch_id: str):
     console.print()
 
 
-def show_monitoring_header(batch_id: str):
+def show_document_monitoring_instructions(stack_name: str, document_ids: List[str]):
+    """
+    Show how to check documents that were watched without a batch id
+
+    ``status --batch-id`` reads a batch id, so a document id passed to it answers
+    "Batch not found"; each document is checked with ``--document-id`` instead.
+
+    Args:
+        stack_name: CloudFormation stack name
+        document_ids: The documents watched
+    """
+    shown = document_ids[:MAX_DOCUMENT_HINTS]
+    console.print(
+        "To check a document:" if len(shown) == 1 else "To check each document:"
+    )
+    for document_id in shown:
+        # soft_wrap: a document id is long enough that a wrapped line would paste
+        # as two commands.
+        console.print(
+            f"  [cyan]idp-cli status --stack-name {stack_name} "
+            f"--document-id {escape(document_id)}[/cyan]",
+            soft_wrap=True,
+        )
+    hidden = len(document_ids) - len(shown)
+    if hidden > 0:
+        console.print(f"  [dim]... and {hidden} more, the same way[/dim]")
+    console.print()
+    console.print("Add [cyan]--wait[/cyan] to wait for a document to finish.")
+    console.print()
+
+
+def show_monitoring_header(batch_id: str, kind: str = "Batch"):
     """
     Show monitoring session header
 
     Args:
-        batch_id: Batch identifier
+        batch_id: Batch identifier, or the label of the documents watched
+        kind: What is watched, ``Batch`` or ``Documents``
     """
     console.print()
-    console.rule(f"[bold blue]Monitoring Batch: {batch_id}", style="blue")
+    console.rule(f"[bold blue]Monitoring {kind}: {escape(batch_id)}", style="blue")
     console.print()
     console.print(
         "[dim]Press Ctrl+C to stop monitoring (processing will continue)[/dim]"
@@ -494,13 +531,18 @@ def show_monitoring_header(batch_id: str):
 
 
 def create_live_display(
-    batch_id: str, status_data: Dict, stats: Dict, elapsed_time: float
+    batch_id: str,
+    status_data: Dict,
+    stats: Dict,
+    elapsed_time: float,
+    kind: str = "Batch",
 ) -> Table:
     """
     Create complete live display layout
 
     Args:
-        batch_id: Batch identifier
+        batch_id: Batch identifier, or the label of the documents watched
+        kind: What is watched, ``Batch`` or ``Documents``
         status_data: Status data from progress monitor
         stats: Statistics dictionary
         elapsed_time: Elapsed time in seconds
@@ -513,7 +555,7 @@ def create_live_display(
     layout.add_column(justify="left")
 
     # Header
-    header = Text(f"Monitoring Batch: {batch_id}", style="bold blue")
+    header = Text(f"Monitoring {kind}: {batch_id}", style="bold blue")
     layout.add_row(Panel(header, border_style="blue"))
 
     # Progress bar

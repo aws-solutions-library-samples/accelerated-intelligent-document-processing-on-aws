@@ -24,6 +24,7 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 DISCOVERY_BUCKET = "discovery-bucket"
+_OWN_SUB = "11111111-2222-3333-4444-555555555555"
 TABLE = "discovery-write-rules-config"
 BUCKET = "discovery-write-rules-config-bucket"
 
@@ -113,6 +114,7 @@ class TestProfilesOnlyAnAdminWrites:
                     {
                         "configVersion": "preset",
                         "s3Bucket": DISCOVERY_BUCKET,
+                        "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
                         "saveMode": "replace",
                     },
                 ),
@@ -141,7 +143,11 @@ class TestProfilesOnlyAnAdminWrites:
         index.handler(
             _event(
                 "startMultiDocDiscovery",
-                {"configVersion": "preset", "s3Bucket": DISCOVERY_BUCKET},
+                {
+                    "configVersion": "preset",
+                    "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
+                },
                 groups=("Admin",),
             ),
             None,

@@ -113,11 +113,10 @@ def _assert_source_in_scope(event, bucket, prefix, is_zip_upload):
     read, so the documents it reads are held to the caller's scope as well as the
     profile it saves into. For a caller with a configuration scope:
 
-    * the discovery bucket (including an uploaded zip) is allowed: it is the
-      shared Admin/Author discovery workspace — every user's discovery uploads and
-      the documents extracted from multi-document zips — and nothing in it records
-      a profile or an uploader, so there is nothing to check it against (see the
-      Known Limitations in docs/rbac.md);
+    * the discovery bucket (including an uploaded zip) is not checked here: its
+      uploads record no profile, and they are held to their uploader instead, for
+      every caller, by :func:`_assert_prefix_source_allowed` and
+      :func:`_assert_own_zip_key`;
     * an Input-bucket prefix is allowed only when a configuration prefix mapping
       covers the whole prefix (the prefix lies inside a ``prefix``-kind mapping),
       the mapping's profile is in scope, the mapping lets no document's own
@@ -128,7 +127,8 @@ def _assert_source_in_scope(event, bucket, prefix, is_zip_upload):
       bucket — is refused, because nothing maps it to a profile or test set the
       caller holds. A mapping table that cannot be read refuses too.
 
-    Admins and unscoped callers are not affected.
+    Admins and unscoped callers are not affected by this check. (An empty prefix is
+    refused for every caller before it, by :func:`_assert_prefix_source_allowed`.)
     """
     allowed = _caller_config_scope(event)
     if allowed is None:
@@ -379,6 +379,10 @@ def handle_auto_detect_sections(event, context):
     # A read rather than a write, so the bucket allow-list applies and the write-once
     # key rule does not.
     s3_targets.assert_bucket_allowed(bucket, ALLOWED_BUCKETS, logger=logger)
+    # The document read is one the caller uploaded: a key in the discovery bucket
+    # under the caller's own upload area, for every caller, Admin included, as for
+    # a multi-document zip.
+    _assert_own_discovery_object(event, bucket, document_key, what="documentKey")
 
     logger.info(f"Auto-detecting sections for s3://{bucket}/{document_key}, version={version}")
 
@@ -470,7 +474,12 @@ def handle_upload_discovery_document(event, context):
         if not bucket_name:
             raise ValueError("bucket parameter is required")
 
-        object_key, presigned_post = create_s3_signed_post_url(bucket_name, content_type, file_name, 'document', prefix)
+        # Every key this operation issues sits under the uploader's sub, so the
+        # operations that read an upload back can tell whose it is.
+        owner_sub = _verified_upload_sub(event)
+        object_key, presigned_post = create_s3_signed_post_url(
+            bucket_name, content_type, file_name, 'document', prefix, owner_sub=owner_sub
+        )
         # usePostMethod is a STRING ("true") per the schema; the UI parses it via
         # usePostMethod.toLowerCase() === 'true'. AppSync coerced a bool to a
         # string, but the REST dispatcher passes JSON verbatim, so a bool would
@@ -482,7 +491,10 @@ def handle_upload_discovery_document(event, context):
         }
         gt_object_key = None
         if ground_truth_file_name:
-            gt_object_key, gt_presigned_post = create_s3_signed_post_url(bucket_name, content_type, ground_truth_file_name, 'groundtruth', prefix)
+            gt_object_key, gt_presigned_post = create_s3_signed_post_url(
+                bucket_name, content_type, ground_truth_file_name, 'groundtruth', prefix,
+                owner_sub=owner_sub,
+            )
             response['groundTruthObjectKey'] = gt_object_key
             response['groundTruthPresignedUrl'] = json.dumps(gt_presigned_post)
 
@@ -604,7 +616,15 @@ def _assert_policy_group_change_possible(version, policy_group, mode, superseded
         raise ValueError(str(e)) from None
 
 
-def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, prefix):
+def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, prefix, *, owner_sub):
+    """Presign a POST for one discovery upload, at a key under ``owner_sub``.
+
+    The key is ``discovery-uploads/<owner sub>/[<prefix>/]<file type>/<timestamp>_<name>``
+    (see :func:`discovery_upload_root`), so the caller's ``prefix`` only ever names
+    a folder inside the uploader's own area.
+    """
+    if not isinstance(owner_sub, str) or not _SUB_PATTERN.fullmatch(owner_sub):
+        raise PermissionError("Unauthorized: your identity could not be verified")
     # The name is one key segment and the whole key a canonical relative path, by the
     # rule every presigned-upload operation shares (s3_targets).
     s3_targets.assert_object_name(file_name)
@@ -613,10 +633,11 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
     # Build the object key with file type prefix
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     prefix = (prefix or '').strip('/')
+    root = discovery_upload_root(owner_sub)
     if prefix:
-        object_key = f"{prefix}/{file_type}/{timestamp}_{sanitized_file_name}"
+        object_key = f"{root}{prefix}/{file_type}/{timestamp}_{sanitized_file_name}"
     else:
-        object_key = f"{file_type}/{timestamp}_{sanitized_file_name}"
+        object_key = f"{root}{file_type}/{timestamp}_{sanitized_file_name}"
     s3_targets.assert_relative_key(object_key, what="prefix")
     # Stored and served back to browsers, so it must be one media type.
     if not content_type:
@@ -955,6 +976,9 @@ def handle_start_multi_doc_discovery(event, context):
         s3_targets.assert_bucket_allowed(
             s3_bucket, _multi_doc_source_buckets(), logger=logger
         )
+        # A prefix job names a folder, never a whole bucket, and in the discovery
+        # bucket only a folder of the caller's own uploads.
+        _assert_prefix_source_allowed(event, s3_bucket, s3_prefix)
 
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
 
@@ -1060,19 +1084,112 @@ ZIP_KEY_REFUSAL = (
 )
 
 
+#: Where uploadDiscoveryDocument puts each caller's documents in the discovery
+#: bucket: ``discovery-uploads/<caller sub>/...``.
+DISCOVERY_UPLOAD_PREFIX = "discovery-uploads/"
+
+#: The refusal for a discovery-bucket key or prefix outside the caller's own uploads.
+#: It names the caller's own upload areas once the caller is known, so the caller
+#: can see which prefixes are theirs; it never names anyone else's.
+OWN_UPLOAD_REFUSAL = (
+    "Unauthorized: {what} must name one of your own discovery uploads"
+)
+
+#: The refusal for a multi-document prefix job that names no folder.
+EMPTY_PREFIX_REFUSAL = (
+    "s3Prefix is required: name the folder to read, not the whole bucket"
+)
+
+
+def discovery_upload_root(caller_sub):
+    """The key prefix every single-document discovery upload by ``caller_sub`` sits under."""
+    return f"{DISCOVERY_UPLOAD_PREFIX}{caller_sub}/"
+
+
+def caller_upload_roots(caller_sub):
+    """The caller's own upload areas in the discovery bucket.
+
+    Single-document uploads (:func:`discovery_upload_root`) and multi-document zip
+    uploads (:func:`multi_doc_zip_key`). Both are keyed by the uploader's verified
+    ``sub``, so a key under one of these was issued to that caller and to no one
+    else. Each root ends in ``/``, so one ``sub`` never matches as the start of
+    another.
+    """
+    return (
+        discovery_upload_root(caller_sub),
+        f"{MULTI_DOC_UPLOAD_PREFIX}{caller_sub}/",
+    )
+
+
+def _assert_own_discovery_object(event, bucket, key, *, what, is_prefix=False):
+    """Refuse a discovery-bucket key or prefix outside the caller's own uploads.
+
+    The one rule for every operation that reads an upload back by a key the caller
+    supplies: the bucket is the discovery bucket, and the key (or, with
+    ``is_prefix``, the folder) starts with one of :func:`caller_upload_roots`,
+    trailing ``/`` included. It
+    holds for every caller, Admin included, as the zip route's key rule does: the
+    upload areas say whose a document is, and nothing else in the bucket does.
+    A request whose claims carry no usable ``sub`` is refused.
+    """
+    refusal = ResourceAccessDenied(OWN_UPLOAD_REFUSAL.format(what=what))
+    discovery_bucket = os.environ.get("DISCOVERY_BUCKET", "")
+    if not discovery_bucket or bucket != discovery_bucket:
+        logger.warning(f"Refusing discovery read: {what} is not in the discovery bucket")
+        raise refusal
+    caller_sub = _verified_upload_sub(event)
+    if not isinstance(key, str):
+        raise refusal
+    canonical = key[:-1] if is_prefix and key.endswith("/") else key
+    s3_targets.assert_relative_key(canonical, what=what)
+    roots = caller_upload_roots(caller_sub)
+    for root in roots:
+        # The whole root, trailing "/" included: S3 lists a prefix by string match,
+        # so "discovery-uploads/<sub>" would also list a longer sub's uploads.
+        if key.startswith(root) and (is_prefix or len(key) > len(root)):
+            return
+    logger.warning(f"Refusing discovery read: {what} is outside the caller's own uploads")
+    raise ResourceAccessDenied(
+        OWN_UPLOAD_REFUSAL.format(what=what)
+        + " (in the discovery bucket, a key starting with "
+        + " or ".join(f"'{root}'" for root in roots)
+        + ")"
+    )
+
+
+def _assert_prefix_source_allowed(event, bucket, prefix):
+    """Refuse a multi-document prefix job that names no folder, or another user's.
+
+    For every bucket the panel offers, the prefix must name a folder: an empty
+    prefix (or one that is only ``/`` or blanks) would read the whole bucket and is
+    refused for every caller. In the discovery bucket the folder must also lie in
+    the caller's own upload area (:func:`_assert_own_discovery_object`). The Input
+    and Test Set buckets are held to the caller's configuration scope by
+    :func:`_assert_source_in_scope`, as before.
+    """
+    if not isinstance(prefix, str) or not prefix.strip().strip("/").strip():
+        logger.warning("Refusing multi-document discovery: no source prefix")
+        raise ValueError(EMPTY_PREFIX_REFUSAL)
+    s3_targets.assert_relative_key(
+        prefix[:-1] if prefix.endswith("/") else prefix, what="s3Prefix"
+    )
+    if bucket == os.environ.get("DISCOVERY_BUCKET", ""):
+        _assert_own_discovery_object(event, bucket, prefix, what="s3Prefix", is_prefix=True)
+
+
 def _sanitized_zip_name(file_name):
     return file_name.replace(' ', '_')
 
 
 def _verified_upload_sub(event):
-    """The caller's verified ``sub`` for a zip key, or a refusal.
+    """The caller's verified ``sub`` for a discovery upload key, or a refusal.
 
-    An upload key is bound to its uploader, so a request whose claims carry no
-    usable ``sub`` gets no key and starts nothing.
+    Every upload key is bound to its uploader, so a request whose claims carry no
+    usable ``sub`` gets no key, reads no upload back and starts nothing.
     """
     caller_sub = _caller_sub(event)
     if not _SUB_PATTERN.fullmatch(caller_sub):
-        logger.warning("Refusing multi-document zip request: the caller has no verified sub")
+        logger.warning("Refusing discovery request: the caller has no verified sub")
         raise PermissionError("Unauthorized: your identity could not be verified")
     return caller_sub
 

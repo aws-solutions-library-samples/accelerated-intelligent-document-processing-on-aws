@@ -23,6 +23,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_PAGE_TYPES,
 )
+from idp_common.config.stored_patterns import compile_stored_pattern
 from idp_common.utils.ocr_markup import without_handwriting_markup
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,10 @@ def _compile_page_type_patterns(
 ) -> list[tuple[str, re.Pattern[str]]]:
     """Extract and compile ``(name, pattern)`` pairs from a class schema.
 
-    Page-type entries without a name or without a valid regex are skipped
-    with a warning so a single bad entry doesn't break the whole resolver.
+    Page-type entries without a name or a regex are skipped with a warning,
+    and one whose regex does not compile is skipped and logged as an error
+    (``compile_stored_pattern``), so a single bad entry does not break the
+    whole resolver.
     """
     page_types_raw = class_schema.get(X_AWS_IDP_PAGE_TYPES) or []
     if not isinstance(page_types_raw, list):
@@ -78,15 +81,11 @@ def _compile_page_type_patterns(
                 entry,
             )
             continue
-        try:
-            compiled.append((name, re.compile(pattern_str)))
-        except re.error as exc:
-            logger.warning(
-                "Skipping page-type %s with invalid regex %r: %s",
-                name,
-                pattern_str,
-                exc,
-            )
+        pattern = compile_stored_pattern(
+            pattern_str, owner=f"page type '{name}'", key=X_AWS_IDP_PAGE_CONTENT_REGEX
+        )
+        if pattern is not None:
+            compiled.append((name, pattern))
     return compiled
 
 
