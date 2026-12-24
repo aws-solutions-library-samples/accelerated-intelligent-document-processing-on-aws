@@ -85,17 +85,24 @@ function devFile(source, relative) {
 export default function monacoAssets() {
   let source;
   let root = process.cwd();
+  let defined;
   const load = () => (source = source || monacoSource(root));
   return {
     name: 'idp-monaco-assets',
     config(userConfig) {
       if (userConfig.root) root = resolve(userConfig.root);
-      return { define: { __IDP_MONACO_VERSION__: JSON.stringify(load().version) } };
+      defined = load().version;
+      return { define: { __IDP_MONACO_VERSION__: JSON.stringify(defined) } };
     },
     configResolved(config) {
       if (config.root !== root) {
         root = config.root;
         source = undefined;
+      }
+      // The loader's path comes from the version defined above, so the files must be
+      // copied from the same version or the editor would not load.
+      if (defined !== undefined && load().version !== defined) {
+        throw new Error(`monaco-editor ${source.version} under ${root} is not the ${defined} the loader path names`);
       }
     },
     configureServer(server) {

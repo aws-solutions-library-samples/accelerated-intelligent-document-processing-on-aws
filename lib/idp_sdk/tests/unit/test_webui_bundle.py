@@ -104,7 +104,7 @@ def test_the_versioned_editor_files_are_immutable():
         assert webui_bundle.cache_class(path) == "no-cache", path
 
 
-def test_the_publisher_and_the_deployer_share_one_hashed_asset_rule():
+def test_the_publisher_and_the_deployer_share_the_immutable_path_rules():
     assert webui_bundle.HASHED_ASSET.pattern == _deployer().HASHED_ASSET.pattern
     assert (
         webui_bundle.VERSIONED_EDITOR_ASSET.pattern

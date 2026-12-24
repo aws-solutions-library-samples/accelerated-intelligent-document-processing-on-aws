@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment node
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -70,6 +70,21 @@ describe('the build carries its own copy of the Monaco editor', () => {
     const plugin = monacoAssets() as unknown as Plugin;
     const { define } = plugin.config({ root: UI_ROOT });
     expect(define.__IDP_MONACO_VERSION__).toBe(JSON.stringify(monacoSource(UI_ROOT).version));
+  });
+
+  it('refuses a resolved root whose editor version is not the one the loader path names', () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), 'monaco-root-'));
+    made.push(elsewhere);
+    const pkg = join(elsewhere, 'node_modules', 'monaco-editor');
+    mkdirSync(join(pkg, 'min', 'vs'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'monaco-editor', version: '0.0.1' }));
+    writeFileSync(join(pkg, 'min', 'vs', 'loader.js'), '');
+    for (const name of MONACO_LICENSE_FILES) writeFileSync(join(pkg, name), '');
+    writeFileSync(join(elsewhere, 'package.json'), '{}');
+
+    const plugin = monacoAssets() as unknown as Plugin;
+    plugin.config({ root: UI_ROOT });
+    expect(() => plugin.configResolved({ root: elsewhere })).toThrow(/is not the .* the loader path names/);
   });
 
   it('refuses a version that would not make a plain path segment', () => {
