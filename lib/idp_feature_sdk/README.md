@@ -219,7 +219,9 @@ omit `--bucket-basename`) is hardened by `ensure_artifacts_bucket`:
 | `PackPublicArtifactsRead` public read on `host/*` (default bucket only) | Only with `--public` | Only with `--public`; an existing statement is kept as it is |
 | Public read on the extension's `[<prefix>/]extensions/<featureId>/*` (`IdpPublicRead<hash>`) | Only with `--public`, written by the publish | Only with `--public`; refused, before any upload, when the bucket's BPA blocks public policies |
 
-`--public` never writes an object ACL: buckets with S3's default Object Ownership
+The prefix grant persists until its statement is removed from the bucket policy: a
+later publish without `--public` does not withdraw it, so that version is readable
+too. `--public` never writes an object ACL: buckets with S3's default Object Ownership
 (`BucketOwnerEnforced`) refuse them, so every grant is a bucket-policy statement, one
 per published prefix (`grant_public_read_on_prefix`). After uploading, the publish
 requests the template with no credentials and does not move `latest.json` if that

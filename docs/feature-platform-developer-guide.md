@@ -1642,7 +1642,10 @@ when it already exists, plus a `host/*` read statement for the host accelerator 
 exists, Block Public Access is never changed, because that would also give effect to
 any other public statement in its policy: if either of those two settings is on, the
 publish stops before uploading anything and names them, and you turn them off on that
-bucket yourself or publish to a new bucket. After uploading, the publish requests the
+bucket yourself or publish to a new bucket. The grant persists: a later publish
+of the same extension without `--public` leaves its `IdpPublicRead<hash>` statement
+in place, so that version is readable too. To make the prefix private again, remove
+that statement from the bucket policy. After uploading, the publish requests the
 template with no credentials and stops before moving `latest.json` if that request is
 refused, which is how account-level Block Public Access shows up.
 

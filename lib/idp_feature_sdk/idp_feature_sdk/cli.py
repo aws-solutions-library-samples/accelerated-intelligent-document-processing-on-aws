@@ -276,7 +276,9 @@ def build(project_dir: Path) -> None:
     "prefix (no object ACLs). Required for Launch Stack URLs and AWS Marketplace "
     "listings. A bucket this command creates is set up for it; an existing "
     "--bucket-basename bucket whose Block Public Access blocks public policies "
-    "is refused before anything is uploaded, and is never changed.",
+    "is refused before anything is uploaded, and is never changed. The grant "
+    "stays until its IdpPublicRead<hash> statement is removed from the bucket "
+    "policy: a later publish without --public does not withdraw it.",
 )
 @click.option(
     "--register-with-simulator",
@@ -373,8 +375,10 @@ def publish(
     "appended automatically (auto-generated as "
     "idp-accelerator-artifacts-<account>-<region> and created if not "
     "provided). Matches `idp-cli` / `publish`. Private by default; pass "
-    "--public to grant public read on the `packs/*`/`host/*` prefixes for "
-    "CROSS-ACCOUNT deploys. Without --public the bucket is left untouched.",
+    "--public to grant public read on the pack's "
+    "[<prefix>/]extensions/<featureId>/ prefix (and `host/*` on the default "
+    "artifacts bucket) for CROSS-ACCOUNT deploys. Without --public the bucket "
+    "is left untouched.",
 )
 @click.option(
     "--prefix",
