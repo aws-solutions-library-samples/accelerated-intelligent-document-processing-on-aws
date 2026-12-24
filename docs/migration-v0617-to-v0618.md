@@ -166,7 +166,8 @@ that `terraform plan` could report when a role lost an inline policy in the same
 Each role's IAM-propagation wait becomes a new resource, and custom resources keep
 their physical ids, so the upgrade replaces none of them.
 
-**What to do:** nothing. Expect the plan to recreate each role's 10-second wait once.
+**What to do:** nothing. Expect the plan to recreate each role's IAM-propagation wait
+once (10 seconds in 0.6.18, 20 seconds from 0.7.1).
 See
 [What keeps an upgrade from replacing a resource](./terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
 

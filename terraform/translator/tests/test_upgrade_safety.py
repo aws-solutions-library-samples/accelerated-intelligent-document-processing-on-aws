@@ -769,7 +769,12 @@ def _cached_terraform_binaries() -> tuple[list[Path], Path] | None:
 
 
 def _role_fixture(
-    sleep: str, lifecycle: str, policies: list[str], version: str, forced: bool
+    sleep: str,
+    lifecycle: str,
+    policies: list[str],
+    version: str,
+    forced: bool,
+    duration: str = "0s",
 ) -> dict[str, str]:
     """A root module and a role module with the shape the role mapper emits: a
     ``create_before_destroy`` role, inline policies, the IAM-propagation sleep
@@ -801,7 +806,7 @@ resource "terraform_data" "role" {{
 }}
 {pol}
 resource "time_sleep" "{sleep}" {{
-  create_duration = "0s"
+  create_duration = "{duration}"
   triggers        = {{ policies = sha1(jsonencode([{outs}])) }}
   depends_on      = [terraform_data.role, {refs}]{life}
 }}
@@ -953,6 +958,47 @@ def test_a_later_release_removing_a_policy_has_no_cycle(tmp_path):
         )
         assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
         assert "module.m.terraform_data.pol_b will be destroyed" in plan.stdout
+
+
+def test_a_longer_role_wait_is_an_in_place_update_on_upgrade(tmp_path):
+    """An upgrade that only lengthens the role wait (0.7.0's 10 s to
+    ``ROLE_SLEEP_DURATION``) updates each sleep in place: nothing is replaced, so
+    no dependant is ordered behind a new sleep and the apply takes no time. The
+    fixture's earlier duration is 1 s so the first apply stays quick; the
+    property is about the attribute changing, not its value."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    from idp_tf.aws_mappers import (
+        ROLE_SLEEP_DURATION,
+        ROLE_SLEEP_LIFECYCLE,
+        role_sleep_label,
+    )
+
+    sleep = role_sleep_label("role")
+    for exe in binaries:
+        version = exe.parents[1].name
+        before = _role_fixture(
+            sleep, ROLE_SLEEP_LIFECYCLE, ["pol_a"], "1", forced=False, duration="1s"
+        )
+        after = _role_fixture(
+            sleep,
+            ROLE_SLEEP_LIFECYCLE,
+            ["pol_a"],
+            "1",
+            forced=False,
+            duration=ROLE_SLEEP_DURATION,
+        )
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"wait-{version}", before, after
+        )
+        assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
+        assert f"module.m.time_sleep.{sleep} will be updated in-place" in plan.stdout
+        assert "must be replaced" not in plan.stdout
+        assert "0 to add, 1 to change, 0 to destroy" in plan.stdout
 
 
 def test_moves_onto_a_counted_resource_land_on_its_instance(tmp_path):

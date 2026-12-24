@@ -1225,6 +1225,58 @@ none of those roles is not shown the documents a test run submits, their evaluat
 reports or their ground truth, in the Document List or anywhere else in the API (see
 [Test Studio run documents](rbac.md#test-studio-run-documents)).
 
+### Adding and removing list items and fields
+
+Ground truth often needs more than corrected values: a line item or transaction the
+extraction missed, a row it invented, or a field it did not return at all. While a
+document is yours to edit, the **Visual Editor** tab offers three controls for these, each
+driven by the section's class schema in the configuration the labels were written
+under:
+
+- **Add item**, under every list whose items the schema describes (an invoice's line
+  items, a statement's transactions), adds an empty item with every field the schema
+  gives its items. Fill in the values; an item you leave empty is saved with every value
+  `null`, which evaluation reads as a row with nothing in it.
+- A **remove** button beside each item of such a list removes that item. Its confidence
+  and bounding box go with it, so the items after it keep their own.
+- **Add field**, under the section's fields and under each group of fields, lists the
+  fields the schema declares that the extraction left out, and adds the one you choose,
+  empty. A group or list the extraction returned as `null`, such as an address it did
+  not find, shows **Add its fields** or **Add item** in place of its input, which fills
+  it in from the schema the same way.
+
+A value you type into one of these is yours, so it shows no model confidence, and text
+you type into one of their number or true/false fields, or into any such field that
+was empty, is saved as a number or a boolean where it reads as one.
+
+The schema's bounds apply: **Add item** is unavailable once a list holds its
+`maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
+and **Process Changes** also refuse labels that break the schema's list sizes or
+required fields, which the **JSON Editor** tab can still do, and name the first five
+problems with a count of the rest; problems the labels already had when you opened them
+do not block a save.
+
+The controls are hidden in three cases, and in the first and last a note says why. While
+a **Show Fields** filter is on, because an item added there would be hidden as it is
+added; a document with confidence alerts opens filtered to them, so choose **All
+fields** to add or remove items. While real values of a tokenized document are shown.
+And where the section's class schema cannot be read: the configuration the labels were
+written under is still loading, is not one your account may read, or does not define the
+class in a form the controls can read, such as a class from before the JSON Schema
+configuration format. A section whose extraction returned no fields still offers **Add
+field** (or **Add its fields**), so its labels can be written from the schema.
+
+The changes are saved like any other edit: **Save** keeps them in the draft and
+**Process Changes** writes them as reviewed ground truth, with each changed value in the
+label's edit history under your name. A test run evaluates the labels as saved, so an
+added item is a row the extraction is expected to find, and a removed one is not.
+The label's edit history records values by position, so removing an item records
+every item after it as changed, and an item added and left empty records no change.
+
+These controls are in Test Studio annotation only. A Production review, and the direct
+edit of a processed document, correct the values a run extracted and keep their
+existing controls; their **JSON Editor** tab still edits the whole result.
+
 ### Working the queue collaboratively
 
 - **One shared queue per set.** Every annotator pulls from the same worst-first

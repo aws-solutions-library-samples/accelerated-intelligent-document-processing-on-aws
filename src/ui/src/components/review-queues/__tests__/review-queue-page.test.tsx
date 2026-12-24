@@ -63,6 +63,20 @@ const firstPage = (nextToken: string | null = null) => ({
 });
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
+// The poll is driven by hand: `poll.tick()` runs the page's poll callback as one interval tick would.
+const poll = vi.hoisted(() => ({ tick: async (): Promise<void> => undefined }));
+vi.mock('../../../hooks/use-polling', async () => {
+  const { useEffect } = await import('react');
+  const usePolling = (callback: () => void | Promise<void>, { enabled, immediate }: { enabled: boolean; immediate?: boolean }) => {
+    poll.tick = async () => {
+      await callback();
+    };
+    useEffect(() => {
+      if (enabled && immediate) void callback();
+    }, [enabled]);
+  };
+  return { default: usePolling, usePolling };
+});
 vi.mock('../../../contexts/app', () => ({ default: () => ({ setSuccessMessage: vi.fn(), setErrorMessage: vi.fn() }) }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ isAdmin: role.isAdmin, isAnnotator: !role.isAdmin, loading: false }) }));
 vi.mock('../../../hooks/use-review-work', () => ({ useOptionalReviewWork: () => null }));
@@ -216,27 +230,27 @@ describe('the routing rules that use the queue', () => {
       .findAllContainers()
       .find((c) => (c.findHeader()?.getElement().textContent ?? '').includes('Routing rules that use this queue'))!;
 
-  it('are read once for this queue and listed by profile, revision and rule', async () => {
+  it('are read once for this queue and listed by profile, revision, rule and whether Review Routing is on', async () => {
     getReviewQueueReferences.mockResolvedValue([
-      { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans' },
-      { profile: 'lending', revision: 4, published: false, ruleId: 'big', ruleLabel: 'Big loans' },
-      { profile: 'mortgage', revision: null, published: true, ruleId: 'plain', ruleLabel: null },
-      { profile: 'claims', revision: 2, published: true, ruleId: '', ruleLabel: null },
+      { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans', reviewRoutingEnabled: true },
+      { profile: 'lending', revision: 4, published: false, ruleId: 'big', ruleLabel: 'Big loans', reviewRoutingEnabled: true },
+      { profile: 'mortgage', revision: null, published: true, ruleId: 'plain', ruleLabel: null, reviewRoutingEnabled: false },
+      { profile: 'claims', revision: 2, published: true, ruleId: '', ruleLabel: null, reviewRoutingEnabled: true },
     ]);
     await renderPage();
     await waitFor(() => expect(referencesTable().findRows()).toHaveLength(4));
 
     expect(getReviewQueueReferences.mock.calls).toEqual([['default']]);
-    expect(headers(referencesTable())).toEqual(['Configuration profile', 'Revision', 'Routing rule']);
+    expect(headers(referencesTable())).toEqual(['Configuration profile', 'Revision', 'Routing rule', 'Review Routing']);
     expect(
       referencesTable()
         .findRows()
         .map((row) => row.findAll('td, th').map((cell) => cell.getElement().textContent)),
     ).toEqual([
-      ['lending', 'published r3', 'Big loans (big)'],
-      ['lending', 'current', 'Big loans (big)'],
-      ['mortgage', 'published', 'plain'],
-      ['claims', 'published r2', 'Default outcome'],
+      ['lending', 'published r3', 'Big loans (big)', 'On'],
+      ['lending', 'current', 'Big loans (big)', 'On'],
+      ['mortgage', 'published', 'plain', 'Off: not evaluated'],
+      ['claims', 'published r2', 'Default outcome', 'On'],
     ]);
     expect(referencesSection().findHeader()!.getElement().textContent).toContain('(4)');
     // Each profile opens on its Routing Rules tab.
@@ -421,6 +435,310 @@ describe('the queue Settings dialog', () => {
     await waitFor(() => expect(listReviewQueues).toHaveBeenCalledTimes(3));
     expect(settingsModal()?.isVisible()).toBe(true);
     expect(description().getTextareaValue()).toBe('typed, not saved');
+  });
+});
+
+describe('Load more', () => {
+  const secondPage = {
+    items: [{ ...firstPage().items[0], objectKey: 'in/second.pdf', cycleId: 'c2' }],
+    nextToken: null,
+  };
+  const pageFor = (args: unknown) => Promise.resolve((args as { nextToken?: string }).nextToken === 'pt1' ? secondPage : firstPage('pt1'));
+
+  const loadTwoPages = async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+  };
+  const refreshButton = () =>
+    createWrapper(document.body)
+      .findAllButtons()
+      .find((b) => b.getElement().getAttribute('aria-label') === 'Refresh')!;
+
+  it('is not undone by the poll, which reads the first page only and keeps the selection', async () => {
+    await loadTwoPages();
+    await act(async () => {
+      itemsTable().findRowSelectionArea(2)!.click();
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // One read, of the first page; the page Load more added is kept as shown.
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 1);
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
+    expect(itemsTable().findRows()).toHaveLength(2);
+    expect(itemsTable().findRowSelectionArea(2)!.find('input')!.getElement()).toHaveProperty('checked', true);
+  });
+
+  it('keeps an item a poll pushed off a full first page', async () => {
+    const item = (key: string, at: string) => ({ ...firstPage().items[0], objectKey: key, cycleId: key, enqueuedAt: at });
+    const full = Array.from({ length: 100 }, (_, n) =>
+      item(`in/a${String(n).padStart(3, '0')}.pdf`, `2026-10-22T00:${String(n % 60).padStart(2, '0')}:00.000Z`),
+    );
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1' ? { items: [], nextToken: null } : { items: full, nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 25);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const pages = () => itemsTable().findPagination()!.findPageNumbers().length;
+    expect(pages()).toBe(4);
+
+    // An older item arrives at the front, so the last of the first page moves to page 2.
+    fetchQueueItems.mockResolvedValue({
+      items: [item('in/moved.pdf', '2026-10-21T00:00:00.000Z'), ...full.slice(0, 99)],
+      nextToken: 'pt1',
+    });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // 101 items: the one pushed off the first page is still listed.
+    expect(pages()).toBe(5);
+  });
+
+  it('drops an item that left a full first page and would still sort within it', async () => {
+    const at = (n: number) => `2026-10-22T${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}:00.000Z`;
+    const item = (n: number) => ({
+      ...firstPage().items[0],
+      objectKey: `in/s${String(n).padStart(3, '0')}.pdf`,
+      cycleId: `s${n}`,
+      enqueuedAt: at(n),
+    });
+    const full = Array.from({ length: 100 }, (_, n) => item(n));
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1' ? { items: [], nextToken: null } : { items: full, nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 25);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const pages = () => itemsTable().findPagination()!.findPageNumbers().length;
+    expect(pages()).toBe(4);
+
+    // s000 is finished (it leaves the queue); s100 moves up into the first page.
+    fetchQueueItems.mockResolvedValue({ items: [...full.slice(1), item(100)], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // 100 items, not 101: s000 sorted within the first page, so it is gone, not pushed off.
+    expect(pages()).toBe(4);
+    expect(document.body.textContent).not.toContain('s000.pdf');
+  });
+
+  it('keeps an item a poll pushed off a short first page that has a next page', async () => {
+    // A scoped caller's page can be short and still have a token: the server skipped items it may not see.
+    const at = (n: number) => `2026-10-22T00:00:${String(n).padStart(2, '0')}.000Z`;
+    const item = (n: number) => ({ ...firstPage().items[0], objectKey: `in/k${n}.pdf`, cycleId: `k${n}`, enqueuedAt: at(n) });
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1'
+          ? { items: [item(20)], nextToken: null }
+          : { items: [item(1), item(2)], nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 2);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(3));
+
+    // An older item arrives; the short first page now ends before k2.
+    fetchQueueItems.mockResolvedValue({ items: [item(0), item(1)], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(4);
+    expect(document.body.textContent).toContain('k2.pdf');
+  });
+
+  it('shows only the first page when a poll finds no next page', async () => {
+    await loadTwoPages();
+    // The queue shrank to one page: the server returns no token.
+    fetchQueueItems.mockResolvedValue(firstPage(null));
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(false);
+  });
+
+  it('keeps the rows shown when a poll gets an empty first page with a token', async () => {
+    await loadTwoPages();
+    // Every item the server read was outside the caller's scope: nothing to show, but a next page.
+    fetchQueueItems.mockResolvedValue({ items: [], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
+  it('offers Load more again after a Refresh found fewer pages and the queue grew back', async () => {
+    await loadTwoPages();
+    // The queue shrinks to one page, and the user refreshes.
+    fetchQueueItems.mockImplementation(() => Promise.resolve(firstPage(null)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(1));
+
+    // Documents arrive: the first page has a next page again.
+    fetchQueueItems.mockImplementation(pageFor);
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(true);
+  });
+
+  it('does not start Load more while a Refresh is still reading', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    // The button is off while the Refresh reads, and a click reads nothing.
+    const button = await findButton('Load more');
+    expect(button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true').toBe(true);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      answer(firstPage('pt1'));
+    });
+    await waitFor(() =>
+      expect(
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Load more') as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('lets Load more run while a poll is reading, and keeps its page', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    let tick: Promise<void> = Promise.resolve();
+    await act(async () => {
+      tick = poll.tick();
+    });
+
+    // The poll is still reading; Load more is on and reads its page.
+    const button = await findButton('Load more');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+
+    // The poll's late answer is superseded and does not take the page away.
+    await act(async () => {
+      answer(firstPage('pt1'));
+      await tick;
+    });
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
+  it('skips a poll tick while Load more is still reading', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    await act(async () => {
+      await poll.tick();
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      answer(secondPage);
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+  });
+
+  it('skips a poll tick while a read is still running', async () => {
+    await loadTwoPages();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = poll.tick();
+      await poll.tick();
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 1);
+    await act(async () => {
+      answer(firstPage('pt1'));
+      await first;
+    });
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
+  it('offers to load from the start when a later page is refused on a refresh', async () => {
+    await loadTwoPages();
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      (args as { nextToken?: string }).nextToken === 'pt1'
+        ? Promise.reject({ errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] })
+        : Promise.resolve(firstPage('pt1')),
+    );
+
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
+    expect(itemsTable().findRows()).toHaveLength(1);
+  });
+
+  it('is not undone by a refresh, which reads every page shown again and keeps the selection', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+    // Select the item Load more added.
+    await act(async () => {
+      itemsTable().findRowSelectionArea(2)!.click();
+    });
+
+    const refresh = createWrapper(document.body)
+      .findAllButtons()
+      .find((b) => b.getElement().getAttribute('aria-label') === 'Refresh')!;
+    const callsBefore = fetchQueueItems.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(refresh.getElement());
+    });
+    await waitFor(() => expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 2));
+
+    expect(itemsTable().findRows()).toHaveLength(2);
+    expect(itemsTable().findRowSelectionArea(2)!.find('input')!.getElement()).toHaveProperty('checked', true);
   });
 });
 
