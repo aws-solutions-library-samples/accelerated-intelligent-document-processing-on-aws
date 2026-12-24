@@ -111,12 +111,22 @@ class TestApplyingCorrections:
         ]
 
     def test_a_malformed_selector_is_rejected_not_raised(self):
-        # A row-key value holding a comma, as the merge's own labels can.
-        for bad in ("rows[ref=r1, x].amount", "rows[ref=r1,amount].ref"):
+        for bad in ("rows[ref=r1, x].amount", "rows[ref=r1,amount].ref", "rows[x].a"):
             with pytest.raises(KeyError):
                 resolve_path(MERGED, bad)
         _, outcome = apply_corrections(MERGED, [_c("rows[a=1,b].amount", 1.0)], Report)
         assert outcome.rejected[0]["error"] == "path not in the result"
+
+    def test_a_row_key_value_holding_a_comma_resolves(self):
+        # The merge labels a conflicted row with its raw key value.
+        merged = {"rows": [{"ref": "Acme, Inc.", "amount": None}]}
+        assert resolve_path(merged, "rows[ref=Acme, Inc.].amount") == [
+            "rows",
+            0,
+            "amount",
+        ]
+        merged = {"rows": [{"a": "1", "b": "2"}]}
+        assert resolve_path(merged, "rows[a=1,b=2].b") == ["rows", 0, "b"]
 
     def test_an_empty_list_may_be_filled_but_a_full_one_never_replaced(self):
         merged = {"total": None, "well": None, "rows": []}

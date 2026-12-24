@@ -566,7 +566,7 @@ without reading raw metadata. Severity ladder:
 | Wall-clock guard stopped recovery, but every row ended up scored anyway | `assessment_deadline_reached` | **warning** |
 | Wall-clock guard stopped recovery with rows still unscored | `assessment_incomplete` (message names the time budget) | **error** |
 | Healed, but needed shrinking/escalation | `assessment_recovered_with_retries` | **info** |
-| OCR grounding stopped at the invocation's deadline (less `GROUNDING_RESERVE_SECONDS`, 60 s) before every value was located; those values have no box, and the scores are complete (#2957) | `assessment_geometry_deadline_reached` (replaces the section's `assessment_geometry_incomplete` note) | **warning** |
+| OCR grounding stopped at the invocation's deadline (less `GROUNDING_RESERVE_SECONDS`, 60 s) before every value was located; those values have no box, and the stop changes no score (#2957) | `assessment_geometry_deadline_reached` (replaces the section's `assessment_geometry_incomplete` note) | **warning** |
 
 `assessment_schema_mismatch` takes precedence over `assessment_incomplete`: when
 both fire, the schema mismatch is the true root cause and is emitted alone.

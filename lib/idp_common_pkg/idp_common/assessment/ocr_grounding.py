@@ -111,8 +111,9 @@ def grounding_deadline(deadline_epoch: Optional[float]) -> Optional[float]:
 def geometry_deadline_issue(outcome: "GroundingOutcome", section_id: Any) -> Any:
     """The processing issue for a grounding call that stopped at its deadline.
 
-    A warning: the extracted values and their confidence scores are complete;
-    only the bounding boxes of the leaves grounding did not reach are missing.
+    A warning: the stop changes no extracted value or confidence score; only
+    the bounding boxes of the leaves grounding did not reach are missing. Other
+    issues on the section (an incomplete confidence pass) are reported apart.
     """
     from idp_common.models import ProcessingIssue
 
@@ -123,8 +124,9 @@ def geometry_deadline_issue(outcome: "GroundingOutcome", section_id: Any) -> Any
         message=(
             f"Bounding boxes were located for {outcome.leaves_grounded} value(s) "
             f"and not for the other {outcome.leaves_left}: locating them stopped "
-            "to stay within the Lambda time limit. The extracted values and their "
-            "confidence scores are complete."
+            "to stay within the Lambda time limit. The stop changed no extracted "
+            "value or confidence score; any other issue on this section still "
+            "applies."
         ),
         root_cause=(
             "OCR geometry grounding reached the invocation's deadline after "

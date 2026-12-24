@@ -193,15 +193,16 @@ def resolve_path(root: Any, path: str) -> list[str | int]:
         if "=" in inner:
             parts = [part.split("=", 1) for part in inner.split(",")]
             if any(len(part) != 2 for part in parts):
-                # A malformed selector, or a key value holding a comma.
-                raise KeyError(path)
+                # A key value holding a comma (``[customer=Acme, Inc.]``, which
+                # the merge's own labels produce): one key, the rest its value.
+                parts = [inner.split("=", 1)]
             wanted = dict(parts)
             index = next(
                 (
                     i
                     for i, row in enumerate(node)
                     if isinstance(row, dict)
-                    and all(str(row.get(k)) == v for k, v in wanted.items())
+                    and all(str(row.get(k.strip())) == v for k, v in wanted.items())
                 ),
                 None,
             )
