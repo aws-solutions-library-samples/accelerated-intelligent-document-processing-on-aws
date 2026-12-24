@@ -1,0 +1,214 @@
+[
+  {
+    "messageKey": "review.queueItemsWaiting",
+    "messageArgs": {
+      "queue": "Escalation",
+      "profile": "profile-a"
+    },
+    "title": "Escalation: documents waiting",
+    "body": "Documents are waiting for review in **Escalation** (profile-a)."
+  },
+  {
+    "messageKey": "review.itemReassigned",
+    "messageArgs": {
+      "item": "invoice 7.pdf",
+      "queue": "Escalation"
+    },
+    "title": "invoice 7.pdf",
+    "body": "An Admin assigned **invoice 7.pdf** in queue **Escalation** to you."
+  },
+  {
+    "messageKey": "review.claimReleased.forceRelease",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "An Admin released your claim. Your draft is kept."
+  },
+  {
+    "messageKey": "review.claimReleased.move",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "An Admin moved the item to another queue. Your draft is kept."
+  },
+  {
+    "messageKey": "review.claimReleased.reprocessed",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "The document was reprocessed, so its review was withdrawn. Your draft is kept."
+  },
+  {
+    "messageKey": "review.claimReleased.reassign",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "An Admin assigned the item to another reviewer. Your draft is kept."
+  },
+  {
+    "messageKey": "review.claimReleased.takeOver",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "An Admin took over the item to finish it. Your draft stays with it."
+  },
+  {
+    "messageKey": "review.claimReleased.skipped",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "The review was skipped; the document completes with its machine results."
+  },
+  {
+    "messageKey": "review.claimReleased.ended",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim released",
+    "body": "Your claim ended. Your draft is kept."
+  },
+  {
+    "messageKey": "review.claimExpiring",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim expiring",
+    "body": "Your claim expires soon. Keep working on the item to renew it."
+  },
+  {
+    "messageKey": "review.claimExpired",
+    "messageArgs": {
+      "item": "invoice 7.pdf"
+    },
+    "title": "invoice 7.pdf: claim expired",
+    "body": "Your claim expired and the item is back in its queue. Your draft is kept."
+  },
+  {
+    "messageKey": "review.taskReminder.document",
+    "messageArgs": {
+      "item": "invoice 7.pdf",
+      "queue": "Escalation"
+    },
+    "title": "invoice 7.pdf: still to complete",
+    "body": "**invoice 7.pdf** in queue **Escalation** was assigned to you and is still open. Annotate and complete it from Home › Tasks."
+  },
+  {
+    "messageKey": "review.taskReminder.case",
+    "messageArgs": {
+      "item": "Claim 1042: dental cleaning",
+      "queue": "Escalation"
+    },
+    "title": "Claim 1042: dental cleaning: still to complete",
+    "body": "**Claim 1042: dental cleaning** in queue **Escalation** was assigned to you and is still open. Answer it from Home › Tasks."
+  },
+  {
+    "messageKey": "review.bulkJob.finished",
+    "messageArgs": {
+      "skipped": 5,
+      "total": 7,
+      "processed": 6,
+      "trouble": 0
+    },
+    "title": "Bulk Skip All Reviews finished: 5 skipped of 7",
+    "body": "5 skipped, 6 processed."
+  },
+  {
+    "messageKey": "review.bulkJob.finished",
+    "messageArgs": {
+      "skipped": 5,
+      "total": 7,
+      "processed": 6,
+      "trouble": 1
+    },
+    "title": "Bulk Skip All Reviews finished: 5 skipped of 7",
+    "body": "5 skipped, 6 processed, 1 needs attention."
+  },
+  {
+    "messageKey": "review.bulkJob.finished",
+    "messageArgs": {
+      "skipped": 4,
+      "total": 7,
+      "processed": 6,
+      "trouble": 2
+    },
+    "title": "Bulk Skip All Reviews finished: 4 skipped of 7",
+    "body": "4 skipped, 6 processed, 2 need attention."
+  },
+  {
+    "messageKey": "review.bulkJob.cancelled",
+    "messageArgs": {
+      "skipped": 5,
+      "total": 7,
+      "processed": 6,
+      "trouble": 0
+    },
+    "title": "Bulk Skip All Reviews cancelled: 5 skipped of 7",
+    "body": "5 skipped, 6 processed."
+  },
+  {
+    "messageKey": "review.bulkJob.failed",
+    "messageArgs": {
+      "skipped": 5,
+      "total": 7,
+      "processed": 6,
+      "trouble": 0
+    },
+    "title": "Bulk Skip All Reviews failed",
+    "body": "5 skipped, 6 processed."
+  },
+  {
+    "messageKey": "review.bulkJob.failedWithError",
+    "messageArgs": {
+      "skipped": 5,
+      "total": 7,
+      "processed": 6,
+      "trouble": 0,
+      "error": "role_revoked"
+    },
+    "title": "Bulk Skip All Reviews failed",
+    "body": "5 skipped, 6 processed. Error: role_revoked"
+  },
+  {
+    "messageKey": "review.testSet.assigned",
+    "messageArgs": {
+      "item": "w2-0001.pdf",
+      "testSet": "w2-set",
+      "assignedBy": "admin@example.com"
+    },
+    "title": "w2-0001.pdf",
+    "body": "admin@example.com assigned **w2-0001.pdf** in test set **w2-set** to you. Annotate it from Home › Tasks."
+  },
+  {
+    "messageKey": "review.testSet.assignedByAdmin",
+    "messageArgs": {
+      "item": "w2-0001.pdf",
+      "testSet": "w2-set"
+    },
+    "title": "w2-0001.pdf",
+    "body": "An Admin assigned **w2-0001.pdf** in test set **w2-set** to you. Annotate it from Home › Tasks."
+  },
+  {
+    "messageKey": "review.testSet.unassigned",
+    "messageArgs": {
+      "item": "w2-0001.pdf",
+      "testSet": "w2-set"
+    },
+    "title": "w2-0001.pdf: unassigned",
+    "body": "**w2-0001.pdf** in test set **w2-set** is no longer assigned to you."
+  },
+  {
+    "messageKey": "review.testSet.reminder",
+    "messageArgs": {
+      "item": "w2-0001.pdf",
+      "testSet": "w2-set"
+    },
+    "title": "w2-0001.pdf: still to complete",
+    "body": "**w2-0001.pdf** in test set **w2-set** was assigned to you and is still open. Annotate and complete it from Home › Tasks."
+  }
+]

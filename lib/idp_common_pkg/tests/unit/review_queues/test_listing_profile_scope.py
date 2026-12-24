@@ -530,6 +530,26 @@ class TestPageTokensRevealNothing:
         )
         assert "first-out.pdf" not in str(opened) and "DOC#" not in str(opened)
 
+    def test_one_queue_token_over_several_reads_names_no_item_left_out(self, service):
+        # The default bound: the listing reads on past the item left out, so the
+        # page fills and its token still names nothing outside the scope.
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-out.pdf", "profile-b")
+        _seed(service, "first-a1.pdf", "profile-a")
+        _seed(service, "first-a2.pdf", "profile-a")
+        page = service.list_queue_items(
+            SCOPED, QueueRef(queue="first"), claimable=True, limit=2, cursor=None
+        )
+        assert _keys(page) == ["first-a0.pdf", "first-a1.pdf"]
+        _assert_reveals_nothing(page.next_token, _markers(service, "first-out.pdf"))
+        opened = _opened(
+            page.next_token,
+            "listReviewQueueItems",
+            SCOPED,
+            {"queue": "first", "claimable": True},
+        )
+        assert "first-out.pdf" not in str(opened) and "DOC#" not in str(opened)
+
     def test_all_queues_token_names_no_item_left_out(self, service):
         _seed(service, "first-a0.pdf", "profile-a")
         _seed(service, "first-out.pdf", "profile-b")

@@ -531,7 +531,7 @@ def fake_lambda(monkeypatch, idp_stack):
             return holder["fake"]
         return real_client(service_name, *args, **kwargs)
 
-    def lookup(cfn, stack_name, logical_id):
+    def lookup(cfn, stack_name, logical_id, ssm=None):
         holder["fake"].lookups.append((stack_name, logical_id))
         return next(
             (
@@ -2401,3 +2401,104 @@ class TestSingleDocumentStatusForAHeldDocument:
         page = client.batch.get_confidence("b")
 
         assert page["documents"][0]["status"] == "HITL_IN_PROGRESS"
+
+
+@pytest.mark.unit
+@pytest.mark.batch
+class TestGetDocumentsStatus:
+    """``get_documents_status`` reads document ids as document ids (#2961).
+
+    ``idp-cli status --document-id`` used to pass a document id to ``get_status``,
+    which read it as a batch id and answered "Batch not found" for every document
+    ``process --dir`` submitted. Only the lookup function is stood in for here;
+    the stack, the batch metadata and the monitor are real.
+    """
+
+    @staticmethod
+    def _lookup(answers):
+        def query(self, document_ids):
+            return [
+                {
+                    "document_id": doc,
+                    "status": answers.get(doc, "NOT_FOUND"),
+                    "workflow_arn": "",
+                    "start_time": "",
+                    "end_time": "",
+                    "duration": 0,
+                    "review": None,
+                }
+                for doc in document_ids
+            ]
+
+        return patch(
+            "idp_sdk._core.progress_monitor.ProgressMonitor._batch_query_documents",
+            query,
+        )
+
+    def test_a_document_of_a_process_batch_is_reported(self, client, s3):
+        _store_batch(s3, "cli-batch-1", ["cli-batch-1/a.pdf", "cli-batch-1/b.pdf"])
+        with self._lookup({"cli-batch-1/a.pdf": "COMPLETED"}):
+            status = client.batch.get_documents_status(["cli-batch-1/a.pdf"])
+
+        assert status.batch_id == "cli-batch-1/a.pdf"
+        assert [d.document_id for d in status.documents] == ["cli-batch-1/a.pdf"]
+        assert (status.total, status.completed, status.failed) == (1, 1, 0)
+        assert status.all_complete is True
+
+    def test_the_batch_lookup_still_refuses_a_document_id(self, client, s3):
+        """The bug's mechanism, kept: a document id is not a batch id."""
+        _store_batch(s3, "cli-batch-1", ["cli-batch-1/a.pdf"])
+        with pytest.raises(IDPResourceNotFoundError, match="Batch not found"):
+            client.batch.get_status("cli-batch-1/a.pdf")
+
+    def test_a_document_without_a_record_yet_reads_as_queued_in_its_batch_window(
+        self, client, s3
+    ):
+        """The batch's submission time is read, so a document submitted moments
+        ago whose tracking record is not written yet is queued, not failed."""
+        _store_batch(
+            s3,
+            "cli-batch-2",
+            ["cli-batch-2/a.pdf"],
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+        with self._lookup({}):
+            status = client.batch.get_documents_status(["cli-batch-2/a.pdf"])
+
+        assert (status.queued, status.failed) == (1, 0)
+        assert status.all_complete is False
+
+    def test_a_document_of_no_known_batch_is_still_answered(self, client):
+        with self._lookup({"uploads/x.pdf": "RUNNING"}):
+            status = client.batch.get_documents_status(["uploads/x.pdf"])
+
+        assert [d.status for d in status.documents] == ["RUNNING"]
+        assert status.in_progress == 1
+
+    def test_a_document_id_with_no_batch_prefix_reads_no_batch(self, client):
+        with (
+            self._lookup({"loose.pdf": "COMPLETED"}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=AssertionError("read a batch for an id with no prefix"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["loose.pdf"])
+        assert status.completed == 1
+
+    def test_unreadable_batch_metadata_still_answers(self, client):
+        """The batch read is best effort: a failure costs the grace window only."""
+        with (
+            self._lookup({}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=RuntimeError("AccessDenied"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["b9/a.pdf"])
+        # No submission time, so the missing record has settled as a failure.
+        assert (status.failed, status.queued) == (1, 0)
+
+    def test_no_document_id_is_a_configuration_error(self, client):
+        with pytest.raises(IDPConfigurationError, match="No document id"):
+            client.batch.get_documents_status([])

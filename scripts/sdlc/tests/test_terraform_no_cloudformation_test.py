@@ -2105,3 +2105,120 @@ def test_a_coverage_problem_fails_the_cloudtrail_phase(monkeypatch, tmp_path):
     run = _Uncovered(_settings(tmp_path), [MARKERS], ALL_WITNESSES)
     with pytest.raises(nocfn.PhaseFailed, match="did not run to an end"):
         run.phase_cloudtrail()
+
+
+# -- idp-cli by --stack-name through the contract (issue 2965) -------------------
+
+
+class _CliProcessing(_Deploying):
+    """A Run whose idp-cli calls are recorded and answered from a script of
+    ``(exit code, log text, stdout)``."""
+
+    def __init__(self, settings, answers):
+        super().__init__(settings)
+        self.ctx["runId"] = "r1"
+        self.answers = list(answers)
+        self.calls = []
+
+    def idp_cli(self, *args, log, timeout=0, check=True):
+        self.calls.append((list(args), self.env().get("AWS_ACCESS_KEY_ID")))
+        code, text, out = self.answers.pop(0)
+        with (self.work / "logs" / log).open("a") as f:
+            f.write(text)
+        return code, out
+
+
+RESOLVED = (
+    f"INFO - Resolved {STACK} through its Parameter Store contract (/idp/{STACK}/*)\n"
+)
+
+
+def _answers(status="COMPLETED", wait_code=0, log=RESOLVED, process_code=0):
+    settled = json.dumps({"document_id": "d", "status": status, "exit_code": 0})
+    return [(process_code, log, ""), (wait_code, log, ""), (0, log, settled)]
+
+
+def test_process_and_status_run_by_stack_name_under_a_denied_session(tmp_path):
+    run = _CliProcessing(_settings(tmp_path), _answers())
+
+    detail = run.phase_cli_process()
+
+    (process, key1), (status, key2), (settled, key3) = run.calls
+    assert process[:3] == ["process", "--stack-name", STACK]
+    assert process[process.index("--dir") + 1] == str(tmp_path / "cli-process")
+    assert process[process.index("--batch-id") + 1] == nocfn.cli_batch_id("r1")
+    document = f"{nocfn.cli_batch_id('r1')}/lending_package.pdf"
+    assert status[:3] == ["status", "--stack-name", STACK]
+    assert status[status.index("--document-id") + 1] == document
+    assert "--wait" in status
+    assert settled[settled.index("--document-id") + 1] == document
+    assert settled[settled.index("--format") + 1] == "json"
+    assert (tmp_path / "cli-process" / "lending_package.pdf").is_file()
+    # All three run with the denied session's credentials, which the CloudTrail
+    # phase holds to "no CloudFormation call at all".
+    assert key1 == key2 == key3 == CREDS["AccessKeyId"]
+    (assumed,) = run.assumed
+    assert assumed["RoleSessionName"] == nocfn.session_name(STACK, "cli-process")
+    assert json.loads(assumed["Policy"]) == nocfn.session_policy()
+    # Read back as a deploy session, so every CloudFormation event of it offends.
+    assert nocfn.session_purpose(assumed["RoleSessionName"], STACK) == "deploy"
+    assert "cli-process" in nocfn.DEPLOY_PURPOSES
+    assert run.ctx["cliDocument"] == {"id": document, "status": "COMPLETED"}
+    assert document in detail
+
+
+def test_a_document_held_for_review_was_processed(tmp_path):
+    """The default configuration holds a document with low-confidence fields for
+    review, and ``--wait`` then exits 2 (measured live); its processing has still
+    finished."""
+    run = _CliProcessing(_settings(tmp_path), _answers("HITL_IN_PROGRESS", 2))
+    run.phase_cli_process()
+    assert run.ctx["cliDocument"]["status"] == "HITL_IN_PROGRESS"
+
+
+@pytest.mark.parametrize("status", ["FAILED", "RUNNING", "NOT_FOUND"])
+def test_a_document_that_was_not_processed_fails_the_phase(tmp_path, status):
+    run = _CliProcessing(_settings(tmp_path), _answers(status, 1))
+    with pytest.raises(nocfn.PhaseFailed, match=f"reports {status}"):
+        run.phase_cli_process()
+
+
+def test_a_status_with_no_answer_fails_the_phase(tmp_path):
+    answers = _answers()
+    answers[-1] = (1, RESOLVED, "Batch not found: x")
+    run = _CliProcessing(_settings(tmp_path), answers)
+    with pytest.raises(nocfn.PhaseFailed, match="reports no status"):
+        run.phase_cli_process()
+
+
+def test_a_process_that_fails_stops_before_status(tmp_path):
+    run = _CliProcessing(_settings(tmp_path), _answers(process_code=1))
+    with pytest.raises(nocfn.PhaseFailed, match="process --dir exited 1"):
+        run.phase_cli_process()
+    assert len(run.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("", "never logged"),
+        (
+            f"INFO - Resolved {STACK} through CloudFormation (11 resources)\n",
+            "never logged",
+        ),
+        (
+            RESOLVED
+            + f"INFO - Resolved {STACK} through CloudFormation (11 resources)\n",
+            "through CloudFormation",
+        ),
+    ],
+)
+def test_the_logs_must_show_the_contract_answered(tmp_path, text, words):
+    run = _CliProcessing(_settings(tmp_path), _answers(log=text))
+    with pytest.raises(nocfn.PhaseFailed, match=words):
+        run.phase_cli_process()
+
+
+def test_the_cli_process_phase_follows_the_document_phase():
+    order = nocfn.PHASES.index
+    assert order("process") < order("cli-process") < order("extension-deploy")
