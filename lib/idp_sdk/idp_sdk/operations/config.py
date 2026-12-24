@@ -310,7 +310,7 @@ class ConfigOperation:
     def validate(
         self,
         config_file: str,
-        pattern: str = "pattern-2",
+        pattern: Optional[str] = None,
         show_merged: bool = False,
         strict: bool = False,
         region: Optional[str] = None,
@@ -320,7 +320,10 @@ class ConfigOperation:
 
         Args:
             config_file: Path to configuration file
-            pattern: Pattern to validate against
+            pattern: The system defaults to validate against (``pattern-1`` or
+                ``pattern-2``). Defaults to the ones the file's own processing
+                mode (``use_aws_blueprints``) selects, so a Blueprint-mode file is
+                checked as the configuration it will run as (#2905).
             show_merged: Include merged configuration in result
             strict: If True, report deprecated/unknown fields as errors
                     (the caller decides whether to fail — the SDK only reports them)
@@ -363,7 +366,10 @@ class ConfigOperation:
         # module and per cause, and a rule written against any of them misses the
         # rest.
         try:
-            from idp_common.config.merge_utils import validate_config
+            from idp_common.config.merge_utils import (
+                pattern_for_config,
+                validate_config,
+            )
         except ImportError as e:
             # Before the file is opened, so nothing is known about it either.
             return ConfigOperation._validation_unavailable(e, document_loaded=False)
@@ -375,6 +381,10 @@ class ConfigOperation:
                 valid=False, document_loaded=False, errors=[str(e)]
             )
 
+        if not pattern:
+            pattern = pattern_for_config(
+                user_config if isinstance(user_config, dict) else {}
+            )
         try:
             result = validate_config(user_config, pattern=pattern, region=region)
         except ImportError as e:
@@ -702,32 +712,14 @@ class ConfigOperation:
                 )
 
         if format == "minimal":
-            from idp_common.config.merge_utils import (
-                get_diff_dict,
-                load_system_defaults,
-            )
+            # The minimal form is computed in idp_common: it picks the defaults the
+            # configuration's processing mode selects (`use_aws_blueprints`,
+            # formerly `use_bda`) unless `pattern` names them, and it always keeps
+            # the keys that select those defaults, so the file uploads back to the
+            # same mode (#2905).
+            from idp_common.config.merge_utils import get_minimal_config
 
-            if not pattern:
-                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
-                # branches on. This used to sniff
-                # `classification.classificationMethod == "bda"` — a THIRD value
-                # that key never legitimately held (its enum was
-                # multimodalPageLevel/textbasedHolistic) and that nothing in the
-                # product wrote. It was removed in config format 0.8 and is
-                # migrated away on read, so a sniff for it now matches nothing.
-                # ⚠️ Read through `flag_is_true`, not plain truthiness: a
-                # YAML, DynamoDB or UI round-trip can deliver this flag as the
-                # string "false", which is truthy, and the wrong answer here
-                # merges a pipeline configuration onto the BDA defaults.
-                from idp_common.config.flags import blueprint_mode_value, flag_is_true
-
-                uses_bda = bool(
-                    config_data and flag_is_true(blueprint_mode_value(config_data))
-                )
-                pattern = "pattern-1" if uses_bda else "pattern-2"
-
-            defaults = load_system_defaults(pattern)
-            config_data = get_diff_dict(defaults, config_data)
+            config_data = get_minimal_config(config_data, pattern=pattern)
 
         yaml_content = yaml.dump(
             config_data,
@@ -757,6 +749,35 @@ class ConfigOperation:
             revision=int(config_revision) if config_revision is not None else None,
         )
 
+    @staticmethod
+    def _mode_switch_warning(
+        config_version: Optional[str], existing: Any, user_config: Any
+    ) -> Optional[str]:
+        """A warning when an upload switches an existing profile's processing mode.
+
+        A minimal download always states `use_aws_blueprints` (#2905), so a
+        Pipeline-mode file uploaded over a Blueprint-mode profile switches it to
+        Pipeline mode. That is what the file says, so it is not refused, but the
+        switch is reported. A file that does not state the mode changes nothing.
+        """
+        from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+        if not isinstance(user_config, dict) or not (
+            "use_aws_blueprints" in user_config or "use_bda" in user_config
+        ):
+            return None
+        before = flag_is_true(blueprint_mode_value(existing))
+        after = flag_is_true(blueprint_mode_value(user_config))
+        if before == after:
+            return None
+        names = {True: "Blueprint mode", False: "Pipeline mode"}
+        return (
+            f"This upload switches profile '{config_version}' from {names[before]} "
+            f"to {names[after]}: the file sets use_aws_blueprints: "
+            f"{str(after).lower()}. Remove the key from the file to keep the "
+            "profile's mode."
+        )
+
     def upload(
         self,
         config_file: str,
@@ -782,7 +803,8 @@ class ConfigOperation:
                 config_version; either may be given, not both with different values).
             stack_name: Optional stack name override
             validate: Validate before uploading
-            pattern: Pattern for validation
+            pattern: Pattern for validation; defaults to the one the file's own
+                processing mode selects
             description: Description for the configuration version
             revision_notes: What this upload changed, recorded on the revision and
                 shown as "Notes" in the revision history — e.g. "raised topK to 20".
@@ -852,9 +874,11 @@ class ConfigOperation:
 
             # The Region the stack is looked up in (see _configure_config_env), so
             # a model ID that Region cannot call is refused before it is stored.
+            # With no `pattern`, `validate` checks the file against the defaults
+            # its own processing mode selects, as `config-validate` does (#2905).
             result = self.validate(
                 config_file,
-                pattern=pattern or "pattern-2",
+                pattern=pattern,
                 region=resolve_region(self._client._region),
             )
             validation_warnings = list(result.warnings)
@@ -895,6 +919,7 @@ class ConfigOperation:
             # flag for new versions, matching CLI config_upload behavior.
             version_exists = False
             version_created = False
+            existing = None
             if config_version:
                 try:
                     existing = manager.get_configuration(
@@ -913,6 +938,12 @@ class ConfigOperation:
             # What the saved configuration will not do although the save is
             # accepted: the manager adds to this list and still returns a bool.
             warnings: list[str] = []
+            if version_exists:
+                mode_switch = self._mode_switch_warning(
+                    config_version, existing, user_config
+                )
+                if mode_switch:
+                    warnings.append(mode_switch)
             success = manager.handle_update_custom_configuration(
                 config_json,
                 version=config_version,
