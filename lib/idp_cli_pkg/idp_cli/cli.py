@@ -5059,6 +5059,9 @@ def _monitor_progress(
         idp_client = client
 
     display.show_monitoring_header(batch_id)
+    # The stack the hints below name. Every current caller passes a client and no
+    # `stack_name`, so the client's stack is the one the command ran against.
+    hint_stack_name = stack_name or idp_client.stack_name or ""
 
     start_time = time.time()
     status_data = {}
@@ -5115,20 +5118,14 @@ def _monitor_progress(
         console.print(
             "[yellow]Monitoring stopped. Processing continues in background.[/yellow]"
         )
-        _sn = stack_name or (
-            client
-            if not isinstance(client, _IDPClient)
-            else getattr(idp_client, "_stack_name", batch_id)
-        )
-        display.show_monitoring_instructions(_sn or batch_id, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
     except Exception as e:
         logger.error(f"Monitoring error: {e}", exc_info=True)
         console.print()
         console.print(f"[red]Monitoring error: {e}[/red]")
         console.print("[yellow]You can check status later with:[/yellow]")
-        _sn = stack_name or batch_id
-        display.show_monitoring_instructions(_sn, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
 
     # Show final summary

@@ -1183,11 +1183,10 @@ class TestMonitorProgress:
         `process --monitor` still exits 0 whatever this returns, deliberately: its
         work is the submission, and the batch's verdict is a separate query.
 
-        The instructions printed afterwards are wrong, and that is a separate defect:
-        `_sn = stack_name or batch_id` on this path, and `stack_name` is `None` for
-        every modern caller, so the suggested command reads `--stack-name batch-1`,
-        naming the batch where a stack belongs. Copy-pasting it fails against a stack
-        that does not exist.
+        The instructions printed afterwards name the client's stack, as the Ctrl+C
+        path's do. `stack_name` is `None` for every modern caller, and this path used
+        to fall back to the batch id, so the suggested command read
+        `--stack-name batch-1` (#2913).
         """
         clock = Clock()
         monkeypatch.setattr(cli_module, "time", clock)
@@ -1206,7 +1205,8 @@ class TestMonitorProgress:
 
         assert result == 2
         assert "Monitoring error: DynamoDB is unavailable" in out
-        assert "idp-cli status --stack-name batch-1 --batch-id batch-1" in out
+        assert "idp-cli status --stack-name my-stack --batch-id batch-1" in out
+        assert "--stack-name batch-1" not in out
 
     def test_a_legacy_caller_passing_a_stack_name_builds_its_own_client(
         self, monkeypatch, pinned_console
