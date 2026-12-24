@@ -125,6 +125,11 @@ class TestNameEncodings:
             "w-2"
         )
 
+    def test_the_alternate_table_name_needs_no_quoting(self):
+        for section_type in ("Bank Statement", "a~b", "w/2", "é"):
+            name = alternate_section_table_name(section_type)
+            assert set(name) <= set("abcdefghijklmnopqrstuvwxyz0123456789_"), name
+
 
 @pytest.fixture
 def aws():
@@ -310,6 +315,20 @@ class TestOtherObjects:
             saver.save_metering_data(doc)
 
         assert _keys(s3, "metering/") == [key]
+
+    def test_a_refused_metering_write_is_reported_as_not_saved(self, aws):
+        s3, _ = aws
+        doc = _document("acme/W2.pdf")
+        doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run_1"
+        saver = _saver(s3)
+        with (
+            patch.object(saver, "_stored_document_digest", return_value="mixed"),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            result = saver.save_metering_data(doc)
+        assert result["statusCode"] == 409
+        assert _keys(s3, "metering/") == []
 
     def test_document_reviews_are_kept_apart_and_never_replaced(self, aws):
         s3, _ = aws

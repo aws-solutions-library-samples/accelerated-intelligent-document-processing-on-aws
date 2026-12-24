@@ -63,6 +63,15 @@ def _document_digest(document_id: str) -> str:
     return hashlib.sha256(document_id.encode("utf-8")).hexdigest()
 
 
+def _refused_response(what: str, keys: List[str]) -> Dict[str, Any]:
+    """The result of a writer whose object holds another document's rows."""
+    return {
+        "statusCode": 409,
+        "body": f"{what.capitalize()} not saved: {', '.join(keys)} "
+        f"already hold another document's rows",
+    }
+
+
 # The members of a Glue ``Column`` in a ``TableInput``. An existing column read
 # back from ``GetTable`` is copied with these members only, so the update sends
 # exactly what the ``Column`` shape defines.
@@ -171,8 +180,8 @@ class SaveReportingData:
 
         Returns ``_ABSENT`` when there is no object, the document id's
         :func:`_document_digest` when the rows belong to one document, and
-        None when no document can be identified (an unreadable object, or no
-        ``document_id`` column). An object this module wrote records the digest
+        None when no document can be identified (a body that is not Parquet,
+        or Parquet without a usable ``document_id`` column). An object this module wrote records the digest
         in its metadata; one written by an earlier release is read instead.
         Rows of more than one document return ``_MIXED``, and an object S3
         refuses to return (for example one encrypted with a key this function
@@ -1027,13 +1036,13 @@ class SaveReportingData:
         )
         s3_key = f"document_reviews/date={date_partition}/{escaped_doc_id}.parquet"
         legacy_key = f"document_reviews/date={date_partition}/{legacy_doc_name}.parquet"
-        if not self._save_records_as_parquet(
-            [record], s3_key, schema, document_id=document_id, legacy_key=legacy_key
+        if (
+            self._save_records_as_parquet(
+                [record], s3_key, schema, document_id=document_id, legacy_key=legacy_key
+            )
+            is False
         ):
-            return {
-                "statusCode": 409,
-                "body": f"Document review row not saved: s3://{self.reporting_bucket}/{s3_key} holds another document's rows",
-            }
+            return _refused_response("document review row", [s3_key])
         return {
             "statusCode": 200,
             "body": f"Saved document review row to s3://{self.reporting_bucket}/{s3_key}",
@@ -1239,9 +1248,14 @@ class SaveReportingData:
 
         # Save document metrics in Parquet format
         doc_key = f"evaluation_metrics/document_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-        self._save_records_as_parquet(
-            [document_record], doc_key, document_schema, document_id=document_id
-        )
+        refused = []
+        if (
+            self._save_records_as_parquet(
+                [document_record], doc_key, document_schema, document_id=document_id
+            )
+            is False
+        ):
+            refused.append(doc_key)
 
         # 2. Section level metrics
         section_records = []
@@ -1330,20 +1344,37 @@ class SaveReportingData:
         # Save section metrics in Parquet format
         if section_records:
             section_key = f"evaluation_metrics/section_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-            self._save_records_as_parquet(
-                section_records, section_key, section_schema, document_id=document_id
-            )
+            if (
+                self._save_records_as_parquet(
+                    section_records,
+                    section_key,
+                    section_schema,
+                    document_id=document_id,
+                )
+                is False
+            ):
+                refused.append(section_key)
         else:
             logger.warning("No section records to save")
 
         # Save attribute metrics in Parquet format
         if attribute_records:
             attr_key = f"evaluation_metrics/attribute_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-            self._save_records_as_parquet(
-                attribute_records, attr_key, attribute_schema, document_id=document_id
-            )
+            if (
+                self._save_records_as_parquet(
+                    attribute_records,
+                    attr_key,
+                    attribute_schema,
+                    document_id=document_id,
+                )
+                is False
+            ):
+                refused.append(attr_key)
         else:
             logger.warning("No attribute records to save")
+
+        if refused:
+            return _refused_response("evaluation results", refused)
 
         logger.info(
             f"Completed saving evaluation results to s3://{self.reporting_bucket}"
@@ -1680,13 +1711,17 @@ class SaveReportingData:
                     f"{re.sub(r'[^A-Za-z0-9._-]', '_', execution_name)}_results.parquet"
                 )
             metering_key = f"{hour_prefix}{escaped_doc_id}_{run_suffix}_results.parquet"
-            self._save_records_as_parquet(
-                metering_records,
-                metering_key,
-                metering_schema,
-                document_id=document_id,
-                legacy_key=legacy_key,
-            )
+            if (
+                self._save_records_as_parquet(
+                    metering_records,
+                    metering_key,
+                    metering_schema,
+                    document_id=document_id,
+                    legacy_key=legacy_key,
+                )
+                is False
+            ):
+                return _refused_response("metering data", [metering_key])
             logger.info(f"Saved {len(metering_records)} metering records")
         else:
             logger.warning("No metering records to save")
@@ -1942,12 +1977,15 @@ class SaveReportingData:
                 )
 
                 # Save the section data as Parquet
-                if not self._save_records_as_parquet(
-                    section_records,
-                    s3_key,
-                    schema,
-                    document_id=document_id,
-                    legacy_key=legacy_key,
+                if (
+                    self._save_records_as_parquet(
+                        section_records,
+                        s3_key,
+                        schema,
+                        document_id=document_id,
+                        legacy_key=legacy_key,
+                    )
+                    is False
                 ):
                     sections_with_errors += 1
                     sections_refused += 1
@@ -2264,19 +2302,25 @@ class SaveReportingData:
 
         # Save document summary
         doc_summary_key = f"rule_validation_summary/date={date_partition}/{escaped_doc_id}_summary.parquet"
-        self._save_records_as_parquet(
-            [document_record],
-            doc_summary_key,
-            document_summary_schema,
-            document_id=document_id,
-            legacy_key=f"rule_validation_summary/date={date_partition}/{legacy_doc_name}_summary.parquet",
-        )
-        logger.info(
-            f"Saved document summary to s3://{self.reporting_bucket}/{doc_summary_key}"
-        )
-        self._create_or_update_rule_validation_glue_table(
-            "rule_validation_summary", document_summary_schema
-        )
+        refused = []
+        if (
+            self._save_records_as_parquet(
+                [document_record],
+                doc_summary_key,
+                document_summary_schema,
+                document_id=document_id,
+                legacy_key=f"rule_validation_summary/date={date_partition}/{legacy_doc_name}_summary.parquet",
+            )
+            is False
+        ):
+            refused.append(doc_summary_key)
+        else:
+            logger.info(
+                f"Saved document summary to s3://{self.reporting_bucket}/{doc_summary_key}"
+            )
+            self._create_or_update_rule_validation_glue_table(
+                "rule_validation_summary", document_summary_schema
+            )
 
         # Prepare rule details
         rule_records = []
@@ -2303,19 +2347,27 @@ class SaveReportingData:
 
         if rule_records:
             rule_details_key = f"rule_validation_details/date={date_partition}/{escaped_doc_id}_details.parquet"
-            self._save_records_as_parquet(
-                rule_records,
-                rule_details_key,
-                rule_details_schema,
-                document_id=document_id,
-                legacy_key=f"rule_validation_details/date={date_partition}/{legacy_doc_name}_details.parquet",
-            )
-            logger.info(
-                f"Saved {len(rule_records)} rule details to s3://{self.reporting_bucket}/{rule_details_key}"
-            )
-            self._create_or_update_rule_validation_glue_table(
-                "rule_validation_details", rule_details_schema
-            )
+            if (
+                self._save_records_as_parquet(
+                    rule_records,
+                    rule_details_key,
+                    rule_details_schema,
+                    document_id=document_id,
+                    legacy_key=f"rule_validation_details/date={date_partition}/{legacy_doc_name}_details.parquet",
+                )
+                is False
+            ):
+                refused.append(rule_details_key)
+            else:
+                logger.info(
+                    f"Saved {len(rule_records)} rule details to s3://{self.reporting_bucket}/{rule_details_key}"
+                )
+                self._create_or_update_rule_validation_glue_table(
+                    "rule_validation_details", rule_details_schema
+                )
+
+        if refused:
+            return _refused_response("rule validation results", refused)
 
         return {
             "statusCode": 200,

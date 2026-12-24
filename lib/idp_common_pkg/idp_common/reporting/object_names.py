@@ -31,8 +31,8 @@ Section prefixes
 
 Section tables
     :func:`legacy_section_table_name` is the table name earlier releases used.
-    It cannot be injective, because Athena table names hold only ``a-z 0-9 _``
-    and both ``bank-statement`` and ``bank_statement`` already map to
+    It cannot be injective while it keeps those names: both
+    ``bank-statement`` and ``bank_statement`` already map to
     ``document_sections_bank_statement``. Which class owns that name is read
     from the table's location (see ``SaveReportingData``); a class whose
     legacy name belongs to another class's prefix uses
@@ -108,8 +108,10 @@ def legacy_section_table_name(section_type: str) -> str:
 def alternate_section_table_name(section_type: str) -> str:
     """The table name for a class whose legacy name another class holds.
 
-    The legacy name plus 12 hex digits of a SHA-256 over the lowercased class,
-    so it is stable for the class and stays inside Athena's character set.
+    The legacy name reduced to ``a-z 0-9 _`` plus 12 hex digits of a SHA-256
+    over the lowercased class, so it is stable for the class and needs no
+    quoting in Athena. The digest carries the uniqueness.
     """
     digest = hashlib.sha256(section_type.lower().encode("utf-8")).hexdigest()[:12]
-    return f"{legacy_section_table_name(section_type)}_{digest}"
+    base = re.sub(r"[^a-z0-9_]", "_", legacy_section_table_name(section_type))
+    return f"{base}_{digest}"
