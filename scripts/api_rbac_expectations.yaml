@@ -329,7 +329,8 @@ operations:
       `args` bucket is substituted with the input bucket, which no axis
       partitions.
       `groups: ANY_GROUP` also understates what it refuses for a document's
-      review data in the Output bucket (`<ObjectKey>/review/...`: the review
+      review data in the Output bucket and its copies in the Evaluation Baseline
+      bucket (`<ObjectKey>/review/...`: the review
       status object, saved reviewer drafts and base copies, and a workflow case's
       `cases/<case>/<step>/review/...` result). Those are served only to Admin,
       Reviewer and Annotator, the groups getReviewItem admits, by

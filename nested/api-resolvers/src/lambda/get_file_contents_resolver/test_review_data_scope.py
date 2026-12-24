@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 from test_document_scope import (  # noqa: F401 - `resolver` is a fixture
+    BASELINE_BUCKET,
     MINE,
     OUTPUT_BUCKET,
     UNSCOPED_EMAIL,
@@ -43,6 +44,8 @@ def review_data(resolver):  # noqa: F811 - the imported fixture
     index, s3, tracking, _users = resolver
     for key in REVIEW_KEYS:
         s3.put_object(Bucket=OUTPUT_BUCKET, Key=key, Body=b'{"EmployeeName": "x"}')
+    # copyToBaseline copies a document's whole output prefix, review data included.
+    s3.put_object(Bucket=BASELINE_BUCKET, Key=DRAFT, Body=b'{"EmployeeName": "x"}')
     s3.put_object(Bucket=OUTPUT_BUCKET, Key=_page_key(FOLDER_DOC), Body=b"\xff\xd8")
     tracking.put_item(
         Item={"PK": f"doc#{FOLDER_DOC}", "SK": "none", "ObjectKey": FOLDER_DOC}
@@ -153,3 +156,48 @@ def test_a_missing_identity_holds_no_review_group(event):
     import document_scope
 
     assert document_scope.may_read_review_data(event) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [("Viewer",), ("Author",)])
+def test_a_baseline_copy_of_review_data_is_refused_too(review_data, groups):
+    index, _tracking = review_data
+    with pytest.raises(index.s3_targets.ResourceAccessDenied):
+        index.handler(
+            _event(
+                "getFileContents",
+                f"s3://{BASELINE_BUCKET}/{DRAFT}",
+                email=UNSCOPED_EMAIL,
+                groups=groups,
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_a_review_folder_inside_a_tracked_documents_outputs_is_not_review_data(
+    review_data,
+):
+    """`x.pdf` is tracked and `x.pdf/a` is not, so `x.pdf/a/review/...` is a folder
+    inside `x.pdf`'s outputs rather than review data: `x.pdf`'s own review data is
+    at `x.pdf/review/`, and no tracked document has a review prefix the key is
+    under. The refusal for a key with no tracked owner at all is the case-result
+    case above."""
+    index, _tracking = review_data
+    key = f"{MINE}/a/review/notes.json"
+    __import__("boto3").client("s3", region_name="us-east-1").put_object(
+        Bucket=OUTPUT_BUCKET, Key=key, Body=b"{}"
+    )
+    result = index.handler(
+        _event("getFileContents", _uri(key), email=UNSCOPED_EMAIL), None
+    )
+    assert "content" in result
+
+
+@pytest.mark.unit
+def test_the_review_segment_is_the_librarys():
+    import document_scope
+
+    from idp_common.document_versions import REVIEW_PREFIX_SEGMENT
+
+    assert document_scope._REVIEW_SEGMENT == REVIEW_PREFIX_SEGMENT

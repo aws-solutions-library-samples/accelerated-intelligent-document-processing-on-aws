@@ -904,3 +904,26 @@ def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
         )
         is None
     )
+
+
+def test_an_authors_jobs_are_found_past_a_page_of_other_users_jobs(ddb_env):
+    mod, ddb = ddb_env
+    table = ddb.Table("DiscoveryTable")
+    for n in range(3 * mod._DISCOVERY_LIST_PAGE):
+        table.put_item(
+            Item={"jobId": f"other-{n:03d}", "status": "COMPLETED", "createdBy": "x"}
+        )
+    table.put_item(
+        Item={"jobId": "mine", "status": "COMPLETED", "createdBy": AUTHOR_SUB}
+    )
+    assert _job_ids(mod, _author({}, username="user@example.com")) == ["mine"]
+
+
+def test_an_author_deleting_a_job_that_does_not_exist_gets_the_same_refusal(ddb_env):
+    mod, _ddb = ddb_env
+    with pytest.raises(PermissionError) as excinfo:
+        mod.dispatch(
+            "deleteDiscoveryJob",
+            _author({"jobId": "never-existed"}, username="user@example.com"),
+        )
+    assert str(excinfo.value) == mod.document_scope.REFUSAL

@@ -447,6 +447,11 @@ def _discovery_job_in_scope(scope, item: Dict[str, Any]) -> bool:
     return scope_allows(list(scope), item.get(_DISCOVERY_JOB_PROFILE_ATTRIBUTE))
 
 
+#: The rows one discovery-table scan reads, and the jobs one list returns.
+_DISCOVERY_LIST_PAGE = 50
+#: The most scans one listDiscoveryJobs call makes looking for the caller's jobs.
+_DISCOVERY_LIST_MAX_SCANS = 20
+
 #: The groups that see and delete every discovery job, whoever started it.
 _DISCOVERY_ALL_JOBS_GROUPS = ("Admin",)
 
@@ -474,14 +479,28 @@ def _list_discovery_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
     the rows whose profile is in that scope, too.
     """
     scope = _caller_scope(event)
-    resp = _discovery_table().scan(Limit=50)
-    items = resp.get("Items", [])
-    if scope is not None:
-        items = [item for item in items if _discovery_job_in_scope(scope, item)]
-    items = [item for item in items if _discovery_job_is_callers(event, item)]
+    table = _discovery_table()
+    items: list = []
+    start_key = None
+    # The filters run after the scan, so one scanned page can hold none of the
+    # caller's jobs. The scan carries on until a page's worth is found or the table
+    # is exhausted, within a bound, so the panel (which reads one page) shows the
+    # caller's jobs rather than an empty list while they exist.
+    for _ in range(_DISCOVERY_LIST_MAX_SCANS):
+        kwargs: Dict[str, Any] = {"Limit": _DISCOVERY_LIST_PAGE}
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        resp = table.scan(**kwargs)
+        page = resp.get("Items", [])
+        if scope is not None:
+            page = [item for item in page if _discovery_job_in_scope(scope, item)]
+        items.extend(item for item in page if _discovery_job_is_callers(event, item))
+        start_key = resp.get("LastEvaluatedKey")
+        if not start_key or len(items) >= _DISCOVERY_LIST_PAGE:
+            break
     return {
         "DiscoveryJobs": _to_native(items),
-        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
+        "nextToken": encode_page_token(start_key),
     }
 
 
@@ -586,9 +605,9 @@ def _delete_discovery_job(event: Dict[str, Any]) -> bool:
                 "outside the caller's allowedConfigVersions."
             )
             raise PermissionError(document_scope.REFUSAL)
-    if item is not None and not _discovery_job_is_callers(event, item):
-        # The refusal an out-of-scope job gets, so it does not say whether another
-        # user's job exists.
+    if not _discovery_job_is_callers(event, item or {}):
+        # The refusal an out-of-scope job gets, for a job another user started and
+        # for one that does not exist alike, so it does not say whether one exists.
         logger.warning("Denied deleteDiscoveryJob: the caller did not start the job.")
         raise PermissionError(document_scope.REFUSAL)
     if item is None:

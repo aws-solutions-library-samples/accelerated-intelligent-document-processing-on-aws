@@ -699,8 +699,10 @@ def create_discovery_job(job_id, document_key, ground_truth_key, version, discov
         policy_group_mode (str): ``append``, ``replace`` or ``supersede``
         superseded_rules (list, optional): Rule names a ``supersede`` removes
         created_by (str, optional): The caller's verified Cognito ``sub``, recorded
-            on a new row as ``createdBy``. Recorded only; nothing reads it to
-            decide access.
+            on a new row as ``createdBy``. It is the ownership key
+            ``listDiscoveryJobs`` and ``deleteDiscoveryJob`` enforce for a caller
+            who is not an Admin; a row written without it is visible to Admins
+            only.
     """
     try:
         table_name = os.environ.get('DISCOVERY_TRACKING_TABLE')

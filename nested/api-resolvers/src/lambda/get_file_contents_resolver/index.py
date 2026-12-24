@@ -260,7 +260,10 @@ class _DocumentScope:
             review_keys = review_keys or (
                 self._hides_review
                 and document_scope.has_review_segment(
-                    bucket, key, output_bucket=OUTPUT_BUCKET
+                    bucket,
+                    key,
+                    output_bucket=OUTPUT_BUCKET,
+                    baseline_bucket=EVALUATION_BASELINE_BUCKET,
                 )
             )
             candidates = document_scope.document_key_candidates(
@@ -321,7 +324,10 @@ class _DocumentScope:
                     baseline_bucket=EVALUATION_BASELINE_BUCKET,
                 )
             if self._hides_review and document_scope.has_review_segment(
-                bucket, key, output_bucket=OUTPUT_BUCKET
+                bucket,
+                key,
+                output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
             ):
                 document_scope.assert_not_review_artifact(
                     bucket,

@@ -759,16 +759,22 @@ def may_read_review_data(event: Optional[Mapping[str, Any]]) -> bool:
     return any(group in REVIEW_DATA_GROUPS for group in groups)
 
 
-def review_artifact_parents(bucket: str, key: str, *, output_bucket: str = "") -> list:
+def review_artifact_parents(
+    bucket: str, key: str, *, output_bucket: str = "", baseline_bucket: str = ""
+) -> list:
     """The ancestors of ``key`` it would be a review artifact of, longest first.
 
     ``key`` is a review artifact of ``parent`` when it lies under
-    ``<parent>/review/``. Only the Output bucket stores review artifacts, so the list
-    is empty for every other bucket, and for an Output-bucket key with no ``review``
-    segment below its first one (a document in a top-level ``review/`` folder is not
-    a review artifact of anything).
+    ``<parent>/review/``. The Output bucket stores review artifacts, and the
+    Evaluation Baseline bucket can hold copies of them, because ``copyToBaseline``
+    copies everything under a document's output prefix. The list is empty for every
+    other bucket, and for a key with no ``review`` segment below its first one (a
+    document in a top-level ``review/`` folder is not a review artifact of anything).
     """
-    if not (output_bucket and bucket == output_bucket):
+    if not (
+        (output_bucket and bucket == output_bucket)
+        or (baseline_bucket and bucket == baseline_bucket)
+    ):
         return []
     segments = key.split("/")
     return [
@@ -778,9 +784,15 @@ def review_artifact_parents(bucket: str, key: str, *, output_bucket: str = "") -
     ]
 
 
-def has_review_segment(bucket: str, key: str, *, output_bucket: str = "") -> bool:
+def has_review_segment(
+    bucket: str, key: str, *, output_bucket: str = "", baseline_bucket: str = ""
+) -> bool:
     """Whether ``key`` could be a review artifact, decided without a lookup."""
-    return bool(review_artifact_parents(bucket, key, output_bucket=output_bucket))
+    return bool(
+        review_artifact_parents(
+            bucket, key, output_bucket=output_bucket, baseline_bucket=baseline_bucket
+        )
+    )
 
 
 def assert_not_review_artifact(
@@ -792,7 +804,7 @@ def assert_not_review_artifact(
     output_bucket: str = "",
     baseline_bucket: str = "",
 ) -> None:
-    """Refuse an Output-bucket key under a document's ``review/`` segment. For a
+    """Refuse a key under a document's ``review/`` segment. For a
     caller without a review role; the caller decides that.
 
     A key is refused when the ancestor its ``review/`` segment follows is a tracked
@@ -807,7 +819,9 @@ def assert_not_review_artifact(
     document stored beneath another document's ``review/`` prefix does not make that
     document's drafts readable. The refusal is the one an out-of-scope read gets.
     """
-    parents = review_artifact_parents(bucket, key, output_bucket=output_bucket)
+    parents = review_artifact_parents(
+        bucket, key, output_bucket=output_bucket, baseline_bucket=baseline_bucket
+    )
     if not parents:
         return
     candidates = document_key_candidates(
