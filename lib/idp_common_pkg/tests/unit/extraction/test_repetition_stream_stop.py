@@ -154,6 +154,40 @@ class TestRepetitionStreamWatch:
         assert _feed(watch, text, size=3) is None
         assert len(watch._buf) < 70_000 < len(text)
 
+    def test_a_row_open_when_read_text_is_dropped_keys_correctly(self):
+        """Read text is dropped between deltas. When a delta ends inside a row
+        that began past the drop point, the row's offset moves with the buffer,
+        so it is keyed whole and the reported character count stays an offset
+        into the whole reply."""
+        rows = [_row(i) for i in range(900)] + LOOP_BLOCK * 6
+        text = _answer(rows)
+        # End the first delta inside the first row that starts past the drop
+        # point, so that row is open when the drop happens.
+        first_row_after = text.index("{", 1 << 16)
+        cut = first_row_after + 10
+        watch = RepetitionStreamWatch()
+        assert watch.feed(text[:cut]) is False
+        assert len(watch._buf) < cut
+        fed = _feed(watch, text[cut:], size=5)
+        assert fed is not None
+        end = watch.fired["chars"]
+        assert text[end - 1] == ","
+        assert watch.fired["period"] == len(LOOP_BLOCK)
+        assert watch.fired["rows"] == 900 + STOP_MIN_PERIODS * len(LOOP_BLOCK)
+
+    def test_once_fired_it_stays_fired(self):
+        watch = RepetitionStreamWatch()
+        assert _feed(watch, _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 6)) is not None
+        assert watch.feed("anything") is True
+
+    def test_empty_lists_and_unparseable_rows_are_read(self):
+        """An empty list has no row to key, and a row that is not valid JSON is
+        compared by its text, so a loop of such rows is still found."""
+        assert _feed(RepetitionStreamWatch(), '{"A": [], "B": [ ]}') is None
+        bad = [f"row{i}" for i in range(20)]
+        text = '{"L": [' + ", ".join(bad[:5] + bad[5:15] * 6) + "]}"
+        assert _feed(RepetitionStreamWatch(), text) is not None
+
     def test_one_copy_short_of_the_evidence_is_read_to_its_end(self):
         block = [_row(900 + i) for i in range(STOP_MIN_LOOP_ROWS)]
         rows = [_row(i) for i in range(10)] + block * (STOP_MIN_PERIODS - 1)
