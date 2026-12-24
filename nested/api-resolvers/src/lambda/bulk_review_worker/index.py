@@ -46,6 +46,24 @@ def _scope_resolver(meta: dict) -> Optional[list]:
     )
 
 
+_ROLE_LOOKUP: dict = {}
+
+
+def _role_resolver(meta: dict) -> Optional[frozenset]:
+    """The requester's current Cognito groups (``None``: no such enabled account),
+    by the ``cognito:username`` recorded at submission, else by the address as
+    issued. Read before every page, so a requester removed from the role the job
+    runs with stops it at its next page. A failed read raises: the step defers."""
+    if "lookup" not in _ROLE_LOOKUP:
+        from idp_common.review_queues.annotators import cognito_groups_lookup
+
+        _ROLE_LOOKUP["lookup"] = cognito_groups_lookup(os.environ["USER_POOL_ID"])
+    return _ROLE_LOOKUP["lookup"](
+        str(meta.get("RequesterUsername") or ""),
+        str(meta.get("RequesterIssuedEmail") or ""),
+    )
+
+
 def queue_depth() -> int:
     """Visible plus delayed messages on the document queue (pacing input)."""
     attributes = _SQS.get_queue_attributes(
@@ -108,6 +126,7 @@ def _service():
             job_sender=send_job,
             retention_days=int(os.environ.get("DATA_RETENTION_IN_DAYS") or 365),
             scope_resolver=_scope_resolver,
+            role_resolver=_role_resolver,
             queue_depth=queue_depth,
             max_concurrent_workflows=int(
                 os.environ.get("MAX_CONCURRENT_WORKFLOWS") or 100

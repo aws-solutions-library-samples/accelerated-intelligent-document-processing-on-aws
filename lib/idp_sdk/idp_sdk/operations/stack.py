@@ -1110,6 +1110,7 @@ class StackOperation:
         operation: str = "UPDATE",
         poll_interval_seconds: int = 10,
         timeout_seconds: int = 3600,
+        clean_up_after_delete: bool = True,
         **kwargs,
     ) -> StackMonitorResult:
         """
@@ -1124,9 +1125,17 @@ class StackOperation:
             poll_interval_seconds: Seconds between CloudFormation API polls (default: 10)
             timeout_seconds: Maximum seconds to wait before returning a timeout result
                 (default: 3600 = 1 hour)
+            clean_up_after_delete: After a DELETE completes, run the cleanup below
+                (default True); False only observes
 
         Returns:
             StackMonitorResult with final success/status/outputs/error
+
+        A DELETE that completes is followed by the cleanup a waited
+        :meth:`delete` runs (``StackDeployer._cleanup_additional_resources``), among
+        it the retained Knowledge Base roles (#2964), for the stack this call saw
+        being deleted, so ``idp-cli delete --wait`` after a delete that did not wait
+        leaves the same as one that did.
         """
         import time
 
@@ -1160,6 +1169,26 @@ class StackOperation:
         success_set = success_statuses.get(operation, [])
 
         start = time.time()
+        #: The stack's id, read while it is still listed: a deleted stack answers
+        #: only by id, and the cleanup reads its resource list.
+        stack_id: Optional[str] = None
+
+        def deleted() -> StackMonitorResult:
+            if clean_up_after_delete and stack_id:
+                deployer._cleanup_additional_resources(stack_id)
+            elif clean_up_after_delete:
+                logger.info(
+                    "Stack %s was already gone; its retained resources were not "
+                    "cleaned up",
+                    name,
+                )
+            return StackMonitorResult(
+                success=True,
+                operation=operation,
+                status="DELETE_COMPLETE",
+                stack_name=name,
+            )
+
         while True:
             elapsed = time.time() - start
             if elapsed > timeout_seconds:
@@ -1178,12 +1207,7 @@ class StackOperation:
                         stacks = response.get("Stacks", [])
                     except deployer.cfn.exceptions.ClientError as e:
                         if "does not exist" in str(e):
-                            return StackMonitorResult(
-                                success=True,
-                                operation=operation,
-                                status="DELETE_COMPLETE",
-                                stack_name=name,
-                            )
+                            return deleted()
                         raise
                 else:
                     response = deployer.cfn.describe_stacks(StackName=name)
@@ -1191,16 +1215,14 @@ class StackOperation:
 
                 if not stacks:
                     if operation == "DELETE":
-                        return StackMonitorResult(
-                            success=True,
-                            operation=operation,
-                            status="DELETE_COMPLETE",
-                            stack_name=name,
-                        )
+                        return deleted()
                     raise IDPStackError(f"Stack {name} not found")
 
                 stack = stacks[0]
                 status = stack.get("StackStatus", "")
+                stack_id = stack.get("StackId") or stack_id
+                if operation == "DELETE" and status == "DELETE_COMPLETE":
+                    return deleted()
 
                 if status in target_statuses:
                     is_success = status in success_set

@@ -2403,6 +2403,12 @@ type MyReviewQueues @aws_cognito_user_pools {
   reviewRoutingEnabled: Boolean
 }
 
+# One review queue item at its current review cycle.
+input ReviewItemRefInput {
+  objectKey: String!
+  cycleId: String!
+}
+
 # Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
 # or PROFILE (profile + submittedFrom/submittedTo, UTC ISO-8601, at most 365 days).
 input BulkSkipAllReviewsInput {
@@ -2622,6 +2628,11 @@ type InboxMessage @aws_cognito_user_pools {
   read: Boolean!
   readAt: AWSDateTime
   metadata: AWSJSON
+  # The web UI's catalog entry that words this message in the reader's language,
+  # and its arguments; title and body are the same text in English. Null for a
+  # message stored without one.
+  messageKey: String
+  messageArgs: AWSJSON
 }
 
 type InboxMessagePage @aws_cognito_user_pools {
@@ -3855,7 +3866,9 @@ type Query @aws_cognito_user_pools @aws_iam {
       cognito_groups: ["Admin"]
     )
   # Emails of the Cognito Annotator group's members: who HITL work can be assigned to.
-  listAnnotators: [String!]
+  # With items (at most 100), only the Annotators every item can be assigned to: on
+  # the item's queue, with a configuration scope that admits its profile.
+  listAnnotators(items: [ReviewItemRefInput!]): [String!]
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

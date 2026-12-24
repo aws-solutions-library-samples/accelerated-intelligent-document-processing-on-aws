@@ -189,6 +189,10 @@ class NotificationService:
                 item["DedupeKey"] = request.dedupe_key
             if request.metadata is not None:
                 item["MetadataJson"] = metadata_json(request.metadata)
+            if request.message_key is not None:
+                item["MessageKey"] = request.message_key
+                if request.message_args is not None:
+                    item["MessageArgsJson"] = metadata_json(dict(request.message_args))
 
             if not request.dedupe_key and not request.idempotency_key:
                 self.store.put_message(item, client=client)
@@ -437,6 +441,8 @@ def notify(
     dedupe_key: str | None = None,
     idempotency_key: str | None = None,
     metadata: dict[str, MetadataValue] | None = None,
+    message_key: str | None = None,
+    message_args: dict[str, str | int | float | bool] | None = None,
     service: NotificationService | None = None,
 ) -> PostResult | None:
     """Post an Inbox message. **Never raises**: a failure to notify must not
@@ -457,6 +463,8 @@ def notify(
             dedupe_key=dedupe_key,
             idempotency_key=idempotency_key,
             metadata=metadata,
+            message_key=message_key,
+            message_args=message_args,
             users=list(users),
             groups=list(groups),
         )

@@ -542,6 +542,7 @@
         "scripts/sdlc/jobs_api_probe_handler.py": 100.0,
         "scripts/sdlc/load_probe.py": 77.25,
         "scripts/sdlc/pool_account_profile.py": 100.0,
+        "scripts/sdlc/rerun_registry_limited_jobs.py": 89.36,
         "scripts/sdlc/run_stacktest.py": 86.08,
         "scripts/sdlc/sandbox_network_probe.py": 97.78,
         "scripts/sdlc/scan_api_rbac.py": 88.55,

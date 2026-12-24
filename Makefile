@@ -1340,8 +1340,10 @@ test-circuit-breaker: ## Run only circuit breaker tests
 # included) and build the jar, the same `mvn -B -q package` the workflows stack's
 # CodeBuild project runs during deployment. A failure here is a stack that rolls
 # back on create or update with EnableWorkflows=true, so both CIs run it on every
-# change, including Dependabot's Maven bumps. CI runs it in a JDK 21 Maven image;
-# without `mvn` on the PATH it falls back to the container form in
+# change, including Dependabot's Maven bumps. GitLab runs it in a JDK 21 Maven
+# image; GitHub runs it on the runner with Corretto 21 from actions/setup-java and
+# the runner's Maven, and checks for `mvn` first rather than reach the fallback
+# (#2939). Without `mvn` on the PATH it falls back to the container form in
 # nested/workflows/Makefile, which needs Docker. DMN_ENGINE_MAVEN_REPO points Maven
 # at a cached local repository (CI sets it).
 DMN_ENGINE_MAVEN_REPO ?=

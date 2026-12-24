@@ -184,6 +184,198 @@ def is_implausible_address(text: str, start: int, end: int) -> bool:
     return True
 
 
+#: The fewest digits a phone number is taken to have: a seven-digit North
+#: American local number. Shorter national numbers are left untokenized.
+MIN_PHONE_DIGITS = 7
+#: A number token that is an amount: digits with cents, a thousands grouping, or
+#: both ("109979.48", "8,178", "8,178.06"). Plain digits are not one, since an
+#: unspaced phone number is written that way.
+_AMOUNT = regex.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}")
+#: The characters a number token is made of when it is written without spaces.
+_NUMBER_CHAR = regex.compile(r"[\d.,-]")
+
+
+def _number_token(text: str, start: int, end: int) -> tuple[int, int]:
+    """The run of digits and number separators around ``text[start:end]``."""
+    while start > 0 and _NUMBER_CHAR.match(text[start - 1]):
+        start -= 1
+    while end < len(text) and _NUMBER_CHAR.match(text[end]):
+        end += 1
+    # A separator at either end belongs to the text around the number.
+    while start < end and not text[start].isdigit():
+        start += 1
+    while end > start and not text[end - 1].isdigit():
+        end -= 1
+    return start, end
+
+
+def is_implausible_phone(text: str, start: int, end: int) -> bool:
+    """Whether a Comprehend ``PHONE`` at ``text[start:end]`` cannot be a phone number.
+
+    Comprehend reports pieces of a form's amounts as phone numbers: the cents of
+    "109979.48" ("48"), the dollars of "8178.06" ("8178"). Tokenized, the amount
+    the model has to read is gone, and the residual check can then fail the
+    document over a two-digit value. A span is dropped when it has fewer than
+    seven digits, which a North American number never has, or when it is an amount or part of
+    one (a number token of digits with cents or thousands commas). Anything else stays tokenized: a seven-digit or longer span on its own,
+    with dashes, dots, brackets, a country code or an extension, and any slice of a
+    number token that is not an amount (an unspaced phone number).
+    """
+    value = text[start:end]
+    if len(regex.findall(r"\d", value)) < MIN_PHONE_DIGITS:
+        return True
+    body = value.strip()
+    body_start = start + len(value) - len(value.lstrip())
+    body_end = body_start + len(body)
+    token_start, token_end = _number_token(text, body_start, body_end)
+    return bool(_AMOUNT.fullmatch(text[token_start:token_end]))
+
+
+#: Words that make a letters-only value an address rather than a name: street
+#: types (the USPS street suffixes, and the words street generators write in
+#: full), unit words, and the words of a PO box. Some are also surnames or common
+#: words ("Brooks", "Green", "Hill", "Is"); a name holding one keeps its
+#: ``ADDRESS`` type, which is the old behaviour and still tokenizes it.
+_STREET_WORDS = frozenset(
+    (
+        "alley allee aly ally anex annex anx arcade arc avenue av ave aven avenu avn "
+        "avnue bayou bayoo byu beach bch bend bnd bluff bluffs blf bluf blfs bottom "
+        "bot btm bottm boulevard blvd boul boulv branch br brnch bridge brg brdge "
+        "brook brooks brk brks burg burgs bg bgs bypass byp bypa bypas byps camp cp "
+        "cmp canyon cyn canyn cnyn cape cpe causeway cswy causwa center centers ctr "
+        "cen cent centr centre cnter cntr ctrs circle circles cir circ circl crcl "
+        "crcle cirs cliff cliffs clf clfs club clb common commons cmn cmns corner "
+        "corners cor cors course crse court courts ct cts cove coves cv cvs creek crk "
+        "crescent cres crsent crsnt crest crst crossing xing crssng crossroad "
+        "crossroads xrd xrds curve curv dale dl dam dm divide dv div dvd drive drives "
+        "dr driv drv drs estate estates est ests expressway expy exp expr express "
+        "expw extension extensions ext extn extnsn exts falls fall fls ferry fry frry "
+        "field fields fld flds flat flats flt flts ford fords frd frds forest forests "
+        "frst forge forges frg frgs fork forks frk frks fort ft frt freeway fwy freewy "
+        "frway frwy garden gardens gdn gdns gardn grden grdn grdns gateway gtwy gatewy "
+        "gatway gtway glen glens gln glns green greens grn grns grove groves grv grvs "
+        "grov harbor harbors hbr hbrs harb harbr hrbor heights hts ht haven hvn "
+        "highway hwy highwy hiway hiwy hway hill hills hl hls hollow hollows holw "
+        "hllw holws inlet inlt island islands is iss islnd islnds isle isles "
+        "junction junctions jct jcts jction jctn junctn juncton key keys ky kys knoll "
+        "knolls knl knls knol lake lakes lk lks land landing lndg lndng lane ln light "
+        "lights lgt lgts loaf lf lock locks lck lcks lodge ldg ldge lodg loop loops "
+        "mall manor manors mnr mnrs meadow meadows mdw mdws medows mews mill mills ml "
+        "mls mission missn msn mssn motorway mtwy mount mt mnt mountain mountains mtn "
+        "mtns mntain mntn mountin mtin neck nck orchard orch orchrd oval ovl overpass "
+        "opas park parks prk parkway parkways pkwy pkway pky pkwys pass passage psge "
+        "path paths pike pikes pine pines pne pnes place pl plain plains pln plns "
+        "plaza plz plza point points pt pts port ports prt prts prairie pr prr radial "
+        "radl rad radiel ramp ranch ranches rnch rnchs rapid rapids rpd rpds rest rst "
+        "ridge ridges rdg rdgs rdge river riv rvr rivr road roads rd rds route rte "
+        "row rue run shoal shoals shl shls shore shores shr shrs skyway skwy spring "
+        "springs spg spgs spng sprng spur spurs square squares sq sqs sqr sqre squ "
+        "station sta statn stn stravenue stra strav straven stravn strvn strvnue "
+        "stream streme strm street streets st str strt sts summit smt sumit sumitt "
+        "terrace ter terr throughway trwy trace traces trce track tracks trak trk trks "
+        "trafficway trfy trail trails trl trls trailer trlr trlrs tunnel tunl tunel "
+        "tunls tunnels tunnl turnpike tpke trnpk turnpk underpass upas union unions "
+        "un uns valley valleys vly vlys vally vlly via viaduct vdct viadct view views "
+        "vw vws village villages vlg vlgs vill villag villg ville vl vista vis vist "
+        "vst vsta walk walks wall way ways wy well wells wl wls "
+        # Unit words and a PO box.
+        "apartment apt suite ste unit floor fl room rm building bldg lot space spc "
+        "department dept box pob po"
+    ).split()
+)
+#: The street words that make a numbered line a street: a PO box does not.
+_STREET_LINE_WORDS = _STREET_WORDS - {"box", "po", "pob"}
+#: The US state, district and territory names, for a value that ends in one
+#: ("Richmond, Virginia"). Only the end counts, so "Virginia Smith" is a name.
+_STATE_NAMES = tuple(
+    name.split()
+    for name in (
+        "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|"
+        "florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|"
+        "louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|"
+        "missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|"
+        "new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|"
+        "rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|"
+        "virginia|washington|west virginia|wisconsin|wyoming|district of columbia|"
+        "puerto rico|guam|american samoa|us virgin islands|virgin islands|"
+        "northern mariana islands"
+    ).split("|")
+)
+#: A line that is a state code, a ZIP, or both ("NV", "NV, 89123", "44735-6958").
+_STATE_OR_ZIP_LINE = regex.compile(
+    r"^(?:(?P<state>[A-Z]{2})\.?,?(?:\s+(?:\d{5}(?:-\d{1,4})?))?|\d{5}(?:-\d{1,4})?)$"
+)
+#: A house number, then words: the start of a street line.
+_HOUSE_NUMBER = regex.compile(r"^\d+[A-Za-z]?\s+(?P<rest>\p{L}.*)$")
+#: How many lines before and after a letters-only value are read for an address
+#: around it.
+_ADDRESS_CONTEXT_LINES = 3
+
+
+def _is_street_line(line: str) -> bool:
+    """A house number, then words, one of them a street type or unit word.
+
+    A PO box does not count: a form's label ("12a See instructions for box 12")
+    has the same shape.
+    """
+    match = _HOUSE_NUMBER.match(line.strip())
+    if not match:
+        return False
+    words = {
+        w.rstrip(".").lower() for w in regex.findall(r"\p{L}[\p{L}.]*", match["rest"])
+    }
+    return bool(words & _STREET_LINE_WORDS)
+
+
+def _is_state_or_zip_line(line: str) -> bool:
+    match = _STATE_OR_ZIP_LINE.match(line.strip())
+    return bool(match) and (
+        match.group("state") is None or match.group("state") in _STATE_CODES
+    )
+
+
+def is_name_like_address(text: str, start: int, end: int) -> bool:
+    """Whether a Comprehend ``ADDRESS`` at ``text[start:end]`` reads as a name.
+
+    Comprehend reads a form's text out of its layout and on a W-2 reports the
+    employee's and employer's names as addresses ("April Hensley", "Mitchell",
+    "Richardson-Brown PLC"). Typed ``ADDRESS``, their tokens look like addresses to
+    the extraction model, which then fills the name field from the wrong token.
+    Such a value is retyped ``NAME``; it stays tokenized either way, so only the
+    label changes.
+
+    A value is name-like when it has letters and no digit, no word that makes it an
+    address (a street type, a unit word, a PO box), no two-letter state code in
+    capitals, and does not end in a US state name; and when no address is around
+    it: no line within three lines after it is a state code or ZIP (a city on its
+    own line, with the state below it), and no line within three before it is a
+    street (a house number, then words with a street type or unit word among
+    them). Anything else keeps its type.
+    """
+    value = text[start:end]
+    if regex.search(r"\d", value) or not regex.search(r"\p{L}", value):
+        return False
+    words = regex.findall(r"\p{L}[\p{L}'.]*", value)
+    for word in words:
+        if word.rstrip(".").lower() in _STREET_WORDS:
+            return False
+        if regex.fullmatch(r"[A-Z]{2}\.?", word) and word.rstrip(".") in _STATE_CODES:
+            return False
+    lowered = [w.rstrip(".").lower() for w in words]
+    if any(lowered[-len(name) :] == name for name in _STATE_NAMES):
+        return False
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    line_end = len(text) if line_end < 0 else line_end
+    after = text[line_end + 1 :].split("\n")[:_ADDRESS_CONTEXT_LINES]
+    before = text[: max(line_start - 1, 0)].split("\n")[-_ADDRESS_CONTEXT_LINES:]
+    if line_start == 0:
+        before = []
+    if any(_is_state_or_zip_line(line) for line in after):
+        return False
+    return not any(_is_street_line(line) for line in before)
+
+
 def detect_comprehend(
     text: str,
     detect_pii_entities: Callable[..., Any],
@@ -196,7 +388,10 @@ def detect_comprehend(
     """Spans Comprehend reports, filtered to ``entity_types`` (default: all but dates).
 
     An ``ADDRESS`` that cannot be one (``is_implausible_address``: no letter, and
-    not a whole US ZIP or ZIP+4) is dropped rather than tokenized.
+    not a whole US ZIP or ZIP+4) is dropped rather than tokenized, and one that
+    reads as a name (``is_name_like_address``) is typed ``NAME``. A ``PHONE`` that
+    cannot be a phone number (``is_implausible_phone``: fewer than seven digits, or
+    a piece of an amount) is dropped.
 
     ``detect_pii_entities`` is ``comprehend_client.detect_pii_entities``, passed in
     so the caller owns the client and the tests need no AWS.
@@ -220,7 +415,16 @@ def detect_comprehend(
             begin, end = entity.get("BeginOffset"), entity.get("EndOffset")
             if not isinstance(begin, int) or not isinstance(end, int):
                 continue
-            if entity_type == "ADDRESS" and is_implausible_address(chunk, begin, end):
+            if entity_type == "ADDRESS":
+                if is_implausible_address(chunk, begin, end):
+                    continue
+                # Only when NAME is a selected type: otherwise it stays ADDRESS,
+                # which still tokenizes it.
+                if (allowed is None or "NAME" in allowed) and is_name_like_address(
+                    chunk, begin, end
+                ):
+                    entity_type = "NAME"
+            if entity_type == "PHONE" and is_implausible_phone(chunk, begin, end):
                 continue
             # Comprehend offsets are in characters of the request text.
             spans.append(

@@ -786,6 +786,46 @@ class TestDownloadVersionResults:
                 "batch-1/a.pdf", "run-9", str(tmp_path / "out")
             )
 
+    @pytest.mark.parametrize(
+        "code, says_why",
+        [("NoSuchKey", False), ("AccessDenied", True), ("403", True)],
+    )
+    def test_a_manifest_s3_will_not_return_reads_as_absent(
+        self, processor, tmp_path, code, says_why
+    ):
+        """A caller with ``s3:GetObject`` but not ``s3:ListBucket`` gets 403
+        AccessDenied for a missing manifest, not NoSuchKey: still "no manifest"."""
+        from botocore.exceptions import ClientError
+
+        s3 = Mock(exceptions=processor.s3.exceptions)
+        s3.get_object.side_effect = ClientError(
+            {"Error": {"Code": code, "Message": "x"}}, "GetObject"
+        )
+        processor.s3 = s3
+        with pytest.raises(
+            ValueError, match="No manifest found for version run-9"
+        ) as raised:
+            processor.download_version_results(
+                "batch-1/a.pdf", "run-9", str(tmp_path / "out")
+            )
+        assert (code in str(raised.value)) is says_why
+        s3.download_file.assert_not_called()
+
+    def test_another_s3_error_on_the_manifest_is_raised_as_it_is(
+        self, processor, tmp_path
+    ):
+        from botocore.exceptions import ClientError
+
+        s3 = Mock(exceptions=processor.s3.exceptions)
+        s3.get_object.side_effect = ClientError(
+            {"Error": {"Code": "InternalError", "Message": "try again"}}, "GetObject"
+        )
+        processor.s3 = s3
+        with pytest.raises(ClientError, match="InternalError"):
+            processor.download_version_results(
+                "batch-1/a.pdf", "run-9", str(tmp_path / "out")
+            )
+
     def test_a_pinned_version_downloads_the_superseded_bytes(
         self, processor, s3, tmp_path
     ):
