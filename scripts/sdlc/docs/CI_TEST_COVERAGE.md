@@ -1228,10 +1228,12 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
   history's last task failure, because the workflow's catch-all `FailState` replaces
   the error on the execution itself, and judged with
   `idp_common.utils.transient_errors` plus the Step Functions error names
-  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure whose
-  cause cannot be read, or a Map-run tolerance failure whose child cause is not
-  visible from the parent, is **unclassified** and fails the run too, because it
-  cannot be shown to be non-transient;
+  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure that
+  ended in a Distributed Map's Map Run is classified by the failed child execution's
+  own last task failure, read through `idp_common.stepfunctions_history`. A failure
+  whose cause cannot be read, including one whose child execution cannot be read, is
+  **unclassified** and fails the run too, because it cannot be shown to be
+  non-transient;
 - every document settled before the deadline;
 - in every arm whose configuration asks for confidence, every section that
   extracted at least one value carries at least one confidence score.
@@ -1239,9 +1241,10 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
 Documents failed for a deterministic cause are listed in the report but do not fail
 the run. **Step-level retries are reported, never asserted**: per state and per
 error name, from the same histories, as a `TREND` line in the job log and in
-`report.json`. Read them across runs; one run's figure is not a verdict. Retries
-inside one Lambda invocation (the Bedrock client's own backoff) and failures inside a
-distributed Map run's child executions are not visible to it.
+`report.json`. Read them across runs; one run's figure is not a verdict. The count
+covers the child executions of every Distributed Map run in the history as well as the
+document's own. Retries inside one Lambda invocation (the Bedrock client's own
+backoff) are not visible to it.
 
 **Caps.** The defaults are deliberately conservative, and every one is a driver
 option: 8 documents per arm, a hard cap of 40 documents (`--max-documents`), a $25

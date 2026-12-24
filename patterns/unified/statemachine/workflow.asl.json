@@ -123,7 +123,7 @@
           "start": "extraction"
         }
       },
-      "Next": "ProcessSections"
+      "Next": "SetSectionCount"
     },
     "StartAtExtractionForSections": {
       "Type": "Pass",
@@ -138,7 +138,7 @@
           "start": "extraction"
         }
       },
-      "Next": "ProcessSections"
+      "Next": "SetSectionCount"
     },
     "StartAtAssessment": {
       "Type": "Pass",
@@ -153,7 +153,7 @@
           "start": "assessment"
         }
       },
-      "Next": "ProcessSections"
+      "Next": "SetSectionCount"
     },
     "PreprocessingHook": {
       "Type": "Task",
@@ -411,7 +411,6 @@
       ],
       "Next": "WorkflowFailed"
     },
-
     "BDA_AssembleDocumentStep": {
       "Type": "Task",
       "Resource": "${BDAProcessResultsLambdaArn}",
@@ -880,11 +879,32 @@
         "start": "extraction"
       },
       "ResultPath": "$.SectionItems",
-      "Next": "ProcessSections"
+      "Next": "SetSectionCount"
+    },
+    "SetSectionCount": {
+      "Type": "Pass",
+      "Comment": "Counts the section ids ProcessSections would iterate, for CheckSectionCount. In a Pass state because a Choice rule cannot call an intrinsic function. Every entry to the section stage passes here: SelectAllSections and the three StartAt states that start a run at extraction or assessment.",
+      "Parameters": {
+        "sections.$": "States.ArrayLength($.SectionItems.ids)"
+      },
+      "ResultPath": "$.SectionCount",
+      "Next": "CheckSectionCount"
+    },
+    "CheckSectionCount": {
+      "Type": "Choice",
+      "Comment": "A document of more than 30 sections goes to ProcessSectionsDistributed, where each section is a child execution; any other, zero sections included, goes to the INLINE ProcessSections. Both write $.ExtractionResults and go on to Pipeline_AssembleDocumentStep. The threshold, and why it is 30, is in patterns/unified/tests/test_workflow_map_scaling.py.",
+      "Choices": [
+        {
+          "Variable": "$.SectionCount.sections",
+          "NumericGreaterThan": 30,
+          "Next": "ProcessSectionsDistributed"
+        }
+      ],
+      "Default": "ProcessSections"
     },
     "ProcessSections": {
       "Type": "Map",
-      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is.",
+      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. INLINE, and reached only for a document of at most 30 sections: CheckSectionCount sends a larger one to ProcessSectionsDistributed, whose processor is this one with every state name carrying Child and the execution context read from the child's input. patterns/unified/tests/test_workflow_map_scaling.py holds the two processors in step and derives the threshold. An INLINE Map adds every iteration's events to this execution's history and its result array to this execution's state, so the threshold is the largest round count that keeps both inside their limits on the worst run the definition allows: every retrier on every section's longest path exhausted (about 180 events for extraction and 50 for rule validation per section, against about 31 and 9 with no retries), every other state of the execution exhausted too, and both result arrays at their largest, each section result being {section_id, document} with a document reference that lists every section id (the extraction and rule-validation skip branches), a 63-character bucket name, a 200-character object key, a configuration mapping prefix as long as the key, the longest configuration source and the longest configuration profile name, with half of the 256 KiB kept for the rest of the state. Those bounds are about 103 sections for the history and 45 for the payload. A document at or under it keeps one execution history, no Map Run and no S3 export (#2498).",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -893,7 +913,10 @@
         "section_start.$": "$.SectionItems.start"
       },
       "MaxConcurrency": 10,
-      "Iterator": {
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
         "StartAt": "CheckSectionStart",
         "States": {
           "CheckSectionStart": {
@@ -1070,7 +1093,7 @@
           },
           "ExtractionShardMapFailed": {
             "Type": "Fail",
-            "Comment": "Reached only from ExtractionShardMap's Catch, and only for States.ExceedToleratedFailureThreshold. CausePath reads $.ShardMapError and $.section_id, both of which that one catcher guarantees: ShardMapError is the error output it files there, and section_id comes from the enclosing ProcessSections ItemSelector. Neither is the optional $.Cause that PostStepHookFailed depends on, so the States.Runtime hazard documented on PreprocessingHookFailed does not apply here - but pointing a broader catcher at this state would reintroduce it, which patterns/unified/tests/test_workflow_hook_fatal_catch.py asserts against. States.JsonToString is used because $.ShardMapError is an object and States.Format takes only scalars.",
+            "Comment": "Reached only from ExtractionShardMap's Catch, and only for States.ExceedToleratedFailureThreshold. CausePath reads $.ShardMapError and $.section_id, both of which that one catcher guarantees: ShardMapError is the error output it files there, and section_id comes from the enclosing section Map's ItemSelector. Neither is the optional $.Cause that PostStepHookFailed depends on, so the States.Runtime hazard documented on PreprocessingHookFailed does not apply here - but pointing a broader catcher at this state would reintroduce it, which patterns/unified/tests/test_workflow_hook_fatal_catch.py asserts against. States.JsonToString is used because $.ShardMapError is an object and States.Format takes only scalars.",
             "Error": "ExtractionShardMapFailed",
             "CausePath": "States.Format('Sharded extraction failed for section {} because at least one shard did not complete. ExtractionShardMap tolerates ZERO shard failures on purpose: finishing a document with shards missing is silent data loss, which is worse than the failure it would replace. The Map has already been retried once - per-shard results persist to S3, so that retry re-inferred only the shards still incomplete and kept the ones that had succeeded. Map error output: {}. For the failing shard and its own error, open the Map Run from the ExtractionShardMap event in this execution history: the per-iteration failure is recorded there, not on this event. A shard killed at its Lambda timeout reports Sandbox.Timedout, which is retried once and no more because a timeout is deterministic (#917); if that is what happened, the shard needed more time than one invocation allows and the read-timeout budget in idp_common.timeout_budget is where that arithmetic lives (#1014).', $.section_id, States.JsonToString($.ShardMapError))"
           },
@@ -1308,7 +1331,7 @@
           },
           "ApplyPostExtractionHookDocument": {
             "Type": "Pass",
-            "Comment": "Copy the (possibly hook-modified) document into $.document, which AssessmentStep reads (unless the run plan skips assessment, see CheckAssessmentSkipped). NOTE this runs INSIDE the ProcessSections Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
+            "Comment": "Copy the (possibly hook-modified) document into $.document, which AssessmentStep reads (unless the run plan skips assessment, see CheckAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
             "InputPath": "$.HookResults.Payload.document",
             "ResultPath": "$.document",
             "Next": "CheckAssessmentSkipped"
@@ -1452,13 +1475,18 @@
           },
           "SectionComplete": {
             "Type": "Pass",
+            "Comment": "Each path out of a section ends here, and only the section id and its document go on, which is all Pipeline_AssembleDocumentStep reads of a section result. Without Parameters a Pass passes on its whole input, and on the path that skips assessment that input still holds $.HookResults, the full Lambda invoke envelope of the postExtraction dispatcher, about 2.8 KB a section against about 0.5 KB.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           },
           "PostExtractionHookFailed": {
             "Type": "Fail",
             "Comment": "CausePath rather than a static Cause, for the reason spelled out on PostStepHookFailed: the static string replaced the dispatcher message that names the failing hook. Reached only by a HookFatalError catcher, so $.Cause is always present.",
             "Error": "HookFatalError",
-            "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. This Map has no Catch, so the failure propagates out and fails the execution - which is what onError:fail asks for.', $.Cause)"
+            "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. The section fails, and with it the document execution - which is what onError:fail asks for.', $.Cause)"
           },
           "PostExtractionHookUnconfirmedFailed": {
             "Type": "Fail",
@@ -1470,6 +1498,630 @@
       },
       "ResultPath": "$.ExtractionResults",
       "Next": "Pipeline_AssembleDocumentStep"
+    },
+    "ProcessSectionsDistributed": {
+      "Type": "Map",
+      "Comment": "The DISTRIBUTED copy of ProcessSections, for a document of more than 30 sections (CheckSectionCount). Each section is a child execution with its own history, so the section count is not bounded by this execution's 25,000 history events, which an INLINE Map spends at about 31 per section (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Its processor is ProcessSections' with two changes and no others (test_workflow_map_scaling.py): every state name carries Child, because a state machine may not hold two states of one name, and every read of $$.Execution goes through the child's input, because inside a child execution $$.Execution is the child's own. So this ItemSelector, which runs in the document's execution, carries that execution's ARN (execution_arn) and input (execution_input). ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration fails ProcessSections. ResultWriter puts the section results in the working bucket instead of in the state, whose 256 KiB limit a result array of this size would pass; the Map's output is then the Map Run ARN and the manifest location, at the same ResultPath, and Pipeline_AssembleDocumentStep reads either shape through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens a ChildExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 large documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
+      "ItemsPath": "$.SectionItems.ids",
+      "ItemSelector": {
+        "execution_arn.$": "$$.Execution.Id",
+        "execution_input.$": "$$.Execution.Input",
+        "document.$": "$.ClassificationResult.document",
+        "section_id.$": "$$.Map.Item.Value",
+        "section_start.$": "$.SectionItems.start"
+      },
+      "MaxConcurrency": 10,
+      "ToleratedFailurePercentage": 0,
+      "Label": "ProcessSectionsDistributed",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
+        "StartAt": "CheckChildSectionStart",
+        "States": {
+          "CheckChildSectionStart": {
+            "Type": "Choice",
+            "Comment": "Where the section starts. A run that starts at assessment (run plan entry pipeline.assessment) goes straight to ChildAssessmentStep, which assesses the section's stored extraction result again; every other run extracts first.",
+            "Choices": [
+              {
+                "Variable": "$.section_start",
+                "StringEquals": "assessment",
+                "Next": "ChildAssessmentStep"
+              }
+            ],
+            "Default": "ChildExtractionPlanStep"
+          },
+          "ChildExtractionPlanStep": {
+            "Type": "Task",
+            "Resource": "${ShardRuntimeFunctionArn}",
+            "Parameters": {
+              "mode": "plan",
+              "execution_arn.$": "$.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id"
+            },
+            "ResultPath": "$.ShardPlan",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task.",
+                "ErrorEquals": [
+                  "Sandbox.Timedout",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ThrottlingException",
+                  "ServiceUnavailableException",
+                  "InternalServerException",
+                  "InternalServerError"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 6,
+                "BackoffRate": 2.0
+              }
+            ],
+            "Next": "CheckChildShardMode"
+          },
+          "CheckChildShardMode": {
+            "Type": "Choice",
+            "Choices": [
+              {
+                "Variable": "$.ShardPlan.shard_mode",
+                "BooleanEquals": true,
+                "Next": "ChildExtractionShardMap"
+              }
+            ],
+            "Default": "ChildExtractionStep"
+          },
+          "ChildExtractionShardMap": {
+            "Type": "Map",
+            "ItemProcessor": {
+              "ProcessorConfig": {
+                "Mode": "DISTRIBUTED",
+                "ExecutionType": "STANDARD"
+              },
+              "StartAt": "ChildShardExtractionStep",
+              "States": {
+                "ChildShardExtractionStep": {
+                  "Type": "Task",
+                  "Resource": "arn:${Partition}:states:::lambda:invoke",
+                  "Parameters": {
+                    "FunctionName": "${ShardRuntimeFunctionArn}",
+                    "Payload": {
+                      "mode": "shard",
+                      "execution_arn.$": "$.execution_arn",
+                      "document.$": "$.document",
+                      "section_id.$": "$.section_id",
+                      "shard_index.$": "$.shard_index"
+                    }
+                  },
+                  "OutputPath": "$.Payload",
+                  "Retry": [
+                    {
+                      "ErrorEquals": [
+                        "Lambda.CodeArtifactUserPendingException",
+                        "Lambda.CodeArtifactUserDeletedException"
+                      ],
+                      "IntervalSeconds": 5,
+                      "MaxAttempts": 5,
+                      "BackoffRate": 2
+                    },
+                    {
+                      "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                      "ErrorEquals": [
+                        "States.Timeout",
+                        "Lambda.Unknown",
+                        "Sandbox.Timedout"
+                      ],
+                      "IntervalSeconds": 5,
+                      "MaxAttempts": 1,
+                      "BackoffRate": 1.0
+                    },
+                    {
+                      "ErrorEquals": [
+                        "TransientError",
+                        "Lambda.ServiceException",
+                        "Lambda.AWSLambdaException",
+                        "Lambda.SdkClientException",
+                        "Lambda.TooManyRequestsException",
+                        "ServiceQuotaExceededException",
+                        "ThrottlingException",
+                        "ProvisionedThroughputExceededException",
+                        "RequestLimitExceeded",
+                        "ServiceUnavailableException",
+                        "InternalServerException",
+                        "InternalServerError"
+                      ],
+                      "IntervalSeconds": 10,
+                      "MaxAttempts": 8,
+                      "BackoffRate": 2.0
+                    }
+                  ],
+                  "End": true
+                }
+              }
+            },
+            "ItemsPath": "$.ShardPlan.shards",
+            "ItemSelector": {
+              "execution_arn.$": "$.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "shard_index.$": "$$.Map.Item.Value.shard_index"
+            },
+            "MaxConcurrency": 5,
+            "Retry": [
+              {
+                "Comment": "One retry of the WHOLE Map. The Map declares no ToleratedFailurePercentage, so Step Functions' default of 0 applies and a single failed shard fails the Map - discarding the output of the shards that SUCCEEDED, which is strictly worse for that document than not sharding at all (#1014). Deliberately NOT a higher tolerance: accepting a partial extraction would ship silent data loss, which is worse than failing. WHAT THE RETRY COSTS, stated plainly because it is not one invocation: for a shard that COMPLETED, nothing - its result is persisted to S3 and the second pass loads it instead of re-inferring, which is what that persistence was built for and what nothing could use while the Map had no retrier. For the shard that FAILED, the second pass re-runs ChildShardExtractionStep's ENTIRE retry ladder, not one attempt. A shard hitting Sandbox.Timedout therefore costs two more 900s invocations, taking the worst case from 1800s to 3600s; a shard failing under the TransientError ladder (8 attempts, 10s at BackoffRate 2 = 2550s of backoff on top of up to nine 900s attempts) runs that whole ladder a second time, bounded only by the state machine's own WorkflowExecutionTimeoutSeconds. MaxAttempts 1 and no more for exactly that reason. The trade is deliberate: one duplicated ladder is worth not discarding a document's completed shards, and scripts/tests/test_state_machine_retry_policies.py holds Map-level retriers to the same single-attempt rule as the Lambda tasks so this cannot be widened quietly.",
+                "ErrorEquals": [
+                  "States.ExceedToleratedFailureThreshold"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              }
+            ],
+            "Catch": [
+              {
+                "Comment": "Without this, a shard failure surfaces on the ExecutionFailed event as a bare States.ExceedToleratedFailureThreshold with no section, no shard and no cause - the operator has to find the Map Run by hand before learning anything at all (#1014). The catcher names ONE concrete error rather than States.ALL on purpose: States.ALL would also take States.DataLimitExceeded, States.Runtime and a raw States.TaskFailed, each of which already reports a specific and differently-actionable condition, and would feed the Fail state below an error-output shape that is not guaranteed. ResultPath keeps the Map state input intact under $ and files the error alongside it, which is what lets the Cause name the SECTION as well as the error - a default ResultPath of $ would replace the input with the error object and lose $.section_id.",
+                "ErrorEquals": [
+                  "States.ExceedToleratedFailureThreshold"
+                ],
+                "ResultPath": "$.ShardMapError",
+                "Next": "ChildExtractionShardMapFailed"
+              }
+            ],
+            "ResultPath": "$.ShardResults",
+            "Next": "ChildExtractionMergeStep"
+          },
+          "ChildExtractionShardMapFailed": {
+            "Type": "Fail",
+            "Comment": "Reached only from ChildExtractionShardMap's Catch, and only for States.ExceedToleratedFailureThreshold. CausePath reads $.ShardMapError and $.section_id, both of which that one catcher guarantees: ShardMapError is the error output it files there, and section_id comes from the enclosing section Map's ItemSelector. Neither is the optional $.Cause that PostStepHookFailed depends on, so the States.Runtime hazard documented on PreprocessingHookFailed does not apply here - but pointing a broader catcher at this state would reintroduce it, which patterns/unified/tests/test_workflow_hook_fatal_catch.py asserts against. States.JsonToString is used because $.ShardMapError is an object and States.Format takes only scalars.",
+            "Error": "ExtractionShardMapFailed",
+            "CausePath": "States.Format('Sharded extraction failed for section {} because at least one shard did not complete. ChildExtractionShardMap tolerates ZERO shard failures on purpose: finishing a document with shards missing is silent data loss, which is worse than the failure it would replace. The Map has already been retried once - per-shard results persist to S3, so that retry re-inferred only the shards still incomplete and kept the ones that had succeeded. Map error output: {}. For the failing shard and its own error, open the Map Run from the ChildExtractionShardMap event in this execution history: the per-iteration failure is recorded there, not on this event. A shard killed at its Lambda timeout reports Sandbox.Timedout, which is retried once and no more because a timeout is deterministic (#917); if that is what happened, the shard needed more time than one invocation allows and the read-timeout budget in idp_common.timeout_budget is where that arithmetic lives (#1014).', $.section_id, States.JsonToString($.ShardMapError))"
+          },
+          "ChildExtractionMergeStep": {
+            "Type": "Task",
+            "Resource": "${ShardRuntimeFunctionArn}",
+            "Parameters": {
+              "mode": "merge",
+              "execution_arn.$": "$.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id"
+            },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ThrottlingException",
+                  "ServiceUnavailableException",
+                  "InternalServerException",
+                  "InternalServerError"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Next": "PostChildExtractionHook"
+          },
+          "ChildExtractionStep": {
+            "Type": "Task",
+            "Resource": "${ExtractionFunctionArn}",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException",
+                  "InternalServerException",
+                  "InternalServerError"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Next": "PostChildExtractionHook"
+          },
+          "PostChildExtractionHook": {
+            "Type": "Task",
+            "Resource": "arn:${Partition}:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+              "Payload": {
+                "hookPoint": "postExtraction",
+                "executionArn.$": "$$.Execution.Input.execution_arn",
+                "executionInput.$": "$$.Execution.Input.execution_input",
+                "document.$": "$.document",
+                "section.$": "$"
+              }
+            },
+            "ResultPath": "$.HookResults",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "HookFatalError"
+                ],
+                "Next": "PostChildExtractionHookFailed"
+              },
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.HookResults.error",
+                "Next": "PostChildExtractionHookPolicyStep"
+              }
+            ],
+            "Next": "ApplyChildPostExtractionHookDocument"
+          },
+          "PostChildExtractionHookPolicyStep": {
+            "Type": "Task",
+            "Comment": "Reached only from PostChildExtractionHook's States.ALL catcher: the postExtraction dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postExtraction declares onError: fail. The result lands where PostChildExtractionHook's own result would, with the inbound document echoed, so the forward route passes through ApplyChildPostExtractionHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckChildAssessmentSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+            "Resource": "arn:${Partition}:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+              "Payload": {
+                "hookPoint": "postExtraction",
+                "executionArn.$": "$$.Execution.Input.execution_arn",
+                "executionInput.$": "$$.Execution.Input.execution_input",
+                "document.$": "$.document",
+                "section.$": "$",
+                "policyCheck": true,
+                "dispatchError.$": "$.HookResults.error"
+              }
+            },
+            "ResultPath": "$.HookResults",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.HookResults.policyError",
+                "Next": "PostChildExtractionHookUnconfirmedFailed"
+              }
+            ],
+            "Next": "CheckChildPostExtractionHookPolicy"
+          },
+          "CheckChildPostExtractionHookPolicy": {
+            "Type": "Choice",
+            "Comment": "Continue only on an explicit answer that no hook at postExtraction declares onError: fail, through ApplyChildPostExtractionHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+            "Choices": [
+              {
+                "And": [
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "IsPresent": true
+                  },
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "BooleanEquals": false
+                  }
+                ],
+                "Next": "ApplyChildPostExtractionHookDocument"
+              }
+            ],
+            "Default": "PostChildExtractionHookUnconfirmedFailed"
+          },
+          "ApplyChildPostExtractionHookDocument": {
+            "Type": "Pass",
+            "Comment": "Copy the (possibly hook-modified) document into $.document, which ChildAssessmentStep reads (unless the run plan skips assessment, see CheckChildAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
+            "InputPath": "$.HookResults.Payload.document",
+            "ResultPath": "$.document",
+            "Next": "CheckChildAssessmentSkipped"
+          },
+          "CheckChildAssessmentSkipped": {
+            "Type": "Choice",
+            "Comment": "A run plan can skip assessment: the section then completes with its extraction result and no confidence pass. $$.Execution.Input.execution_input is the run's input inside this Map too. The rule tests that the path is present before reading it, because a run without a plan is valid.",
+            "Choices": [
+              {
+                "And": [
+                  {
+                    "Variable": "$$.Execution.Input.execution_input.runPlan.skipAssessment",
+                    "IsPresent": true
+                  },
+                  {
+                    "Variable": "$$.Execution.Input.execution_input.runPlan.skipAssessment",
+                    "BooleanEquals": true
+                  }
+                ],
+                "Next": "ChildSectionComplete"
+              }
+            ],
+            "Default": "ChildAssessmentStep"
+          },
+          "ChildAssessmentStep": {
+            "Type": "Task",
+            "Resource": "${AssessmentFunctionArn}",
+            "Parameters": {
+              "execution_arn.$": "$$.Execution.Input.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "execution_input.$": "$$.Execution.Input.execution_input"
+            },
+            "ResultPath": "$",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the section needs more confidence work than the function has time for (#917). Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other. NOT retried at all here (MaxAttempts 0), unlike the one retry the other Lambda tasks allow: assessment persists nothing until its pass completes, so a second attempt repeats the first one's whole run and its model calls and ends the same way (#2568). The Catch below takes all three codes to ChildRecordAssessmentTimeoutStep, which keeps the extraction. The retrier is kept, rather than the codes dropped, so the decision not to retry is written where a reader of the Retry list looks for it.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 0,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Catch": [
+              {
+                "Comment": "A Lambda timeout or crash must not fail a document whose extraction succeeded and was saved (#2568). These are exactly the codes the retrier above declines to retry. The handler's own two bounds (the dispatch guard in idp_common.assessment.batching, and the hard stop in the Assessment function that stops waiting on the pass before the function's own timeout) mean a timeout should not reach here; this is what still keeps the document when one does. ResultPath files the error beside the state input, so $.document and $.section_id survive for the next state. Every other error keeps failing the section as before.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "ResultPath": "$.AssessmentTimeoutError",
+                "Next": "ChildRecordAssessmentTimeoutStep"
+              }
+            ],
+            "Next": "ChildSectionComplete"
+          },
+          "ChildRecordAssessmentTimeoutStep": {
+            "Type": "Task",
+            "Comment": "Reached only from ChildAssessmentStep's Catch. Runs the Assessment function with assessment_timed_out set, which makes no model call: it records the error-severity assessment_failed_confidence_unavailable issue on the section (the #901 degrade, with a remedy naming the time limit), marks the section's extraction result as having no confidence scores, and returns the section document in the shape ChildAssessmentStep returns, so the section completes with its extraction. A section whose extraction result already holds confidence scores (the timed-out invocation wrote them before it was killed) takes the handler's ordinary skip instead. No Catch of its own: if recording fails after its retries the section fails, as it did before, rather than completing with no trace of why it has no confidence.",
+            "Resource": "${AssessmentFunctionArn}",
+            "Parameters": {
+              "execution_arn.$": "$$.Execution.Input.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "execution_input.$": "$$.Execution.Input.execution_input",
+              "assessment_timed_out": true,
+              "timeout_error.$": "$.AssessmentTimeoutError"
+            },
+            "ResultPath": "$",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "This branch does no model work, so a timeout here is an S3 or DynamoDB stall: one retry, then the section fails (#917's ceiling).",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Next": "ChildSectionComplete"
+          },
+          "ChildSectionComplete": {
+            "Type": "Pass",
+            "Comment": "Each path out of a section ends here, and only the section id and its document go on, which is all Pipeline_AssembleDocumentStep reads of a section result. Without Parameters a Pass passes on its whole input, and on the path that skips assessment that input still holds $.HookResults, the full Lambda invoke envelope of the postExtraction dispatcher, about 2.8 KB a section against about 0.5 KB.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
+            "End": true
+          },
+          "PostChildExtractionHookFailed": {
+            "Type": "Fail",
+            "Comment": "CausePath rather than a static Cause, for the reason spelled out on PostStepHookFailed: the static string replaced the dispatcher message that names the failing hook. Reached only by a HookFatalError catcher, so $.Cause is always present.",
+            "Error": "HookFatalError",
+            "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. The section fails, and with it the document execution - which is what onError:fail asks for.', $.Cause)"
+          },
+          "PostChildExtractionHookUnconfirmedFailed": {
+            "Type": "Fail",
+            "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+            "Error": "HookFailClosed",
+            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
+          }
+        }
+      },
+      "ResultWriter": {
+        "Resource": "arn:${Partition}:states:::s3:putObject",
+        "Parameters": {
+          "Bucket": "${WorkingBucket}",
+          "Prefix": "map_results/sections"
+        }
+      },
+      "ResultPath": "$.ExtractionResults",
+      "Catch": [
+        {
+          "Comment": "One concrete error, as on ExtractionShardMap and for the same reasons: without this a failed section surfaces on the ExecutionFailed event as a bare States.ExceedToleratedFailureThreshold, and States.ALL would also take States.DataLimitExceeded, States.Runtime and States.ResultWriterFailed, each of which reports a specific condition already. ResultPath keeps the Map input, which the Cause reads for the section count.",
+          "ErrorEquals": [
+            "States.ExceedToleratedFailureThreshold"
+          ],
+          "ResultPath": "$.SectionMapError",
+          "Next": "ProcessSectionsFailed"
+        }
+      ],
+      "Next": "Pipeline_AssembleDocumentStep"
+    },
+    "ProcessSectionsFailed": {
+      "Type": "Fail",
+      "Comment": "Reached only from ProcessSectionsDistributed's Catch, and only for States.ExceedToleratedFailureThreshold, which files the error output under $.SectionMapError. $.SectionItems holds the Map's ItemsPath, so it is present on every path into the Map. The section's own error is not on this event: each section is a child execution, so it is recorded on that child, which the Map Run lists. Every failure a section can end in still fails the document, as it does on ProcessSections, whose INLINE iterations fail the execution with the section's own error; this state gives the DISTRIBUTED failure a name and says where its cause is.",
+      "Error": "ProcessSectionsFailed",
+      "CausePath": "States.Format('At least one of the {} sections did not complete extraction and assessment, and ProcessSectionsDistributed tolerates no section failures, so the document fails rather than finishing with a section missing. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ProcessSectionsDistributed event in this execution history, then the failed child execution, whose own history holds the failing step and its error (for example HookFatalError from a postExtraction hook at PostChildExtractionHookFailed, or ExtractionShardMapFailed with a Map Run of its own).', States.ArrayLength($.SectionItems.ids), States.JsonToString($.SectionMapError))"
     },
     "Pipeline_AssembleDocumentStep": {
       "Type": "Task",
@@ -1695,7 +2347,7 @@
           "Next": "SetSkippedPolicyRuleValidationResult"
         }
       ],
-      "Default": "ValidatePolicyRulesBySection"
+      "Default": "SetPolicyRuleSectionCount"
     },
     "SetSkippedPolicyRuleValidationResult": {
       "Type": "Pass",
@@ -1713,8 +2365,30 @@
       "ResultPath": "$.RuleValidationOrchestrationResult",
       "Next": "PostRuleValidationHook"
     },
+    "SetPolicyRuleSectionCount": {
+      "Type": "Pass",
+      "Comment": "Counts the sections ValidatePolicyRulesBySection would iterate, for CheckPolicyRuleSectionCount, as SetSectionCount does for ProcessSections.",
+      "Parameters": {
+        "sections.$": "States.ArrayLength($.PolicyClassificationResult.document.sections)"
+      },
+      "ResultPath": "$.PolicyRuleSectionCount",
+      "Next": "CheckPolicyRuleSectionCount"
+    },
+    "CheckPolicyRuleSectionCount": {
+      "Type": "Choice",
+      "Comment": "As CheckSectionCount: more than 30 sections goes to ValidatePolicyRulesBySectionDistributed, any other count to the INLINE ValidatePolicyRulesBySection. Both write $.RuleValidationResults and go on to PolicyRuleConsolidationStep.",
+      "Choices": [
+        {
+          "Variable": "$.PolicyRuleSectionCount.sections",
+          "NumericGreaterThan": 30,
+          "Next": "ValidatePolicyRulesBySectionDistributed"
+        }
+      ],
+      "Default": "ValidatePolicyRulesBySection"
+    },
     "ValidatePolicyRulesBySection": {
       "Type": "Map",
+      "Comment": "One iteration per section, for policy rule validation. INLINE, and reached only for a document of at most 30 sections: CheckPolicyRuleSectionCount sends a larger one to ValidatePolicyRulesBySectionDistributed, whose processor is this one with every state name carrying Child (test_workflow_map_scaling.py). At that size the iterations' history events and result array stay far below this execution's limits, beside ProcessSections' (#2498).",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1722,7 +2396,10 @@
         "section_id.$": "$$.Map.Item.Value"
       },
       "MaxConcurrency": 10,
-      "Iterator": {
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
         "StartAt": "PolicyRuleValidationStep",
         "States": {
           "PolicyRuleValidationStep": {
@@ -1770,12 +2447,116 @@
           },
           "PolicyRuleValidationSectionComplete": {
             "Type": "Pass",
+            "Comment": "Only the section id and its document go on, which is all PolicyRuleConsolidationStep reads of a section result, so the result's size does not depend on what PolicyRuleValidationStep returns beside them.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           }
         }
       },
       "ResultPath": "$.RuleValidationResults",
       "Next": "PolicyRuleConsolidationStep"
+    },
+    "ValidatePolicyRulesBySectionDistributed": {
+      "Type": "Map",
+      "Comment": "The DISTRIBUTED copy of ValidatePolicyRulesBySection, for a document of more than 30 sections, for the reasons given on ProcessSectionsDistributed: each section is a STANDARD child execution with its own history (#2498). Its processor is ValidatePolicyRulesBySection's with every state name carrying Child; nothing inside reads $$.Execution. The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads either shape through idp_common.s3.read_map_results.",
+      "ItemsPath": "$.PolicyClassificationResult.document.sections",
+      "ItemSelector": {
+        "execution_arn.$": "$$.Execution.Id",
+        "document.$": "$.PolicyClassificationResult.document",
+        "section_id.$": "$$.Map.Item.Value"
+      },
+      "MaxConcurrency": 10,
+      "ToleratedFailurePercentage": 0,
+      "Label": "ValidatePolicyRulesBySectionDistributed",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
+        "StartAt": "ChildPolicyRuleValidationStep",
+        "States": {
+          "ChildPolicyRuleValidationStep": {
+            "Type": "Task",
+            "Resource": "${RuleValidationLambdaArn}",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task.",
+                "ErrorEquals": [
+                  "Sandbox.Timedout",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 1,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException",
+                  "TransientError"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Next": "ChildPolicyRuleValidationSectionComplete"
+          },
+          "ChildPolicyRuleValidationSectionComplete": {
+            "Type": "Pass",
+            "Comment": "Only the section id and its document go on, which is all PolicyRuleConsolidationStep reads of a section result, so the result's size does not depend on what ChildPolicyRuleValidationStep returns beside them.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultWriter": {
+        "Resource": "arn:${Partition}:states:::s3:putObject",
+        "Parameters": {
+          "Bucket": "${WorkingBucket}",
+          "Prefix": "map_results/rule_validation"
+        }
+      },
+      "ResultPath": "$.RuleValidationResults",
+      "Catch": [
+        {
+          "Comment": "One concrete error, for the reasons given on ProcessSectionsDistributed's catcher. ResultPath keeps the Map input, which the Cause reads for the section count.",
+          "ErrorEquals": [
+            "States.ExceedToleratedFailureThreshold"
+          ],
+          "ResultPath": "$.RuleValidationMapError",
+          "Next": "ValidatePolicyRulesBySectionFailed"
+        }
+      ],
+      "Next": "PolicyRuleConsolidationStep"
+    },
+    "ValidatePolicyRulesBySectionFailed": {
+      "Type": "Fail",
+      "Comment": "Reached only from ValidatePolicyRulesBySectionDistributed's Catch, and only for States.ExceedToleratedFailureThreshold, which files the error output under $.RuleValidationMapError. $.PolicyClassificationResult.document.sections is the Map's ItemsPath, so it resolved before the Map started. The section's own error is recorded on its child execution, which the Map Run lists.",
+      "Error": "ValidatePolicyRulesBySectionFailed",
+      "CausePath": "States.Format('Policy rule validation did not complete for at least one of the {} sections, and ValidatePolicyRulesBySectionDistributed tolerates no section failures. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ValidatePolicyRulesBySectionDistributed event in this execution history, then the failed child execution, whose own history holds the ChildPolicyRuleValidationStep error.', States.ArrayLength($.PolicyClassificationResult.document.sections), States.JsonToString($.RuleValidationMapError))"
     },
     "PolicyRuleConsolidationStep": {
       "Type": "Task",
