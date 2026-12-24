@@ -686,6 +686,8 @@ the pages:
 make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<release> MEASURED="<Month YYYY>"
 ```
 
+It first prints the estimated spend of each benchmark, priced from its committed
+results, and runs nothing until it is given `GUIDANCE_CONFIRM=1`.
 `GUIDANCE_ONLY=<IDs or page slugs>` limits it to some benchmarks. Each benchmark is run
 as Test Studio runs, three per value, as before; a run that is lost or fails its
 benchmark's failure limit is started again once.
@@ -738,8 +740,8 @@ and the reflection, `min_cluster_size` 2), and scores discovery's own output:
 
 **Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
 `benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
-collection and clustered and named it the same way both times (the file records the
-first run under `earlier_run`); the figures are from the second run, the one the field
+collection and clustered and named it the same way both times (the first run's clustering, names and
+tokens were copied into the file by hand, under `earlier_run`); the figures are from the second run, the one the field
 match above was applied to. Discovery proposed 12
 classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
 classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from

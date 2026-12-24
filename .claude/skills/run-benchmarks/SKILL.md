@@ -87,7 +87,9 @@ The pages under `docs/benchmark-guidance/` are built from
 make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<release> MEASURED="<Month YYYY>" [GUIDANCE_ONLY=EX-02,digitization]
 ```
 
-which runs `benchmarks/harness/guidance_release.py run`. Per benchmark it saves the
+which runs `benchmarks/harness/guidance_release.py run`. Without `GUIDANCE_CONFIRM=1`
+it only prints each selected benchmark's estimated spend, priced from its committed
+results, and the total; add `GUIDANCE_CONFIRM=1` to run. Per benchmark it saves the
 current results file as the "previous" side (`~/bench-work/guidance-runs/previous/`),
 starts a fresh manifest for the release that carries the Finding and its pin, runs and
 collects (a second attempt starts any run that was lost or failed its failure limit),

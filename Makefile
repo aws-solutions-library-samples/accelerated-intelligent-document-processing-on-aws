@@ -2756,6 +2756,8 @@ seller-entitlement-service-activations: ## Show which buyer accounts activated /
 # Usage:
 #   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027"
 #   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027" GUIDANCE_ONLY=EX-02,digitization
+#   Without GUIDANCE_CONFIRM=1 it prints the estimated spend per benchmark, from the
+#   committed results, and runs nothing; with it, it prints the estimate and runs.
 #   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs);
 #   a benchmark whose registry entry sets `concurrency: 1` (TU-06) runs alone afterwards.
 guidance-benchmarks: ## Re-measure the Benchmarks by Problem Set pages on a stack (Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY" [GUIDANCE_ONLY=...])
@@ -2774,7 +2776,8 @@ endif
 	$(PYTHON) benchmarks/harness/guidance_release.py run --stack "$(STACK)" --region "$(REGION)" \
 		--release "$(RELEASE)" --measured "$(MEASURED)" --checkout "$(CURDIR)" \
 		$(if $(GUIDANCE_ONLY),--only "$(GUIDANCE_ONLY)") \
-		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL))
+		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL)) \
+		$(if $(GUIDANCE_CONFIRM),--confirm-spend)
 
 .PHONY: benchmark-release
 # The release-cycle benchmark is skill-driven (it needs judgment: cross-version config

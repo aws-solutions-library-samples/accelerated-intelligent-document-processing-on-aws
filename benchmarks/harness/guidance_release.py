@@ -249,9 +249,39 @@ def render() -> int:
     return worst
 
 
+def estimate(ab: dict[str, Any], reg: dict[str, Any]) -> tuple[float, list[str]]:
+    """What re-running a benchmark costs, from its committed results: each value's
+    priced cost per document times the documents and runs it will run again. Values
+    the results file has no usage for are named, unpriced."""
+    results = read_json(RESULTS / f"{ab['id']}.json")
+    costs = priced(results)
+    runs = int(ab.get("runs") or 3)
+    total, missing = 0.0, []
+    for ds_key in ab.get("datasets") or []:
+        docs = int((reg["datasets"].get(ds_key) or {}).get("docs") or 0)
+        for value in ab.get("values") or []:
+            cell = costs.get(f"{ds_key}|{value}")
+            if cell is None:
+                missing.append(f"{ds_key}|{value}")
+                continue
+            total += cell["mean"] / 1000 * docs * runs
+    return total, missing
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     reg = load_registry()
     picked = select(reg, args.only)
+    # The spend first, from the committed results: a full pass is thousands of dollars.
+    grand = 0.0
+    for ab in picked:
+        cost, missing = estimate(ab, reg)
+        grand += cost
+        note = f"; not priced: {', '.join(missing)}" if missing else ""
+        print(f"  {ab['id']}: about ${cost:,.0f}{note}")
+    print(f"estimated Bedrock, Textract and BDA spend: about ${grand:,.0f}")
+    if not args.confirm_spend:
+        print("nothing run: pass --confirm-spend (make: GUIDANCE_CONFIRM=1) to run")
+        return 0
     print(f"re-measuring {len(picked)} benchmarks on {args.stack} for {args.release}")
     # A benchmark that times documents (`concurrency: 1`, TU-06) must have the stack to
     # itself, so it runs alone after the others, whatever `--parallel` says.
@@ -445,6 +475,7 @@ def cmd_confirm(args: argparse.Namespace) -> int:
             ordered[key] = value
             if key == "verdict":
                 ordered["finding"] = results["finding"]
+        ordered.setdefault("finding", results["finding"])
         write_json(path, ordered)
         mpath = MANIFESTS / f"{ab_id}.json"
         if mpath.exists():
@@ -472,6 +503,11 @@ def main() -> int:
     run.add_argument("--concurrency", type=int, default=4, help="runs per benchmark")
     run.add_argument("--parallel", type=int, default=1, help="benchmarks at once")
     run.add_argument("--attempts", type=int, default=2)
+    run.add_argument(
+        "--confirm-spend",
+        action="store_true",
+        help="run after printing the estimate (without it, only the estimate prints)",
+    )
     run.set_defaults(func=cmd_run)
 
     comp = sub.add_parser("compare", help="report Findings against their results")

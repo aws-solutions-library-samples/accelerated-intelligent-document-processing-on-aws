@@ -330,10 +330,16 @@ def test_a_serial_benchmark_runs_alone_after_the_parallel_ones(monkeypatch):
     monkeypatch.setattr(release, "select", lambda reg, only: picked)
     monkeypatch.setattr(release, "load_registry", lambda: {})
     monkeypatch.setattr(release, "run_one", fake_run_one)
+    monkeypatch.setattr(release, "estimate", lambda ab, reg: (0.0, []))
     monkeypatch.setattr(release, "render", lambda: 0)
     monkeypatch.setattr(release, "compare_report", lambda *a: "")
     args = release.argparse.Namespace(
-        only=None, stack="s", release="r", parallel=4, workdir=Path("/nonexistent")
+        only=None,
+        stack="s",
+        release="r",
+        parallel=4,
+        workdir=Path("/nonexistent"),
+        confirm_spend=True,
     )
     assert release.cmd_run(args) == 0
     tu = events.index(("start", "TU-06"))
@@ -358,3 +364,22 @@ def test_a_blueprint_run_may_still_summarize_with_bedrock():
     }
     cfg = {"use_aws_blueprints": True, "blueprint_service": "bedrock-data-automation"}
     assert cgr.blueprint_path_error(result, cfg) is None
+
+
+def test_run_prints_the_estimate_and_spends_nothing_without_confirmation(
+    monkeypatch, capsys
+):
+    reg = release.load_registry()
+    ab = next(a for a in reg["ablations"] if a["id"] == "EX-03")
+    monkeypatch.setattr(release, "select", lambda r, only: [ab])
+    monkeypatch.setattr(
+        release, "run_one", lambda *a: pytest.fail("ran without --confirm-spend")
+    )
+    args = release.argparse.Namespace(
+        only="EX-03", stack="s", release="r", parallel=1, confirm_spend=False
+    )
+    assert release.cmd_run(args) == 0
+    out = capsys.readouterr().out
+    assert "EX-03: about $" in out and "nothing run" in out
+    cost, missing = release.estimate(ab, reg)
+    assert cost > 0 and not missing

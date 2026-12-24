@@ -367,7 +367,8 @@ configurations too, so it is re-measured on the same release, or it drifts away 
 make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<VERSION> MEASURED="<Month YYYY>"
 ```
 
-It re-runs every measured benchmark of `benchmarks/matrices/guidance_ablations.yaml`
+prints the estimated spend per benchmark and runs nothing; repeat it with
+`GUIDANCE_CONFIRM=1` to run. It re-runs every measured benchmark of `benchmarks/matrices/guidance_ablations.yaml`
 (`GUIDANCE_ONLY=<IDs or page slugs>` for a subset), collects each results file, renders
 the pages, and prints a report of each **Finding** against its re-measured results
 (`benchmarks/harness/guidance_release.py`; procedure in `run-benchmarks.md`). Estimate
