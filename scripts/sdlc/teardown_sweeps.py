@@ -495,7 +495,9 @@ def _delete_failures(cf: Any, stack: str, depth: int = 0) -> List[tuple]:
 
     Events are read newest first and stop at the stack's own DELETE_IN_PROGRESS,
     so a failure from an earlier delete attempt is not counted. A nested stack is
-    named by its ARN, which reads its events even once it is DELETE_FAILED.
+    named by its ARN, which reads its events even once it is DELETE_FAILED. A
+    failed nested stack whose own events show no failed resource, or one past
+    ``MAX_NESTED_STACK_DEPTH``, is returned as itself.
     """
     found: List[tuple] = []
     seen = set()
@@ -518,10 +520,16 @@ def _delete_failures(cf: Any, stack: str, depth: int = 0) -> List[tuple]:
                 continue
             seen.add((kind, physical))
             if kind == "AWS::CloudFormation::Stack" and physical.startswith("arn:"):
-                if depth >= MAX_NESTED_STACK_DEPTH:
-                    found.append((kind, physical))
-                else:
-                    found += _delete_failures(cf, physical, depth + 1)
+                inner = (
+                    _delete_failures(cf, physical, depth + 1)
+                    if depth < MAX_NESTED_STACK_DEPTH
+                    else []
+                )
+                # A nested stack whose own events name no failed resource still
+                # failed, for a reason this walk cannot see, so it is recorded as
+                # itself rather than dropped (#2788): dropping it could leave only
+                # role failures and make a retry look safe when it is not.
+                found += inner or [(kind, physical)]
             else:
                 found.append((kind, physical))
         token = page.get("NextToken")
