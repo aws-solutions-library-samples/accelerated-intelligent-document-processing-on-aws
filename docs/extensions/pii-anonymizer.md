@@ -134,7 +134,7 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 | Hook point | What the tokenizer does |
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
-| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number (Amazon Comprehend can report the `93` of an amount `9061.93` as an address); that part becomes the token in the page text, so models read `9061.[PII_ADDRESS_0016]`, and restoring the extraction result puts the original digits back. |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
@@ -281,6 +281,21 @@ fails the document rather than hanging the hook.
 
 **A value no selected method detects is not tokenized.** Add a custom pattern for
 an identifier format the other methods miss.
+
+**Addresses Comprehend reports in numbers.** Comprehend reads a form's text out of
+its layout, and on a W-2 it reports many numbers as addresses: box numbers (`12`,
+`14`), box 12 amounts (`8500`), state ID numbers (`786-41-049`) and the dollars or
+cents of an amount (the `93` of `9061.93`). Tokenized, they replace values the
+extraction model needs, and their tokens sit beside the real ones, so a field can be
+filled from the wrong token. An `ADDRESS` from Comprehend is therefore dropped, not
+tokenized, when it holds no letter at all and is not a whole US ZIP or ZIP+4 code.
+Every address with a letter in it (a street, a city and state, a Canadian postal
+code, `PO Box 12`) and every whole ZIP is tokenized as before, and nothing other
+methods detect is affected. On the sample W-2s in `samples/w2/` this drops every such
+span and leaves every employee and employer street, city and ZIP tokenized.
+A postal code written with digits only that is not a US ZIP (a four-digit code, for
+instance) is not tokenized when Comprehend reports it on its own; add a custom
+pattern if your documents carry one.
 
 **Detecting on more than one rendering of the page.** By default the detectors
 read the page's Textract lines, one line per line. That rendering breaks a table row

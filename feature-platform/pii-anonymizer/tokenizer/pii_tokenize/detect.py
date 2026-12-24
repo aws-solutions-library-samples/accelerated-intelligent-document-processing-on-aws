@@ -131,6 +131,54 @@ def _chunks(text: str, limit: int) -> Iterable[tuple[int, str]]:
         yield start, "".join(current)
 
 
+#: A US ZIP, the one letterless value an address part can be: five digits, then
+#: optionally the four of a ZIP+4 after a hyphen or a space, of which OCR may have
+#: lost some ("19628-813"). Matching that loosely keeps a misread ZIP tokenized.
+_US_ZIP = regex.compile(r"\d{5}(?:[- ]?\d{1,4})?")
+_WORD_CHAR = regex.compile(r"[\p{L}\p{N}]")
+
+
+def _cuts_a_word(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` is a piece of a longer word or number.
+
+    True when a letter or digit touches either end, or when a decimal point or a
+    thousands separator joins it to a digit beyond ("67588" of "67588.01", "93" of
+    "9061.93").
+    """
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    if _WORD_CHAR.match(before) or _WORD_CHAR.match(after):
+        return True
+    if before in ".," and start >= 2 and text[start - 2].isdigit():
+        return True
+    return after in ".," and end + 1 < len(text) and text[end + 1].isdigit()
+
+
+def is_implausible_address(text: str, start: int, end: int) -> bool:
+    """Whether a Comprehend ``ADDRESS`` at ``text[start:end]`` cannot be an address.
+
+    Comprehend reads a form's text one line at a time, out of its layout, and on a
+    W-2 it reports box numbers ("12", "14"), box 12 amounts ("8500"), state ID
+    numbers ("786-41-049") and the cents or dollars of an amount ("93" of
+    "9061.93") as addresses. Tokenized, they replace the values the model has to
+    extract, and their tokens sit beside real ones, so a field can be filled with
+    the wrong token (an employee name restored as "210").
+
+    Only a value with no letter at all is judged here, and it is kept when it is a
+    whole US ZIP or ZIP+4 (also one OCR misread by a digit or more of the +4), the
+    one part of an address written with digits alone.
+    A street, a city, a state code, a Canadian postal code, or any value with a
+    letter in it is always kept, so a real address is tokenized as before; a
+    number that is only part of a longer number is never a ZIP.
+    """
+    value = text[start:end]
+    if regex.search(r"\p{L}", value):
+        return False
+    if _US_ZIP.fullmatch(value.strip()) and not _cuts_a_word(text, start, end):
+        return False
+    return True
+
+
 def detect_comprehend(
     text: str,
     detect_pii_entities: Callable[..., Any],
@@ -141,6 +189,9 @@ def detect_comprehend(
     chunk_bytes: int = COMPREHEND_CHUNK_BYTES,
 ) -> List[Span]:
     """Spans Comprehend reports, filtered to ``entity_types`` (default: all but dates).
+
+    An ``ADDRESS`` that cannot be one (``is_implausible_address``: no letter, and
+    not a whole US ZIP or ZIP+4) is dropped rather than tokenized.
 
     ``detect_pii_entities`` is ``comprehend_client.detect_pii_entities``, passed in
     so the caller owns the client and the tests need no AWS.
@@ -163,6 +214,8 @@ def detect_comprehend(
                 continue
             begin, end = entity.get("BeginOffset"), entity.get("EndOffset")
             if not isinstance(begin, int) or not isinstance(end, int):
+                continue
+            if entity_type == "ADDRESS" and is_implausible_address(chunk, begin, end):
                 continue
             # Comprehend offsets are in characters of the request text.
             spans.append(
