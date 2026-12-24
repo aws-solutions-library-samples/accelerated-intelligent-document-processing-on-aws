@@ -390,6 +390,49 @@ def verify_artifacts(version: str) -> list[str]:
             f"  {region}: {'ok' if not any(p.startswith(region) for p in problems) else 'PROBLEM'}"
         )
     problems.extend(images_manifest_problems(version))
+    problems.extend(terraform_module_problems(version))
+    return problems
+
+
+#: The Terraform modules every Region's publish writes (``--terraform`` and
+#: ``--headless`` on each line of aws-release.sh): ``None`` is the standard module,
+#: whose pointer is ``terraform/idp-terraform-latest.json``; a variant's is
+#: ``terraform/idp-terraform-<variant>-latest.json`` (``terraform_deploy.pointer_key``).
+TERRAFORM_VARIANTS = (None, "headless")
+
+
+def terraform_module_problems(version: str) -> list[str]:
+    """Each Region's standard and headless Terraform module pointers must name
+    ``version`` and a module zip in that Region's own bucket that is anonymously
+    readable, as must the versions index beside each pointer. ``idp-cli deploy
+    --terraform`` (``--headless`` for the second) reads that pointer by default."""
+    problems = []
+    for region, basename, prefix in publish_targets():
+        b = base_url(region, basename, prefix)
+        for variant in TERRAFORM_VARIANTS:
+            stem = f"idp-terraform-{variant}" if variant else "idp-terraform"
+            label = f"{region}: the {variant or 'standard'} Terraform module"
+            pointer_url = f"{b}/terraform/{stem}-latest.json"
+            try:
+                pointer = json.loads(fetch(pointer_url))
+            except Exception as e:  # noqa: BLE001 - reported, not raised
+                problems.append(f"{label}: could not read {pointer_url} ({e})")
+                continue
+            if pointer.get("version") != version:
+                problems.append(
+                    f"{label}: {stem}-latest.json names {pointer.get('version')}"
+                )
+            module_url = str(pointer.get("moduleUrl") or "")
+            expected = f"{b}/{version}/terraform/{stem}-{version}.zip"
+            if module_url != expected:
+                problems.append(
+                    f"{label}: {stem}-latest.json names {module_url or 'no module'}, "
+                    f"not {expected}"
+                )
+            for url in (expected, f"{b}/terraform/{stem}-versions.json"):
+                code = url_status(url)
+                if code != 200:
+                    problems.append(f"{label}: {url} returned {code}")
     return problems
 
 

@@ -1281,6 +1281,13 @@ CloudTrail returned events of the task role and of a role the run created. Only 
 probe's own calls are expected, and the check waits until CloudTrail has delivered
 those for both services.
 
+Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
+test deploys that module under the same deny, re-plans it, checks for the label,
+processes the document and reads CloudTrail, then tears it down. It leaves out the
+extension and runner phases, because the headless module has no web UI, Cognito or
+feature platform to install an extension through. Release validation runs it against
+each release's headless module.
+
 What the live test covers is the deploy, the re-plan, the processing of one
 document and the sample extension's lifecycle by both routes, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
@@ -2287,8 +2294,11 @@ CloudFormation deployment of the same version, but these things differ:
   host value as an `aws_ssm_parameter` data source, which Terraform reads again on
   every plan, so a re-apply picks up a value the host has changed; a stack picks
   it up only on an update that submits its template again.
-- A headless or GovCloud module is published only by a publish that also produced
-  that template variant (`idp-cli publish --terraform --headless --govcloud`). If
+- Each release from 0.7.1 on publishes the headless module to each of its Regions beside the
+  standard one (`idp-cli publish --terraform --headless`), so `idp-cli deploy
+  --terraform --headless` finds `idp-terraform-headless-latest.json` in the release
+  buckets. The GovCloud module is published only by a publish that also produced
+  that template variant (`idp-cli publish --terraform --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that
   variant has not been published there as a module.
 - `aws cloudformation list-stack-resources --stack-name <name>` shows only the label's
