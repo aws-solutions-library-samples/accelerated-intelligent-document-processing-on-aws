@@ -361,7 +361,10 @@ def get_minimal_config(
       names it only as ``use_bda`` is written under the current name;
     - ``blueprint_service`` in Blueprint mode, which picks the service it runs on;
     - every value the two defaults sets hold differently (derived, so a key that
-      starts differing between them is covered without an edit here).
+      starts differing between them is covered without an edit here). It is
+      written whatever its value, so a ``notes`` the profile holds as null is
+      written as null, which an upload over an existing profile reads as
+      "restore the default".
 
     Args:
         config: The full configuration, as downloaded.
@@ -956,7 +959,8 @@ def generate_config_template(
 
     if not written:
         # Only empty sections were requested, so the file would hold nothing but
-        # ``notes``, and uploading it would only overwrite the profile's notes.
+        # ``notes`` (and, in Blueprint mode, the mode flag), and uploading it would
+        # only overwrite the profile's notes.
         raise ValueError(
             f"Nothing to generate: {', '.join(empty)} "
             f"{'is' if len(empty) == 1 else 'are'} empty in the system defaults. "

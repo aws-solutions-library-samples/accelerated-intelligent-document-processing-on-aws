@@ -919,6 +919,7 @@ class ConfigOperation:
             # flag for new versions, matching CLI config_upload behavior.
             version_exists = False
             version_created = False
+            existing = None
             if config_version:
                 try:
                     existing = manager.get_configuration(

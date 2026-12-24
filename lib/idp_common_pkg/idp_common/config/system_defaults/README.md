@@ -234,7 +234,8 @@ copies, switches off and leaves out.
 A Blueprint-mode template (`pattern="pattern-1"`) also writes
 `use_aws_blueprints: true`. `pattern_for_config(config)` is the one reading of that
 flag into a pattern, and the readers that are not given a pattern use it: the SDK's
-`config.upload` validation and `deploy --custom-config` merge, the stack's
+`config.validate` (so `idp-cli config-validate`) and `config.upload` validation, the
+`deploy --custom-config` merge, the stack's
 `UpdateConfiguration` custom resource (through its `detect_pattern_from_config`
 wrapper), and
 `get_minimal_config` below. `validate_config` itself merges over the pattern its
