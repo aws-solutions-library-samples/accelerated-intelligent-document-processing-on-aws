@@ -337,13 +337,9 @@ export const coerceFilledValues = (
   removals: ListRemoval[] = [],
 ): unknown => {
   if (!root) return after;
-  const samePath = (a: ValuePath, b: ValuePath) => a.length === b.length && a.every((seg, i) => seg === b[i]);
   const isCreated = (path: ValuePath): boolean =>
     created.some((prefix) => prefix.length <= path.length && prefix.every((seg, i) => seg === path[i]));
-  // Where item `i` of the list at `path` was when the section loaded: each removal,
-  // undone newest first, moves the items at or after it back down one.
-  const loadedIndex = (path: ValuePath, i: number): number =>
-    removals.reduceRight((j, r) => (samePath(r.path, path) && j >= r.index ? j + 1 : j), i);
+  const loadedIndex = (path: ValuePath, i: number): number => loadedIndexOf(removals, path, i);
   const walk = (val: unknown, prev: unknown, node: Json | null, path: ValuePath, depth: number): unknown => {
     if (!node || depth > 12) return val;
     const n = resolve(node, root);
@@ -456,6 +452,16 @@ export interface StructureEditing {
   addField: (path: ValuePath, field: string) => void;
   fill: (path: ValuePath) => void;
 }
+
+/**
+ * Where item `i` of the list at `path` was when the section loaded: each removal,
+ * undone newest first, moves the items at or after it back down one. The removals'
+ * paths are kept in the tree's current coordinates (`shiftRemovals`).
+ */
+export const loadedIndexOf = (removals: ListRemoval[], path: ValuePath, i: number): number => {
+  const samePath = (a: ValuePath, b: ValuePath) => a.length === b.length && a.every((seg, k) => seg === b[k]);
+  return removals.reduceRight((j, r) => (samePath(r.path, path) && j >= r.index ? j + 1 : j), i);
+};
 
 /** One item removed from a list, in the coordinates of the list at the time. */
 export interface ListRemoval {

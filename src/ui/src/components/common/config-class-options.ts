@@ -26,6 +26,7 @@ interface ConfigWithClasses {
 export const configClassName = (cls: Record<string, unknown>): string =>
   String(cls.$id || cls['x-aws-idp-document-type'] || cls.name || '');
 
+/** The classes of a configuration as dropdown options: name, value and description. */
 export const getConfigClassOptions = (config?: ConfigWithClasses | null): ConfigClassOption[] => {
   const classes = config?.classes;
   if (!Array.isArray(classes)) return [];

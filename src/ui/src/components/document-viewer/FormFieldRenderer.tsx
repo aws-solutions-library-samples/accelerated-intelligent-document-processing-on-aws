@@ -2232,138 +2232,138 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {!isCollapsed && (
               <ExtBox padding={{ left: 'l' }}>
                 <div data-structure-list={listKey}>
-                <SpaceBetween size="xs">
-                  {value.map((item: unknown, index: number) => {
-                    // Create a stable unique key for each array item
-                    const itemKey = `arr-${fieldKey}-${path.join('.')}-${index}`;
+                  <SpaceBetween size="xs">
+                    {value.map((item: unknown, index: number) => {
+                      // Create a stable unique key for each array item
+                      const itemKey = `arr-${fieldKey}-${path.join('.')}-${index}`;
 
-                    // Extract confidence and geometry for array items
-                    let itemConfidence;
-                    let itemGeometry;
+                      // Extract confidence and geometry for array items
+                      let itemConfidence;
+                      let itemGeometry;
 
-                    // Try to get from explainability_info if available
-                    if (explainabilityInfo && Array.isArray(explainabilityInfo)) {
-                      const [firstExplainabilityItem] = explainabilityInfo;
+                      // Try to get from explainability_info if available
+                      if (explainabilityInfo && Array.isArray(explainabilityInfo)) {
+                        const [firstExplainabilityItem] = explainabilityInfo;
 
-                      // Handle nested structure - navigate to the array field first
-                      let arrayFieldInfo = firstExplainabilityItem;
-                      path.forEach((pathPart: string | number) => {
-                        if (arrayFieldInfo && typeof arrayFieldInfo === 'object' && (arrayFieldInfo as Record<string, unknown>)[pathPart as string]) {
-                          // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop
-                          arrayFieldInfo = arrayFieldInfo[pathPart];
-                        } else {
-                          arrayFieldInfo = null;
-                        }
-                      });
+                        // Handle nested structure - navigate to the array field first
+                        let arrayFieldInfo = firstExplainabilityItem;
+                        path.forEach((pathPart: string | number) => {
+                          if (arrayFieldInfo && typeof arrayFieldInfo === 'object' && (arrayFieldInfo as Record<string, unknown>)[pathPart as string]) {
+                            // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop
+                            arrayFieldInfo = arrayFieldInfo[pathPart];
+                          } else {
+                            arrayFieldInfo = null;
+                          }
+                        });
 
-                      // For arrays, the explainability info structure can be:
-                      // 1. An array where each element has confidence/geometry (e.g., ENDORSEMENTS, RESTRICTIONS)
-                      // 2. An object with nested structure
-                      if (arrayFieldInfo && Array.isArray(arrayFieldInfo) && arrayFieldInfo[index]) {
-                        const itemInfo = arrayFieldInfo[index];
-                        if (itemInfo) {
-                          itemConfidence = itemInfo.confidence;
+                        // For arrays, the explainability info structure can be:
+                        // 1. An array where each element has confidence/geometry (e.g., ENDORSEMENTS, RESTRICTIONS)
+                        // 2. An object with nested structure
+                        if (arrayFieldInfo && Array.isArray(arrayFieldInfo) && arrayFieldInfo[index]) {
+                          const itemInfo = arrayFieldInfo[index];
+                          if (itemInfo) {
+                            itemConfidence = itemInfo.confidence;
 
-                          // Extract geometry
-                          if (itemInfo.geometry && Array.isArray(itemInfo.geometry) && itemInfo.geometry.length > 0) {
-                            const geomData = itemInfo.geometry[0];
-                            if (geomData.boundingBox && geomData.page !== undefined) {
-                              itemGeometry = {
-                                boundingBox: geomData.boundingBox,
-                                page: geomData.page,
-                                vertices: geomData.vertices,
-                              };
+                            // Extract geometry
+                            if (itemInfo.geometry && Array.isArray(itemInfo.geometry) && itemInfo.geometry.length > 0) {
+                              const geomData = itemInfo.geometry[0];
+                              if (geomData.boundingBox && geomData.page !== undefined) {
+                                itemGeometry = {
+                                  boundingBox: geomData.boundingBox,
+                                  page: geomData.page,
+                                  vertices: geomData.vertices,
+                                };
+                              }
                             }
                           }
                         }
                       }
-                    }
 
-                    // Get baseline value for this array item
-                    const arrayBaselineValue =
-                      showComparison && baselineValue !== null && Array.isArray(baselineValue) ? baselineValue[index] : null;
+                      // Get baseline value for this array item
+                      const arrayBaselineValue =
+                        showComparison && baselineValue !== null && Array.isArray(baselineValue) ? baselineValue[index] : null;
 
-                    const itemField = (
-                      <FormFieldRenderer
-                        key={itemKey}
-                        fieldKey={`[${index}]`}
-                        value={item}
-                        onChange={(newVal: unknown) => {
-                          if (!isReadOnly) {
-                            const newArray = [...value];
-                            newArray[index] = newVal;
-                            onChange(newArray);
-                          }
-                        }}
-                        onBaselineChange={
-                          onBaselineChange
-                            ? (newVal: unknown) => {
-                                if (!isReadOnly && baselineValue && Array.isArray(baselineValue)) {
-                                  const newArray = [...baselineValue];
-                                  newArray[index] = newVal;
-                                  onBaselineChange(newArray);
+                      const itemField = (
+                        <FormFieldRenderer
+                          key={itemKey}
+                          fieldKey={`[${index}]`}
+                          value={item}
+                          onChange={(newVal: unknown) => {
+                            if (!isReadOnly) {
+                              const newArray = [...value];
+                              newArray[index] = newVal;
+                              onChange(newArray);
+                            }
+                          }}
+                          onBaselineChange={
+                            onBaselineChange
+                              ? (newVal: unknown) => {
+                                  if (!isReadOnly && baselineValue && Array.isArray(baselineValue)) {
+                                    const newArray = [...baselineValue];
+                                    newArray[index] = newVal;
+                                    onBaselineChange(newArray);
+                                  }
                                 }
-                              }
-                            : undefined
-                        }
-                        isReadOnly={isReadOnly}
-                        confidence={itemConfidence}
-                        geometry={itemGeometry}
-                        onFieldFocus={onFieldFocus}
-                        onFieldPathSelect={onFieldPathSelect}
-                        onFieldDoubleClick={onFieldDoubleClick}
-                        path={[...path, index]}
-                        explainabilityInfo={explainabilityInfo}
-                        mergedConfig={mergedConfig}
-                        baselineValue={arrayBaselineValue}
-                        showComparison={showComparison}
-                        evaluationResults={evaluationResults}
-                        sectionId={sectionId}
-                        collapsedPaths={collapsedPaths}
-                        onToggleCollapse={onToggleCollapse}
-                        filterMode={filterMode}
-                        displayPath={[...displayPath, fieldKey]}
-                        predictionChanges={predictionChanges}
-                        baselineChanges={baselineChanges}
-                        valueLabel={valueLabel}
-                        structureEditing={structureEditing}
-                      />
-                    );
-                    if (!listEdit || !structure) return itemField;
-                    // The item and its remove button side by side; the button removes this
-                    // item and its confidence entry (the editor applies it).
-                    return (
-                      <div key={itemKey} style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>{itemField}</div>
-                        <Button
-                          data-structure-remove=""
-                          variant="icon"
-                          iconName="remove"
-                          ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: fieldKey })}
-                          disabled={!listEdit.canRemove}
-                          disabledReason={
-                            listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
+                              : undefined
                           }
-                          onClick={() => removeAndRefocus(index)}
+                          isReadOnly={isReadOnly}
+                          confidence={itemConfidence}
+                          geometry={itemGeometry}
+                          onFieldFocus={onFieldFocus}
+                          onFieldPathSelect={onFieldPathSelect}
+                          onFieldDoubleClick={onFieldDoubleClick}
+                          path={[...path, index]}
+                          explainabilityInfo={explainabilityInfo}
+                          mergedConfig={mergedConfig}
+                          baselineValue={arrayBaselineValue}
+                          showComparison={showComparison}
+                          evaluationResults={evaluationResults}
+                          sectionId={sectionId}
+                          collapsedPaths={collapsedPaths}
+                          onToggleCollapse={onToggleCollapse}
+                          filterMode={filterMode}
+                          displayPath={[...displayPath, fieldKey]}
+                          predictionChanges={predictionChanges}
+                          baselineChanges={baselineChanges}
+                          valueLabel={valueLabel}
+                          structureEditing={structureEditing}
                         />
-                      </div>
-                    );
-                  })}
-                  {listEdit && structure && (
-                    <Box>
-                      <Button
-                        data-structure-add=""
-                        iconName="add-plus"
-                        ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })}
-                        disabled={!listEdit.canAdd}
-                        disabledReason={listEdit.canAdd ? undefined : intl.formatMessage(messages.addItemAtMax, { max: listEdit.max })}
-                        onClick={() => structure.addItem(path)}
-                      >
-                        <FormattedMessage {...messages.addItem} />
-                      </Button>
-                    </Box>
-                  )}
-                </SpaceBetween>
+                      );
+                      if (!listEdit || !structure) return itemField;
+                      // The item and its remove button side by side; the button removes this
+                      // item and its confidence entry (the editor applies it).
+                      return (
+                        <div key={itemKey} style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>{itemField}</div>
+                          <Button
+                            data-structure-remove=""
+                            variant="icon"
+                            iconName="remove"
+                            ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: fieldKey })}
+                            disabled={!listEdit.canRemove}
+                            disabledReason={
+                              listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
+                            }
+                            onClick={() => removeAndRefocus(index)}
+                          />
+                        </div>
+                      );
+                    })}
+                    {listEdit && structure && (
+                      <Box>
+                        <Button
+                          data-structure-add=""
+                          iconName="add-plus"
+                          ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })}
+                          disabled={!listEdit.canAdd}
+                          disabledReason={listEdit.canAdd ? undefined : intl.formatMessage(messages.addItemAtMax, { max: listEdit.max })}
+                          onClick={() => structure.addItem(path)}
+                        >
+                          <FormattedMessage {...messages.addItem} />
+                        </Button>
+                      </Box>
+                    )}
+                  </SpaceBetween>
                 </div>
               </ExtBox>
             )}

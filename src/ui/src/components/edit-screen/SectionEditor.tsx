@@ -58,6 +58,7 @@ import {
   removeListItem,
   shiftCreated,
   shiftRemovals,
+  loadedIndexOf,
   type ListRemoval,
   type StructureEditing,
   type ValuePath,
@@ -586,6 +587,11 @@ const SectionEditor = ({
     }
   }, [localData, originalJson]);
 
+  // What Add item, Add field and the null fill made, and the items removed, since the
+  // section was loaded or saved (Test Studio's structure controls; see structureEditing).
+  const createdPaths = useRef<ValuePath[]>([]);
+  const removals = useRef<ListRemoval[]>([]);
+
   // Leaf paths whose value differs from what was loaded. The renderer uses this to
   // relabel the field as the reviewer's own and to drop the model's confidence,
   // which otherwise stayed attached to hand-typed text.
@@ -600,25 +606,34 @@ const SectionEditor = ({
     } catch {
       return changes;
     }
-    const walk = (now: unknown, before: unknown, trail: string[]) => {
+    const walk = (now: unknown, before: unknown, trail: string[], at: ValuePath) => {
       if (now !== null && typeof now === 'object') {
         const beforeObj = (before ?? {}) as Record<string, unknown>;
         if (Array.isArray(now)) {
+          // Compared with where each item was when loaded: after a removal the items
+          // below it moved up, and are not edits.
           // Indices ARE kept: an edit to LineItems[3].Rate must mark that row and
           // no other. Dropping them produced the key LineItems.Rate, which every
           // row computes too, so a single corrected cell relabelled the entire
           // column "Your value:" and suppressed the model's confidence on values
           // the reviewer never touched. The renderer looks these up with a
           // matching index-preserving key (editedFieldPaths).
-          now.forEach((item, i) => walk(item, Array.isArray(before) ? before[i] : undefined, [...trail, String(i)]));
+          now.forEach((item, i) =>
+            walk(
+              item,
+              Array.isArray(before) ? before[loadedIndexOf(removals.current, at, i)] : undefined,
+              [...trail, String(i)],
+              [...at, i],
+            ),
+          );
         } else {
-          Object.entries(now as Record<string, unknown>).forEach(([k, v]) => walk(v, beforeObj[k], [...trail, k]));
+          Object.entries(now as Record<string, unknown>).forEach(([k, v]) => walk(v, beforeObj[k], [...trail, k], [...at, k]));
         }
         return;
       }
       if (now !== before) changes.add(trail.join('.'));
     };
-    walk(localData.inference_result ?? {}, original.inference_result ?? {}, []);
+    walk(localData.inference_result ?? {}, original.inference_result ?? {}, [], []);
     return changes;
   }, [localData, originalJson]);
 
@@ -684,8 +699,6 @@ const SectionEditor = ({
   );
   // What Add item, Add field and the null fill made since the section was loaded or
   // saved, so the save gives typed text in them its schema type (coerceFilledValues).
-  const createdPaths = useRef<ValuePath[]>([]);
-  const removals = useRef<ListRemoval[]>([]);
   const latestData = useRef(localData);
   latestData.current = localData;
   const structureEditing = useMemo<StructureEditing | null>(() => {
