@@ -41,8 +41,9 @@ actually happened.
   ``idp-cli`` reads them from the host's Parameter Store contract instead
   (``idp_sdk._core.stack_info``, issue #2880).
 * **cli-process**: ``idp-cli process --dir`` and ``idp-cli status --document-id
-  --wait`` by ``--stack-name``, under a fresh denied session: the document
-  completes, and the commands' logs say the deployment was resolved through its
+  --wait`` by ``--stack-name``, under a fresh denied session: the document is
+  processed (``COMPLETED``, or ``HITL_IN_PROGRESS`` when the host's routing holds
+  it for review, :data:`CLI_PROCESSED_STATUSES`), and the commands' logs say the deployment was resolved through its
   Parameter Store contract and never through CloudFormation
   (:func:`cli_source_problems`). The CloudTrail check below covers this session
   like the others, so a CloudFormation call from either command, even a refused
@@ -269,6 +270,10 @@ DOCUMENT = "samples/lending_package.pdf"
 #: Seconds between the status polls of ``idp-cli status --wait`` in the
 #: cli-process phase.
 CLI_STATUS_REFRESH_SECONDS = 20
+#: The statuses that mean the cli-process phase's document was processed:
+#: completed, or held for human review by the host's routing rules, which the
+#: default configuration does for a document with low-confidence fields.
+CLI_PROCESSED_STATUSES = ("COMPLETED", "HITL_IN_PROGRESS")
 UPLOAD_PREFIX = "no-cloudformation-check/"
 
 #: Every session this run assumes is named ``<prefix><stack>-<purpose>``, which is
@@ -641,6 +646,20 @@ def show_resources(show: Dict[str, Any]) -> List[Dict[str, Any]]:
 def cli_batch_id(run_id: str) -> str:
     """The batch id ``idp-cli process`` is given in the cli-process phase."""
     return f"nocfn-cli-{run_id}"
+
+
+def cli_document_status(text: str) -> Optional[str]:
+    """The ``status`` of ``idp-cli status --document-id --format json`` output, or
+    None when it holds no such object."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        parsed = json.loads(text[start:])
+    except ValueError:
+        return None
+    status = parsed.get("status") if isinstance(parsed, dict) else None
+    return status if isinstance(status, str) else None
 
 
 def cli_source_problems(text: str, stack: str) -> List[str]:
@@ -1538,7 +1557,7 @@ class Run(tut.Run):
                 raise PhaseFailed(
                     f"idp-cli process --dir exited {code}; see logs/cli-process.log"
                 )
-            code, _ = self.idp_cli(
+            self.idp_cli(
                 "status",
                 *common,
                 "--document-id",
@@ -1550,7 +1569,20 @@ class Run(tut.Run):
                 timeout=self.s.document_timeout,
                 check=False,
             )
-        self.ctx["cliDocument"]["status"] = "COMPLETED" if code == 0 else f"exit {code}"
+            # The settled status, read the same way: --wait exits 2 for a document
+            # held for review as well as for one it could not establish.
+            code, out = self.idp_cli(
+                "status",
+                *common,
+                "--document-id",
+                document_id,
+                "--format",
+                "json",
+                log="cli-status.log",
+                check=False,
+            )
+        status = cli_document_status(out if isinstance(out, str) else "")
+        self.ctx["cliDocument"]["status"] = status or f"exit {code}"
         self.save()
         text = "".join(
             (self.work / "logs" / name).read_text(errors="replace")
@@ -1558,10 +1590,11 @@ class Run(tut.Run):
             if (self.work / "logs" / name).is_file()
         )
         problems = cli_source_problems(text, self.s.stack_name)
-        if code != 0:
+        if status not in CLI_PROCESSED_STATUSES:
             problems.append(
-                f"idp-cli status --document-id {document_id} --wait exited {code} "
-                "(0 is every document completed); see logs/cli-status.log"
+                f"idp-cli status --document-id {document_id} reports "
+                f"{status or 'no status'} (exit {code}), not one of "
+                f"{', '.join(CLI_PROCESSED_STATUSES)}; see logs/cli-status.log"
             )
         if problems:
             raise PhaseFailed("; ".join(problems))
