@@ -167,6 +167,28 @@ const withoutExplainedItem = (explainability: unknown, path: ValuePath, index: n
   return explainability;
 };
 
+/**
+ * `data` with any `explainability_info` entry at `path` removed. A value added here is
+ * typed by a person, so a confidence or box recorded for the path (for a value since
+ * removed from the labels, or for the `null` it replaces) says nothing about it.
+ */
+const withoutExplainedPath = (data: Json, path: ValuePath): Json => {
+  if (data.explainability_info === undefined || path.length === 0) return data;
+  const parent = path.slice(0, -1);
+  const last = path[path.length - 1];
+  const dropIn = (info: unknown): unknown =>
+    updateAt(info, parent, (node) => {
+      if (typeof last === 'string' && isPlainObject(node) && Object.prototype.hasOwnProperty.call(node, last)) {
+        const { [last]: _drop, ...rest } = node;
+        return rest;
+      }
+      return node;
+    });
+  const info = data.explainability_info;
+  if (Array.isArray(info)) return info.length === 0 ? data : { ...data, explainability_info: [dropIn(info[0]), ...info.slice(1)] };
+  return isPlainObject(info) ? { ...data, explainability_info: dropIn(info) } : data;
+};
+
 /** The section result with an empty item appended to the list at `path`. */
 export const addListItem = (data: Json, root: Json, path: ValuePath): Json => {
   const key = inferenceKey(data);
@@ -196,12 +218,15 @@ export const removeListItem = (data: Json, path: ValuePath, index: number): Json
 export const addField = (data: Json, root: Json, path: ValuePath, field: string): Json => {
   const key = inferenceKey(data);
   const value = emptyValueFor(schemaAt(root, [...path, field]), root);
-  return {
-    ...data,
-    [key]: updateAt(data[key] ?? {}, path, (obj) =>
-      isPlainObject(obj) && !Object.prototype.hasOwnProperty.call(obj, field) ? { ...obj, [field]: value } : obj,
-    ),
-  };
+  return withoutExplainedPath(
+    {
+      ...data,
+      [key]: updateAt(data[key] ?? {}, path, (obj) =>
+        isPlainObject(obj) && !Object.prototype.hasOwnProperty.call(obj, field) ? { ...obj, [field]: value } : obj,
+      ),
+    },
+    [...path, field],
+  );
 };
 
 /**
@@ -235,10 +260,54 @@ export const fillNull = (data: Json, root: Json, path: ValuePath): Json => {
     const count = Math.min(Math.max(1, min), max);
     filled = Array.from({ length: count }, () => (item && typeof item === 'object' ? JSON.parse(JSON.stringify(item)) : item));
   }
-  return {
-    ...data,
-    [key]: updateAt(data[key] ?? {}, path, (current) => (current === null || current === undefined ? filled : current)),
+  return withoutExplainedPath(
+    {
+      ...data,
+      [key]: updateAt(data[key] ?? {}, path, (current) => (current === null || current === undefined ? filled : current)),
+    },
+    path,
+  );
+};
+
+/**
+ * `after` with each text value that differs from `before` at the same path given its
+ * schema's type: a number for a `number` or `integer` field and a boolean for a
+ * `boolean` one, where the text reads as one. The editor's input for an empty field
+ * stores text, so without this a line item added and filled in would save its amounts as
+ * strings. Compared by path rather than by whether the field was empty, because an item
+ * added after one is removed takes an index whose loaded value was not empty. A value
+ * equal to the one loaded is left as it is.
+ */
+export const coerceFilledValues = (root: Json | null, before: unknown, after: unknown): unknown => {
+  if (!root) return after;
+  const walk = (val: unknown, prev: unknown, node: Json | null, depth: number): unknown => {
+    if (!node || depth > 12) return val;
+    const n = resolve(node, root);
+    if (Array.isArray(val)) {
+      const items = n.items && typeof n.items === 'object' && !Array.isArray(n.items) ? (n.items as Json) : null;
+      return val.map((item, i) => walk(item, Array.isArray(prev) ? prev[i] : undefined, items, depth + 1));
+    }
+    if (isPlainObject(val)) {
+      const props = (n.properties as Json | undefined) ?? {};
+      const out: Json = {};
+      Object.entries(val).forEach(([k, child]) => {
+        out[k] = Object.prototype.hasOwnProperty.call(props, k)
+          ? walk(child, isPlainObject(prev) ? prev[k] : undefined, props[k] as Json, depth + 1)
+          : child;
+      });
+      return out;
+    }
+    if (typeof val !== 'string' || val === prev) return val;
+    const types = typesOf(n);
+    if (types.includes('string')) return val;
+    const text = val.trim();
+    if ((types.includes('number') || types.includes('integer')) && text !== '' && Number.isFinite(Number(text))) {
+      return Number(text);
+    }
+    if (types.includes('boolean') && (text === 'true' || text === 'false')) return text === 'true';
+    return val;
   };
+  return walk(after, before, root, 0);
 };
 
 export interface StructureViolation {

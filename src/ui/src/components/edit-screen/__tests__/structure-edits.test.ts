@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addField,
   addListItem,
+  coerceFilledValues,
   fillNull,
   findClassSchema,
   introducedViolations,
@@ -147,5 +148,49 @@ describe('structure edits', () => {
       { kind: 'required', path: '', field: 'InvoiceNumber' },
       { kind: 'minItems', path: 'LineItems', limit: 1 },
     ]);
+  });
+
+  it('drops the confidence entry of a field it adds or fills, since a person types its value', () => {
+    const data = {
+      inference_result: { InvoiceNumber: 'X', Vendor: null },
+      explainability_info: [{ InvoiceNumber: { confidence: 0.9 }, Vendor: { confidence: 0.4 }, Notes: { confidence: 0.99 } }],
+    };
+    const added = addField(data, INVOICE, [], 'Notes');
+    expect((added.explainability_info as Record<string, unknown>[])[0]).toEqual({
+      InvoiceNumber: { confidence: 0.9 },
+      Vendor: { confidence: 0.4 },
+    });
+    const filled = fillNull(data, INVOICE, ['Vendor']);
+    expect((filled.explainability_info as Record<string, unknown>[])[0]).not.toHaveProperty('Vendor');
+    expect((filled.explainability_info as Record<string, unknown>[])[0]).toHaveProperty('Notes');
+  });
+
+  it('gives text typed into number fields its type, also in a row added after one was removed', () => {
+    const before = {
+      InvoiceNumber: '7',
+      LineItems: [
+        { Description: 'A', Amount: 1 },
+        { Description: 'B', Amount: 2 },
+      ],
+    };
+    // Row 0 removed and a row added: the new row takes index 1, whose loaded Amount was 2.
+    const after = {
+      InvoiceNumber: '7',
+      LineItems: [
+        { Description: 'B', Amount: 2 },
+        { Description: '12', Amount: '12.50' },
+      ],
+    };
+    expect(coerceFilledValues(INVOICE, before, after)).toEqual({
+      InvoiceNumber: '7',
+      LineItems: [
+        { Description: 'B', Amount: 2 },
+        { Description: '12', Amount: 12.5 },
+      ],
+    });
+    // Text that does not read as a number, and text the labels already held, are kept.
+    const odd = { LineItems: [{ Description: 'A', Amount: '1,200' }] };
+    expect(coerceFilledValues(INVOICE, odd, odd)).toEqual(odd);
+    expect(coerceFilledValues(INVOICE, {}, { LineItems: [{ Amount: 'n/a' }] })).toEqual({ LineItems: [{ Amount: 'n/a' }] });
   });
 });

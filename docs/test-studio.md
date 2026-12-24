@@ -1238,6 +1238,10 @@ under:
   not find, shows **Add its fields** or **Add item** in place of its input, which fills
   it in from the schema the same way.
 
+A value you type into one of these is yours, so it shows no model confidence, and text
+you type into a number or true/false field is saved as a number or a boolean where it
+reads as one.
+
 The schema's bounds apply: **Add item** is unavailable once a list holds its
 `maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
 and **Process Changes** also refuse labels that break the schema's list sizes or

@@ -111,6 +111,15 @@ describe('SectionEditor structure edits', () => {
     expect(lineItems(onSave.mock.calls[0][1])).toHaveLength(3);
   });
 
+  it('saves an amount typed into an added item as a number', async () => {
+    const { onSave, save } = await setup();
+    act(() => button('Add an item to LineItems')!.click());
+    const amount = createWrapper(document.querySelector('[data-field-path="LineItems[2].Amount"]') as HTMLElement).findInput()!;
+    act(() => amount.setInputValue('12.50'));
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])[2]).toEqual({ Description: null, Amount: 12.5 });
+  });
+
   it('removes the chosen item', async () => {
     const { onSave, save, ctx } = await setup();
     act(() => button('Remove item 1 of LineItems')!.click());

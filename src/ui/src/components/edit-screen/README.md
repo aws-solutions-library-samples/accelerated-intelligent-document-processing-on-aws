@@ -176,7 +176,11 @@ pin that they do not set it.
   fields, nothing is offered there. The controls are hidden read-only, under a Show
   Fields filter, while comparing with a baseline and while real values are shown.
 - **Explainability follows the row.** `removeListItem` removes the item's entry from
-  `explainability_info` too, which is positional; an added item has no entry.
+  `explainability_info` too, which is positional; an added item has no entry, and
+  `addField` and `fillNull` remove any entry at the path they fill.
+- **Types.** The input of an empty field stores text, so before saving
+  `coerceFilledValues` turns text that differs from the loaded value at its path into
+  a number or boolean where the schema types the field so and the text reads as one.
 - **The save check.** Before `onSave`, `introducedViolations` compares the working copy
   with the section as loaded and refuses the save (the editor's error alert, nothing
   sent) when the edits introduced a `minItems`, `maxItems` or `required` violation,

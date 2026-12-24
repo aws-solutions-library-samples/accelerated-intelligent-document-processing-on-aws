@@ -51,6 +51,7 @@ import { diffLeafPaths } from './document-edit-save';
 import {
   addField,
   addListItem,
+  coerceFilledValues,
   fillNull,
   findClassSchema,
   introducedViolations,
@@ -700,6 +701,8 @@ const SectionEditor = ({
       if (!base) return false;
       // A save must not break the class schema's list sizes or required fields, which
       // the JSON Editor tab can do; problems the loaded labels already had do not count.
+      // Text typed into an empty number or boolean field is given its type first.
+      let checked = base;
       if (classSchema) {
         let loaded: Record<string, unknown> = {};
         try {
@@ -707,8 +710,10 @@ const SectionEditor = ({
         } catch {
           loaded = {};
         }
+        const irKey = base.inference_result === undefined && base.inferenceResult !== undefined ? 'inferenceResult' : 'inference_result';
         const pick = (d: Record<string, unknown>) => d.inference_result ?? d.inferenceResult ?? {};
-        const problems = introducedViolations(classSchema, pick(loaded), pick(base));
+        if (base[irKey] !== undefined) checked = { ...base, [irKey]: coerceFilledValues(classSchema, pick(loaded), base[irKey]) };
+        const problems = introducedViolations(classSchema, pick(loaded), pick(checked));
         if (problems.length > 0) {
           setStructureError(
             intl.formatMessage(messages.structureInvalid, {
@@ -724,7 +729,7 @@ const SectionEditor = ({
       }
       setStructureError(null);
       // The server records the field edits (the section's `_editHistory` and the document's history).
-      const dataToSave: Record<string, unknown> = { ...base };
+      const dataToSave: Record<string, unknown> = { ...checked };
       const stored = await onSave(selectedSection.sectionId, dataToSave);
       const saved = (stored as Record<string, unknown> | undefined) ?? dataToSave;
       setLocalData(saved);
