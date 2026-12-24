@@ -89,8 +89,10 @@ cd "$WORK"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
+# fonts-noto-cjk: the Korean (ko) screens; without a CJK font Chrome draws every
+# Hangul glyph as a box and a screenshot of a Korean screen shows nothing to review.
 apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils ffmpeg \
-    fonts-dejavu-core fonts-noto-color-emoji fonts-liberation
+    fonts-dejavu-core fonts-noto-color-emoji fonts-liberation fonts-noto-cjk
 
 # Node, the same tarball .node_setup uses, checked against the recorded digest
 # before anything in it is extracted. Its bundled npm is used as is.
