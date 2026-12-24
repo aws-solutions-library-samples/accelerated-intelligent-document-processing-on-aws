@@ -1372,6 +1372,24 @@ Buckets of your own in the same root configuration need the same treatment. Then
 `terraform destroy`. Retained resources keep running up costs (storage, mostly) until
 you delete them yourself.
 
+Keep the logging bucket in the `terraform state rm` above even when you mean to delete
+everything. Most of the deployment's other buckets send their S3 server access logs to
+it, and S3 delivers those logs some time after the requests, so the requests
+`terraform destroy` itself makes refill the logging bucket while the destroy runs:
+emptying it first and letting `terraform destroy` delete it fails with
+`BucketNotEmpty` (seen in two live teardowns on 2026-12-23). Delete it yourself once
+the destroy has finished and nothing writes to it any more. It is versioned, so empty
+it of every object version (the S3 console's **Empty** action does that), then delete
+it:
+
+```bash
+aws s3api delete-bucket --bucket <logging bucket name>
+```
+
+If that also fails with `BucketNotEmpty`, logs for the last requests were still being
+delivered; empty it again and repeat. `idp-cli delete --terraform` retains the logging
+bucket in the same way, so its destroy does not meet this.
+
 ## Upgrading
 
 To upgrade, point the module at the new release's URL and apply:
