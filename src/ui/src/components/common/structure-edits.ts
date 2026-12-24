@@ -9,9 +9,11 @@
  * (`SectionEditor`) applies them and the field renderer only asks what to offer.
  *
  * - **What a new item or field is.** Its shape comes from the schema: an object gets
- *   every property it declares, a list starts empty and every other value is `null`,
- *   which is what extraction writes for a value it did not find, so a row added and
- *   left blank evaluates as a row with nothing in it rather than as invented values.
+ *   every property it declares (and `null` for a required name it gives no shape), a
+ *   list starts with as many empty items as its `minItems` asks for (none without
+ *   one), and every other value is `null`, which is what extraction writes for a value
+ *   it did not find, so a row added and left blank evaluates as a row with nothing in
+ *   it rather than as invented values.
  * - **What may be added or removed.** Only where the schema describes the list or the
  *   object: an item is added while the list is under its `maxItems` and removed while
  *   it is over its `minItems`, and a field is offered only if the object's schema

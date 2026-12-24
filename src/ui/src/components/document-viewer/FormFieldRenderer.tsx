@@ -1842,7 +1842,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
         // An empty group or list the class schema describes is filled in from it.
         const nullFill = structure ? nullFillKind(structure.schema, path) : null;
         // The section's own fields are named as their heading reads, in the user's language.
-        const nullFillLabel = path.length === 0 ? intl.formatMessage(messages.rootHeading) : fieldKey;
+        const nullFillLabel = path.length === 0 ? intl.formatMessage(messages.rootHeading) : buildComparisonKey(path) || fieldKey;
         // Handle null values - make them editable like other field types
         return (
           <div

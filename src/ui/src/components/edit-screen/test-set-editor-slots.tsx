@@ -344,6 +344,17 @@ const logger = new ConsoleLogger('TestSetEditorSlots');
 
 const REEXTRACT_POLL_MS = 3000;
 /** Where a section's file records the class its fields were extracted under (#1816). */
+/**
+ * The last sentence of the empty-section notice: re-extract (this section only on a
+ * document with several), or enter values by hand, naming the structure controls only
+ * where the editor offers them; merging the pages elsewhere for a section with no class.
+ */
+export const emptyHintMessage = (hasClass: boolean, perSection: boolean, structureEditable: boolean) => {
+  if (!hasClass) return messages.emptyHintMerge;
+  if (perSection) return structureEditable ? messages.emptyHintPerSectionControls : messages.emptyHintPerSection;
+  return structureEditable ? messages.emptyHintSingleControls : messages.emptyHintSingle;
+};
+
 const EXTRACTED_AS_KEY = 'extractedAsClass';
 
 /** The class to name in the note, or null: none recorded, or the section is that class again. */
@@ -806,18 +817,7 @@ export const useTestSetEditorSlots = ({
             <FormattedMessage {...messages.emptyOtherSections} />{' '}
           </>
         )}
-        <FormattedMessage
-          {...(documentClassType && perSection
-            ? ctx.structureEditable
-              ? messages.emptyHintPerSectionControls
-              : messages.emptyHintPerSection
-            : documentClassType
-              ? ctx.structureEditable
-                ? messages.emptyHintSingleControls
-                : messages.emptyHintSingle
-              : messages.emptyHintMerge)}
-          values={{ b: bold }}
-        />
+        <FormattedMessage {...emptyHintMessage(!!documentClassType, perSection, ctx.structureEditable)} values={{ b: bold }} />
       </Alert>
     );
   };

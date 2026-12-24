@@ -428,4 +428,26 @@ describe('SectionEditor structure edits', () => {
       .map((d) => d.findNativeButton().getElement().getAttribute('aria-label'));
     expect(names).toContain('Add a field to LineItems[0]');
   });
+
+  it('names the fill button of an empty list in a row by its path', async () => {
+    const ROWS = {
+      $id: 'Invoice',
+      type: 'object',
+      properties: {
+        Groups: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { Items: { type: 'array', items: { type: 'object', properties: { A: { type: 'string' } } } } },
+          },
+        },
+      },
+    };
+    await setup(
+      { mergedConfig: { classes: [ROWS] } },
+      { document_class: { type: 'Invoice' }, inference_result: { Groups: [{ Items: null }, { Items: null }] } },
+    );
+    expect(button('Add an item to Groups[0].Items')).toBeDefined();
+    expect(button('Add an item to Groups[1].Items')).toBeDefined();
+  });
 });
