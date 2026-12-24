@@ -20,6 +20,10 @@
  * (`pageOffersInstall` in feature-page/install-offer.ts). A Marketplace
  * extension's page offers Install only once it has an entitlement verdict the nav
  * does not have, so the nav says "Not installed" for it.
+ *
+ * "Update" is the same: it appears only where the page offers the update button
+ * (`pageOffersUpdate`), which needs an active subscription and a host that can
+ * install the newer release, and the nav says "Update available" elsewhere.
  */
 
 import { render, screen } from '@testing-library/react';
@@ -121,10 +125,52 @@ describe('Extensions nav badges', () => {
   });
 
   it('shows Update when installed behind the published version', () => {
-    renderNav([installedFeature({ updateAvailable: true, latestVersion: '0.6.0' })], [catalogFeature({ latestVersion: '0.6.0' })]);
+    // Open source: always entitled, so the page offers the update button.
+    renderNav(
+      [installedFeature({ updateAvailable: true, latestVersion: '0.6.0' })],
+      [catalogFeature({ latestVersion: '0.6.0', source: 'oss' })],
+    );
 
     expect(screen.getByText('Update')).toBeInTheDocument();
     expect(screen.queryByText('Install')).not.toBeInTheDocument();
+  });
+
+  it('does not offer Update where the Terraform host cannot install the newer release', () => {
+    // The page shows "Not yet available for Terraform deployments" in place of the button.
+    renderNav(
+      [installedFeature({ updateAvailable: true, latestVersion: '0.6.0' })],
+      [catalogFeature({ latestVersion: '0.6.0', source: 'oss', installTool: 'terraform', terraformUnavailable: 'No Terraform module.' })],
+    );
+
+    expect(screen.getByText('Update available')).toBeInTheDocument();
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+  });
+
+  it('does not offer Update to an Admin without a known active subscription', () => {
+    // A Marketplace extension's page shows the Update button only with an active
+    // subscription; an expired one gets the expired view. The nav has no verdict, so,
+    // as for Install, it does not promise the button.
+    renderNav(
+      [installedFeature({ updateAvailable: true, latestVersion: '0.6.0' })],
+      [catalogFeature({ latestVersion: '0.6.0', source: 'marketplace' })],
+    );
+
+    expect(screen.getByText('Update available')).toBeInTheDocument();
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+  });
+
+  it('does not offer Update for an installed extension the catalog no longer lists', () => {
+    renderNav([installedFeature({ updateAvailable: true, latestVersion: '0.6.0' })], []);
+
+    expect(screen.getByText('Update available')).toBeInTheDocument();
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+  });
+
+  it('shows no update badge when the server names no newer version, as the page does', () => {
+    renderNav([installedFeature({ updateAvailable: true, latestVersion: null })], [catalogFeature({ source: 'oss' })]);
+
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+    expect(screen.queryByText('Update available')).not.toBeInTheDocument();
   });
 
   it('states the state, not the action, for someone who cannot install', () => {
