@@ -5765,6 +5765,28 @@ TERRAFORM_REAP_MAX_ATTEMPTS = 3
 #: budget so a stuck destroy cannot take a build's own suite with it. A destroy
 #: that times out again after a first attempt is reported, not fatal.
 TERRAFORM_REAP_TIMEOUT_SECONDS = 30 * 60
+#: How much longer a Terraform destroy takes when the deployment's functions are
+#: in a VPC: its root module waits 25 minutes after deleting them before it
+#: deletes their roles, so Lambda can release their network interfaces
+#: (``ENI_RELEASE_DURATION`` in terraform/translator/idp_tf/translate.py, issue
+#: 3044). Every time budget that holds such a destroy adds it.
+TERRAFORM_ENI_RELEASE_SECONDS = 25 * 60
+#: Added to the reaper's bound for such a deployment, the wait plus a margin: the
+#: wait comes at the end of the destroy, so a 30-minute bound would kill every reap.
+TERRAFORM_REAP_VPC_EXTRA_SECONDS = TERRAFORM_ENI_RELEASE_SECONDS + 5 * 60
+_TFVARS_IN_VPC = re.compile(
+    r'^\s*(deploy_in_vpc\s*=\s*"true"|api_gateway_visibility\s*=\s*"PRIVATE")\s*$',
+    re.M,
+)
+
+
+def terraform_reap_timeout(tfvars_text: str) -> int:
+    """The reaper's bound on destroying a run whose ``terraform.tfvars`` is
+    ``tfvars_text``: longer when its functions are in a VPC."""
+    if _TFVARS_IN_VPC.search(tfvars_text or ""):
+        return TERRAFORM_REAP_TIMEOUT_SECONDS + TERRAFORM_REAP_VPC_EXTRA_SECONDS
+    return TERRAFORM_REAP_TIMEOUT_SECONDS
+
 
 #: The marker every Terraform label stack's description carries
 #: (idp_common.utils.terraform_stack.TERRAFORM_SUFFIX, not imported here because
@@ -5792,6 +5814,16 @@ TERRAFORM_SUITE_ALLOWANCE_SECONDS = (
     TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS + SEQUENTIAL_STEPS_ALLOWANCE_SECONDS
 )
 TERRAFORM_TEARDOWN_RESERVE_SECONDS = 40 * 60
+
+
+def terraform_teardown_reserve_seconds(environ=None, options=None) -> int:
+    """TERRAFORM_TEARDOWN_RESERVE_SECONDS, plus TERRAFORM_ENI_RELEASE_SECONDS when
+    this build deploys into the test VPC (terraform_vpc_mode), whose destroy waits
+    for Lambda to release the functions' network interfaces."""
+    if terraform_vpc_mode(environ, options):
+        return TERRAFORM_TEARDOWN_RESERVE_SECONDS + TERRAFORM_ENI_RELEASE_SECONDS
+    return TERRAFORM_TEARDOWN_RESERVE_SECONDS
+
 
 #: Files in the run's Terraform directory holding each `idp-cli` command's
 #: output. `idp-cli deploy --terraform` streams `init` and `apply` to stderr, so
@@ -6592,14 +6624,15 @@ def terraform_suite_time_shortfall(started, codebuild=None, now=None):
         return None
     elapsed = (time.monotonic() if now is None else now) - started
     remaining = minutes * 60 - elapsed
-    needed = TERRAFORM_SUITE_ALLOWANCE_SECONDS + TERRAFORM_TEARDOWN_RESERVE_SECONDS
+    reserve = terraform_teardown_reserve_seconds()
+    needed = TERRAFORM_SUITE_ALLOWANCE_SECONDS + reserve
     if remaining >= needed:
         return None
     return (
         f"publish and deploy left {int(remaining // 60)} min of this build's "
         f"{minutes}-min timeout, and a Terraform run keeps "
         f"{TERRAFORM_SUITE_ALLOWANCE_SECONDS // 60} min for the suite plus "
-        f"{TERRAFORM_TEARDOWN_RESERVE_SECONDS // 60} min for the destroy; the "
+        f"{reserve // 60} min for the destroy; the "
         "steps were not started, so the teardown has time to finish"
     )
 
@@ -7191,7 +7224,7 @@ def terraform_parity_join_seconds(started, codebuild=None, now=None):
     if minutes is None:
         return None
     elapsed = (time.monotonic() if now is None else now) - started
-    return max(0.0, minutes * 60 - elapsed - TERRAFORM_TEARDOWN_RESERVE_SECONDS)
+    return max(0.0, minutes * 60 - elapsed - terraform_teardown_reserve_seconds())
 
 
 def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
@@ -7767,7 +7800,7 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
     Downloads the root configuration beside the state into a scratch directory,
     then does what this run's own teardown does: read the retained list, run
     `idp-cli delete --terraform` as the run's deploy role (bounded by
-    TERRAFORM_REAP_TIMEOUT_SECONDS), sweep what it retained, and remove the
+    terraform_reap_timeout), sweep what it retained, and remove the
     prefix. Returns ``{"findings": [...], "timed_out": bool}``; no findings
     means destroyed.
     """
@@ -7827,11 +7860,14 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
                 "timed_out": init.returncode == -1,
             }
         outcome = {"stack_name": stack_name}
+        tfvars = Path(tmp, "terraform.tfvars")
         findings = cleanup_terraform_deployment(
             outcome,
             terraform,
             iam=False,
-            delete_timeout=TERRAFORM_REAP_TIMEOUT_SECONDS,
+            delete_timeout=terraform_reap_timeout(
+                tfvars.read_text() if tfvars.is_file() else ""
+            ),
         )
         return {
             "findings": [f"{stack_name}: {f}" for f in findings],
@@ -16447,12 +16483,18 @@ TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
 #: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
 #: pre-stack come in front of it. A shorter build is refused before publish
 #: (terraform_no_cloudformation_timeout_shortfall).
-TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 180
+#: The run deploys into the VPC, so its destroy also waits
+#: TERRAFORM_ENI_RELEASE_SECONDS for Lambda's network interfaces, which this adds.
+TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = (
+    180 + TERRAFORM_ENI_RELEASE_SECONDS // 60
+)
 #: What the driver's failure teardown needs: the extension's (a runner uninstall
 #: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
 #: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
-#: runs of the same module size) and the sweep, and the `-iam` cleanup after it.
-TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 80 * 60
+#: runs of the same module size, before the destroy waited for the network
+#: interfaces, which adds TERRAFORM_ENI_RELEASE_SECONDS) and the sweep, and the
+#: `-iam` cleanup after it.
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 80 * 60 + TERRAFORM_ENI_RELEASE_SECONDS
 
 
 def terraform_no_cloudformation_mode(
