@@ -194,6 +194,19 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ),
     ),
     HookableSetting(
+        "extraction.agentic.correction_pass.model_id",
+        "extraction.model_lambda_hook_arn",
+        "Extraction (correction pass)",
+        ("ExtractionCorrection",),
+        note=(
+            "The opt-in correction pass after a sharded section's merge runs the "
+            "agentic extraction agent once more. Set it to LambdaHook, or leave it "
+            "empty to use extraction.model; either way a LambdaHook agent reads "
+            "extraction.model_lambda_hook_arn. A Bedrock model id here is called "
+            "on Bedrock."
+        ),
+    ),
+    HookableSetting(
         "extraction.confidence.model",
         "extraction.confidence.model_lambda_hook_arn",
         "Assessment",
@@ -693,6 +706,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),
@@ -707,6 +721,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),
