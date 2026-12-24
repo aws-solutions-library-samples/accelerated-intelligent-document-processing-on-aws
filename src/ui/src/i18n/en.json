@@ -16588,8 +16588,8 @@
     "description": "Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many."
   },
   "schemaBuilder.ref.validation.dangling": {
-    "defaultMessage": "The schema refers to {ref} at {location}, but no definition of this class and no class of the configuration has that name. Point it at a class that exists, or remove the reference.",
-    "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items."
+    "defaultMessage": "The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.",
+    "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {className} is the class holding the reference; {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items. The refusal blocks saving the whole configuration, whichever class is being edited."
   },
   "schemaBuilder.rowKey.description": {
     "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",

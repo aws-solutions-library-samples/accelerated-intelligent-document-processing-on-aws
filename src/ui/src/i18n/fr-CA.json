@@ -16588,8 +16588,8 @@
     "sourceHash": "2894ee37671b34fd"
   },
   "schemaBuilder.ref.validation.dangling": {
-    "message": "Le schéma renvoie à {ref} à l’emplacement {location}, mais aucune définition de cette classe et aucune classe de la configuration ne porte ce nom. Faites-le pointer vers une classe qui existe, ou retirez la référence.",
-    "sourceHash": "a33dac1b92ddd4f3"
+    "message": "La classe {className} renvoie à {ref} à l’emplacement {location}, mais aucune définition de cette classe et aucune classe de la configuration ne porte ce nom; la configuration ne peut donc pas être enregistrée. Faites-le pointer vers une classe qui existe, ou retirez la référence.",
+    "sourceHash": "bf7f95e6340c2a47"
   },
   "schemaBuilder.rowKey.description": {
     "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",

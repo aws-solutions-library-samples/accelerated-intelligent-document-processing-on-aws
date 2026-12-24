@@ -266,6 +266,8 @@ describe('references nothing resolves (#2996)', () => {
     expect(result.valid).toBe(false);
     expect(result.errors[0].path).toBe('/attributes/properties/address');
     expect(result.errors[0].message).toContain('#/$defs/Adress');
+    // The refusal blocks the whole configuration, so it names the class it is in.
+    expect(result.errors[0].message).toContain('The Pay-Statement class refers to');
   });
 
   it('finds one nested in a list, a composition or a definition', () => {

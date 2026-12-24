@@ -180,13 +180,13 @@ export const designationProblem = (cls: unknown, designated: string): string | n
   return null;
 };
 
-const refMessages = defineMessages<{ dangling: { readonly ref: string; readonly location: string } }>({
+const refMessages = defineMessages<{ dangling: { readonly className: string; readonly ref: string; readonly location: string } }>({
   dangling: {
     id: 'schemaBuilder.ref.validation.dangling',
     defaultMessage:
-      'The schema refers to {ref} at {location}, but no definition of this class and no class of the configuration has that name. Point it at a class that exists, or remove the reference.',
+      'The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.',
     description:
-      'Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items.',
+      'Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {className} is the class holding the reference; {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items. The refusal blocks saving the whole configuration, whichever class is being edited.',
   },
 });
 
@@ -371,7 +371,11 @@ export const validateIdpClassExtensions = (
     if (unresolved.kind !== 'dangling') continue;
     errors.push({
       path: unresolved.path,
-      message: intl.formatMessage(refMessages.dangling, { ref: unresolved.ref, location: unresolved.path }),
+      message: intl.formatMessage(refMessages.dangling, {
+        className: String(cls.name || cls.$id || cls['x-aws-idp-document-type'] || ''),
+        ref: unresolved.ref,
+        location: unresolved.path,
+      }),
     });
   }
   const { properties } = readShape(cls);

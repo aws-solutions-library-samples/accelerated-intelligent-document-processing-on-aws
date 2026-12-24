@@ -16588,8 +16588,8 @@
     "sourceHash": "2894ee37671b34fd"
   },
   "schemaBuilder.ref.validation.dangling": {
-    "message": "스키마가 {location} 위치에서 {ref}을(를) 참조하지만, 이 클래스의 정의나 구성의 클래스 중 해당 이름을 가진 것이 없습니다. 존재하는 클래스를 가리키도록 하거나 참조를 제거하세요.",
-    "sourceHash": "a33dac1b92ddd4f3"
+    "message": "{className} 클래스가 {location} 위치에서 {ref}을(를) 참조하지만, 해당 클래스의 정의나 구성의 클래스 중 그 이름을 가진 것이 없어 구성을 저장할 수 없습니다. 존재하는 클래스를 가리키도록 하거나 참조를 제거하세요.",
+    "sourceHash": "bf7f95e6340c2a47"
   },
   "schemaBuilder.rowKey.description": {
     "message": "행 하나를 식별하는 필드입니다(예: 수여 번호). Advanced 추출이 긴 섹션을 샤드로 나누면 여러 샤드가 같은 레코드에 대해 각각 추출한 행을 하나로 병합하며, 필드마다 처음 찾은 값을 유지합니다. 행 키가 없으면 행을 그대로 유지하고, 반복된 것처럼 보이는 행은 처리 문제로 보고합니다.",
