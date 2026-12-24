@@ -856,7 +856,8 @@ class StackOperation:
         """Destroy a Terraform deployment, keeping what CloudFormation retains.
 
         In ``terraform_dir`` (default ``./idp-terraform/<stack_name>``): runs
-        ``init``; empties the deployment's S3 buckets that will be destroyed,
+        ``init``; disables the knowledge base's ingestion schedules and stops its
+        running ingestion jobs (``kb_ingestion.quiesce``, which never raises); empties the deployment's S3 buckets that will be destroyed,
         with the helper the CloudFormation delete uses, except those with
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
         empties only after the custom resources that read them; removes every address in

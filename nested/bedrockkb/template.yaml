@@ -1323,7 +1323,7 @@ Resources:
       KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
 
-  # Each schedule DependsOn its ingestion resource below, so a delete removes the
+  # Each schedule below DependsOn its ingestion resource, so a delete removes the
   # schedule first and only then sends this resource's Delete, which stops the
   # running jobs; the data source, which this resource names, is deleted last.
   # The other way round, a schedule that fired after the drain started a job the

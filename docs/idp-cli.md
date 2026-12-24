@@ -786,7 +786,10 @@ waits up to 15 minutes until none runs, listing the jobs again on every poll so 
 job started during the wait is stopped too. This needs `scheduler:GetSchedule` and
 `scheduler:UpdateSchedule` on those schedules (with `iam:PassRole` on the role each one runs as), and `bedrock:ListIngestionJobs` and
 `bedrock:StopIngestionJob` on the knowledge base. A disabled schedule stays disabled
-until the delete removes it. If a schedule or a job cannot be read or stopped, or a job
+until the delete removes it; if the delete fails and you keep the deployment, turn
+ingestion back on with `aws scheduler update-schedule` and `--state ENABLED` (it takes
+the schedule's other settings again, as `aws scheduler get-schedule` prints them).
+If a schedule or a job cannot be read or stopped, or a job
 is still running at the end of the wait, the CLI logs a warning and still attempts the
 delete. The stack itself also removes each schedule before its custom resource stops the
 running jobs, so a schedule cannot start a job between that stop and the data source's
