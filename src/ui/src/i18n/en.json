@@ -11119,6 +11119,118 @@
     "defaultMessage": "Marked {count, plural, one {# message} other {# messages}} as unread",
     "description": "Notice at the top of the page after the user marked Inbox messages as unread. {count} is the number of messages marked."
   },
+  "inbox.serverMessage.bulkJob.cancelled.title": {
+    "defaultMessage": "Bulk Skip All Reviews cancelled: {skipped} skipped of {total}",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job was cancelled. {skipped} is how many documents it skipped before then and {total} how many it looked at."
+  },
+  "inbox.serverMessage.bulkJob.counts": {
+    "defaultMessage": "{skipped} skipped, {processed} processed{trouble, plural, =0 {} one {, # needs attention} other {, # need attention}}.",
+    "description": "Body of an Inbox message about a bulk Skip All Reviews job that ended. {skipped} is how many documents it skipped, {processed} how many it went through, and {trouble} how many failed or were not attempted (nothing is said when there are none)."
+  },
+  "inbox.serverMessage.bulkJob.countsError": {
+    "defaultMessage": "{skipped} skipped, {processed} processed{trouble, plural, =0 {} one {, # needs attention} other {, # need attention}}. Error: {error}",
+    "description": "Body of an Inbox message about a bulk Skip All Reviews job that stopped with an error. The counts are as in the message without an error; {error} is the error code the job recorded, such as role_revoked, shown as it is."
+  },
+  "inbox.serverMessage.bulkJob.failed.title": {
+    "defaultMessage": "Bulk Skip All Reviews failed",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job stopped with an error."
+  },
+  "inbox.serverMessage.bulkJob.finished.title": {
+    "defaultMessage": "Bulk Skip All Reviews finished: {skipped} skipped of {total}",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job finished. {skipped} is how many documents it skipped and {total} how many it looked at. \"Skip All Reviews\" names an action in the web UI."
+  },
+  "inbox.serverMessage.claimExpired.body": {
+    "defaultMessage": "Your claim expired and the item is back in its queue. Your draft is kept.",
+    "description": "Body of an Inbox message: the reader's hold on a review item ended, so others can claim it again. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimExpired.title": {
+    "defaultMessage": "{item}: claim expired",
+    "description": "Title of an Inbox message telling a reviewer their hold on an item ended. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.claimExpiring.body": {
+    "defaultMessage": "Your claim expires soon. Keep working on the item to renew it.",
+    "description": "Body of an Inbox message warning a reviewer that their hold on an item ends soon unless they keep working on it."
+  },
+  "inbox.serverMessage.claimExpiring.title": {
+    "defaultMessage": "{item}: claim expiring",
+    "description": "Title of an Inbox message warning a reviewer that their hold on an item ends soon. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.claimReleased.ended": {
+    "defaultMessage": "Your claim ended. Your draft is kept.",
+    "description": "Body of an Inbox message: the review item the reader held is no longer theirs, for a reason the message does not name. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.forceRelease": {
+    "defaultMessage": "An Admin released your claim. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin unassigned the review item the reader held. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.move": {
+    "defaultMessage": "An Admin moved the item to another queue. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin moved the review item the reader held to another queue. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.reassign": {
+    "defaultMessage": "An Admin assigned the item to another reviewer. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin gave the review item the reader held to someone else. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.reprocessed": {
+    "defaultMessage": "The document was reprocessed, so its review was withdrawn. Your draft is kept.",
+    "description": "Body of an Inbox message: the document the reader held for review was processed again, which ended its review. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.skipped": {
+    "defaultMessage": "The review was skipped; the document completes with its machine results.",
+    "description": "Body of an Inbox message: the review of an item the reader held was skipped, so the document completes with what processing extracted, not the reader's edits."
+  },
+  "inbox.serverMessage.claimReleased.takeOver": {
+    "defaultMessage": "An Admin took over the item to finish it. Your draft stays with it.",
+    "description": "Body of an Inbox message: an Admin took the review item the reader held, to finish it themselves, starting from the reader's draft."
+  },
+  "inbox.serverMessage.claimReleased.title": {
+    "defaultMessage": "{item}: claim released",
+    "description": "Title of an Inbox message telling a reviewer an item they held is no longer theirs. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.itemReassigned.body": {
+    "defaultMessage": "An Admin assigned **{item}** in queue **{queue}** to you.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a review item. {item} is the document's file name (or a case's title) and {queue} the queue's id. Admin and Annotator are user roles."
+  },
+  "inbox.serverMessage.queueItemsWaiting.body": {
+    "defaultMessage": "Documents are waiting for review in **{queue}** ({profile}).",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling a queue's Annotators that documents wait. {queue} is the queue's id and {profile} a configuration profile name, as stored."
+  },
+  "inbox.serverMessage.queueItemsWaiting.title": {
+    "defaultMessage": "{queue}: documents waiting",
+    "description": "Title of an Inbox message telling a queue's Annotators that documents wait for review. {queue} is the queue's id, as stored."
+  },
+  "inbox.serverMessage.stillToComplete.title": {
+    "defaultMessage": "{item}: still to complete",
+    "description": "Title of an Inbox reminder that an item assigned to the reader is still open after the queue's time limit. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.taskReminder.case": {
+    "defaultMessage": "**{item}** in queue **{queue}** was assigned to you and is still open. Answer it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a case's question assigned to the reader. {item} is the case's title and {queue} the queue's id. \"Home › Tasks\" is the page path where the reader works their items."
+  },
+  "inbox.serverMessage.taskReminder.document": {
+    "defaultMessage": "**{item}** in queue **{queue}** was assigned to you and is still open. Annotate and complete it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a document assigned to the reader. {item} is its file name and {queue} the queue's id. \"Home › Tasks\" is the page path where the reader works their items."
+  },
+  "inbox.serverMessage.testSet.assigned": {
+    "defaultMessage": "{assignedBy} assigned **{item}** in test set **{testSet}** to you. Annotate it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator they were assigned a Test Studio document. {assignedBy} is the e-mail address of who assigned it, {item} the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.assignedByAdmin": {
+    "defaultMessage": "An Admin assigned **{item}** in test set **{testSet}** to you. Annotate it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a Test Studio document. {item} is the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.reminder": {
+    "defaultMessage": "**{item}** in test set **{testSet}** was assigned to you and is still open. Annotate and complete it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a Test Studio document assigned to the reader. {item} is the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.unassigned.body": {
+    "defaultMessage": "**{item}** in test set **{testSet}** is no longer assigned to you.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator a Test Studio document is no longer assigned to them. {item} is the file name and {testSet} the test set's id."
+  },
+  "inbox.serverMessage.testSet.unassigned.title": {
+    "defaultMessage": "{item}: unassigned",
+    "description": "Title of an Inbox message telling an Annotator a Test Studio document is no longer assigned to them. {item} is the file name."
+  },
   "inbox.severity.error": {
     "defaultMessage": "Error",
     "description": "Inbox message severity: something failed. Shown in the Inbox table, its filter, the bell and the message dialog."
@@ -14802,6 +14914,10 @@
   "reviewQueues.supervisorActions.moved": {
     "defaultMessage": "Moved {count, plural, one {# item} other {# items}} to {queue}.",
     "description": "Notice after an Admin moved review items to another queue. {count} is how many and {queue} is the queue's name, as stored."
+  },
+  "reviewQueues.supervisorActions.noEligibleAnnotator": {
+    "defaultMessage": "No Annotator can be assigned {count, plural, one {this item} other {these items}}. An Annotator must be listed under Eligible Annotators in the queue's Settings, with a configuration scope in User Management that includes the item's configuration profile.",
+    "description": "Shown in the Annotator list of the Assign to Annotator dialog when no Annotator can take every selected item. {count} is how many items are being assigned. \"Eligible Annotators\" names a field of the queue's Settings dialog; \"User Management\" is a page name; Annotator is a user role."
   },
   "reviewQueues.supervisorActions.noOtherQueue": {
     "defaultMessage": "There is no other queue",

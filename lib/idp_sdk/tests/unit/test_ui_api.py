@@ -50,9 +50,22 @@ FULL = {
 ENDPOINT = [{"OutputKey": "HttpApiEndpoint", "OutputValue": "https://x.example/api/"}]
 
 
+class _NoContract:
+    """Parameter Store for a host that publishes no contract, so the context is
+    read from the stack (the doubles above), with no real SSM client built."""
+
+    def get_parameters(self, Names):
+        return {"Parameters": [], "InvalidParameters": list(Names)}
+
+
+NO_CONTRACT = _NoContract()
+
+
 @pytest.mark.unit
 def test_the_ui_context_is_read_from_the_stack():
-    ctx = ui_api.resolve_ui_context("s", "us-east-1", cfn=_Cfn(FULL, ENDPOINT))
+    ctx = ui_api.resolve_ui_context(
+        "s", "us-east-1", cfn=_Cfn(FULL, ENDPOINT), ssm=NO_CONTRACT
+    )
     assert ctx == ui_api.UiContext(
         stack="s",
         region="us-east-1",
@@ -68,13 +81,15 @@ def test_the_ui_context_is_read_from_the_stack():
 def test_a_stack_without_the_ui_api_is_refused(missing):
     resources = {k: v for k, v in FULL.items() if k != missing}
     with pytest.raises(RuntimeError, match="no web UI user pool"):
-        ui_api.resolve_ui_context("s", "us-east-1", cfn=_Cfn(resources, ENDPOINT))
+        ui_api.resolve_ui_context(
+            "s", "us-east-1", cfn=_Cfn(resources, ENDPOINT), ssm=NO_CONTRACT
+        )
 
 
 @pytest.mark.unit
 def test_an_api_stack_without_an_endpoint_is_refused():
     with pytest.raises(RuntimeError, match="HttpApiEndpoint"):
-        ui_api.resolve_ui_context("s", "us-east-1", cfn=_Cfn(FULL, []))
+        ui_api.resolve_ui_context("s", "us-east-1", cfn=_Cfn(FULL, []), ssm=NO_CONTRACT)
 
 
 class _Cognito:

@@ -429,6 +429,42 @@ def test_a_retained_unnamed_table_gets_a_stable_suffix(schema):
     assert "time_static.t_name_suffix.unix" in out
 
 
+def _role(**extra) -> dict:
+    return {
+        "Type": "AWS::IAM::Role",
+        "DeletionPolicy": "Retain",
+        "Properties": {
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "lambda.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                ],
+            }
+        },
+        **extra,
+    }
+
+
+def test_a_role_deleted_with_the_deployment_is_not_retained(schema):
+    """``IdpDeleteWithDeployment`` marks a Retain that is for an update removing
+    the resource, not for deleting the deployment (#2964): the module destroys it,
+    while a plain Retain still keeps its resource out of the destroy."""
+    t = {
+        "Resources": {
+            "Kept": _role(),
+            "Gone": _role(Metadata={"IdpDeleteWithDeployment": True}),
+            "NotTrue": _role(Metadata={"IdpDeleteWithDeployment": "true"}),
+        }
+    }
+    tr = Translator(t, schema, mode="aws")
+    assert sorted(tr.retained) == ["Kept", "NotTrue"]
+    assert not any(".gone" in a for a in tr.retained_addresses())
+
+
 def test_generated_names_of_stateful_resources_survive_a_change_in_derivation(schema):
     """A generated table name or bucket prefix forces replacement when it
     changes; replacement would delete an existing deployment's data."""
