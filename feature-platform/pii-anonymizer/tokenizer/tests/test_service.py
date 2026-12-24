@@ -403,6 +403,76 @@ def test_an_unreadable_reference_of_another_shape_removes_nothing(aws):
     assert len(_page_versions(s3)) == len(PAGE_FILES)
 
 
+def _set_start_time(s3, value: str) -> None:
+    document = json.loads(
+        s3.get_object(Bucket=WORKING, Key="compressed/doc.json")["Body"].read()
+    )
+    document["start_time"] = value
+    s3.put_object(
+        Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
+    )
+
+
+def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch):
+    """An earlier run's page artifacts are noncurrent versions its manifest pins
+    for download_version; a reprocess put delete markers over them. The failed
+    run removes what it wrote and leaves those, and the keys stay deleted."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    key = f"{DOC}/pages/1/rawText.json"
+    earlier = s3.put_object(Bucket=OUTPUT, Key=key, Body=b"earlier run")["VersionId"]
+    s3.delete_object(Bucket=OUTPUT, Key=key)  # the reprocess purge
+    time.sleep(1.1)
+    started = datetime.now(timezone.utc).isoformat()
+    time.sleep(1.1)
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    _set_start_time(s3, started)
+    monkeypatch.setattr(service, "_CLOCK_ALLOWANCE", timedelta(0))
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    listed = s3.list_objects_v2(Bucket=OUTPUT, Prefix=f"{DOC}/pages/")
+    assert listed.get("KeyCount") == 0, "no current page artifact is left"
+    pinned = s3.get_object(Bucket=OUTPUT, Key=key, VersionId=earlier)
+    assert pinned["Body"].read() == b"earlier run"
+    remaining = s3.list_object_versions(Bucket=OUTPUT, Prefix=f"{DOC}/pages/")
+    assert [v["VersionId"] for v in remaining.get("Versions", [])] == [earlier]
+    assert len(remaining.get("DeleteMarkers", [])) == 1
+
+
+def test_a_current_version_older_than_the_start_is_still_removed(aws, monkeypatch):
+    """A start time later than the artifacts cannot leave one readable."""
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    _set_start_time(s3, "2999-01-01T00:00:00+00:00")
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+
+
 def test_the_vault_is_saved_before_any_page_is_rewritten(aws, monkeypatch):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})

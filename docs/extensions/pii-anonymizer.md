@@ -145,9 +145,11 @@ fails at one of these points, the document fails as well (see
 **When tokenizing fails.** The OCR step writes each page's artifacts (the four
 files above and the page image) to the host's Output bucket before the tokenizer
 runs. When `postOcr` fails for any reason it can catch (a residual value, a detector
-or S3 error, a refused setting), the tokenizer deletes every version of every
-artifact under the document's `pages/` path in the Output bucket, tokenized pages
-included, and then fails the document, so no untokenized page artifact stays there.
+or S3 error, a refused setting), the tokenizer deletes every artifact under the
+document's `pages/` path in the Output bucket, tokenized pages included, with every
+version of it this run wrote, and then fails the document, so no untokenized page
+artifact stays there. Versions an earlier run of the same document wrote, which that
+run's manifest keeps for `download_version`, are left as they are.
 The cleanup lists the document's pages once and deletes them a thousand objects per
 call. The tokenizer also stops 90 seconds before its Lambda timeout, so a document
 too large to finish in time is cleaned up instead of being left by the timeout. If
@@ -333,7 +335,8 @@ typed `NAME` when it has no digit, no street type or unit word (`Road`, `Circles
 state name, and has no address around it: no state code or ZIP on one of the three
 lines after it, and no street line (a house number, then a street type or unit word)
 on one of the three lines before it. It is still tokenized; only the token's type
-changes. A city on its own line with its state below it, or below its street, stays an
+changes. With `comprehend_entity_types` set to a list without `NAME`, it keeps the
+`ADDRESS` type. A city on its own line with its state below it, or below its street, stays an
 address. On the sample W-2s in `samples/w2/` (cached Textract and Comprehend output)
 every employee name is now a `NAME` token (5 of 20 before), and one city whose state
 is more than three lines away became a `NAME` token too.

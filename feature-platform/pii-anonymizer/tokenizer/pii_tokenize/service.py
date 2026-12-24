@@ -30,6 +30,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
@@ -527,21 +528,63 @@ _DELETE_BATCH = 1000
 _COMPRESSED_KEY = re.compile(r"^compressed_documents/(?P<id>.+)/[^/]+$")
 
 
-def _versions_under(s3: Any, bucket: str, prefix: str) -> List[Dict[str, str]]:
-    """Every version and delete marker under ``prefix``, as ``Key``/``VersionId``."""
+def _versions_under(
+    s3: Any, bucket: str, prefix: str, since: Optional[datetime] = None
+) -> List[Dict[str, str]]:
+    """The versions and delete markers under ``prefix``, as ``Key``/``VersionId``.
+
+    With ``since``, only the current versions and the versions written at or after
+    it: the earlier noncurrent versions belong to earlier runs, whose manifests pin
+    them for ``download_version``, and the delete markers a reprocess wrote are
+    kept, so a key whose current version is removed stays deleted rather than
+    showing an earlier run's object again. A current version is removed whatever
+    its age, so a wrong start time can only keep an earlier run's history, never a
+    readable artifact.
+    """
     found: List[Dict[str, str]] = []
     kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
     while True:
         page = s3.list_object_versions(**kwargs)
-        for entry in [
-            *(page.get("Versions") or []),
-            *(page.get("DeleteMarkers") or []),
-        ]:
+        entries = list(page.get("Versions") or [])
+        if since is None:
+            entries += list(page.get("DeleteMarkers") or [])
+        for entry in entries:
+            modified = entry.get("LastModified")
+            if (
+                since is not None
+                and not entry.get("IsLatest")
+                and isinstance(modified, datetime)
+                and modified < since
+            ):
+                continue
             found.append({"Key": entry["Key"], "VersionId": entry["VersionId"]})
         if not page.get("IsTruncated"):
             return found
         kwargs["KeyMarker"] = page.get("NextKeyMarker")
         kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+
+#: Allowance for the difference between the clock that stamped the run's start and
+#: S3's: a version written this long before the start still counts as this run's.
+_CLOCK_ALLOWANCE = timedelta(seconds=60)
+
+
+def run_started_at(document: Optional[Dict[str, Any]]) -> Optional[datetime]:
+    """When this run of the document started (``start_time``), less an allowance.
+
+    None when the document carries no readable start time; the cleanup then removes
+    every version, which is the safe direction.
+    """
+    raw = (document or {}).get("start_time")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        started = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return started - _CLOCK_ALLOWANCE
 
 
 def page_artifact_keys(document: Dict[str, Any], output_bucket: str) -> List[str]:
@@ -576,10 +619,13 @@ def remove_page_artifacts(
 ) -> Dict[str, Any]:
     """Delete every version of a failed document's page artifacts in Output.
 
-    The objects are every version and delete marker under ``<input key>/pages/``,
-    which is where the OCR step writes every page artifact, and of each page
-    artifact the document names elsewhere under a ``pages/`` path
-    (``page_artifact_keys``). The pages are listed with one paged
+    The objects are the versions under ``<input key>/pages/``, which is where the
+    OCR step writes every page artifact, and of each page artifact the document
+    names elsewhere under a ``pages/`` path (``page_artifact_keys``): the current
+    versions and those this run wrote, from its ``start_time`` on, so an earlier
+    run's noncurrent versions, which its manifest pins for ``download_version``,
+    are kept; every version and delete marker when the document has no start
+    time. The pages are listed with one paged
     ``ListObjectVersions`` and deleted with ``DeleteObjects``, a thousand at a time,
     so a long document costs a few calls rather than several per page. Called when
     tokenizing fails, so no untokenized page text or image of the document stays in
@@ -590,6 +636,7 @@ def remove_page_artifacts(
     tokenizer.
     """
     document = document or {}
+    since = run_started_at(document)
     input_key = input_key or str(document.get("input_key") or document.get("id") or "")
     prefix = f"{input_key}/pages/" if input_key else ""
     failed: List[str] = []
@@ -598,7 +645,7 @@ def remove_page_artifacts(
 
     def collect(list_prefix: str, exact: Optional[str] = None) -> None:
         try:
-            for entry in _versions_under(s3, buckets.output, list_prefix):
+            for entry in _versions_under(s3, buckets.output, list_prefix, since):
                 ident = (entry["Key"], entry["VersionId"])
                 if (exact is None or entry["Key"] == exact) and ident not in seen:
                     seen.add(ident)
