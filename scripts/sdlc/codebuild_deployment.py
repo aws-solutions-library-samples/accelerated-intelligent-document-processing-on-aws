@@ -2586,9 +2586,10 @@ def test_step18_textract_insights_blueprint_mode(stack_name):
         return inference_step_result(outcome)
     finally:
         os.unlink(config_path)
-        # The sync created a project and one blueprint per class, which neither
-        # the stack delete nor `idp-cli delete` removes, and which count against
-        # the account's blueprint quota (#2809).
+        # The sync created a project and one blueprint per class, which a
+        # CloudFormation stack delete does not remove (`idp-cli delete --wait`
+        # does only when that delete is waited for and succeeds, #2978), and which
+        # count against the account's blueprint quota (#2809).
         delete_textract_insights_project(stack_name, config_version)
 
 

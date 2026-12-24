@@ -3636,9 +3636,10 @@ buckets, BDA blueprints and projects, Textract Insights projects and blueprints,
 and leaked IAM roles and managed policies — and expires diagnostics bundles past
 their 30-day window. All but the BDA and Textract Insights reapers are
 **age-gated**, so a concurrent pipeline's in-flight run is never touched; those
-two are gated on their run's surviving stacks instead. Neither a stack delete nor
-`idp-cli delete --force-delete-all` removes a stack's Textract Insights projects
-or blueprints, and the blueprints count against the account's blueprint quota,
+two are gated on their run's surviving stacks instead. A CloudFormation stack
+delete removes none of a stack's Textract Insights projects or blueprints, and
+`idp-cli delete --wait` removes them only when that delete is waited for and
+succeeds (#2978); the blueprints count against the account's blueprint quota,
 so the Textract Insights reaper is what takes those left by a run that died
 before Step 18's own teardown.
 
