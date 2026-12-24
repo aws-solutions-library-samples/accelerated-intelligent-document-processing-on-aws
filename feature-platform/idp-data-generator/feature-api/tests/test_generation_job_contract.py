@@ -115,6 +115,9 @@ def test_the_read_scan_reads_each_shape(source, expected):
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
+    # The handler imports its vendored siblings (cognito_groups) as the Lambda
+    # runtime does, from its own directory.
+    monkeypatch.syspath_prepend(str(_HANDLER.parent))
     spec = importlib.util.spec_from_file_location(
         "generation_job_contract_feature_api", _HANDLER
     )

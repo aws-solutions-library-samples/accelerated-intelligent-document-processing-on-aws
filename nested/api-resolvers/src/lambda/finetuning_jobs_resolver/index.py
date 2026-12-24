@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 
 from idp_common import page_tokens
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -133,9 +134,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
     # misconfigured. (updateFinetuningJobStatus is @aws_iam / backend-only and
     # carries no Cognito identity, so it is intentionally not gated here.)
     if field_name in ("createFinetuningJob", "deleteFinetuningJob"):
-        groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-        if isinstance(groups, str):
-            groups = [groups]
+        groups = groups_from_claim(
+            (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+        )
         if not ({"Admin", "Author"}.intersection(groups)):
             logger.warning(
                 f"Forbidden: caller (groups={groups}) attempted {field_name}"
