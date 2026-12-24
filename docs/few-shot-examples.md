@@ -103,7 +103,8 @@ Each example includes four key components:
 
 > **Unreadable example images degrade to text-only.** If `x-aws-idp-image-path`
 > cannot be read (bucket in another account/partition, object deleted, missing
-> `s3:GetObject`), a warning is logged and the example is used **without** its
+> `s3:GetObject`), or names a location examples are not read from (see
+> [Where example images may be read from](#where-example-images-may-be-read-from)), a warning is logged and the example is used **without** its
 > image rather than failing the document. Check the Extraction/Classification
 > function logs for `using example '<name>' without images` if examples look like
 > they are having less effect than expected.
@@ -191,6 +192,27 @@ The system uses these environment variables for resolving relative paths:
 - **`ROOT_DIR`**: Root directory for local file resolution
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
+
+#### Where example images may be read from
+
+Example images are configuration, so they are read only from where configuration
+lives. Every path is checked before anything is listed or read:
+
+- In a deployed stack, an `s3://` path must name the stack's **Configuration
+  bucket**. A path in any other bucket, such as the Input or Output bucket, is
+  refused. Inside a Lambda function with no `CONFIGURATION_BUCKET` set, every
+  `s3://` path is refused.
+- A key or folder must be a plain relative path: not empty, with no `..` or empty
+  segment and no leading `/`. So `s3://<configuration bucket>/` (the whole bucket)
+  is refused, and so is a relative path such as `../examples/a.jpg`.
+- With `ROOT_DIR` (a local run), the resolved path must stay inside `ROOT_DIR`; an
+  absolute path or one that climbs out of it is refused.
+- In a local run with no `CONFIGURATION_BUCKET`, outside Lambda, an `s3://` path in
+  any bucket is read with your own credentials, as before.
+
+A refused path is handled like an unreadable one: a warning is logged and the
+example is used without its image. To use images kept elsewhere, copy them into
+the Configuration bucket and point the example there.
 
 ### Multimodal vs Text-Only Examples
 

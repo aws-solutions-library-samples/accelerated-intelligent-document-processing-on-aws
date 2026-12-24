@@ -412,11 +412,15 @@ class PublishOperation:
             publish_args.extend(["--max-workers", str(max_workers)])
         if verbose:
             publish_args.append("--verbose")
-        if no_validate or headless or govcloud:
-            # Skip main-template validation when headless/govcloud — the base
-            # template still contains resources (UI/CloudFront) that don't
-            # validate in the target region; we validate the transformed
-            # template instead after generating it.
+        gov_region = str(region or "").startswith("us-gov-")
+        if no_validate or govcloud or (headless and gov_region):
+            # Skip main-template validation for the GovCloud variant, and for a
+            # headless build into a GovCloud Region: the base template still
+            # contains resources (UI/CloudFront) that don't validate there; the
+            # transformed template is validated instead after generating it. A
+            # headless build for a commercial Region (every release Region builds
+            # with --headless) validates the standard main template as a standard
+            # build does, because that template is published too.
             publish_args.append("--no-validate")
         if clean_build:
             publish_args.append("--clean-build")
@@ -566,46 +570,55 @@ class PublishOperation:
                     ),
                     update_govcloud_config=is_govcloud,
                 )
-                if headless_result.success and headless_result.output_path:
-                    headless_template_path = headless_result.output_path
-                    _refuse_a_non_ascii_template(headless_template_path)
+                if not (headless_result.success and headless_result.output_path):
+                    # Reported as the transform's failure, as the GovCloud one is:
+                    # otherwise the Terraform step below would report only that
+                    # the headless template "was not published".
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=(
+                            "Headless template transformation failed: "
+                            f"{headless_result.error or 'no output was written'}"
+                        ),
+                    )
+                headless_template_path = headless_result.output_path
+                _refuse_a_non_ascii_template(headless_template_path)
 
-                    # Upload headless template to S3
-                    s3_client = _artifacts_s3_client(
-                        region, bucket_full, expected_owner
-                    )
-                    s3_key = f"{prefix}/idp-headless.yaml"
-                    s3_client.upload_file(
-                        headless_template_path,
-                        bucket_full,
-                        s3_key,
-                        ExtraArgs={"ContentType": "text/yaml"},
-                    )
-                    headless_template_url = (
-                        f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
-                    )
+                # Upload headless template to S3
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
+                s3_key = f"{prefix}/idp-headless.yaml"
+                s3_client.upload_file(
+                    headless_template_path,
+                    bucket_full,
+                    s3_key,
+                    ExtraArgs={"ContentType": "text/yaml"},
+                )
+                headless_template_url = (
+                    f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
+                )
 
-                    # Validate headless template via CloudFormation API
-                    if not no_validate:
-                        try:
-                            cf_client = boto3.client(
-                                "cloudformation", region_name=region
-                            )
-                            cf_client.validate_template(
-                                TemplateURL=headless_template_url
-                            )
-                        except Exception as e:
-                            return PublishResult(
-                                success=False,
-                                template_path=template_path,
-                                template_url=template_url,
-                                headless_template_path=headless_template_path,
-                                headless_template_url=headless_template_url,
-                                bucket=bucket_full,
-                                prefix=prefix,
-                                version=version,
-                                error=f"Headless template validation failed: {e}",
-                            )
+                # Validate headless template via CloudFormation API
+                if not no_validate:
+                    try:
+                        cf_client = boto3.client("cloudformation", region_name=region)
+                        cf_client.validate_template(TemplateURL=headless_template_url)
+                    except Exception as e:
+                        return PublishResult(
+                            success=False,
+                            template_path=template_path,
+                            template_url=template_url,
+                            headless_template_path=headless_template_path,
+                            headless_template_url=headless_template_url,
+                            bucket=bucket_full,
+                            prefix=prefix,
+                            version=version,
+                            error=f"Headless template validation failed: {e}",
+                        )
 
             terraform_info: dict = {}
             terraform_variants: dict = {}
@@ -625,7 +638,10 @@ class PublishOperation:
                 for variant in wanted:
                     label = f"{variant} " if variant else ""
                     try:
-                        if variant and not produced[variant]:
+                        # Defensive: both transforms now fail the build before
+                        # this point, so this cannot be reached today. It stays so
+                        # a variant template this run did not upload is never read.
+                        if variant and not produced[variant]:  # pragma: no cover
                             raise IDPStackError(
                                 f"the {variant} template was not published"
                             )

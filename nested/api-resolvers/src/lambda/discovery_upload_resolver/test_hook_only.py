@@ -21,6 +21,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 DISCOVERY_BUCKET = "discovery-bucket"
+_OWN_SUB = "11111111-2222-3333-4444-555555555555"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -100,6 +101,7 @@ def world(monkeypatch):
                 {
                     "configVersion": version,
                     "s3Bucket": DISCOVERY_BUCKET,
+                    "s3Prefix": f"discovery-uploads/{_OWN_SUB}/batch/",
                     "saveMode": "replace",
                 }
             ),

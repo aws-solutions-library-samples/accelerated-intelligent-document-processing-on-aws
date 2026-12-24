@@ -465,6 +465,65 @@ def test_an_unoffered_document_chat_model_is_a_400_before_the_stream(env, monkey
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "marker", [{"SubmissionSource": "test-studio"}, {"TestSetId": "ts-1"}]
+)
+def test_a_withheld_documents_configured_model_is_answered_as_a_missing_ones(
+    env, monkeypatch, marker
+):
+    """A Test Studio run's document has no configured model for a Viewer, so the
+    route answers the request as for a key that tracks nothing; an Author is
+    served the document's model. The row is read through moto, so the projection
+    the check asks for is what decides."""
+    import idp_common.config
+    from idp_common import chat_models
+
+    monkeypatch.setattr(
+        chat_models,
+        "load_offered_chat_models",
+        lambda *_a, **_k: ["us.amazon.nova-pro-v1:0"],
+    )
+    monkeypatch.setattr(
+        idp_common.config,
+        "get_config",
+        lambda **_k: {"chat": {"model": "custom.model-v1"}},
+    )
+    monkeypatch.setenv("TRACKING_TABLE_NAME", "messages")
+    env.messages.put_item(
+        Item={
+            "PK": "doc#uploads/run.pdf",
+            "SK": "none",
+            "ConfigVersion": "lending",
+            **marker,
+        }
+    )
+
+    def ask(s3_uri, groups):
+        with pytest.raises(HTTPException) as refused:
+            _document(
+                env,
+                _as(A, groups=groups),
+                sessionId=f"s-{groups[0]}",
+                s3Uri=s3_uri,
+                modelId="custom.model-v1",
+            )
+        return refused.value.status_code, refused.value.detail
+
+    assert ask("uploads/run.pdf", ("Viewer",)) == ask("uploads/none.pdf", ("Viewer",))
+    assert ask("uploads/run.pdf", ("Viewer",))[0] == 400
+    assert not env.doc.events
+
+    _document(
+        env,
+        _as(A, groups=("Author",)),
+        sessionId="s-Author",
+        s3Uri="uploads/run.pdf",
+        modelId="custom.model-v1",
+    )
+    assert env.doc.events[-1]["modelId"] == "custom.model-v1"
+
+
+@pytest.mark.unit
 def test_a_processor_failure_reaches_the_stream_as_a_request_id(env, monkeypatch):
     """An exception the processor raises names the role and the account; the frame
     carries a generic message and the request id it is logged under instead."""

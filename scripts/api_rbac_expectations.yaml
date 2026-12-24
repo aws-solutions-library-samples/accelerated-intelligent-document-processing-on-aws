@@ -154,6 +154,9 @@ anchors:
   ddb_direct: &ddb nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
+  # Every review_queues_resolver operation that names an objectKey refuses a Test
+  # Studio run's document to a caller without Test Studio before the item is looked
+  # up (_refuse_hidden_test_run_document in the handler).
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
   bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
@@ -869,12 +872,20 @@ operations:
     kind: mutation
     scope_checked: true
     scope_enforced_in: handle_upload_discovery_document
+    # Every key it issues sits under the uploader's Cognito sub
+    # (discovery-uploads/<sub>/...), which is what autoDetectSections and
+    # startMultiDocDiscovery check a key they read back against.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "x.pdf", contentType: "application/pdf" }
   autoDetectSections:
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
+    # Reads only a discovery-bucket key under one of the caller's own upload
+    # areas (discovery-uploads/<sub>/ or multi-doc-discovery/uploads/<sub>/),
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     # EMPTY rather than "__nope__", and the difference decides which control the
     # matrix measures. This op now calls s3_targets.assert_bucket_allowed, which
@@ -893,6 +904,10 @@ operations:
     kind: mutation
     document_scope_checked: true
     scope_checked: true
+    # A Discovery-bucket prefix job reads only a folder under one of the
+    # caller's own upload areas, and a zip job only the caller's own zip key,
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { configVersion: "__nope__" }
   uploadMultiDocDiscoveryZip:
@@ -1290,7 +1305,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
     note: >-
-      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history. A save that carries a baseline is refused for a Test Studio run's document, for every role and with copyToBaseline's text, because that baseline is the test set's ground truth.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a
@@ -1389,7 +1404,9 @@ operations:
       by-profile request is refused unless the profile is in the caller's
       allowedConfigVersions, before any document is read (_enforce_scope); a
       selected-documents request reports an out-of-scope or unknown key as the
-      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows). The matrix
+      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows), and a Test
+      Studio run's document, recognised by document_scope.is_test_run_document_key,
+      as TEST_STUDIO_EXCLUDED for every role. The matrix
       args are a dry run of a nonexistent key, which writes nothing.
   sendToReview:
     groups: [Admin, Reviewer]
@@ -1403,7 +1420,9 @@ operations:
       queue, the work Reviewers do, so it is limited to Admin and Reviewer. Each
       document is checked against the caller's allowedConfigVersions by its own
       profile; an out-of-scope or unknown key is the in-band outcome NOT_PERMITTED,
-      so the matrix's nonexistent key writes nothing.
+      so the matrix's nonexistent key writes nothing. A Test Studio run's document
+      (document_scope.is_test_run_document_key) is TEST_STUDIO_EXCLUDED for every
+      role.
   getBulkReviewJob:
     groups: [Admin, Reviewer]
     kind: read
@@ -1755,7 +1774,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__" }
     note: >-
-      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404.
+      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404. Before the item is looked up, a caller without Test Studio is refused a Test Studio run's document (_refuse_hidden_test_run_document in the handler), as on every operation of this resolver that names a document.
   getReviewCompletionPlan:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1816,7 +1835,9 @@ operations:
       Returns protected values (PII tokens restored) for the review screen. On top
       of the group floor above, the resolver requires the PiiRevealer group, which
       is a capability group and therefore never part of any group floor, then the
-      document in the caller's scope, then a profile with value_protection
+      document in the caller's scope and, for a caller without Test Studio, not a
+      Test Studio run's (document_scope.assert_not_hidden_test_run_document), then a
+      profile with value_protection
       enabled. The provider it invokes must be tagged idp:feature-id and records
       every call.
   protectReviewEdits:
@@ -2903,8 +2924,10 @@ mcp_tools:
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_status.py
     note: >-
-      Counts and lists only the batch's documents inside the caller's scope. A
-      batch with none in scope is answered exactly as a batch that does not exist.
+      Counts and lists only the batch's documents inside the caller's scope,
+      leaving out a Test Studio run's documents for a Viewer or Reviewer, as
+      getDocument withholds them. A batch with none visible is answered exactly
+      as a batch that does not exist.
       The four document roles, not ANY_GROUP: Annotator reaches documents only
       through test-set labelling, whose per-object control MCP does not have.
   get_results:
@@ -2916,8 +2939,9 @@ mcp_tools:
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_results.py
     note: >-
-      Single-document mode refuses a document outside the caller's scope; batch
-      mode pages over the in-scope documents only.
+      Single-document mode refuses a document outside the caller's scope, and a
+      Test Studio run's document to a Viewer or Reviewer, as getDocument does;
+      batch mode pages over the documents the caller may see only.
   process:
     groups: [Admin, Author]
     write: true

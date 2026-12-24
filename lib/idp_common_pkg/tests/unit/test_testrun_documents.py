@@ -167,3 +167,48 @@ def test_document_scope_reads_nothing_for_a_caller_with_test_studio():
     document_scope.assert_not_hidden_test_run_document(
         _claims("Author"), "run-1/a.pdf", tracking_table=table
     )
+    assert (
+        document_scope.hides_test_run_document(
+            ["Author"], "run-1/a.pdf", tracking_table=table
+        )
+        is False
+    )
+
+
+@pytest.mark.unit
+@mock_aws
+def test_is_test_run_document_key_reads_the_row_and_the_run_record():
+    table = _tracking_table()
+    table.put_item(Item=testrun_documents.run_record_key("run-1"))
+    table.put_item(Item={"PK": "doc#up/c.pdf", "SK": "none", "TestSetId": "ts-1"})
+    table.put_item(Item={"PK": "doc#up/b.pdf", "SK": "none"})
+    is_run = document_scope.is_test_run_document_key
+    # The key rule, for a row that is present or not.
+    assert is_run("run-1/a.pdf", tracking_table=table) is True
+    # A row marker, read from the table or taken from the row in hand.
+    assert is_run("up/c.pdf", tracking_table=table) is True
+    assert is_run("up/b.pdf", tracking_table=table, item={"TestSetId": "x"}) is True
+    assert is_run("up/b.pdf", tracking_table=table) is False
+    assert is_run("missing.pdf", tracking_table=table) is False
+
+
+@pytest.mark.unit
+@mock_aws
+def test_hides_test_run_document_is_the_role_rule_over_the_document_rule():
+    table = _tracking_table()
+    table.put_item(Item=testrun_documents.run_record_key("run-1"))
+    runs = testrun_documents.RunRecordLookup(table)
+    for groups in (["Viewer"], ["Reviewer"], []):
+        assert document_scope.hides_test_run_document(
+            groups, "run-1/a.pdf", tracking_table=table, run_exists=runs
+        )
+        assert not document_scope.hides_test_run_document(
+            groups, "up/b.pdf", tracking_table=table, run_exists=runs
+        )
+    # The shared lookup read each folder's run record once (run-1 and up) for
+    # every call above.
+    assert runs.reads == 2
+    for groups in (["Admin"], ["Author"], ["Annotator"], ["Viewer", "Author"]):
+        assert not document_scope.hides_test_run_document(
+            groups, "run-1/a.pdf", tracking_table=table
+        )
