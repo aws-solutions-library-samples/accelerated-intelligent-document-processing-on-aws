@@ -599,9 +599,10 @@ Whoever creates it:
 
 - `default` and the names of stack-managed profiles are created by an Admin only,
   even when the deployment does not hold that profile yet.
-- A new profile is not active until someone activates it, and receives no uploads
-  from a prefix until an Admin maps one to it. Prefix mappings and deleting a profile
-  stay Admin-only.
+- A new profile is not active until an Admin, or an Author within whose scope it is
+  (its creator included), activates it, and receives no uploads from a prefix until
+  an Admin maps one to it. Prefix mappings and deleting a profile stay Admin-only.
+- **Import**, which also creates a profile, is offered to Admins only in the web UI.
 - A copy (**Create profile**, or **Save current edits as new profile**, whose source
   is the open profile) needs its source profile to be within your scope too, and
   keeps the source's routing rules, which only an Admin may change.
