@@ -6359,6 +6359,18 @@
     "message": "Extraction clairsemée",
     "sourceHash": "18a1fd596267647e"
   },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "Lignes possiblement en double",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "Délai d’extraction atteint",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "Listes d’extraction inachevées",
+    "sourceHash": "fdc8e11ff3afc67d"
+  },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "échec de la validation de l’extraction",
     "sourceHash": "11531746392d88f3"
@@ -16342,6 +16354,46 @@
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "Clé de ligne (facultatif)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "Aucune clé de ligne",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
+    "sourceHash": "1f21d922fff60d89"
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "Une clé de ligne ne peut pas être combinée avec les sections multi-instance : celles-ci placent la classe dans une liste d’instances, de sorte que ses listes ne sont plus de premier niveau et que la clé de ligne serait ignorée.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "Une clé de ligne est définie à l’intérieur de « {field} ». Une clé de ligne n’est lue que sur une liste de premier niveau d’une classe de document; sur une liste imbriquée, elle serait ignorée. Déplacez-la ou retirez-la.",
+    "sourceHash": "004c2b51af870455"
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "La clé de ligne est définie sur « {field} », dont les lignes ne sont pas des objets avec des champs. Retirez la clé de ligne ou faites de chaque ligne un objet.",
+    "sourceHash": "dccea071f9031c14"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
+    "sourceHash": "b9f19fdae68c7555"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",

@@ -6359,6 +6359,18 @@
     "defaultMessage": "extraction_sparse",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the share of the schema's fields that were populated is below a threshold: a possible silent extraction loss. English is the code itself; translate it as a short readable label."
   },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "defaultMessage": "extraction_suspected_duplicate_rows",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and rows from different shards look like the same record, in a list that declares no row key; the rows were kept as they are. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "defaultMessage": "extraction_time_limit_reached",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the Lambda time limit stopped the extraction agent before it finished and the extraction it had already made was kept. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "defaultMessage": "extraction_unfinished_lists",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the agent left list fields empty or mostly empty although the section's text holds a substantial table, and did not finish them when asked. English is the code itself; translate it as a short readable label."
+  },
   "documents.processingIssue.code.extractionValidationFailed": {
     "defaultMessage": "extraction_validation_failed",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when schema violations remain in a section's extracted data. English is the code itself; translate it as a short readable label."
@@ -16342,6 +16354,46 @@
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
+  },
+  "schemaBuilder.rowKey.description": {
+    "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",
+    "description": "Help under the Row key field of a list of objects in the schema builder."
+  },
+  "schemaBuilder.rowKey.label": {
+    "defaultMessage": "Row key (optional)",
+    "description": "Label of the field, shown for a list of objects in the schema builder, that picks the item fields identifying one row."
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "defaultMessage": "No row key",
+    "description": "Placeholder of the Row key field in the schema builder when no field is selected."
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
+    "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "defaultMessage": "A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections."
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "defaultMessage": "A row key is set inside \"{field}\". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
+    "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
+    "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "defaultMessage": "Row key is set on \"{field}\", whose rows are not objects with fields. Remove the row key or make each row an object.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
   },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",

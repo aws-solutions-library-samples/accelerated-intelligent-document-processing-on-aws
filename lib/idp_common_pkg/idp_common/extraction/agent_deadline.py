@@ -69,6 +69,25 @@ class AgentDeadlineExceeded(Exception):
     retry_later = True
 
 
+#: The least time a follow-up agent turn is started with (#2875). A follow-up
+#: is a correction round after the agent already produced a valid extraction (a
+#: schema-validator feedback turn, or a completeness turn); starting one with less
+#: than this left means the deadline guard stops it part-way, and the turn's work
+#: is lost. 120 s is a judgement, not a measurement: it is roughly what one
+#: correction turn of a long single-agent section took in the ExtractBench Pro
+#: prototype runs, plus the reserve the guard keeps for returning.
+FOLLOW_UP_TURN_MIN_SECONDS = 120.0 + DEADLINE_RESERVE_SECONDS
+
+
+def no_time_for_follow_up_turn() -> bool:
+    """True when the invocation has too little time left to start a follow-up turn.
+
+    Always False outside Lambda, where no deadline is published.
+    """
+    remaining = _remaining_seconds()
+    return remaining is not None and remaining < FOLLOW_UP_TURN_MIN_SECONDS
+
+
 def _remaining_seconds() -> float | None:
     # Through ``lambda_deadline`` rather than this module's own clock, so the guard
     # and the retry ladders read one clock (and a test's virtual one).
