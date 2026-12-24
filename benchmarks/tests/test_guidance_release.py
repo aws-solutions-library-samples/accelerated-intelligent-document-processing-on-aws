@@ -400,6 +400,8 @@ def test_re_collecting_without_a_pinned_manifest_keeps_the_results_pin(tmp_path)
     new = {"release": "0.7.1", "verdict": "v", "cells": {}, "usage": {}}
     kept = cgr.keep_pin(new, path)
     assert kept["finding"] == old["finding"]
+    # The published Finding text travels with its pin, not the manifest's older one.
+    assert kept["verdict"] == old["verdict"]
     assert list(kept) == ["release", "verdict", "finding", "cells", "usage"]
     # A manifest pin wins, and a file without one adds nothing.
     assert cgr.keep_pin({**new, "finding": {"data": "x"}}, path)["finding"] == {

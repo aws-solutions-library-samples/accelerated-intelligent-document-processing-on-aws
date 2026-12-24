@@ -1641,15 +1641,20 @@ def keep_pin(out: dict[str, Any], path: Path) -> dict[str, Any]:
     manifest gave none.
 
     A manifest written before Findings were pinned has no `finding`, and writing the
-    results without one would unpin a published Finding. The pin keeps naming the data
+    results without one would unpin a published Finding. Such a manifest's `verdict`
+    can also be older than the published one, which was edited in the results file,
+    so the results file's verdict is kept with its pin. The pin keeps naming the data
     it was written for, so after a re-run the page says the Finding is not yet
     re-confirmed. The pin goes straight after `verdict`.
     """
     if "finding" in out or not path.exists():
         return out
-    previous = json.loads(path.read_text(encoding="utf-8")).get("finding")
+    published = json.loads(path.read_text(encoding="utf-8"))
+    previous = published.get("finding")
     if not previous:
         return out
+    if published.get("verdict"):
+        out = {**out, "verdict": published["verdict"]}
     keys = list(out)
     at = keys.index("verdict") + 1 if "verdict" in keys else len(keys)
     ordered = {k: out[k] for k in keys[:at]}
