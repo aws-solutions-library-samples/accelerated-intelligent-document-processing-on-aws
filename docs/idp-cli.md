@@ -797,6 +797,26 @@ in place and named in a warning, because they can be deleted safely only once th
 stack is gone. What it cannot do is logged as a warning; the stack
 delete itself is not affected.
 
+**Bedrock Data Automation projects and blueprints:** a configuration profile in
+Blueprint mode with Bedrock Data Automation (the default `blueprint_service`) gets a
+BDA project from the blueprint sync, named `<stack>-<version>`, and one blueprint per
+document class, named `<stack>-<class>-<hash>`, none of which is a CloudFormation
+resource. They are deleted the same way as Textract Insights ones: with `--wait`,
+once the stack is `DELETE_COMPLETE`, every project the stack's configuration table
+records as created by the stack (`BdaProject#<version>`), and then each blueprint
+those projects associated, its versions first. A blueprint is deleted only if its
+name starts with `<stack>-`, it is not an AWS-managed blueprint, and no other project
+in the account still associates it, in either stage. Nothing is matched by name
+alone, because `<stack>-` is also the start of the name of every stack whose name
+extends yours (`IDP` and `IDP-DEV`), so a blueprint the sync created that no
+recorded project associates any more is left in place. This needs `dynamodb:Scan` on the configuration table
+(read before the delete) and `bedrock:GetDataAutomationProject`,
+`bedrock:DeleteDataAutomationProject`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetBlueprint` and `bedrock:DeleteBlueprint`. Without `--wait`, or when the
+stack delete fails, they are left in place and named in a warning. The BDA project
+that Pipeline mode's `bda` OCR backend uses is a CloudFormation custom resource and
+is deleted with the stack.
+
 **Knowledge base ingestion:** Amazon Bedrock refuses to delete a knowledge base data
 source while an ingestion job runs on it, and the stack's schedule starts one every 30
 minutes. Before it deletes the stack, `delete` (and `delete --terraform`, before it

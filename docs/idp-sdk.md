@@ -1764,10 +1764,12 @@ and what cannot be done is logged and the delete is attempted anyway
 (`idp_sdk._core.kb_ingestion`). `delete_terraform` does both from the state (the
 crawlers it names, and its schedules and data sources), before it empties any bucket.
 
-With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights
-projects its configuration table records as created by the stack's blueprint syncs
-are deleted, and then the blueprints they pinned that are named for the stack and
-that no other project still pins, versions first. Nothing is deleted when the stack
+With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights and
+Bedrock Data Automation projects its configuration table records as created by the
+stack's blueprint syncs are deleted, and then the blueprints they pinned that are
+named for the stack and that no other project still pins, versions first. Nothing
+is matched by the `<stack>-` name prefix alone, which another stack's name can
+share. Nothing is deleted when the stack
 delete fails or is not waited for. The permissions are listed under
 [`delete`](./idp-cli.md#delete) in the CLI reference.
 
