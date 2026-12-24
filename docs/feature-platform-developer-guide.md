@@ -1635,7 +1635,10 @@ extension never makes another in the same bucket public. No object ACL is writte
 buckets created with S3's default Object Ownership (`BucketOwnerEnforced`) refuse
 them. On a bucket the publish creates, `--public` turns off only the two Block
 Public Access settings a public policy needs (`BlockPublicPolicy` and
-`RestrictPublicBuckets`), and object ACLs stay blocked. On a bucket that already
+`RestrictPublicBuckets`), and object ACLs stay blocked. This account's default
+artifacts bucket (no `--bucket-basename`) gets the same two settings turned off even
+when it already exists, plus a `host/*` read statement for the host accelerator that
+`deploy-pack --from-code` publishes there. On a `--bucket-basename` bucket that already
 exists, Block Public Access is never changed, because that would also give effect to
 any other public statement in its policy: if either of those two settings is on, the
 publish stops before uploading anything and names them, and you turn them off on that

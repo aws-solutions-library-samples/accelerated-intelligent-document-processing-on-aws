@@ -367,3 +367,26 @@ def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     assert result["status"] == "DELETE_COMPLETE"
     assert events[:2] == ["delete_stack", "waited:DELETE_COMPLETE"]
     assert not any(c.startswith("delete_") for c in textract.calls)
+
+
+def test_the_cleanup_client_retries_like_the_blueprint_sync(monkeypatch):
+    """Project and blueprint calls are throttled tightly; one throttled version
+    delete would otherwise abandon that blueprint."""
+    rows, textract = _world()
+    deployer, _events = _deployer(
+        monkeypatch, delete_status="DELETE_COMPLETE", textract=textract, rows=rows
+    )
+    from idp_sdk._core import stack as stack_mod
+
+    real = stack_mod.boto3.client
+    configs = []
+
+    def _client(service, **kw):
+        if service == "textract":
+            configs.append(kw.get("config"))
+        return real(service, **kw)
+
+    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    deployer.delete_stack(STACK, wait=True)
+    (config,) = configs
+    assert config.retries == {"mode": "adaptive", "max_attempts": 10}
