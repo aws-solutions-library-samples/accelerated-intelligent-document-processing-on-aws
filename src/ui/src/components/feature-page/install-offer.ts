@@ -3,16 +3,17 @@
 
 /**
  * Which view an extension's page shows while the extension is not installed, and
- * whether that view offers an install control.
+ * whether the page offers an install control or, once installed, an update control.
  *
- * The page (`FeaturePage`) and the side navigation's Install badge both answer from
- * here, so the badge cannot invite an action the page it links to does not offer.
- * The navigation used to decide on its own, from installed-or-not and the Region,
- * and showed Install beside Marketplace extensions whose page offered only
- * Subscribe.
+ * The page (`FeaturePage`) and the side navigation's Install and Update badges all
+ * answer from here, so a badge cannot invite an action the page it links to does
+ * not offer. The navigation used to decide on its own, from installed-or-not, the
+ * Region and the catalog's version, and showed Install beside Marketplace
+ * extensions whose page offered only Subscribe, and Update beside extensions whose
+ * page offered no update button.
  */
 
-import type { CatalogFeature, FeatureEntitlementState } from '../../types/feature-platform';
+import type { CatalogFeature, FeatureEntitlementState, InstalledFeature } from '../../types/feature-platform';
 
 /** The page's view of an extension that is not installed. */
 export type NotInstalledView = 'not-in-region' | 'subscription-required' | 'install-prompt' | 'awaiting-admin';
@@ -61,4 +62,41 @@ export function entitlementKnownFromCatalog(
   catalogEntry: Pick<CatalogFeature, 'source'> | null | undefined,
 ): FeatureEntitlementState | null {
   return catalogEntry?.source === 'oss' ? 'ACTIVE' : null;
+}
+
+export interface UpdateOfferInput {
+  /** The installed extension, or `null` when it is not installed. */
+  installed: Pick<InstalledFeature, 'updateAvailable' | 'latestVersion'> | null | undefined;
+  /**
+   * The entitlement verdict, or `null` when the caller does not know it. As for
+   * Install, unknown is treated as not entitled: without a verdict the page shows
+   * Subscribe, and with an expired one the expired view, neither of which offers an
+   * update.
+   */
+  entitlementState: FeatureEntitlementState | null | undefined;
+  isAdmin: boolean;
+  /**
+   * On a Terraform host, why the latest release cannot be installed there; the page
+   * then shows that reason in place of the update button. Null or absent elsewhere.
+   */
+  terraformUnavailable: string | null | undefined;
+}
+
+/**
+ * True when an installed extension is behind the published release: the server's
+ * `updateAvailable`, which compares versions properly, with a latest version to
+ * name. The page shows its update notice only then.
+ */
+export function installedHasUpdate(installed: Pick<InstalledFeature, 'updateAvailable' | 'latestVersion'> | null | undefined): boolean {
+  return !!installed?.updateAvailable && !!installed.latestVersion;
+}
+
+/**
+ * True when the page shows an update button: the extension is installed and
+ * behind the published release, the subscription is active (the page shows the
+ * expired view, or asks for a subscription, otherwise), the user is an Admin, and
+ * the host can install the latest release.
+ */
+export function pageOffersUpdate({ installed, entitlementState, isAdmin, terraformUnavailable }: UpdateOfferInput): boolean {
+  return installedHasUpdate(installed) && entitlementState === 'ACTIVE' && isAdmin && !terraformUnavailable;
 }
