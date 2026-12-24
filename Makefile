@@ -2756,7 +2756,8 @@ seller-entitlement-service-activations: ## Show which buyer accounts activated /
 # Usage:
 #   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027"
 #   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027" GUIDANCE_ONLY=EX-02,digitization
-#   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs).
+#   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs);
+#   a benchmark whose registry entry sets `concurrency: 1` (TU-06) runs alone afterwards.
 guidance-benchmarks: ## Re-measure the Benchmarks by Problem Set pages on a stack (Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY" [GUIDANCE_ONLY=...])
 ifndef STACK
 	$(error STACK is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")

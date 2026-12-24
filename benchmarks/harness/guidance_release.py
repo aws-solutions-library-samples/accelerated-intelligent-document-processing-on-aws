@@ -253,9 +253,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     reg = load_registry()
     picked = select(reg, args.only)
     print(f"re-measuring {len(picked)} benchmarks on {args.stack} for {args.release}")
+    # A benchmark that times documents (`concurrency: 1`, TU-06) must have the stack to
+    # itself, so it runs alone after the others, whatever `--parallel` says.
+    alone = [ab for ab in picked if ab.get("concurrency") == 1]
+    shared = [ab for ab in picked if ab not in alone]
     with cf.ThreadPoolExecutor(max_workers=args.parallel) as pool:
-        for line in pool.map(lambda ab: run_one(args, ab, reg), picked):
+        for line in pool.map(lambda ab: run_one(args, ab, reg), shared):
             print(line, flush=True)
+    for ab in alone:
+        print(f"{ab['id']}: running alone on the stack", flush=True)
+        print(run_one(args, ab, reg), flush=True)
     rc = render()
     args.previous = Path(args.workdir) / "previous"
     print(compare_report(reg, picked, args.previous))

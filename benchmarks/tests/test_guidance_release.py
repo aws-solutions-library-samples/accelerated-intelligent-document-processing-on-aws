@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -304,3 +306,36 @@ def test_the_committed_blueprint_runs_ran_blueprint_mode():
             assert names and all(n.startswith("textract-insights/") for n in names), key
         else:
             assert any(n.startswith("bedrock/") for n in names), key
+
+
+def test_a_serial_benchmark_runs_alone_after_the_parallel_ones(monkeypatch):
+    """TU-06 times documents, so `--parallel` must not overlap it with others."""
+    events: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def fake_run_one(args, ab, reg):
+        with lock:
+            events.append(("start", ab["id"]))
+        time.sleep(0.05)
+        with lock:
+            events.append(("end", ab["id"]))
+        return ab["id"]
+
+    picked = [
+        {"id": "TU-06", "concurrency": 1},
+        {"id": "EX-02"},
+        {"id": "EX-03"},
+        {"id": "DG-01"},
+    ]
+    monkeypatch.setattr(release, "select", lambda reg, only: picked)
+    monkeypatch.setattr(release, "load_registry", lambda: {})
+    monkeypatch.setattr(release, "run_one", fake_run_one)
+    monkeypatch.setattr(release, "render", lambda: 0)
+    monkeypatch.setattr(release, "compare_report", lambda *a: "")
+    args = release.argparse.Namespace(
+        only=None, stack="s", release="r", parallel=4, workdir=Path("/nonexistent")
+    )
+    assert release.cmd_run(args) == 0
+    tu = events.index(("start", "TU-06"))
+    assert all(events.index(("end", i)) < tu for i in ("EX-02", "EX-03", "DG-01"))
+    assert events[-1] == ("end", "TU-06")
