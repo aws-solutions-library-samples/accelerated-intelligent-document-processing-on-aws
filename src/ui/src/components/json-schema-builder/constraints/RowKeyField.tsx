@@ -50,8 +50,10 @@ const messages = defineMessages<{
 });
 
 /**
- * The item field names of a list attribute: the same resolution the save check uses
- * (`rowFields` in `utils/idpSchemaExtensions.ts`), so the two cannot disagree.
+ * The item field names of a list attribute, through `rowFields` in
+ * `utils/idpSchemaExtensions.ts`. The editor passes no `$defs`, so it resolves inline
+ * rows and designer class references only; for rows reached through a `$defs` entry
+ * the save check, which has the class's `$defs`, is the authority.
  */
 export const rowFieldNames = (attribute: RowKeyAttribute, availableClasses: RowKeyClass[]): string[] => {
   const fields = rowFields(attribute as Record<string, unknown>, {}, availableClasses);
