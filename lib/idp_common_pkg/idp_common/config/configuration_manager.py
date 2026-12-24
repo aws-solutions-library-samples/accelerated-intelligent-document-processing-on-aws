@@ -3126,7 +3126,9 @@ class ConfigurationManager:
         if refusal:
             raise ConfigurationValidationError(refusal)
 
-    def _reject_invalid_patterns(self, delta: Any, version: str) -> None:
+    def _reject_invalid_patterns(
+        self, delta: Any, version: str, *, check_length: bool = True
+    ) -> None:
         """Refuse a write that carries a new document name or page-content
         pattern that is too long or does not compile.
 
@@ -3155,13 +3157,13 @@ class ConfigurationManager:
         """
         from .stored_patterns import pattern_refusals, stored_pattern_values
 
-        if not pattern_refusals(delta):
+        if not pattern_refusals(delta, check_length=check_length):
             return
         stored = stored_pattern_values(
             self.get_raw_configuration(CONFIG_TYPE_CONFIG, version),
             self.get_raw_configuration(CONFIG_TYPE_CONFIG, DEFAULT_VERSION),
         )
-        refusals = pattern_refusals(delta, stored)
+        refusals = pattern_refusals(delta, stored, check_length=check_length)
         if refusals:
             raise ConfigurationValidationError(
                 "Invalid pattern: " + "; ".join(refusals)
@@ -3860,9 +3862,11 @@ class ConfigurationManager:
 
         # Every writer through here (classes discovery, the blueprint optimizer,
         # the synthesis bootstrap, the discovery upload) is refused over a
-        # new pattern it writes that does not compile, as an edit is.
+        # new pattern it writes that does not compile, as an edit is. The
+        # length limit is for a person's edit and is not applied to them, so
+        # a long pattern that works is never refused or dropped here.
         try:
-            self._reject_invalid_patterns(config_dict, version)
+            self._reject_invalid_patterns(config_dict, version, check_length=False)
         except ConfigurationValidationError as e:
             raise ConfigurationValidationError(
                 f"Configuration profile '{version}' was not saved: {e}"

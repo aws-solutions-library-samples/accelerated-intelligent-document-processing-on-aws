@@ -1382,6 +1382,32 @@ class TestRediscoveryPreservesAuthoredSettings:
 
         IDPConfig(**{"classes": [saved]})  # the save path does this; must not raise
 
+    def test_a_long_carried_pattern_that_compiles_is_kept(self, service):
+        long_pattern = "a|" * 600 + "b"
+        service.config_manager.get_raw_configuration.return_value = {
+            "classes": [
+                {
+                    "$id": "Invoice",
+                    "x-aws-idp-document-type": "Invoice",
+                    "type": "object",
+                    "properties": {},
+                    "x-aws-idp-document-page-content-regex": long_pattern,
+                }
+            ]
+        }
+
+        service._merge_and_save_class(
+            {
+                "$id": "Invoice",
+                "x-aws-idp-document-type": "Invoice",
+                "type": "object",
+                "properties": {"Total": {"type": "string"}},
+            }
+        )
+
+        saved = self._saved_class(service, "Invoice")
+        assert saved["x-aws-idp-document-page-content-regex"] == long_pattern
+
     def test_a_discovered_pattern_that_cannot_compile_is_dropped(self, service):
         """The save refuses a new pattern that does not compile, so one on the
         class being written is dropped rather than losing the class. That holds

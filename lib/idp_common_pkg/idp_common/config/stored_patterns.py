@@ -86,14 +86,18 @@ _LABEL_KEYS = (
 )
 
 
-def pattern_problem(pattern: Any, flags: int = 0) -> Optional[str]:
+def pattern_problem(
+    pattern: Any, flags: int = 0, *, check_length: bool = True
+) -> Optional[str]:
     """Why ``pattern`` cannot be saved, or ``None`` when it can.
 
     An empty string is accepted: it means no pattern, as it does at run time.
+    ``check_length=False`` checks only that it compiles, for a writer that is
+    not a person editing the profile (see :func:`drop_invalid_patterns`).
     """
     if not isinstance(pattern, str):
         return f"must be a string, not {type(pattern).__name__}"
-    if len(pattern) > MAX_PATTERN_LENGTH:
+    if check_length and len(pattern) > MAX_PATTERN_LENGTH:
         return (
             f"is {len(pattern)} characters long; the limit is "
             f"{MAX_PATTERN_LENGTH} characters"
@@ -185,7 +189,9 @@ def stored_pattern_values(*configs: Any) -> List[Any]:
     return [entry for config in configs for _, entry in _walk(config, "", None)]
 
 
-def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[str]:
+def pattern_refusals(
+    config: Any, already_stored: Sequence[Any] = (), *, check_length: bool = True
+) -> List[str]:
     """One message per pattern in ``config`` that a save must refuse.
 
     ``config`` is what a write carries: a whole profile or the part of one it
@@ -197,7 +203,7 @@ def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[st
     """
     refusals = []
     for where, entry in _walk(config, "", None):
-        problem = pattern_problem(entry[1])
+        problem = pattern_problem(entry[1], check_length=check_length)
         if problem and entry not in already_stored:
             refusals.append(f"{where} {problem}")
     return refusals
@@ -207,8 +213,11 @@ def drop_invalid_patterns(node: Any, path: str = "") -> List[str]:
     """Remove, in place, every pattern in ``node`` a save would refuse.
 
     For a writer whose content a model produced (classes discovery), where
-    losing one setting is better than losing the whole write. Returns one
-    message per pattern removed, naming where it was and why.
+    losing one setting is better than losing the whole write. Only a pattern
+    that does not compile is removed: one that is merely longer than
+    :data:`MAX_PATTERN_LENGTH` still works, and the raw writers' save checks
+    only compiling (``check_length=False``). Returns one message per pattern
+    removed, naming where it was and why.
     """
     dropped: List[str] = []
     if isinstance(node, dict):
@@ -219,7 +228,7 @@ def drop_invalid_patterns(node: Any, path: str = "") -> List[str]:
             if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
                 if value is None or value == "":
                     continue
-                problem = pattern_problem(value)
+                problem = pattern_problem(value, check_length=False)
                 if problem:
                     del node[key]
                     dropped.append(f"{child}: the pattern {problem}")

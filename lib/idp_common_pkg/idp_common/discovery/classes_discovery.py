@@ -856,8 +856,9 @@ class ClassesDiscovery:
         # class rather than failing over one setting. Done after the existing
         # class's authored settings are carried across, because a class whose id
         # was normalized this run is a new entry to the save, so a pattern
-        # carried from its old spelling counts as new. A dropped pattern did
-        # not compile, so it was already ignored when documents were processed.
+        # carried from its old spelling counts as new. Only a pattern that does
+        # not compile is dropped, and such a pattern was already ignored when
+        # documents were processed; a long pattern that compiles is kept.
         for dropped in drop_invalid_patterns(new_class):
             logger.warning(
                 "Discovered class %r: dropped %s", new_class.get("$id"), dropped

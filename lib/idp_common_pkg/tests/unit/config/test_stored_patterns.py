@@ -596,6 +596,35 @@ def test_a_stored_pattern_in_another_profile_is_not_carried_into_a_new_one(manag
     assert manager._get_full_config_for_version("copy") is None
 
 
+def test_save_raw_configuration_accepts_a_long_pattern_that_compiles(manager):
+    """The length limit is for a person's edit; the raw writers store
+    discovered and generated classes and refuse only what does not compile."""
+    long_pattern = "a|" * 600 + "b"
+    manager.save_raw_configuration(
+        CONFIG_TYPE_CONFIG,
+        {
+            "classes": [
+                {
+                    X_AWS_IDP_DOCUMENT_TYPE: "Discovered",
+                    "type": "object",
+                    X_AWS_IDP_PAGE_CONTENT_REGEX: long_pattern,
+                }
+            ]
+        },
+        version="raw",
+    )
+    stored = manager._get_full_config_for_version("raw")
+    assert stored is not None
+    assert stored.classes[0][X_AWS_IDP_PAGE_CONTENT_REGEX] == long_pattern
+
+
+def test_drop_invalid_patterns_keeps_a_long_pattern_that_compiles():
+    long_pattern = "a|" * 600 + "b"
+    config = {"classes": [_class("C", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: long_pattern})]}
+    assert drop_invalid_patterns(config) == []
+    assert config["classes"][0][X_AWS_IDP_DOCUMENT_NAME_REGEX] == long_pattern
+
+
 @pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
 def test_save_raw_configuration_refuses_a_bad_pattern(manager, pattern):
     with pytest.raises(ConfigurationValidationError) as excinfo:
