@@ -568,9 +568,16 @@ edges:
           textConfidence.json, pageData.json, result.json and the page image, and
           the page fields that name them (raw_text_uri, text_confidence_uri,
           ocr_page_data_uri, parsed_text_uri, image_uri)
+      - kind: shared-rule
+        detail: >-
+          the document's start_time as the boundary between this run's object
+          versions and earlier runs' versions, which run manifests pin for
+          download_version; the failed-run cleanup keeps the earlier ones
     sides:
       processing-pipeline:
         - lib/idp_common_pkg/idp_common/ocr/service.py
+        - lib/idp_common_pkg/idp_common/document_versions.py
+        - src/lambda/workflow_tracker/index.py
       pii-anonymizer:
         - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
     docs:

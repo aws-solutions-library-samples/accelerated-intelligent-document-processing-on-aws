@@ -148,8 +148,10 @@ runs. When `postOcr` fails for any reason it can catch (a residual value, a dete
 or S3 error, a refused setting), the tokenizer deletes every artifact under the
 document's `pages/` path in the Output bucket, tokenized pages included, with every
 version of it this run wrote, and then fails the document, so no untokenized page
-artifact stays there. Versions an earlier run of the same document wrote, which that
-run's manifest keeps for `download_version`, are left as they are.
+artifact stays there. For a page the tokenizer had not yet rewritten, the versions
+an earlier run of the same document wrote, which that run's manifest keeps for
+`download_version`, are left as they are; a page it rewrote had its earlier versions
+deleted by the rewrite, as on a run that succeeds.
 The cleanup lists the document's pages once and deletes them a thousand objects per
 call. The tokenizer also stops 90 seconds before its Lambda timeout, so a document
 too large to finish in time is cleaned up instead of being left by the timeout. If

@@ -539,7 +539,9 @@ def _versions_under(
     kept, so a key whose current version is removed stays deleted rather than
     showing an earlier run's object again. A current version is removed whatever
     its age, so a wrong start time can only keep an earlier run's history, never a
-    readable artifact.
+    readable artifact. Only the pages this run had not yet rewritten still have
+    earlier versions here: a rewrite (``_put_replacing``) deletes every earlier
+    version of the artifact it writes.
     """
     found: List[Dict[str, str]] = []
     kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
@@ -572,8 +574,14 @@ _CLOCK_ALLOWANCE = timedelta(seconds=60)
 def run_started_at(document: Optional[Dict[str, Any]]) -> Optional[datetime]:
     """When this run of the document started (``start_time``), less an allowance.
 
-    None when the document carries no readable start time; the cleanup then removes
-    every version, which is the safe direction.
+    The host's ``idp_common.document_versions.run_started_at`` reads the same field
+    to tell this run's outputs from earlier ones, truncated to the second; this one
+    takes 60 seconds off instead, so a clock difference between the Lambda that
+    stamped the time and S3 can only count more versions as this run's, which the
+    cleanup then removes. The tokenizer does not install ``idp_common``, so the
+    host function cannot be imported here. None when the document carries no
+    readable start time; the cleanup then removes every version, which is the safe
+    direction.
     """
     raw = (document or {}).get("start_time")
     if not isinstance(raw, str) or not raw:
