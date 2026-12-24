@@ -550,6 +550,14 @@ data are bounded in code rather than by the prompt:
   not a boundary; it is checked after the optional description is prepended, so the
   text checked is the text that runs after the run-time guard below.
 
+  The session is stopped when the agent invocation that started it ends:
+  `create_analytics_agent` adds `StopSandboxSessionAfterInvocation`, a Strands hook on
+  `AfterInvocationEvent`, which Strands raises in a `finally` whether the invocation
+  succeeded or raised, so this holds on every route the agent runs through (the
+  agent processor, Agent Chat, the MCP search tool). A failed stop is logged and
+  does not fail the answer. `cleanup_code_interpreter()` still stops the last
+  registered session for a caller that wants to stop it itself.
+
   Every `executeCode` call starts with the run-time guard in
   `analytics/sandbox_runtime_guard.py` (`guarded_code`). In the session's Python
   process it imports the data and charting libraries and then adds a

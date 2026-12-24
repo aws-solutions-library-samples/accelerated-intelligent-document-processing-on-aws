@@ -29,6 +29,7 @@ from .tools import (
     get_table_info,
     run_athena_query,
 )
+from .tools.code_interpreter_tools import StopSandboxSessionAfterInvocation
 from .tools.section_search_tool import search_document_sections
 from .utils import register_code_interpreter_tools
 
@@ -445,7 +446,8 @@ def create_analytics_agent(
         tools=tools,
         system_prompt=system_prompt,
         model=bedrock_model,
-        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id),
+        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id)
+        + [StopSandboxSessionAfterInvocation(code_interpreter_tools)],
     )
 
     logger.info("Analytics agent created successfully")

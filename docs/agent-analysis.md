@@ -79,7 +79,7 @@ The Agent Analysis feature implements a security-first design:
 - **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
 - **Table Descriptions From the Active Profile**: The agent describes the document classes, tables and attribute names of the active configuration profile, whatever the user's scope. The description holds no document data, and the rows a query returns stay limited as above
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
-- **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
+- **Session Management**: The agent's Code Interpreter session is stopped when the agent's answer ends, whether it succeeded or failed, rather than left to its timeout; the next question starts a new one
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
 - **Audit Trail**: Comprehensive logging and monitoring for security reviews
 
