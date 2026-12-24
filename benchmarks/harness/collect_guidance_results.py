@@ -1999,15 +1999,17 @@ def main() -> int:
                         if items[d].get("WorkflowStartTime")
                     }
                     timed = [d for d in lat_secs if d in lat_starts]
-                    # The run's page count covers all its documents, so pages per
-                    # minute needs every one of them timed, or it would read high.
-                    run_lat = run_latency(
-                        lat_secs,
-                        lat_starts,
-                        n_pages if len(timed) == len(names) else 0,
-                    )
-                    for metric, v in run_lat.items():
-                        latency.setdefault(metric, []).append(v)
+                    # Percentiles and throughput over some of a run's documents read
+                    # faster than the run was, so a run not wholly timed adds none.
+                    if len(timed) == len(names):
+                        run_lat = run_latency(lat_secs, lat_starts, n_pages)
+                        for metric, v in run_lat.items():
+                            latency.setdefault(metric, []).append(v)
+                    else:
+                        print(
+                            f"  {run_id}: latency left out, {len(timed)} of "
+                            f"{len(names)} documents timed"
+                        )
             cell = f"{ds_key}|{value}|"
             if common[ds_key]:
                 per_doc = {k: v for k, v in per_doc.items() if k in common[ds_key]}

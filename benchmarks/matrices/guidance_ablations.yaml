@@ -789,6 +789,7 @@ ablations:
     metrics: [p50_seconds, p95_seconds, pages_per_minute, docs_per_minute]
     plot: p95_seconds
     concurrency: 1
+    notes: "The cost here is higher than the same setup's cost on the other pages ($26 against $22 per 1,000 RealKIE invoices in EX-16), and is not comparable with it: with 20 documents sent at once, each writes its prompt to the cache instead of reading the entry an earlier document wrote."
   - id: TU-05
     page: token-use
     question: "How many tokens does each extraction model use for the same document?"

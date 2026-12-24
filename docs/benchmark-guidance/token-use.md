@@ -101,6 +101,8 @@ On W-2 forms it cost $5 per 1,000 against $34 for the default, and scored higher
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 9 Test Studio runs, listed in `benchmarks/results/guidance/TU-06.json`.*
 
+The cost here is higher than the same setup's cost on the other pages ($26 against $22 per 1,000 RealKIE invoices in EX-16), and is not comparable with it: with 20 documents sent at once, each writes its prompt to the cache instead of reading the entry an earlier document wrote.
+
 | | |
 |---|---|
 | **Changes** | Nothing: the baseline setup, timed |
