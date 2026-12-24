@@ -1398,8 +1398,9 @@ aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-"
 
 The Terraform delete does not remove the Amazon Textract Insights projects and
 blueprints that the blueprint sync created for a Blueprint-mode profile using
-`blueprint_service: textract-insights`; the CloudFormation delete does (see
-[`delete`](./idp-cli.md#delete)). They are named `<stack_name>-<version>` (projects)
+`blueprint_service: textract-insights`; on a CloudFormation deployment,
+`idp-cli delete --wait` does (see [`delete`](./idp-cli.md#delete)), and a stack
+delete made any other way does not. They are named `<stack_name>-<version>` (projects)
 and `<stack_name>-<class>-<hash>` (blueprints). Delete a project before the blueprints
 it uses, and each blueprint's versions before the blueprint. Check that a name is not
 another deployment's whose `stack_name` begins with yours.

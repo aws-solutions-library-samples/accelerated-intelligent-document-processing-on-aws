@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 import boto3
 import status_event
 from botocore.config import Config as BotoConfig
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from idp_common.docs_service import (
     create_document_service,  # type: ignore[import-untyped]
@@ -834,6 +834,15 @@ def update_document_completion(
                     logger.info("SaveReportingData Lambda executed successfully")
                     if "metering" in data_to_save:
                         _record_metering_reported(reporting_arn)
+            except ReadTimeoutError as e:
+                # The invoked function keeps running after the read gives up and
+                # usually finishes the save. The usage marker is not written: a
+                # save that did fail would otherwise never be reported, while a
+                # redelivery of this event, the only way it reports twice, is rare.
+                logger.warning(
+                    f"SaveReportingData did not answer within {read_timeout_s} s "
+                    f"for {object_key}; it may still complete the save ({e})"
+                )
             except Exception as e:
                 logger.error(f"Error invoking SaveReportingData Lambda: {str(e)}")
                 # Continue execution - don't fail the entire function if reporting fails

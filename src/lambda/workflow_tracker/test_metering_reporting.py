@@ -264,3 +264,27 @@ class TestReportingCallTimeouts:
             assert config is not None, f"{call.args[0]} has no explicit timeouts"
             assert config.read_timeout <= 5, call.args[0]
             assert config.connect_timeout <= 3, call.args[0]
+
+
+@pytest.mark.unit
+class TestReportingReadTimeout:
+    def test_a_read_timeout_is_a_warning_and_writes_no_marker(
+        self, tracker, monkeypatch, caplog
+    ):
+        """The invoked function usually finishes after the read gives up, so it is
+        not logged as a failed save, and the usage marker is left unwritten."""
+        from botocore.exceptions import ReadTimeoutError
+
+        module = tracker["module"]
+        module.lambda_client.invoke.side_effect = ReadTimeoutError(
+            endpoint_url="https://lambda.example"
+        )
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        with caplog.at_level("WARNING"):
+            result = module.handler(_event(_reprocessed_output()), _Context(24_000))
+        assert result["statusCode"] == 200
+        marker.assert_not_called()
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("may still complete the save" in m for m in messages)
+        assert not any("Error invoking SaveReportingData" in m for m in messages)
