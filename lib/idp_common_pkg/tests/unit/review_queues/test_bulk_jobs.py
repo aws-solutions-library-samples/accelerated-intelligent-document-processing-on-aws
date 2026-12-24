@@ -404,6 +404,16 @@ class TestDelete:
         ]
         assert env.jobs.get(job_id) is None
 
+    def test_a_heartbeat_does_not_bring_a_deleted_job_back(self, env):
+        job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+
+        # The waiting step's heartbeat is a conditional update of an existing row.
+        env.service._heartbeat(job_id)
+
+        assert env.jobs.get(job_id) is None
+
     def test_deleting_a_cancelled_job_frees_the_lock_it_held(self, env):
         job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
         left = iter([800.0, 10.0])

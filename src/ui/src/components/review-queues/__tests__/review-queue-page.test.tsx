@@ -634,6 +634,32 @@ describe('Load more', () => {
     );
   });
 
+  it('lets Load more run while a poll is reading, and keeps its page', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    let tick: Promise<void> = Promise.resolve();
+    await act(async () => {
+      tick = poll.tick();
+    });
+
+    // The poll is still reading; Load more is on and reads its page.
+    const button = await findButton('Load more');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+
+    // The poll's late answer is superseded and does not take the page away.
+    await act(async () => {
+      answer(firstPage('pt1'));
+      await tick;
+    });
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();
