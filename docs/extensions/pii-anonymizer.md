@@ -152,13 +152,12 @@ artifact stays there. For a page the tokenizer had not yet rewritten, the versio
 an earlier run of the same document wrote, which that run's manifest keeps for
 `download_version`, are left as they are; a page it rewrote had its earlier versions
 deleted by the rewrite, as on a run that succeeds. When the document passed to the hook
-cannot be read, its start time is unknown too, so every version and delete marker under
-its `pages/` path is deleted, an earlier run's included.
-The cleanup lists the document's pages once and deletes them a thousand objects per
-call. The tokenizer also stops 90 seconds before its Lambda timeout, so a document
-too large to finish in time is cleaned up instead of being left by the timeout. If
-the document passed to the hook cannot be read, its pages are found from the document
-id in the reference the host passed.
+cannot be read, its pages are found from the document id in the reference the host
+passed; its start time is unknown then, so every version and delete marker under its
+`pages/` path is deleted, an earlier run's included. The cleanup lists the document's
+pages once and deletes them a thousand objects per call. The tokenizer also stops 90
+seconds before its Lambda timeout, so a document too large to finish in time is
+cleaned up instead of being left by the timeout.
 
 Nothing is kept for a retry because none is needed: reprocessing the document from
 the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer

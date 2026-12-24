@@ -1230,6 +1230,11 @@ class BatchProcessor:
 
         Returns:
             Dictionary with download statistics.
+
+        Raises:
+            ValueError: The run has no manifest, which S3 reports as NoSuchKey, or
+                as AccessDenied to a caller that may read the bucket's objects but
+                not list them. Any other S3 error is raised as it is.
         """
         output_bucket = self.resources["OutputBucket"]
         manifest_key = f"{document_id}/runs/{run_id}/manifest.json"

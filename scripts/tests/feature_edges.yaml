@@ -565,7 +565,8 @@ edges:
       - kind: shared-record
         detail: >-
           the <input key>/pages/<page id>/ Output-bucket key layout of rawText.json,
-          textConfidence.json, pageData.json, result.json and the page image, and
+          textConfidence.json, pageData.json, result.json, metering.json and the
+          page image, all of which the failed-run cleanup deletes, and
           the page fields that name them (raw_text_uri, text_confidence_uri,
           ocr_page_data_uri, parsed_text_uri, image_uri)
       - kind: shared-rule

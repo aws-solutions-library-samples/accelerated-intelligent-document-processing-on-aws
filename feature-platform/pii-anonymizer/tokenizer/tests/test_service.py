@@ -8,6 +8,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import boto3
@@ -80,8 +81,19 @@ def _put(s3, key: str, value: Any) -> str:
 
 
 def _seed_document(
-    s3, pages: Dict[str, list], parsed_texts: Optional[Dict[str, str]] = None
+    s3,
+    pages: Dict[str, list],
+    parsed_texts: Optional[Dict[str, str]] = None,
+    start_time: Optional[str] = "default",
 ) -> Dict[str, Any]:
+    """Write the OCR artifacts and the compressed document a postOcr run reads.
+
+    The document carries a ``start_time`` a minute before the artifacts, as the
+    host's queue processor stamps one on every run; ``start_time=None`` leaves it
+    out.
+    """
+    if start_time == "default":
+        start_time = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     doc_pages = {}
     for pid, lines in pages.items():
         art = make_page(lines)
@@ -111,6 +123,8 @@ def _seed_document(
         "pages": doc_pages,
         "sections": [],
     }
+    if start_time is not None:
+        document["start_time"] = start_time
     s3.put_object(
         Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
     )
@@ -212,8 +226,9 @@ def _page_versions(s3, prefix=f"{DOC}/pages/"):
 def test_a_tokenizer_failure_leaves_no_page_artifact_in_the_output_bucket(
     aws, monkeypatch
 ):
-    """Page 1 is rewritten, page 2 fails its residual check: every version of every
-    page artifact goes, the untokenized ones and the tokenized ones alike."""
+    """Page 1 is rewritten, page 2 fails its residual check: every page artifact
+    goes, the untokenized ones and the tokenized ones alike, with every version this
+    run wrote (the document carries a start time, as the host's do)."""
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"], "2": ["SSN 123-45-6789"]})
     clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
@@ -228,7 +243,8 @@ def test_a_tokenizer_failure_leaves_no_page_artifact_in_the_output_bucket(
         return real(**kwargs)
 
     monkeypatch.setattr(service, "tokenize_page", fail_on_page_two)
-    # A stale noncurrent version of an artifact, as a rerun would leave.
+    # A second version of an artifact written during this run, so the first is
+    # noncurrent and still newer than the start time.
     s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/pages/2/rawText.json", Body=b"{}")
     with pytest.raises(ResidualPII):
         run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
@@ -403,16 +419,6 @@ def test_an_unreadable_reference_of_another_shape_removes_nothing(aws):
     assert len(_page_versions(s3)) == len(PAGE_FILES)
 
 
-def _set_start_time(s3, value: str) -> None:
-    document = json.loads(
-        s3.get_object(Bucket=WORKING, Key="compressed/doc.json")["Body"].read()
-    )
-    document["start_time"] = value
-    s3.put_object(
-        Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
-    )
-
-
 def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch):
     """An earlier run's page artifacts are noncurrent versions its manifest pins
     for download_version; a reprocess put delete markers over them. The failed
@@ -432,8 +438,7 @@ def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch)
     time.sleep(1.1)
     started = datetime.now(timezone.utc).isoformat()
     time.sleep(1.1)
-    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
-    _set_start_time(s3, started)
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]}, start_time=started)
     monkeypatch.setattr(service, "_CLOCK_ALLOWANCE", timedelta(0))
 
     def fail(**kwargs):
@@ -455,13 +460,38 @@ def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch)
     assert len(remaining.get("DeleteMarkers", [])) == 1
 
 
+def test_with_no_start_time_every_version_and_marker_goes(aws, monkeypatch):
+    """A document with no start time: earlier runs' versions cannot be told apart,
+    so the cleanup removes them too, which is the safe direction."""
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    key = f"{DOC}/pages/1/rawText.json"
+    s3.put_object(Bucket=OUTPUT, Key=key, Body=b"earlier run")
+    s3.delete_object(Bucket=OUTPUT, Key=key)
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]}, start_time=None)
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+
+
 def test_a_current_version_older_than_the_start_is_still_removed(aws, monkeypatch):
     """A start time later than the artifacts cannot leave one readable."""
     import pii_tokenize.service as service
 
     s3, vault, _ = aws
-    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
-    _set_start_time(s3, "2999-01-01T00:00:00+00:00")
+    ref = _seed_document(
+        s3, {"1": ["Dear Alex Jones,"]}, start_time="2999-01-01T00:00:00+00:00"
+    )
 
     def fail(**kwargs):
         raise RuntimeError("page rewrite failed")

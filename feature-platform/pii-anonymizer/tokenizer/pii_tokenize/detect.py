@@ -184,7 +184,8 @@ def is_implausible_address(text: str, start: int, end: int) -> bool:
     return True
 
 
-#: The fewest digits a phone number has: a seven-digit local number.
+#: The fewest digits a phone number is taken to have: a seven-digit North
+#: American local number. Shorter national numbers are left untokenized.
 MIN_PHONE_DIGITS = 7
 #: A number token that is an amount: digits with cents, a thousands grouping, or
 #: both ("109979.48", "8,178", "8,178.06"). Plain digits are not one, since an
@@ -215,7 +216,7 @@ def is_implausible_phone(text: str, start: int, end: int) -> bool:
     "109979.48" ("48"), the dollars of "8178.06" ("8178"). Tokenized, the amount
     the model has to read is gone, and the residual check can then fail the
     document over a two-digit value. A span is dropped when it has fewer than
-    seven digits, which no phone number has, or when it is an amount or part of
+    seven digits, which a North American number never has, or when it is an amount or part of
     one (a number token of digits with cents or thousands commas). Anything else stays tokenized: a seven-digit or longer span on its own,
     with dashes, dots, brackets, a country code or an extension, and any slice of a
     number token that is not an amount (an unspaced phone number).
@@ -282,6 +283,8 @@ _STREET_WORDS = frozenset(
         "department dept box pob po"
     ).split()
 )
+#: The street words that make a numbered line a street: a PO box does not.
+_STREET_LINE_WORDS = _STREET_WORDS - {"box", "po", "pob"}
 #: The US state, district and territory names, for a value that ends in one
 #: ("Richmond, Virginia"). Only the end counts, so "Virginia Smith" is a name.
 _STATE_NAMES = tuple(
@@ -321,7 +324,7 @@ def _is_street_line(line: str) -> bool:
     words = {
         w.rstrip(".").lower() for w in regex.findall(r"\p{L}[\p{L}.]*", match["rest"])
     }
-    return bool(words & (_STREET_WORDS - {"box", "po", "pob"}))
+    return bool(words & _STREET_LINE_WORDS)
 
 
 def _is_state_or_zip_line(line: str) -> bool:
