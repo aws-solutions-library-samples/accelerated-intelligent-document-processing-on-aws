@@ -31,9 +31,12 @@ UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
 #: template of another layout removes the wrong set without noticing: the release
 #: that made every function a container image renamed or replaced the resources the
 #: earlier transformers name, and one of those, run over it, writes a template
-#: CloudFormation refuses. A release whose template changes what a transform has to
-#: remove raises the value in ``template.yaml`` and here together;
-#: ``test_template_transform_format.py`` holds the two equal.
+#: CloudFormation refuses. A release whose template change would make a transformer
+#: of the previous value write a wrong or invalid template raises the value in
+#: ``template.yaml`` and here together; a change that only adds something the older
+#: transformer leaves in place harmlessly (an unused parameter, a condition or rule
+#: whose parameters are still declared) does not. ``test_template_transform_format.py``
+#: holds the two equal.
 TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
 SUPPORTED_TRANSFORM_FORMAT = 2
 
@@ -643,8 +646,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             # Asserts ExternalIdPGroupAttributeName, removed with the IdP parameters
             "TenantGrantFromIdpClaimNeedsGroupAttribute",
             # Reads the user pool's email parameters, removed with the pool. An
-            # older idp-cli that leaves all three in place still produces a valid
-            # template, so this needs no IdpTransformFormat change.
+            # older idp-cli leaves these parameters, conditions and rule in place
+            # harmlessly, so this needs no IdpTransformFormat change.
             "CognitoEmailFromAddressNeedsSesIdentity",
         }
 

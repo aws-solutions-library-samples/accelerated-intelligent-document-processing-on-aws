@@ -1846,7 +1846,9 @@ Metadata:
   # of removing the wrong resources. (An idp-cli from before this key existed does
   # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
   # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
-  # template changes what either transform has to remove or rewrite.
+  # template would make a transform written for the previous value remove the wrong
+  # set or leave an invalid template; something it would leave harmlessly (an unused
+  # parameter, a condition or rule whose parameters are still declared) needs none.
   IdpTransformFormat: 2
   cfn-lint:
     config:

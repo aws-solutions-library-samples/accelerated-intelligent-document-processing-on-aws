@@ -374,6 +374,12 @@ you own, with SES's sending quota, set two optional stack parameters:
 | `CognitoEmailSesIdentityArn` | `cognito_email_ses_identity_arn` | The ARN of a verified SES identity in the stack's account, `arn:<partition>:ses:<region>:<account>:identity/<email address or domain>`. Empty (the default) keeps Cognito's default email. |
 | `CognitoEmailFromAddress` | `cognito_email_from_address` | The From address, `idp@example.com` or `IDP Admin <idp@example.com>`, an address of that identity. Required when the identity is a domain; for an email-address identity, empty sends from that address. Setting it without `CognitoEmailSesIdentityArn` is refused. |
 
+On Terraform, pass the identity's ARN as a value known at plan time, for example
+an identity created or verified in an earlier apply: the variable decides whether
+the email configuration exists, and an ARN computed in the same apply fails the plan
+with `Invalid for_each argument`, as described in
+[Terraform](./terraform.md).
+
 With the identity set, the user pool's `EmailConfiguration` uses
 `EmailSendingAccount: DEVELOPER` with the identity as its `SourceArn`. Clearing the
 parameter on an update returns the pool to Cognito's default email. The invitation and

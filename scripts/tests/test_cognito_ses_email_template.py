@@ -217,11 +217,26 @@ def test_the_from_pattern_refuses_non_addresses(template, value):
     assert not re.fullmatch(template["Parameters"][FROM_PARAM]["AllowedPattern"], value)
 
 
+def _strings(node: Any):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _strings(item)
+
+
 def _actions(node: Any):
     if isinstance(node, dict):
         for key, value in node.items():
             if key in ("Action", "NotAction"):
-                yield from value if isinstance(value, list) else [value]
+                for item in value if isinstance(value, list) else [value]:
+                    if isinstance(item, str):
+                        yield item
+                    else:  # an Fn::If or other intrinsic around the actions
+                        yield from _strings(item)
             else:
                 yield from _actions(value)
     elif isinstance(node, list):
