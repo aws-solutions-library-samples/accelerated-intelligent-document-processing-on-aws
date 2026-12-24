@@ -680,7 +680,7 @@ Process multiple documents through the IDP pipeline.
 - `batch_prefix` (str, optional): Batch ID prefix (default: "sdk-batch"). When `batch_id` is omitted the ID is generated as `<prefix>-<YYYYMMDD-HHMMSS>-<8 hex characters>` (UTC time, then a random suffix), so two batches with the same prefix started in the same second do not share an ID or an S3 prefix. `idp_sdk.generate_timestamped_id(prefix)` produces the same shape.
 - `file_pattern` (str, optional): File pattern for filtering (default: "*.pdf")
 - `recursive` (bool, optional): Recursively process subdirectories (default: True)
-- `number_of_files` (int, optional): Limit number of files to process
+- `number_of_files` (int, optional): Limit number of files to process. With `test_set` it must be at least 1: a limit of `0` is sent to the test runner, which refuses it, so the call raises `IDPProcessingError` (it used to be left out of the request, so the whole test set ran)
 - `config_path` (str, optional): Path to custom configuration file
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
 - `context` (str, optional): Context for test set processing

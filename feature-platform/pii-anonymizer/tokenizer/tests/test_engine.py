@@ -953,7 +953,9 @@ def _w2_page():
 
     The header line carries a 93.0 confidence, as "c Employer's name, address, and
     ZIP code" did on a sample W-2; Comprehend reported the "93" of the local wages
-    amount as a PII entity on that page.
+    amount as an ADDRESS on that page. The detection filter now drops such an
+    address, so ``_w2_comprehend`` types it PIN: the span survives
+    ``is_implausible_address`` and the fixture still exercises the residual check.
     """
     page = make_page(
         [
