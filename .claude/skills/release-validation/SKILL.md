@@ -650,9 +650,9 @@ platform, and it refuses `EnableFeaturePlatform=true` in `PARAMETERS`. **Pass:**
 0, `result.json` status `PASS` with `variant` `headless`, an empty re-plan, a SUCCEEDED
 document and a clean CloudTrail line. Record it as its own row of tier M. An upgrade of
 the headless module from the previous release is not tested: tier K refuses a headless
-pair. On GitLab it also
-runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
-see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+pair. On GitLab the standard module's run (not the headless one) also runs on the weekly
+Terraform no-CloudFormation schedule, while that schedule is active; see
+`scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 ### N. In-place upgrade `PREV → VERSION` with an extension installed (scripted, before the publish)
 

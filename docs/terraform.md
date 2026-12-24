@@ -1282,13 +1282,13 @@ probe's own calls are expected, and the check waits until CloudTrail has deliver
 those for both services.
 
 Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
-test deploys that module under the same deny, re-plans it, checks for the label,
-processes the document and reads CloudTrail, then tears it down. It leaves out the
+test deploys that module under the same deny, re-plans it, checks that no label
+stack exists, processes the document and reads CloudTrail, then tears it down. It leaves out the
 extension and runner phases, because the headless module has no web UI, Cognito or
 feature platform to install an extension through. Release validation runs it against
 each release's headless module.
 
-What the live test covers is the deploy, the re-plan, the processing of one
+What the standard module's run covers is the deploy, the re-plan, the processing of one
 document and the sample extension's lifecycle by both routes, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
 evaluation and reporting, the other features and the extension's own page are not
