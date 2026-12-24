@@ -2139,6 +2139,16 @@ the template gives. It still reports:
 - findings the CloudFormation templates fail without a recorded suppression, which
   a checkov scan of the templates reports too.
 
+`make terraform-scan-diff`, part of `make terraform-check` on every pull request,
+compares a checkov scan of each CloudFormation template with one of the module
+generated from it: the main template's module, and the module of each in-tree
+feature-platform extension (the module `idp-feature-cli publish --terraform`
+publishes), each compared with its own template. A Terraform finding the
+CloudFormation side does not have fails the gate unless
+[`scripts/terraform_scan_baseline.json`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/terraform_scan_baseline.json)
+explains it for that one resource; an extension's resources are named
+`extension:<dir>/<LogicalId>` there.
+
 Other scanners, such as Trivy, read their own suppression comments with their own
 rule identifiers. The module does not carry suppressions for them, so they report
 every finding they detect.

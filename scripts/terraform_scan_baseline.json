@@ -8,7 +8,11 @@
     "notEvaluatedCount: Terraform findings on conditional resources checkov skips on the",
     "CloudFormation side because their condition is false at the parameter defaults.",
     "Findings on checks with no CloudFormation counterpart are not here: they are",
-    "count-pinned per check in scripts/terraform_scan_tf_only_baseline.json."
+    "count-pinned per check in scripts/terraform_scan_tf_only_baseline.json.",
+    "An extension's resources are `extension:<dir>/<LogicalId>`, and the",
+    "custom-resource bridge in an extension's module `extension:<dir>/<address>`:",
+    "the bridge follows the template it is generated for, so each module's is judged",
+    "on its own. extensionNotEvaluatedCounts pins an extension's not-evaluated count."
   ],
   "checkovVersion": "3.4.0",
   "notEvaluatedCount": 32,
@@ -42,6 +46,241 @@
       "check": "CKV_AWS_290",
       "resource": "PATTERNSTACK/TextractInsightsOCRProjectFunctionRole",
       "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *) under `!If [DeployInVPC, ...]`, which checkov evaluates at the default on the CloudFormation side and does not evaluate on the Terraform side, where it is its own aws_iam_role_policy with a count. Both deploy it under the same condition; the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:confbench-testset/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:confbench-testset/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:confbench-testset/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:confbench-testset/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/confbench-testset/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:confbench-testset/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/confbench-testset/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:confbench-testset/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:decision-model-decider/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:decision-model-decider/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:decision-model-decider/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:decision-model-decider/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/decision-model-decider/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:decision-model-decider/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:decision-model-decider/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/decision-model-decider/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/decision-model-decider/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:feature-template/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:feature-template/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:feature-template/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:feature-template/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/feature-template/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:feature-template/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:feature-template/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/feature-template/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/feature-template/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:idp-data-generator/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:idp-data-generator/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:idp-data-generator/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:idp-data-generator/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/idp-data-generator/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:idp-data-generator/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:idp-data-generator/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/idp-data-generator/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/idp-data-generator/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:pii-anonymizer/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/pii-anonymizer/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:pii-anonymizer/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/pii-anonymizer/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:pii-anonymizer/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/pii-anonymizer/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:pii-anonymizer/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/pii-anonymizer/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/pii-anonymizer/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:pii-anonymizer/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/pii-anonymizer/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:sample-feature/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:sample-feature/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:sample-feature/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:sample-feature/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/sample-feature/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:sample-feature/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/sample-feature/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:sample-feature/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/sample-feature/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_116",
+      "resource": "extension:sample-health-insurance-review/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."
+    },
+    {
+      "check": "CKV_AWS_173",
+      "resource": "extension:sample-health-insurance-review/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. Its one environment variable is the name of its own bucket, which is not secret; the default Lambda-managed key encrypts it at rest."
+    },
+    {
+      "check": "CKV_AWS_115",
+      "resource": "extension:sample-health-insurance-review/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No reserved concurrency: Terraform invokes it one custom resource at a time per apply, and the template's own custom-resource handlers skip the same check for the same reason (they scale on demand)."
+    },
+    {
+      "check": "CKV_AWS_117",
+      "resource": "extension:sample-health-insurance-review/aws_lambda_function.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. Outside a VPC: the bridge takes the VpcConfig the template's own functions set (Translator.bridge_vpc_config), and feature-platform/sample-health-insurance-review/template.yaml sets none, so the bridge is where the extension's own functions are. In the main module the bridge follows DeployInVPC and passes."
+    },
+    {
+      "check": "CKV_AWS_18",
+      "resource": "extension:sample-health-insurance-review/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it; CloudFormation runs custom resources inside the service and has no resource to compare it with. No access logging: the bridge bucket logs to the bucket the template's own buckets log to (Translator.bridge_access_log_bucket), and feature-platform/sample-health-insurance-review/template.yaml declares no bucket of its own, so there is none. A known gap: the host's logging bucket is not a host value an extension reads. In the main module and in pii-anonymizer's, whose buckets log, the bridge bucket logs and passes."
+    },
+    {
+      "check": "CKV_AWS_21",
+      "resource": "extension:sample-health-insurance-review/aws_s3_bucket.cfn_bridge",
+      "reason": "feature-platform/sample-health-insurance-review/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. No versioning: every object in it is regenerated by an apply (the label template, the resource directory) or is a single custom-resource response consumed once; a lifecycle rule expires the responses."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:confbench-testset/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/confbench-testset/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:feature-template/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/feature-template/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:idp-data-generator/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/idp-data-generator/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:pii-anonymizer/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/pii-anonymizer/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:sample-feature/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/sample-feature/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
+    },
+    {
+      "check": "CKV_AWS_76",
+      "resource": "extension:sample-health-insurance-review/FeatureApiApiGatewayDefaultStage",
+      "reason": "the HTTP API default stage SAM generates for feature-platform/sample-health-insurance-review/template.yaml's FeatureApi (AWS::Serverless::HttpApi). checkov's CloudFormation CKV_AWS_76 reads only AWS::ApiGateway::Stage and AWS::Serverless::Api (REST), so the CloudFormation side never evaluates this stage, while the Terraform check also reads aws_apigatewayv2_stage. The template sets no AccessLogSettings on the HttpApi, so the deployed stage has no access log under either; the Terraform stage is the same, not softer. A known gap of the template, not of the translation."
     }
   ]
 }

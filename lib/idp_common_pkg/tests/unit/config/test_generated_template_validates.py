@@ -14,6 +14,8 @@ The matrix is derived from the generator's own registries rather than listed, so
 new pattern or feature set is covered without editing this file.
 """
 
+import re
+
 import pytest
 import yaml
 
@@ -170,7 +172,8 @@ def _without_long_prompts(data):
 
 def _sections(defaults):
     """The top-level sections of a defaults tree: every key holding a mapping or a
-    list. ``notes`` and ``use_aws_blueprints`` are scalars and are not sections."""
+    list. ``notes``, ``use_aws_blueprints`` and ``blueprint_service`` are scalars
+    and are not sections."""
     return {k for k, v in defaults.items() if isinstance(v, (dict, list))}
 
 
@@ -342,6 +345,24 @@ def test_min_leaves_confidence_scoring_on(pattern):
 @pytest.mark.parametrize("pattern", VALID_PATTERNS)
 def test_template_sections_is_the_derived_section_set(pattern):
     assert set(template_sections(pattern)) == SECTIONS_BY_PATTERN[pattern]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pattern", VALID_PATTERNS)
+def test_template_sections_docstring_names_every_scalar_key(pattern):
+    """The docstring's list of non-section keys is the defaults' scalars (#2932).
+
+    The code derives the sections by type, so only the documented set can drift.
+    """
+    scalars = {
+        key
+        for key, value in load_system_defaults(pattern).items()
+        if not isinstance(value, (dict, list))
+    }
+    doc = " ".join((template_sections.__doc__ or "").split())
+    sentence = re.search(r"The scalar top-level keys,(.*?), are settings", doc)
+    assert sentence, "the docstring no longer states the scalar keys"
+    assert set(re.findall(r"``(\w+)``", sentence.group(1))) == scalars
 
 
 @pytest.mark.unit

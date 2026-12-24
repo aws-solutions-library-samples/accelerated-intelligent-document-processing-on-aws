@@ -11645,11 +11645,11 @@
   },
   "navigation.extensions.update": {
     "defaultMessage": "Update",
-    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version and whose page offers an update button."
   },
   "navigation.extensions.updateAvailable": {
     "defaultMessage": "Update available",
-    "description": "Badge, for a user who cannot install, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version, shown in place of Update when the user cannot update it from its page: they are not an Admin, the subscription is not known to be active, or the host cannot install the newer release."
   },
   "navigation.home.jobs": {
     "defaultMessage": "Jobs",
