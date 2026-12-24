@@ -2325,6 +2325,11 @@ class ClassificationModalityConfig(BaseModel):
         return self
 
 
+#: What ``classification.*.packet.schema_enforcement`` accepts (#2041). See
+#: ``idp_common.classification.schema_enforcement``.
+PACKET_SCHEMA_ENFORCEMENT_MODES = ("none", "tool", "native")
+
+
 class ClassificationPacketConfig(BaseModel):
     """What a call does at ``granularity: packet``: one call per packet or window.
 
@@ -2367,6 +2372,42 @@ class ClassificationPacketConfig(BaseModel):
             "ranges rather than one class plus a boundary verdict."
         ),
     )
+    schema_enforcement: str = Field(
+        default="none",
+        description=(
+            "How the reply's shape is enforced on each packet call (#2041). "
+            "'none' (default): the prompt describes the `segments` JSON and the "
+            "reply is parsed, exactly as before this setting existed. 'tool': the "
+            "segments schema is sent as a forced Converse tool. 'native': it is "
+            "sent as a Bedrock structured-outputs JSON Schema, so the reply is "
+            "guaranteed to match it (Claude models only). The schema names the "
+            "classes as an enum, each segment's pages as integers, and the "
+            "confidence the call asks for as required. Where the chosen mode "
+            "cannot apply (a Lambda hook, a model that rejects a forced tool or "
+            "lacks structured outputs, or Bedrock rejecting the schema) the call "
+            "runs as under 'none' and the log says why. The page-coverage and "
+            "class checks run on the reply either way."
+        ),
+    )
+
+    @field_validator("schema_enforcement", mode="before")
+    @classmethod
+    def validate_schema_enforcement(cls, v: Any) -> str:
+        """Empty means ``none``; anything outside the three modes is refused.
+
+        Stored configurations are string-typed and a cleared field arrives as
+        ``""``, which must mean the default. A typo is refused rather than run
+        as ``none``, so the operator learns the setting is not in force.
+        """
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return "none"
+        text = str(v).strip().lower()
+        if text not in PACKET_SCHEMA_ENFORCEMENT_MODES:
+            raise ValueError(
+                "packet.schema_enforcement must be one of "
+                f"{', '.join(PACKET_SCHEMA_ENFORCEMENT_MODES)}, got {v!r}"
+            )
+        return text
 
     @field_validator("window_pages", "overlap_pages", mode="before")
     @classmethod
