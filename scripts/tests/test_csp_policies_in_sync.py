@@ -437,8 +437,7 @@ def test_frames_and_images_are_allowed_where_the_ui_needs_them():
     The file viewer frames presigned S3 URLs and ``data:`` URLs, and every ``<img>``
     the UI renders is a presigned S3 URL, ``data:`` or ``blob:``. The S3 hosts the
     presigners sign are all under ``amazonaws.com`` in the commercial and GovCloud
-    partitions. Monaco's stylesheet is a ``<link>`` to the same jsDelivr path its
-    loader script comes from, and its fonts are ``data:`` URLs.
+    partitions. Monaco's fonts are ``data:`` URLs inside its stylesheet.
     """
     for mode, policy in (
         ("CloudFront", _cloudfront_policy()),
@@ -449,8 +448,50 @@ def test_frames_and_images_are_allowed_where_the_ui_needs_them():
             assert needed in d.get("frame-src", []), f"{mode} frame-src lacks {needed}"
         for needed in ("'self'", "data:", "blob:", "https://*.amazonaws.com"):
             assert needed in d.get("img-src", []), f"{mode} img-src lacks {needed}"
-        assert "https://cdn.jsdelivr.net/npm/" in d.get("style-src", [])
         assert "data:" in d.get("font-src", [])
+
+
+#: The only sources ``script-src`` and ``style-src`` may name. Every script and
+#: stylesheet the UI loads, the Monaco editor's included, is served from the web UI's
+#: own origin (src/ui/scripts/vite-plugin-monaco-assets.mjs copies the editor into the
+#: build), so a host source here would admit code the UI does not ship.
+_SCRIPT_AND_STYLE_SOURCES = {
+    "script-src": frozenset({"'self'"}),
+    "style-src": frozenset({"'self'", "'unsafe-inline'"}),
+}
+
+
+def test_scripts_and_styles_load_only_from_the_ui_origin():
+    for mode, policy in (
+        ("CloudFront", _cloudfront_policy()),
+        ("APIGateway", _api_gateway_policy()),
+    ):
+        d = {k: v.split() for k, v in _directives(policy).items()}
+        for directive, allowed in _SCRIPT_AND_STYLE_SOURCES.items():
+            sources = d.get(directive, [])
+            assert "'self'" in sources, f"{mode} {directive} lacks 'self'"
+            extra = sorted(set(sources) - allowed)
+            assert not extra, (
+                f"{mode} {directive} names {extra}; the UI's scripts and styles, "
+                "Monaco's included, are served from its own origin"
+            )
+        for directive in ("script-src-elem", "style-src-elem"):
+            assert directive not in d, f"{mode} CSP sets {directive}"
+
+
+def test_the_ui_loads_monaco_from_its_own_origin():
+    """The CSP above holds only while the editor is self-hosted: the loader must be
+    pointed at the copy the build makes, and the build must make it."""
+    ui = REPO_ROOT / "src" / "ui"
+    config = (ui / "src" / "monaco-loader-config.ts").read_text()
+    assert "loader.config({ paths: { vs: monacoVsUrl() } })" in config
+    assert "'../monaco/vs'" in config
+    main = (ui / "src" / "main.tsx").read_text()
+    assert "import './monaco-loader-config';" in main
+    vite = (ui / "vite.config.js").read_text()
+    assert "monacoAssets()" in vite
+    plugin = (ui / "scripts" / "vite-plugin-monaco-assets.mjs").read_text()
+    assert "export const MONACO_OUTPUT_DIR = 'monaco/vs';" in plugin
 
 
 def test_the_fetch_source_rule_rejects_what_it_claims_to():
@@ -501,8 +542,8 @@ def _bad_worker_sources(sources: list[str]) -> list[str]:
 def test_worker_src_allows_the_editor_and_pdf_workers_and_nothing_else():
     """The configuration editor's code views need ``blob:`` workers.
 
-    Monaco's AMD entry, ``min/vs/editor/editor.main.js`` from jsDelivr, defines
-    ``MonacoEnvironment.getWorker`` to wrap each language worker's jsDelivr URL in
+    Monaco's AMD entry, ``monaco/vs/editor/editor.main.js``, defines
+    ``MonacoEnvironment.getWorker`` to wrap each language worker's URL in
     ``URL.createObjectURL(new Blob(["importScripts(<url>)"]))`` and start the worker
     from that same-origin ``blob:`` URL. With no ``worker-src`` the browser falls
     back to ``script-src``, which carries no ``blob:``, so each worker was refused
