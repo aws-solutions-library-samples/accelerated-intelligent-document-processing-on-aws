@@ -2846,13 +2846,18 @@ class ReviewQueueService:
 
         The assignee's own calls are held to their configuration-profile scope, so
         work they could never open is not assigned to them, and the queue must list
-        them. The one decision both Assign and the Assign dialog's list make.
+        them under Eligible Annotators. Membership is judged as an Annotator's alone:
+        neither Admin nor Reviewer (who works every Production queue, but claims that
+        work and is never assigned it) widens it, so the decision rests on the
+        Annotator group, the list and the scope, which is all the Assign dialog's
+        candidates carry. The one decision both Assign and that list make.
         """
         if not self._admits(assignee, item.profile):
             return "the Annotator's configuration scope doesn't include this item"
-        if not self.directory.is_member(
-            assignee.model_copy(update={"is_admin": False}), item.profile, item.queue
-        ):
+        as_annotator = assignee.model_copy(
+            update={"is_admin": False, "groups": assignee.groups - {"Reviewer"}}
+        )
+        if not self.directory.is_member(as_annotator, item.profile, item.queue):
             return "the Annotator isn't eligible for this queue"
         return None
 

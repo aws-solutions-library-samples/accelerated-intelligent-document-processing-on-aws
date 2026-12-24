@@ -35,6 +35,8 @@ UNSCOPED = "any@example.com"
 BOSS = "boss@example.com"
 NOT_LISTED = "elsewhere@example.com"
 BROKEN = "broken@example.com"
+#: An Annotator who is also a Reviewer, and is not listed on the queue.
+BOTH = "both@example.com"
 
 ADMIN = CallerContext(
     reviewer_key="admin@example.com",
@@ -62,6 +64,20 @@ CANDIDATES = [
 #: With an Annotator whose configuration scope cannot be read.
 WITH_BROKEN = [*CANDIDATES, _info(BROKEN)]
 
+#: What the user directory reports (``cognito_user_lookup``): each user's real groups,
+#: where the dialog's candidates (``annotator_candidates``) carry only Annotator and
+#: Admin. BOTH is a Reviewer too.
+DIRECTORY = {
+    **{c.email: c for c in WITH_BROKEN},
+    BOTH: UserInfo(
+        email=BOTH,
+        exists=True,
+        groups=frozenset({"Annotator", "Reviewer"}),
+        issued_email=BOTH,
+        sub="s",
+    ),
+}
+
 
 def _scope(info):
     if info.email == BROKEN:
@@ -83,9 +99,7 @@ def service(review_table, monkeypatch):
         directory,
         notifier=MagicMock(),
         s3=MagicMock(),
-        user_lookup=lambda email: next(
-            (c for c in WITH_BROKEN if c.email == email), None
-        ),
+        user_lookup=DIRECTORY.get,
         scope_lookup=_scope,
     )
 
@@ -140,6 +154,20 @@ class TestEligibleAssignees:
                 assert exc.code == "ASSIGNEE_NOT_ELIGIBLE"
                 accepted = False
             assert accepted == (candidate.email in offered), candidate.email
+
+    def test_a_reviewer_who_is_also_an_annotator_is_judged_by_the_list_alone(
+        self, service
+    ):
+        # Not listed on the queue: the dialog leaves them out (its candidate holds
+        # Annotator only), and Assign, which reads their real groups, refuses too.
+        _seed(service, "a.pdf", "profile-a")
+        candidates = [*CANDIDATES, _info(BOTH)]
+        assert BOTH not in service.eligible_assignees(
+            ADMIN, [("a.pdf", CYCLE)], candidates
+        )
+        with pytest.raises(ReviewValidationError) as exc:
+            service.reassign(ADMIN, "a.pdf", CYCLE, BOTH)
+        assert exc.value.code == "ASSIGNEE_NOT_ELIGIBLE"
 
     def test_an_unreadable_scope_refuses_the_list_as_it_refuses_assign(self, service):
         # Leaving that Annotator out would show a list that reads as complete.

@@ -66,3 +66,41 @@ class TestHITLTableParity:
         output = template["Outputs"]["HITLTableName"]
         assert output["Value"] == {"!Ref": "HITLTable"}
         assert "Export" not in output
+
+
+@pytest.mark.unit
+def test_the_previous_release_lacks_at_most_one_of_this_tables_indexes(
+    table_properties,
+):
+    """DynamoDB creates at most one GSI per table update, so an in-place upgrade from
+    the previous release may add at most one to HITLTable, and removes none. The
+    release is named by the CHANGELOG; a checkout without its tag skips."""
+    import subprocess
+
+    import yaml
+
+    from tests.unit.test_attribute_lookup import _previous_release
+
+    tag = _previous_release(
+        (REPO_ROOT / "CHANGELOG.md").read_text(), (REPO_ROOT / "VERSION").read_text()
+    )
+    shown = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", f"{tag}:template.yaml"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        pytest.skip(f"{tag} is not in this checkout (git fetch --tags)")
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    previous = yaml.load(shown.stdout, Loader=_Loader)["Resources"].get("HITLTable")
+    if previous is None:
+        return  # the table is new in this release, created with all its indexes
+    before = {g["IndexName"] for g in previous["Properties"]["GlobalSecondaryIndexes"]}
+    after = {g["IndexName"] for g in table_properties["GlobalSecondaryIndexes"]}
+    assert before <= after
+    assert len(after - before) <= 1, sorted(after - before)

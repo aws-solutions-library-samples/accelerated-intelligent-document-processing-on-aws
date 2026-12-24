@@ -643,9 +643,10 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   (`allowedConfigVersions`) does not include the item's profile cannot be assigned
   it, because they could not open it. The dialog lists only the Annotators every
   selected item can go to: listed on the item's queue, with a scope that includes the
-  item's profile. When nobody qualifies, the list says so; add an Annotator under
-  **Eligible Annotators** in the queue's **Settings**, or widen a scope in User
-  Management.
+  item's profile. A user who is also a Reviewer is offered, and can be assigned,
+  only where the queue lists them too. When nobody qualifies, the list says so; add
+  an Annotator under **Eligible Annotators** in the queue's **Settings**, or widen a
+  scope in User Management.
 
   ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
   an item whose profile the new scope leaves out stays assigned to them, but they
