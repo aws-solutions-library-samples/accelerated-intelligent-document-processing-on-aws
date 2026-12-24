@@ -366,7 +366,9 @@ def label_tf(
     location of its resource directory, which is how idp-cli and the SDK find a
     Terraform deployment's resources by --stack-name. Set to false to skip it, for
     example where the deploying role may not use CloudFormation; idp-cli then
-    cannot address this deployment.
+    finds this deployment through its Parameter Store values (/idp/<name>/), which
+    serve the commands that work on documents but not those that look a resource
+    up in the stack tree.
   EOT
 }}
 

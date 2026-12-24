@@ -4,12 +4,27 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Spinner } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 
 import type { FeatureContext, FeatureHostContext, FeatureRegistration } from '../../types/feature-platform';
 import { useFeatureToolsActions } from '../../contexts/feature-tools';
 import { getFeatureRegistration, loadFeatureBundle } from './feature-bundle';
 
 const logger = new ConsoleLogger('FeatureLoader');
+
+const messages = defineMessages<{ loadError: NoMessageValues; loading: NoMessageValues }>({
+  loadError: {
+    id: 'featurePage.loader.loadError',
+    defaultMessage: 'Feature failed to load',
+    description:
+      "Header of the error shown on an installed extension's page when its user interface could not be loaded. The error message follows.",
+  },
+  loading: {
+    id: 'featurePage.loader.loading',
+    defaultMessage: 'Loading feature…',
+    description: "Text under the spinner while an installed extension's user interface loads on its page.",
+  },
+});
 
 interface FeatureLoaderProps {
   featureId: string;
@@ -94,7 +109,7 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
 
   if (error) {
     return (
-      <Alert type="error" header="Feature failed to load">
+      <Alert type="error" header={<FormattedMessage {...messages.loadError} />}>
         {error.message}
       </Alert>
     );
@@ -104,7 +119,7 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
       <Box textAlign="center" padding="xxl">
         <Spinner size="large" />
         <Box padding="s" color="text-body-secondary">
-          Loading feature…
+          <FormattedMessage {...messages.loading} />
         </Box>
       </Box>
     );
