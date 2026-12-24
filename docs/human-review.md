@@ -727,9 +727,10 @@ data retention if that is shorter.
 
 The Jobs table works like the Inbox: find a job by its ID, type, status, requester,
 profile or reason, page through the list, and use the settings (gear) to choose the
-page size and columns. **Job ID**, **Type**, **Requested by**, **Created**, **Finished**
-and **Action** are shown at first; **Status**, **Mode**, **Profile**, **Processed /
-Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
+page size and columns. **Job ID**, **Type**, **Status**, **Requested by**, **Created**,
+**Finished**, **Processed / Total**, **Skipped** and **Action** are shown at first;
+**Mode** and **Profile** can be added. A browser that has already saved its own column
+choice keeps it. Each row's actions menu (**⋮**) offers:
 
 - **Cancel**, for a queued or running job. After you confirm, the job finishes the page
   of up to 25 documents it is working on, then stops and shows **Cancelled**. Documents
