@@ -10082,13 +10082,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             get_model_max_input_tokens,
             get_model_max_output_tokens,
         )
+        from idp_common.bedrock.sizing import image_reserve_tokens
 
         try:
             window = get_model_max_input_tokens(model)
             room = (
                 int(window * (1.0 - self.config.extraction.context_buffer))
                 - get_model_max_output_tokens(model)
-                - cp.MAX_PAGE_IMAGES * 1600
+                - image_reserve_tokens(cp.MAX_PAGE_IMAGES)
             )
         except Exception as e:  # noqa: BLE001 - an unknown model is not sized
             logger.debug("Could not size the correction pass for %s: %s", model, e)
@@ -10141,7 +10142,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             }
             if time_limited:
                 _accumulate_metering(metering, pass_metering)
-                outcome.status = "discarded"
+                outcome.status = "skipped"
                 outcome.reason = "the time limit stopped the agent before it finished"
                 return extracted_fields, None
             _accumulate_metering(metering, pass_metering)

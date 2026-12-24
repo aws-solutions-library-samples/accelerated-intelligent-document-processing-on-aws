@@ -233,6 +233,8 @@ class CorrectionOutcome:
     """What the pass did to one section, recorded in its metadata."""
 
     status: str  # applied | no_corrections | discarded | skipped | failed
+    # discarded: the result failed schema validation; skipped: the pass did not
+    # finish (too little time, too large a prompt, or stopped by the time limit)
     reason: str = ""
     applied: list[dict[str, Any]] = field(default_factory=list)
     rejected: list[dict[str, Any]] = field(default_factory=list)

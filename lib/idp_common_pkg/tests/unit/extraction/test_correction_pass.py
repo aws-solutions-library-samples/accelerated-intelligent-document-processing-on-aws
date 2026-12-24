@@ -289,7 +289,7 @@ class TestRunningThePass:
                 model_id="m",
             )
         assert fields is MERGED and model is None
-        assert svc._correction_outcome.status == "discarded"
+        assert svc._correction_outcome.status == "skipped"
 
 
 class TestRescoringWhatChanged:
