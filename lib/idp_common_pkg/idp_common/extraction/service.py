@@ -2820,6 +2820,12 @@ class ExtractionService:
     #: so counts and sums over the list may be inflated.
     SUSPECTED_DUPLICATE_ROWS_CODE = "extraction_suspected_duplicate_rows"
 
+    #: The ``ProcessingIssue.code`` for a list whose suspected-duplicate check
+    #: (``SUSPECTED_DUPLICATE_ROWS_CODE``) was stopped by the invocation's deadline
+    #: before it had compared every row (#3034). ``info``: the rows are unchanged,
+    #: and only the report on them is incomplete.
+    DUPLICATE_CHECK_INCOMPLETE_CODE = "extraction_duplicate_check_incomplete"
+
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
     #: more than their reprinted headings can explain, but not under half. It is
@@ -4958,8 +4964,46 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # with no declared row key (#2857). Reported, never changed: merging
         # them would guess at an identity the schema does not state.
         suspected = metadata.get("shard_suspected_duplicate_rows")
-        if isinstance(suspected, list) and suspected:
-            entries = [s for s in suspected if isinstance(s, dict)]
+        suspected = suspected if isinstance(suspected, list) else []
+        stopped = [
+            s for s in suspected if isinstance(s, dict) and s.get("stopped_at_deadline")
+        ]
+        if stopped:
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="info",
+                    code=self.DUPLICATE_CHECK_INCOMPLETE_CODE,
+                    message=(
+                        "This section was extracted in shards, and the check for "
+                        "rows that different shards both extracted stopped before "
+                        "the Lambda time limit in "
+                        + ", ".join(
+                            f"'{s.get('field')}' ({s.get('rows_checked')} of "
+                            f"{s.get('rows_to_check')} row(s) checked)"
+                            for s in stopped
+                        )
+                        + ". The rows are unchanged, but duplicates among the rows "
+                        "not checked are not reported. Declaring a row key "
+                        "(x-aws-idp-row-key) on the list makes the merge combine "
+                        "such rows instead."
+                    ),
+                    root_cause=(
+                        "sharded agentic extraction; the suspected-duplicate check "
+                        "reached the invocation's deadline"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [s.get("field") for s in stopped],
+                        "rows_checked": {
+                            str(s.get("field")): s.get("rows_checked") for s in stopped
+                        },
+                    },
+                )
+            )
+        suspected = [s for s in suspected if isinstance(s, dict) and s.get("pairs")]
+        if suspected:
+            entries = suspected
             described = ", ".join(
                 f"'{s.get('field')}' ({s.get('pairs')} pair(s))" for s in entries
             )

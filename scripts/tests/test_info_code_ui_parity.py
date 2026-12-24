@@ -46,6 +46,7 @@ ADVISORY_INFO_CODES = {
     "extraction_off_schema_fields": "fields outside the schema, dropped before assessment",
     "assessment_geometry_incomplete": "scored fields carrying no bounding box",
     "extraction_row_count_unverified": "no OCR evidence to check an extracted row count against",
+    "extraction_duplicate_check_incomplete": "rows the suspected-duplicate check did not reach before the time limit",
 }
 
 

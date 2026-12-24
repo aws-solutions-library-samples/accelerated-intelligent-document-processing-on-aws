@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import typing
 from typing import Any, Awaitable, Callable, Iterable, Protocol, runtime_checkable
 
@@ -399,9 +400,20 @@ ROW_KEY_EXTENSION = "x-aws-idp-row-key"
 #: object both reach without a new parameter on every scheduler.
 _ROW_KEYS_ATTR = "__idp_row_keys__"
 
-#: Above this many rows in one list the unkeyed duplicate check is skipped: it
-#: compares rows from different shards pairwise.
-DUPLICATE_CHECK_MAX_ROWS = 1000
+#: A normalised value held by more rows than this does not, on its own, make two
+#: rows candidates for the unkeyed duplicate check (#3034). Such a value (a
+#: currency, a status) says little about identity, and comparing every row that
+#: holds it is what made the check quadratic. Rows that are identical in every
+#: value are found by their signature regardless of this limit.
+DUPLICATE_CHECK_BLOCK_LIMIT = 50
+
+#: Seconds of the invocation the unkeyed duplicate check leaves unspent (#3034).
+#: The check is advisory, and validation, grounding and the save follow the
+#: merge in the same invocation, so it stops this long before the deadline.
+DUPLICATE_CHECK_RESERVE_SECONDS = 120.0
+
+#: How many rows the duplicate check compares between two reads of the clock.
+_DUPLICATE_CHECK_CLOCK_EVERY = 64
 
 
 def row_keys_from_schema(schema: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
@@ -579,48 +591,142 @@ def _scalar_items(row: Any) -> dict[str, Any]:
     }
 
 
-def _likely_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
+def _normalised(value: Any) -> str:
+    return " ".join(str(value).split()).casefold()
+
+
+def _likely_duplicate(a: dict[str, str], b: dict[str, str]) -> bool:
     """Two rows that look like the same record: every value they both hold agrees,
-    they both hold at least two, and those cover at least half of the sparser row."""
+    they both hold at least two, and those cover at least half of the sparser row.
+
+    ``a`` and ``b`` hold values already normalised by :func:`_normalised`.
+    """
     common = [k for k in a if k in b]
     if len(common) < 2:
         return False
-    if any(
-        " ".join(str(a[k]).split()).casefold() != " ".join(str(b[k]).split()).casefold()
-        for k in common
-    ):
+    if any(a[k] != b[k] for k in common):
         return False
     return len(common) * 2 >= min(len(a), len(b))
 
 
+def _duplicate_check_deadline() -> float | None:
+    """When the unkeyed duplicate check must stop, or None outside Lambda."""
+    from idp_common.lambda_deadline import get_lambda_deadline_epoch
+
+    deadline = get_lambda_deadline_epoch()
+    if deadline is None:
+        return None
+    return deadline - DUPLICATE_CHECK_RESERVE_SECONDS
+
+
 def _suspected_duplicates(
-    field: str, rows: list[Any], origins: list[int]
+    field: str,
+    rows: list[Any],
+    origins: list[int],
+    deadline_epoch: float | None = None,
 ) -> dict[str, Any] | None:
     """Rows of an unkeyed list that two shards each seem to have extracted.
 
-    Reported, never changed (#2857). Compares only rows from different shards,
-    pairwise, so it is skipped above :data:`DUPLICATE_CHECK_MAX_ROWS` rows.
+    Reported, never changed (#2857). Only rows from different shards are
+    compared, and only rows that could be a pair are (#3034): rows identical in
+    every value are grouped by a signature, and otherwise two rows are compared
+    only when they share a normalised value that at most
+    :data:`DUPLICATE_CHECK_BLOCK_LIMIT` rows hold. The cost is therefore about
+    linear in the number of rows. A pair whose shared values are all held by more
+    rows than that is not found; such values say little about identity.
+
+    The check reads the clock every few rows and stops at ``deadline_epoch``.
+    It then returns what it found so far with ``stopped_at_deadline`` and
+    ``rows_checked``, so the section can say the check did not finish.
     """
-    if len(rows) > DUPLICATE_CHECK_MAX_ROWS or len(set(origins)) < 2:
+    if len(set(origins)) < 2:
         return None
-    items = [_scalar_items(r) for r in rows]
-    pairs: list[list[int]] = []
-    for i in range(len(rows)):
-        if len(items[i]) < 2:
-            continue
-        for j in range(i + 1, len(rows)):
-            if origins[i] == origins[j] or len(items[j]) < 2:
-                continue
-            if _likely_duplicate(items[i], items[j]):
-                pairs.append([i, j])
-    if not pairs:
-        return None
-    return {
-        "field": field,
-        "pairs": len(pairs),
-        "rows": sorted({i for pair in pairs for i in pair}),
-        "examples": pairs[:10],
+    items = [{k: _normalised(v) for k, v in _scalar_items(r).items()} for r in rows]
+    eligible = [i for i, item in enumerate(items) if len(item) >= 2]
+    signatures: dict[int, frozenset[tuple[str, str]]] = {
+        i: frozenset(items[i].items()) for i in eligible
     }
+
+    pair_count = 0
+    paired_rows: set[int] = set()
+    examples: list[tuple[int, int]] = []
+
+    def _record(i: int, j: int) -> None:
+        paired_rows.update((i, j))
+        if len(examples) < 10:
+            examples.append((i, j))
+
+    # Rows identical in every value: counted per signature, so a large group of
+    # identical rows costs its size rather than its number of pairs.
+    by_signature: dict[frozenset[tuple[str, str]], list[int]] = {}
+    for i in eligible:
+        by_signature.setdefault(signatures[i], []).append(i)
+    for members in by_signature.values():
+        shards: dict[int, int] = {}
+        for i in members:
+            shards[origins[i]] = shards.get(origins[i], 0) + 1
+        if len(shards) < 2:
+            continue
+        n = len(members)
+        pair_count += n * (n - 1) // 2 - sum(c * (c - 1) // 2 for c in shards.values())
+        paired_rows.update(members)
+        for a_pos, i in enumerate(members):
+            if len(examples) >= 10:
+                break
+            for j in members[a_pos + 1 :]:
+                if origins[i] != origins[j]:
+                    _record(i, j)
+                    if len(examples) >= 10:
+                        break
+
+    # Every other pair shares at least one value, so rows are compared only with
+    # the rows holding one of their values.
+    postings: dict[tuple[str, str], list[int]] = {}
+    for i in eligible:
+        for entry in items[i].items():
+            postings.setdefault(entry, []).append(i)
+
+    stopped = False
+    rows_checked = 0
+    for position, i in enumerate(eligible):
+        if (
+            deadline_epoch is not None
+            and position % _DUPLICATE_CHECK_CLOCK_EVERY == 0
+            and time.time() >= deadline_epoch
+        ):
+            stopped = True
+            break
+        rows_checked = position + 1
+        candidates: set[int] = set()
+        for entry in items[i].items():
+            posting = postings[entry]
+            if len(posting) > DUPLICATE_CHECK_BLOCK_LIMIT:
+                continue
+            candidates.update(
+                j
+                for j in posting
+                if j > i and origins[j] != origins[i] and signatures[j] != signatures[i]
+            )
+        for j in sorted(candidates):
+            if _likely_duplicate(items[i], items[j]):
+                pair_count += 1
+                _record(i, j)
+
+    if not stopped:
+        rows_checked = len(eligible)
+    if not pair_count and not stopped:
+        return None
+    found: dict[str, Any] = {
+        "field": field,
+        "pairs": pair_count,
+        "rows": sorted(paired_rows),
+        "examples": [list(pair) for pair in sorted(examples)],
+    }
+    if stopped:
+        found["stopped_at_deadline"] = True
+        found["rows_checked"] = rows_checked
+        found["rows_to_check"] = len(eligible)
+    return found
 
 
 def _was_time_limited(response: Any) -> bool:
@@ -746,6 +852,7 @@ def _merge_shard_results(
     # likely duplicates, which are reported and left as they are.
     merged_rows: list[dict[str, Any]] = []
     suspected: list[dict[str, Any]] = []
+    duplicate_deadline = _duplicate_check_deadline()
     for key, rows in merged_dict.items():
         if not isinstance(rows, list) or len(results) < 2:
             continue
@@ -758,7 +865,7 @@ def _merge_shard_results(
             )
             merged_rows.extend(merges)
         else:
-            found = _suspected_duplicates(key, rows, row_origins)
+            found = _suspected_duplicates(key, rows, row_origins, duplicate_deadline)
             if found is not None:
                 suspected.append(found)
     if merged_rows:
@@ -771,7 +878,10 @@ def _merge_shard_results(
         logger.warning(
             "Shard merge found list rows that several shards each seem to have "
             "extracted (no row key declared): %s",
-            [{k: s[k] for k in ("field", "pairs")} for s in suspected],
+            [
+                {k: s[k] for k in ("field", "pairs", "stopped_at_deadline") if k in s}
+                for s in suspected
+            ],
         )
         merged_metering["_shard_suspected_duplicate_rows"] = suspected
     if results:
