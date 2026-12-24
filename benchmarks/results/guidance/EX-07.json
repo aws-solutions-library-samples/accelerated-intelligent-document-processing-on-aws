@@ -4,6 +4,11 @@
   "region": "us-east-1",
   "source": "Test Studio runs realkie-fcc-long-20261116-210206, realkie-fcc-long-20261116-210241, realkie-fcc-long-20261116-210301, realkie-fcc-long-20261116-210217, realkie-fcc-long-20261116-210227, realkie-fcc-long-20261116-210251 (6 failed documents left out of the scores)",
   "verdict": "Off is a good place to start. On 18 long RealKIE invoices (8 to 33 pages), agentic extraction with table parsing on scored no better than with it off (line-item score 52% against 56%), cost more (at least $257 against $210 per 1,000 invoices) and took longer. Test it on your own long tables.",
+  "finding": {
+    "release": "0.6.15.dev1",
+    "measured": "November 2026",
+    "data": "sha256:0d33f855dde0"
+  },
   "cells": {
     "realkie_long|On|weighted_accuracy": {
       "mean": 0.758226,

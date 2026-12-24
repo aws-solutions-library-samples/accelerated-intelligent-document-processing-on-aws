@@ -1,0 +1,70 @@
+{
+  "ablation": "EX-16",
+  "verdict": "Pipeline mode is a good place to start. On RealKIE invoices, Blueprint mode scored within the noise of Pipeline mode on both services (weighted accuracy 0.78 against 0.79) and cost about seven times as much: $162 per 1,000 invoices against $22. On W-2 forms, Textract Insights scored as Pipeline mode did (0.999 against 0.998, and 80% of forms with every field right on both), Bedrock Data Automation scored measurably lower (0.95, and 10% of forms with every field right), and both cost $40 per 1,000 forms against $8. The Blueprint mode costs are floors on W-2 forms: they leave out the charge Textract Insights adds for fields beyond 30 per blueprint, and the W-2 class has 44. Test it on your own documents.",
+  "runs": {
+    "realkie": {
+      "Pipeline mode (recommended)": [
+        "RealKIE-FCC-Verified-20261224-084411",
+        "RealKIE-FCC-Verified-20261224-084417",
+        "RealKIE-FCC-Verified-20261224-084423"
+      ],
+      "Blueprint \u00b7 Bedrock Data Automation": [
+        "RealKIE-FCC-Verified-20261224-084429",
+        "RealKIE-FCC-Verified-20261224-084633",
+        "RealKIE-FCC-Verified-20261224-084639"
+      ],
+      "Blueprint \u00b7 Textract Insights": [
+        "RealKIE-FCC-Verified-20261224-084655",
+        "RealKIE-FCC-Verified-20261224-084703",
+        "RealKIE-FCC-Verified-20261224-084918"
+      ]
+    },
+    "fake_w2": {
+      "Pipeline mode (recommended)": [
+        "Fake-W2-Tax-Forms-20261224-085010",
+        "Fake-W2-Tax-Forms-20261224-084936",
+        "Fake-W2-Tax-Forms-20261224-085140"
+      ],
+      "Blueprint \u00b7 Bedrock Data Automation": [
+        "Fake-W2-Tax-Forms-20261224-085229",
+        "Fake-W2-Tax-Forms-20261224-085253",
+        "Fake-W2-Tax-Forms-20261224-085403"
+      ],
+      "Blueprint \u00b7 Textract Insights": [
+        "Fake-W2-Tax-Forms-20261224-085431",
+        "Fake-W2-Tax-Forms-20261224-085520",
+        "Fake-W2-Tax-Forms-20261224-085536"
+      ]
+    }
+  },
+  "max_failed": {},
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
+  "cache_isolated": [
+    "Fake-W2-Tax-Forms-20261224-084936",
+    "Fake-W2-Tax-Forms-20261224-085010",
+    "Fake-W2-Tax-Forms-20261224-085140",
+    "Fake-W2-Tax-Forms-20261224-085229",
+    "Fake-W2-Tax-Forms-20261224-085253",
+    "Fake-W2-Tax-Forms-20261224-085403",
+    "Fake-W2-Tax-Forms-20261224-085431",
+    "Fake-W2-Tax-Forms-20261224-085520",
+    "Fake-W2-Tax-Forms-20261224-085536",
+    "RealKIE-FCC-Verified-20261224-084411",
+    "RealKIE-FCC-Verified-20261224-084417",
+    "RealKIE-FCC-Verified-20261224-084423",
+    "RealKIE-FCC-Verified-20261224-084429",
+    "RealKIE-FCC-Verified-20261224-084633",
+    "RealKIE-FCC-Verified-20261224-084639",
+    "RealKIE-FCC-Verified-20261224-084655",
+    "RealKIE-FCC-Verified-20261224-084703",
+    "RealKIE-FCC-Verified-20261224-084918"
+  ],
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:c4dffeed7f9a"
+  }
+}
