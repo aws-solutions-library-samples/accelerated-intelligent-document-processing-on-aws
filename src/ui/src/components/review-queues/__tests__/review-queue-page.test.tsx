@@ -616,14 +616,22 @@ describe('Load more', () => {
     });
     const callsBefore = fetchQueueItems.mock.calls.length;
 
+    // The button is off while the Refresh reads, and a click reads nothing.
+    const button = await findButton('Load more');
+    expect(button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true').toBe(true);
     await act(async () => {
-      fireEvent.click(await findButton('Load more'));
+      fireEvent.click(button);
     });
     expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
 
     await act(async () => {
       answer(firstPage('pt1'));
     });
+    await waitFor(() =>
+      expect(
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Load more') as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
   });
 
   it('skips a poll tick while Load more is still reading', async () => {

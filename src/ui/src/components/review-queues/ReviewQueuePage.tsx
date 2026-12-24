@@ -480,6 +480,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // True while a read of the list runs (the poll, a Refresh, Load more): Load more is off then.
+  const [reading, setReading] = useState(false);
   // The server refused the token for the next page (BAD_CURSOR): the items already
   // shown stay, and the list can be loaded again from the start.
   const [tokenRefused, setTokenRefused] = useState(false);
@@ -533,6 +535,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       if (roleLoading) return;
       const seq = ++loadSeq.current;
       loadsInFlight.current += 1;
+      setReading(true);
       const toWork = fromReviewItem(isAdmin ? 'review' : 'queues');
       try {
         const [first] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
@@ -602,6 +605,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         setError(err);
       } finally {
         loadsInFlight.current -= 1;
+        if (loadsInFlight.current === 0) setReading(false);
       }
     },
     [queueId, roleLoading, loadContext],
@@ -787,7 +791,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   };
 
   const loadMore = async () => {
-    // A read already running (a Refresh) would supersede this one, so it waits for it.
+    // A read already running would supersede this one, so the button is off while one
+    // runs (`reading`); this guards a click that lands before that renders.
     if (!nextToken || loadsInFlight.current > 0) return;
     setLoadingMore(true);
     // Load more takes part in the same guard as the other loads: a poll tick waits for
@@ -795,6 +800,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     // page is counted before the fetch) wins over it.
     const seq = ++loadSeq.current;
     loadsInFlight.current += 1;
+    setReading(true);
     const shown = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
     pagesShown.current = { queue: queueId, pages: shown + 1 };
     try {
@@ -814,6 +820,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       }
     } finally {
       loadsInFlight.current -= 1;
+      if (loadsInFlight.current === 0) setReading(false);
       setLoadingMore(false);
     }
   };
@@ -1015,7 +1022,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           footer={
             nextToken ? (
               <Box textAlign="center">
-                <Button loading={loadingMore} onClick={() => void loadMore()}>
+                <Button loading={loadingMore} disabled={reading && !loadingMore} onClick={() => void loadMore()}>
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>
