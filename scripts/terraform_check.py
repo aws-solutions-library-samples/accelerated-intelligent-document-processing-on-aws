@@ -612,9 +612,9 @@ PLAN_HOST_VALUE_SAMPLES: dict[str, str] = {
     "ConfigurationBucketName": "idp-plan-configuration",
     "ConfigurationTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-configuration",  # arn-partition-ok: plan fixture value, never deployed
     "ConfigurationTableName": "idp-plan-configuration",
-    "EvaluationBaselineBucketName": "idp-plan-evaluation-baseline",
     "CustomerManagedEncryptionKeyArn": f"arn:aws:kms:us-east-1:{_ACCOUNT}:key/11111111-2222-3333-4444-555555555555",  # arn-partition-ok: plan fixture value, never deployed
     "DiscoveryBucketName": "idp-plan-discovery",
+    "EvaluationBaselineBucketName": "idp-plan-evaluation-baseline",
     "HostVersion": "0.7.0",
     "HttpApiFieldFunctionMapParameterName": "/idp-plan/http-api-field-function-map",
     "InputBucketName": "idp-plan-input",
