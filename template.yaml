@@ -19058,8 +19058,16 @@ Resources:
                     - cloudfront:GetInvalidation
                   Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
                 - !Ref AWS::NoValue
-              - !If
-                - DeployInVPC
+        # A policy of its own, naming nothing else in the stack: a Terraform
+        # destroy keeps it until Lambda has released the function's network
+        # interfaces, which it cannot do for a policy that waits for a custom
+        # resource, as the one above does (issue 3044).
+        - !If
+          - DeployInVPC
+          - PolicyName: webui-deployer-vpc
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
                 - Effect: Allow
                   Action:
                     - ec2:CreateNetworkInterface
@@ -19069,7 +19077,7 @@ Resources:
                     - ec2:AssignPrivateIpAddresses
                     - ec2:UnassignPrivateIpAddresses
                   Resource: "*"
-                - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
 
   WebUIDeployerLogGroup:
     Type: AWS::Logs::LogGroup

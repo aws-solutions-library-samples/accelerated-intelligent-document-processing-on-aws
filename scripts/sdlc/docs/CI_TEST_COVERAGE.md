@@ -382,8 +382,10 @@ The wait is `DEFAULT_ENI_WAIT_SECONDS`: the twenty minutes the Lambda Developer
 Guide gives for deleting a Hyperplane ENI, plus a polling margin. An interface still
 attached at the end that Lambda holds (interface type `lambda`, or an orphaned
 `interface` ENI that no instance holds, which is what Lambda leaves when the
-function's execution role is deleted before the interface, as a Terraform destroy
-does seconds after the function) is not a teardown failure: the run records it under
+role of the function that created the interface is deleted before Lambda deletes it;
+a Terraform destroy waits `ENI_RELEASE_DURATION` before deleting the root functions'
+roles, but an interface a nested module's function created can still be orphaned,
+issue 3044) is not a teardown failure: the run records it under
 `ci-lambda-enis/` in the source bucket (`record_lambda_enis_for_later`), and the next
 run's startup sweep `cleanup_stale_lambda_enis` deletes it by its recorded id once it
 is detached, and then the record. An attached interface Lambda does not hold, or one
@@ -652,8 +654,10 @@ What the build (`scripts/sdlc/codebuild_deployment.py`) does differently:
 - **A time reserve.** Before the steps, the build reads its own CodeBuild timeout and
   refuses to start them, and tears down, unless what publish and deploy left still
   holds `TERRAFORM_SUITE_ALLOWANCE_SECONDS` for the suite plus
-  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy. Both are estimates, not
-  measurements of a Terraform run.
+  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy, plus
+  `TERRAFORM_ENI_RELEASE_SECONDS` on the weekly Terraform VPC run, whose destroy
+  waits for Lambda to release the functions' network interfaces. Both are
+  estimates, not measurements of a Terraform run.
 - **The steps** run unchanged. They address the deployment by its name, and the SDK's
   hook answers their CloudFormation resource lookups from the label stack's resource
   directory; the build installs the same hook in its own process before its first
@@ -681,7 +685,10 @@ configuration and runs the same teardown as the run's deploy role. Every stack o
 run whose state is still in the bucket afterwards, its label and `-iam` pre-stack
 included, is kept by `cleanup_stale_idp_stacks`, so a failed attempt can be retried
 by the next build; if the state listing itself fails, every Terraform-labelled run is
-kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, and each
+kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, plus
+`TERRAFORM_REAP_VPC_EXTRA_SECONDS` for a run whose functions are in a VPC (its destroy
+waits `TERRAFORM_ENI_RELEASE_SECONDS` for Lambda to release their network interfaces
+before deleting their roles), and each
 failed reap is counted beside its state (`reap-attempts.json`). A failure is fatal
 only while the run is still worth retrying: from the `TERRAFORM_REAP_MAX_ATTEMPTS`-th
 failure on, or on a destroy that times out again after a first attempt, the build

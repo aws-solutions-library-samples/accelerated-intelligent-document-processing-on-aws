@@ -1722,12 +1722,42 @@ class TestDeployOperation:
             }
         )
         calls.outputs["state pull"] = json.dumps(state)
-        deploy()
+        result = deploy()
         # The plan and apply had the provider to destroy the layer through ...
         assert seen["during apply"] is True
         # ... and the deploy that left no awscc resource in state removed it.
         assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
         assert calls.cmds[-1] == ["state", "pull"]
+        assert not any(adopt.LEFTOVER_PROVIDER_FILE in n for n in result.notes)
+
+    def test_a_deploy_that_keeps_the_leftover_provider_says_so_in_its_result(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """#2890: a deploy that ends with idp-awscc-leftovers.tf still in the
+        directory names it, and why, in the result the CLI prints, rather than
+        leaving the directory declaring the awscc provider without a word."""
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [imported])
+        state = json.loads(calls.outputs["state pull"])
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "awscc_lambda_layer_version",
+                "name": "idp_common_base_layer",
+                "instances": [{"attributes": {"layer_version_arn": "arn:l:1"}}],
+            }
+        )
+        # The apply leaves the layer in state (the stub apply changes nothing).
+        calls.outputs["state pull"] = json.dumps(state)
+        result = deploy()
+        assert (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+        [note] = [n for n in result.notes if adopt.LEFTOVER_PROVIDER_FILE in n]
+        assert note.startswith(f"kept {adopt.LEFTOVER_PROVIDER_FILE}")
+        assert "module.idp.awscc_lambda_layer_version.idp_common_base_layer" in note
 
     @pytest.mark.parametrize(
         "readable", [True, False], ids=["awscc-left", "unreadable"]
@@ -1757,8 +1787,27 @@ class TestDeployOperation:
                     raise IDPStackError("`terraform state pull` failed: lock held")
                 return json.dumps(held)
 
-        tf.finish_leftovers(_Runner(), tmp_path)
+        note = tf.finish_leftovers(_Runner(), tmp_path)
         assert (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+        # Kept, and the caller is told which file and why (#2890).
+        assert note is not None
+        assert note.startswith(f"kept {adopt.LEFTOVER_PROVIDER_FILE}")
+        if readable:
+            assert "module.idp.awscc_cloudwatch_alarm.a" in note
+        else:
+            assert "could not be read" in note and "lock held" in note
+
+    def test_no_note_when_there_is_no_leftover_provider_or_it_is_removed(
+        self, tmp_path
+    ):
+        class _Runner:
+            def capture(self, *args):
+                return json.dumps({"version": 4, "resources": []})
+
+        assert tf.finish_leftovers(_Runner(), tmp_path) is None
+        adopt.write_leftover_provider(tmp_path, 'provider "awscc" {}\n')
+        assert tf.finish_leftovers(_Runner(), tmp_path) is None
+        assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
 
     @pytest.mark.parametrize(
         "changes",
