@@ -557,6 +557,29 @@ class TestDisplayResults:
             assert expected in rendered
         assert "Note: Showing first 50" not in rendered
 
+    @pytest.mark.parametrize("text", ["[red]x", "run-[/INST]-1"])
+    def test_bracketed_values_are_printed_as_written(self, monkeypatch, out, err, text):
+        """A batch id, object key or status holding brackets is not read as markup.
+
+        `[red]x` lost its first word, and `[/INST]` raised `MarkupError`, which the
+        search reported as a failed search (#3014).
+        """
+        with mock_aws():
+            searcher, _ = build_searcher(monkeypatch)
+            create_table(searcher)
+            searcher.dynamodb.put_item(
+                TableName=TABLE, Item=item(f"{text}#a", f"{text}/a.pdf", status=text)
+            )
+            result = searcher.search_by_pk_and_status(text, None)
+
+        assert result["success"] is True, result
+        assert f"PK containing '{text}'" in err.getvalue()
+        searcher.display_results(result, show_details=True)
+        rendered = out.getvalue()
+        assert f"PK: {text}" in rendered
+        for expected in (f"{text}/a.pdf", f"{text}#a"):
+            assert expected in rendered
+
     def test_an_item_missing_its_attributes_renders_as_not_available(
         self, monkeypatch, out
     ):
