@@ -674,3 +674,104 @@ the `benchmarks/results/{vPREV,vVERSION}/corefast/` data dirs, and the updated
 > The step-by-step mechanics (and the cross-version config-compatibility handling the
 > harness performs) are documented in the `run-benchmarks` skill and
 > `benchmarks/matrices/METHODOLOGY.md`.
+
+## Re-measuring Benchmarks by Problem Set each release
+
+[Benchmarks by Problem Set](../benchmark-guidance/index.md) recommends configurations as
+Configuration Guidance does, so both are re-measured on the same release. One command
+re-runs its benchmarks on a deployed stack, collects their results files and renders
+the pages:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<release> MEASURED="<Month YYYY>"
+```
+
+It first prints the estimated spend of each benchmark, priced from its committed
+results, and runs nothing until it is given `GUIDANCE_CONFIRM=1`.
+`GUIDANCE_ONLY=<IDs or page slugs>` limits it to some benchmarks. Each benchmark is run
+as Test Studio runs, three per value, as before; a run that is lost or fails its
+benchmark's failure limit is started again once.
+
+Each **Finding** is pinned to the results it was written for: its release, month and a
+fingerprint (a SHA-256 over the results file's cells, sample sizes and billed usage),
+shown on the page beside the word Finding. A re-run updates every table and chart and
+keeps the Finding's old pin, so the page says the Finding has not yet been re-confirmed
+on the new results. The command then prints a comparison: for each benchmark, whether
+its results moved, the figures its Finding quotes, and every pair of values whose
+"measurable difference" verdict (more than twice the combined standard error) changed.
+A maintainer re-reads each moved Finding against its page and re-pins it, rewriting it
+where it no longer holds (`benchmarks/harness/guidance_release.py confirm`). The
+comparison is part of the release validation report rather than a gate: a moved Finding
+fails nothing. The `run-benchmarks` and `release-validation` skills hold the procedure.
+
+## Discovery output quality
+
+[Multi-document discovery](../discovery.md#multi-document-collection-discovery) groups a
+collection of documents into clusters and proposes a class name and a JSON Schema for
+each. This benchmark asks how close what it proposes comes to a class set that is known.
+
+**Method.** `benchmarks/harness/discovery_bench.py` builds a collection from three
+pre-deployed test sets whose class of every document is known: four documents of each of
+the nine OmniAI-OCR-Benchmark formats (by each document's ground-truth class), four
+RealKIE-FCC-Verified invoices and four Fake-W2 forms, 11 classes and 44 documents in
+all, taken in name order so that the same stack gives the same collection. Each file is
+renamed to a hash, so no file name tells the agent its class. It runs discovery
+locally, with the shipped defaults (Cohere Embed v4 embeddings of each first page,
+KMeans with the cluster count chosen by silhouette, Claude Sonnet 4.6 for the analysis
+and the reflection, `min_cluster_size` 2), and scores discovery's own output:
+
+- **Clustering:** how many classes it proposed against the 11 true ones; purity (the
+  share of documents in a cluster whose most common true class is theirs); the adjusted
+  Rand index against the true classes (1 is perfect, 0 is chance); how many true classes
+  it split across clusters or merged into one; and how many documents it left as noise.
+- **Classes recovered:** a true class counts as recovered when one cluster holds at
+  least half of its documents and that class is the cluster's most common.
+- **Names:** for each recovered class, whether the proposed name holds one of the
+  class's keywords (`KEYWORDS` in the script), so `BankCheck` agrees with the bank-check
+  class and `BankStatement` does not agree with the credit-card statement class.
+- **Fields:** for each recovered class, the share of the preset schema's leaf fields
+  whose normalized name equals, contains or is contained in a proposed leaf field name
+  (four characters or more). Leaf fields are found by following nested properties,
+  array items and `$ref` references into the schema's `$defs`, on both sides. This is a
+  lexical lower bound: a field the agent named with a synonym does not count.
+- **Cost and time:** the agent's and the reflection's Bedrock tokens, priced from
+  `config_library/pricing.yaml`, and the wall-clock time of the run. The 44 embedding
+  calls are counted but not priced.
+
+**Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
+`benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
+collection and clustered and named it the same way both times (the first run's output is `first-run.json` beside it,
+with its field recall omitted as not comparable); the figures are from the second run, the one the field
+match above was applied to. Discovery proposed 12
+classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
+classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from
+the true set is a split: the four glossaries became two clusters of two, `Glossary` and
+`InvestmentGlossary`. Ten of the 11 recovered classes had a name that agrees; the
+credit-card statements were named `BankStatement`. The lexical field match found 77% of
+the preset schemas' leaf fields on average, from 40% on the real-estate reports to 100%
+on the credit-card statements. The run took 194 seconds and $1.19 of Claude Sonnet 4.6
+(175,002 input and 37,038 output tokens).
+
+**What it does not show.** These 11 classes look different from one another, so the
+result says little about classes that look alike, such as two kinds of bank form; two
+runs of four documents per class cannot give a spread; and the field figure counts
+names, not whether the proposed fields extract the right values. Run it on your own collection
+before you rely on discovered classes, and review every proposed schema.
+
+## Configurations measured for GitHub issue #1842
+
+[Issue #1842](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1842)
+listed the configurations customers ask about that had no measurement. Where each
+stands:
+
+| Configuration | Where it is measured, or why it is not |
+|---|---|
+| Latency percentiles and throughput | TU-06, [Latency and throughput](../benchmark-guidance/token-use.md#latency-and-throughput): p50 and p95 seconds per document and pages per minute for the baseline setup |
+| Blueprint mode accuracy and cost | EX-16, [Blueprint mode](../benchmark-guidance/extraction.md#blueprint-mode): Bedrock Data Automation and Textract Insights against Pipeline mode |
+| Discovery output quality | [Discovery output quality](#discovery-output-quality) above |
+| Classification granularity and strategy | SC-11 and SC-13 on [Splitting and Section Classification](../benchmark-guidance/splitting-and-classification.md) |
+| Reasoning effort | EX-03, [Reasoning effort](../benchmark-guidance/extraction.md#reasoning-effort) |
+| Grok 4.6 as an extraction model | EX-02, [Extraction model](../benchmark-guidance/extraction.md#extraction-model) |
+| Few-shot examples | Out of scope for now: listed as planned (SC-06 and EX-05) on the problem-set pages, with no run yet |
+| A second synthetic document class and a multi-class synthetic packet | Out of scope: the problem-set pages measure multi-class packets on DocSplit-Poly-Seq, real packets with known sections, instead of a synthetic packet |
+| Claude Sonnet 4.6 as a selectable extraction model | Out of scope: Configuration Guidance measures it as the cross-release control model; the problem-set pages measure the models the presets use now |
