@@ -5535,6 +5535,10 @@
     "message": "페이지 {page}",
     "sourceHash": "7b2478a95138b0b2"
   },
+  "documents.pageImage.earlierRunImageRemoved": {
+    "message": "이 이전 버전의 페이지 이미지는 더 이상 사용할 수 없습니다. 문서가 PII Anonymization 확장 기능의 \"Tokenize and restore\" 모드에서 처리된 경우, 문서가 다시 토큰화될 때 이미지가 제거되었습니다. 현재 결과에는 영향이 없습니다.",
+    "sourceHash": "836a54dc81f1e2a1"
+  },
   "documents.pageImage.loadFailed": {
     "message": "이 문서의 페이지 이미지를 로드할 수 없습니다.",
     "sourceHash": "a11ceb79e3d71b80"
