@@ -6,7 +6,14 @@ Schema provider for analytics agents - generates comprehensive database descript
 """
 
 import logging
-from typing import Any, Dict, Generator, Optional
+import os
+import re
+import threading
+import time
+from typing import Any, Dict, Generator, List, Optional, Tuple
+
+import boto3
+from botocore.config import Config
 
 from idp_common.config import get_config
 from idp_common.config.models import IDPConfig
@@ -14,9 +21,114 @@ from idp_common.config.schema_constants import (
     SCHEMA_PROPERTIES,
     X_AWS_IDP_DOCUMENT_TYPE,
 )
+from idp_common.reporting.object_names import (
+    SECTION_TABLE_PREFIX,
+    legacy_section_table_name,
+    resolve_section_table_name,
+)
 from idp_common.reporting.schema_columns import iter_schema_columns
 
 logger = logging.getLogger(__name__)
+
+# How long one listing of the reporting database's section tables is reused.
+# The overview and each table lookup read it, often within seconds of each
+# other, and a class's table appears only when its first section is reported.
+SECTION_TABLE_LISTING_TTL_SECONDS = 60.0
+
+_section_table_cache: Dict[str, Tuple[float, Dict[str, str]]] = {}
+_section_table_cache_lock = threading.Lock()
+
+# The listing is a convenience: a catalog that cannot be reached (a private
+# network with no Glue endpoint) must cost seconds, not the agent's turn.
+_GLUE_CONFIG = Config(
+    connect_timeout=3, read_timeout=10, retries={"max_attempts": 2, "mode": "standard"}
+)
+
+# A table name Athena reads without quoting.
+_PLAIN_TABLE_NAME = re.compile(r"^[a-z0-9_]+$")
+
+
+def _list_section_tables() -> Optional[Dict[str, str]]:
+    """The reporting database's section tables and their storage locations.
+
+    Read from the Glue Data Catalog named by ``ATHENA_DATABASE``. None when
+    that is not set or the catalog cannot be read, in which case each class is
+    described under the name the reporting writer gives a class no other class
+    holds.
+    """
+    database = os.environ.get("ATHENA_DATABASE")
+    if not database:
+        return None
+    now = time.monotonic()
+    with _section_table_cache_lock:
+        cached = _section_table_cache.get(database)
+        if cached and now - cached[0] < SECTION_TABLE_LISTING_TTL_SECONDS:
+            return cached[1]
+    try:
+        paginator = boto3.client("glue", config=_GLUE_CONFIG).get_paginator(
+            "get_tables"
+        )
+        locations: Dict[str, str] = {}
+        # Filtered here rather than with ``Expression``, whose pattern syntax
+        # is not one the name's characters can be trusted to pass through.
+        for page in paginator.paginate(DatabaseName=database):
+            for table in page.get("TableList", []):
+                name = str(table.get("Name", "")).lower()
+                if name.startswith(SECTION_TABLE_PREFIX):
+                    locations[name] = table.get("StorageDescriptor", {}).get(
+                        "Location", ""
+                    )
+    except Exception as e:
+        logger.warning(
+            f"Could not list the section tables of {database}; describing each "
+            f"class under its default table name: {e}"
+        )
+        return None
+    with _section_table_cache_lock:
+        _section_table_cache[database] = (now, locations)
+    return locations
+
+
+def _section_tables(
+    classes: List[Dict[str, Any]],
+) -> Tuple[List[Tuple[Dict[str, Any], str, str]], Optional[Dict[str, str]]]:
+    """Each class with the name of the table that holds its section data.
+
+    The names come from the reporting writer's own rule
+    (``resolve_section_table_name``), applied to the tables that exist, so a
+    class whose default name another class holds is described under its
+    suffixed name. A class with no table of its own is left out. Returns the
+    ``(schema, class name, table name)`` triples and the listing used, which
+    is None when no listing was available.
+    """
+    locations = _list_section_tables()
+    resolved = []
+    for schema in classes:
+        class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+        table_name = resolve_section_table_name(class_name, locations)
+        if table_name is None:
+            logger.warning(
+                f"Class {class_name!r} has no section table of its own: both of "
+                f"its names hold other classes' data"
+            )
+            continue
+        resolved.append((schema, class_name, table_name))
+    return resolved, locations
+
+
+def _sql_table_name(table_name: str) -> str:
+    """``table_name`` as it is written in a query, quoted when it must be."""
+    if _PLAIN_TABLE_NAME.match(table_name):
+        return table_name
+    return '"' + table_name.replace('"', '""') + '"'
+
+
+def _table_listing_entry(table_name: str, locations: Optional[Dict[str, str]]) -> str:
+    """How the prompt names a section table, noting one not created yet."""
+    entry = f"`{_sql_table_name(table_name)}`"
+    if locations is not None and table_name not in locations:
+        entry += " (not created yet: no section of this class has been reported)"
+    return entry
 
 
 def get_metering_table_description() -> str:
@@ -775,35 +887,30 @@ def get_dynamic_document_sections_description(
 
 **Key Usage**: Use these tables to query the actual extracted content and attributes from processed documents
 
-**IMPORTANT**: Based on your current configuration, the following tables DEFINITELY exist. Do NOT use discovery queries (SHOW TABLES, DESCRIBE) for these - use them directly.
+**IMPORTANT**: The table names below are the ones the reporting step writes for your configuration's classes. Do NOT use discovery queries (SHOW TABLES, DESCRIBE) for these - use them directly. Write a name in double quotes when it is shown quoted.
 
 """
 
-        # Generate table list
-        table_names = []
-        for doc_class in classes:
-            class_name = doc_class.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
-            # Apply exact table name transformation logic
-            table_name = f"document_sections_{_get_table_suffix(class_name)}"
-            table_names.append(table_name)
+        # The names the reporting writer gives these classes' tables.
+        section_tables, locations = _section_tables(classes)
 
         description += "### Known Document Sections Tables:\n\n"
-        for table_name in table_names:
-            description += f"- `{table_name}`\n"
+        for _schema, _class_name, table_name in section_tables:
+            description += f"- {_table_listing_entry(table_name, locations)}\n"
 
         description += "\n### Complete Table Schemas:\n\n"
         description += "Each table has the following structure:\n\n"
 
         # Generate detailed schema for each table
-        for schema in classes:
-            class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+        for schema, class_name, table_name in section_tables:
             class_desc = schema.get("description", "No description available")
-            table_name = f"document_sections_{_get_table_suffix(class_name)}"
             properties = schema.get(SCHEMA_PROPERTIES, {})
             # Get $defs for resolving $ref references
             defs = schema.get("$defs", {})
 
-            description += f'**`{table_name}`** (Class: "{class_name}"):\n'
+            description += (
+                f'**`{_sql_table_name(table_name)}`** (Class: "{class_name}"):\n'
+            )
             description += f"- **Description**: {class_desc}\n"
 
             # Standard columns always present
@@ -976,16 +1083,13 @@ ORDER BY "timestamp" DESC
 
 
 def _get_table_suffix(class_name: str) -> str:
-    """
-    Convert class name to table suffix using exact transformation rules.
+    """The suffix of a class's default section table name.
 
-    Args:
-        class_name: The class name from configuration
-
-    Returns:
-        Table suffix for use in document_sections_{suffix}
+    This is the reporting writer's default name for the class, after
+    ``document_sections_``. A class whose default name another class holds
+    uses a suffixed name instead; ``_section_tables`` resolves that.
     """
-    return class_name.lower().replace("-", "_").replace(" ", "_")
+    return legacy_section_table_name(class_name)[len(SECTION_TABLE_PREFIX) :]
 
 
 def _walk_properties_for_columns(
@@ -1110,11 +1214,14 @@ Table name: `attribute_evaluations` - Detailed attribute-level comparisons
 
         if classes:
             overview += "**Configuration-based tables in your deployment:**\n"
-            for schema in classes:
-                class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+            section_tables, locations = _section_tables(classes)
+            for schema, _class_name, table_name in section_tables:
                 class_desc = schema.get("description", "")
-                table_name = f"document_sections_{_get_table_suffix(class_name)}"
-                overview += f"Table name: `{table_name}` - {class_desc}\n"
+                overview += (
+                    f"Table name: {_table_listing_entry(table_name, locations)}"
+                    f" - {class_desc}\n"
+                )
+            overview += "Write a table name in double quotes when it is shown quoted.\n"
         overview += """
 **Use for**: Extracted document content, classification results, specific field values
 
@@ -1169,7 +1276,7 @@ def get_table_info(table_names: list[str], config: Optional[IDPConfig] = None) -
     emitted_groups: set[str] = set()
 
     for table_name in table_names:
-        table_name = table_name.lower().strip()
+        table_name = table_name.lower().strip().strip('"').strip("`")
 
         if table_name == "metering":
             detailed_info += get_metering_table_description()
@@ -1243,11 +1350,12 @@ def _get_specific_document_sections_table_info(
         classes = config.classes
         table_name = f"document_sections_{table_suffix}"
 
-        # Find the matching class for this table
+        # Find the class whose section table has this name, by the reporting
+        # writer's own naming rule.
         matching_schema = None
-        for schema in classes:
-            class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "")
-            if _get_table_suffix(class_name) == table_suffix:
+        section_tables, _locations = _section_tables(classes or [])
+        for schema, _class_name, resolved_name in section_tables:
+            if resolved_name == table_name:
                 matching_schema = schema
                 break
 
@@ -1317,12 +1425,12 @@ def _get_specific_document_sections_table_info(
 ```sql
 -- Count documents of this type today
 SELECT COUNT(DISTINCT "document_id") as document_count
-FROM {table_name}
+FROM {_sql_table_name(table_name)}
 WHERE "date" = CAST(CURRENT_DATE AS VARCHAR)
 
 -- Get documents with extracted data
 SELECT "document_id", "section_classification"
-FROM {table_name}
+FROM {_sql_table_name(table_name)}
 WHERE "date" >= '2024-01-01'
 ORDER BY "timestamp" DESC
 LIMIT 10

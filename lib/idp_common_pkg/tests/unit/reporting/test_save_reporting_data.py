@@ -145,7 +145,9 @@ class TestSaveReportingData:
 
         # Verify calls
         mock_save_eval.assert_called_once_with(document_with_evaluation_uri)
-        assert results == [{"statusCode": 200, "body": "Success"}]
+        assert results == [
+            {"statusCode": 200, "body": "Success", "data_type": "evaluation_results"}
+        ]
 
     def test_save_evaluation_results_no_uri(
         self, mock_s3_client, document_without_evaluation_uri
@@ -431,7 +433,9 @@ class TestSaveReportingDataSections:
 
         # Verify calls
         mock_save_sections.assert_called_once_with(document_with_sections)
-        assert results == [{"statusCode": 200, "body": "Success"}]
+        assert results == [
+            {"statusCode": 200, "body": "Success", "data_type": "sections"}
+        ]
 
     @patch.object(SaveReportingData, "save_document_sections")
     @patch.object(SaveReportingData, "save_metering_data")

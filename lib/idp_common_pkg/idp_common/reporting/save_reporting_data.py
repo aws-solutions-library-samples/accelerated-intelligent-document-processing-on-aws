@@ -28,7 +28,10 @@ from idp_common.reporting.object_names import (
     legacy_document_name,
     legacy_section_table_name,
     legacy_section_type_prefix,
+    section_table_candidates,
+    section_table_location_path,
     section_type_prefix,
+    table_belongs_to_class,
 )
 from idp_common.reporting.pricing import (
     PricingMap,
@@ -76,6 +79,13 @@ def _refused_response(what: str, keys: List[str]) -> Dict[str, Any]:
 # back from ``GetTable`` is copied with these members only, so the update sends
 # exactly what the ``Column`` shape defines.
 _GLUE_COLUMN_KEYS = ("Name", "Type", "Comment", "Parameters")
+
+
+def _tagged(result: Any, data_type: str) -> Any:
+    """``result`` with the ``data_to_save`` entry it answers recorded in it."""
+    if isinstance(result, dict):
+        return {**result, "data_type": data_type}
+    return result
 
 
 class SaveReportingData:
@@ -685,8 +695,7 @@ class SaveReportingData:
 
         # The prefix is injective over classes (ignoring case); the table name
         # is not, so it is chosen by which class's prefix the table points at.
-        type_prefix = section_type_prefix(section_type)
-        location_path = f"document_sections/{type_prefix}"
+        location_path = section_table_location_path(section_type)
 
         # Convert schema to Glue columns
         columns = self._convert_schema_to_glue_columns(schema)
@@ -726,16 +735,12 @@ class SaveReportingData:
             },
         }
 
-        for table_name in (
-            legacy_section_table_name(section_type),
-            alternate_section_table_name(section_type),
-        ):
+        for table_name in section_table_candidates(section_type):
             outcome = self._create_or_update_named_section_table(
                 table_name,
                 copy.deepcopy(table_input),
                 comments,
                 section_type,
-                location_path,
             )
             if outcome is not None:
                 return outcome
@@ -747,19 +752,12 @@ class SaveReportingData:
         )
         return False
 
-    @staticmethod
-    def _location_key_path(location: str) -> str:
-        """The key path of an ``s3://bucket/path/`` location, without the bucket."""
-        path = location.split("://", 1)[-1]
-        return path.split("/", 1)[1].rstrip("/") if "/" in path else ""
-
     def _create_or_update_named_section_table(
         self,
         table_name: str,
         table_input: Dict[str, Any],
         comments: Dict[str, str],
         section_type: str,
-        location_path: str,
     ) -> Optional[bool]:
         """Create or update ``table_name`` for one class's section data.
 
@@ -782,11 +780,7 @@ class SaveReportingData:
                 .get("StorageDescriptor", {})
                 .get("Location", "")
             )
-            if (
-                isinstance(stored_location, str)
-                and stored_location
-                and self._location_key_path(stored_location) != location_path
-            ):
+            if not table_belongs_to_class(stored_location, section_type):
                 logger.warning(
                     f"Glue table {table_name} holds another class's data "
                     f"({stored_location}); class {section_type!r} uses its own table"
@@ -921,7 +915,10 @@ class SaveReportingData:
                 :meth:`save_metering_data`.
 
         Returns:
-            List of results from each save operation
+            List of results from each save operation. Each is the writer's
+            ``{"statusCode": ..., "body": ...}`` with ``data_type`` added,
+            naming the entry of ``data_to_save`` it answers, so a caller can
+            report a writer that declined or failed.
         """
         results = []
         self._review = review
@@ -931,7 +928,7 @@ class SaveReportingData:
             logger.info("Processing evaluation results")
             result = self.save_evaluation_results(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "evaluation_results"))
 
         if "metering" in data_to_save:
             logger.info("Processing metering data")
@@ -939,25 +936,25 @@ class SaveReportingData:
                 document, execution_status=execution_status
             )
             if result:
-                results.append(result)
+                results.append(_tagged(result, "metering"))
 
         if "sections" in data_to_save:
             logger.info("Processing document sections")
             result = self.save_document_sections(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "sections"))
 
         if "rule_validation_results" in data_to_save:
             logger.info("Processing rule validation results")
             result = self.save_rule_validation_results(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "rule_validation_results"))
 
         if "document_reviews" in data_to_save and review is not None:
             logger.info("Processing document review status")
             result = self.save_document_reviews(document, review)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "document_reviews"))
 
         # Add more data types here as needed
         # if 'document_metadata' in data_to_save:
