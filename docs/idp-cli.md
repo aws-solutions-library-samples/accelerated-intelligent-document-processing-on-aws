@@ -768,7 +768,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
-- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`). See [The Knowledge Base roles](#the-knowledge-base-roles)
+- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`, or run again on a delete in progress). See [The Knowledge Base roles](#the-knowledge-base-roles)
 
 **Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
 stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
@@ -1048,9 +1048,9 @@ the Knowledge Base does not fail for a deploying principal that may not call
 deleted. Nothing uses either role once the stack is gone.
 
 `delete` removes them once the stack is deleted, when it sees the delete finish:
-with `--wait` or `--force-delete-all`, or by a later `delete --wait` that watches a
-delete already in progress, which is what `delete` without `--wait` tells you to
-run. It finds them in the deleted stack's own `DOCUMENTKB` nested
+with `--wait` or `--force-delete-all`, or when it is run again on a delete already in
+progress, which it then watches to the end (`delete` without `--wait` suggests
+`delete --wait` for that). It finds them in the deleted stack's own `DOCUMENTKB` nested
 stack, by logical id and the `DELETE_SKIPPED` status CloudFormation records, never by
 name, and deletes their policies and then the roles. The caller needs
 `iam:DeleteRole`, `iam:DeleteRolePolicy` and `iam:DetachRolePolicy` on them; when it

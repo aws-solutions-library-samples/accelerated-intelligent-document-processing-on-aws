@@ -1162,11 +1162,9 @@ class StackOperation:
         stack_id: Optional[str] = None
 
         def deleted() -> StackMonitorResult:
-            if not clean_up_after_delete:
-                pass
-            elif stack_id:
+            if clean_up_after_delete and stack_id:
                 deployer._cleanup_additional_resources(stack_id)
-            else:
+            elif clean_up_after_delete:
                 logger.info(
                     "Stack %s was already gone; its retained resources were not "
                     "cleaned up",

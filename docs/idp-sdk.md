@@ -491,9 +491,11 @@ else:
 `rerun()` is a deprecated alias of `reprocess()`.
 
 **Permissions.** The caller's AWS credentials need `lambda:InvokeFunction` on the
-stack's reprocess resolver function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
-(an output of the nested API resolver stack). A stack deployed from a release that
+stack's reprocess resolver function, and what the SDK finds the function with: on a
+host that publishes `ContractRevision` `3` or later, `ssm:GetParameters` on
+`/idp/<stack>/*` alone; otherwise `cloudformation:DescribeStackResources` and
+`cloudformation:DescribeStacks` on the stack (the function is an output of the nested
+API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
 
 **Who asked.** The SDK reads the ARN of the AWS principal it runs as
@@ -2972,8 +2974,9 @@ Administration of the production [review queues](review-queues.md) and reading
 their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
-that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+that function, and, to find it, `ssm:GetParameters` on `/idp/<stack>/*` on a host
+that publishes `ContractRevision` `3` or later, or `cloudformation:DescribeStackResources`
+and `cloudformation:DescribeStacks` otherwise. Working a queue (claiming, answering a
 questionnaire, completing and rejecting reviews) is done in the web UI or through
 the REST API; the SDK has no operation for it, and the resolver refuses those
 operations from a direct invoke.
