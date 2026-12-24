@@ -95,6 +95,15 @@ class TestWorkerStep:
         assert env.service.run_job_step(job_id, wake, PLENTY) == DEFER_SECONDS
         assert job_view(_meta(env, job_id)).status is JobStatus.QUEUED
 
+    def test_a_job_waiting_behind_another_is_not_stalled(self, env):
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        assert env.jobs.acquire_lock("brj-" + "2" * 24, 10**15)
+        later = datetime.now(timezone.utc) + timedelta(hours=1)
+        env.service.clock = lambda: later
+        assert env.service.run_job_step(job_id, wake, PLENTY) == DEFER_SECONDS
+        view = job_view(_meta(env, job_id), later)
+        assert (view.status, view.stalled) == (JobStatus.QUEUED, False)
+
     def test_a_deep_document_queue_defers_the_step(self, review_table):
         env = make_env(review_table, queue_depth=lambda: 1000)
         job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
@@ -441,6 +450,72 @@ class TestDelete:
         env.service.cancel_job(REV, job_id)
         assert env.service.delete_job(SCOPED, job_id) is False
         assert env.service.get_job(REV, job_id) is not None
+
+    def test_a_job_deleted_between_documents_skips_at_most_one_more(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+
+        def delete_after_first(job, result, *a, **kw):
+            recorded = real(job, result, *a, **kw)
+            if result.object_key == "d0.pdf":
+                # Deleted after d0 is recorded and before the next document starts.
+                env.service.cancel_job(ADMIN, job_id)
+                env.jobs.delete(env.jobs.get(job_id))
+            return recorded
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_after_first):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        # d0 finished before the job was deleted; the worker stops when it records
+        # the next one, and no job record comes back.
+        assert [k for k in keys if env.status(k) == "Review Skipped"] == [
+            "d0.pdf",
+            "d1.pdf",
+        ]
+        assert env.jobs.get(job_id) is None
+
+    def test_a_heartbeat_does_not_bring_a_deleted_job_back(self, env):
+        job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+
+        # The waiting step's heartbeat is a conditional update of an existing row.
+        env.service._heartbeat(job_id)
+
+        assert env.jobs.get(job_id) is None
+
+    def test_deleting_a_cancelled_job_frees_the_lock_it_held(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        left = iter([800.0, 10.0])
+        assert env.service.run_job_step(job_id, wake, lambda: next(left)) == 0
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+        # Another job starts at once, not when the deleted job's lease runs out.
+        assert env.jobs.acquire_lock("brj-" + "5" * 24, 0)
+
+    def test_a_job_deleted_during_a_page_stops_and_frees_the_lock(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+
+        def delete_midway(*a, **kw):
+            if env.jobs.get(job_id) is not None:
+                env.service.cancel_job(ADMIN, job_id)
+                env.service.delete_job(ADMIN, job_id)
+            return real(*a, **kw)
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_midway):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        # No META row is brought back holding only counts, and the worker stopped
+        # after the document it was on.
+        assert env.jobs.get(job_id) is None
+        assert sum(env.status(k) == "Review Skipped" for k in keys) == 1
+        # Nor is the result row of the document it was on left under the deleted job.
+        rows = env.jobs.client.query(
+            "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 100, None
+        )["Items"]
+        assert rkeys.bulk_result_sk("d0.pdf") not in {r["SK"] for r in rows}
+        assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
 
 
 @pytest.mark.unit

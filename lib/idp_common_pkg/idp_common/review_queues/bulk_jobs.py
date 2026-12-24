@@ -286,7 +286,11 @@ class BulkJobStore:
         *,
         expires_after: Optional[int] = None,
     ) -> bool:
-        """Put one document's result (once) and count it; ``False`` if already there."""
+        """Put one document's result (once) and count it; ``False`` if already there.
+
+        Raises ``BulkJobGone`` when the job's META row no longer exists, rather than
+        counting into a new META row that holds only the counts.
+        """
         meta_pk = keys.bulk_job_pk(job_id)
         item = {
             "PK": meta_pk,
@@ -1197,6 +1201,9 @@ class BulkSkipService:
             return None
         now = self.clock()
         if not self.jobs.acquire_lock(job_id, int(now.timestamp() * 1000)):
+            # Waiting behind another job is progress, not a stall: the heartbeat
+            # keeps a queued job from reading as stalled while it waits its turn.
+            self._heartbeat(job_id)
             return DEFER_SECONDS
         if meta.get("Status") == JobStatus.QUEUED.value:
             # Conditional, so a job cancelled while queued is not restarted.

@@ -804,7 +804,13 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `release_reasons` (`DEFAULT_RELEASE_REASONS` unless the queue sets its own;
   `REASON_REQUIRED` or `BAD_ARGUMENT` otherwise) and an optional `reviewNote`, both
   recorded as a `released` result and in the `released` history event.
-  `getReviewItem` returns the list as `releaseReasons`.
+  `getReviewItem` returns the list as `releaseReasons`. `claim_next` (**Next item**)
+  orders an item this caller released in the last `RECENT_RELEASE_MS` (fifteen
+  minutes) after every other candidate in the same priority tier, and does not count
+  such items towards its peek, so releasing an item moves the caller on to the next
+  one of that tier; priority still wins, so a released item in a higher-priority queue
+  is offered before a lower-priority queue's work. The released item is offered first
+  again once the window lapses, and to anyone else at once.
 - An Annotator listed on a queue may open its items read-only (`getReviewItem`);
   saving, completing and rejecting need the claim. `getReviewItem` also returns
   `queueName`, the queue's display name, for the web UI's breadcrumbs. The holder keeps access to their
@@ -816,8 +822,17 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   scoped caller. It applies to the per-item operations and to every listing
   (`list_queue_items` for one queue or all of the caller's, `get_my_queues`,
   `list_my_work`, `claim_next`). A listing that leaves items out still pages
-  forward, so a page can be short; `claim_next` reads past the items it leaves out,
-  up to `CLAIM_NEXT_MAX_PAGES` pages of a queue. `QueueDirectory.in_scope` is for a
+  forward, so a page can be short. `list_queue_items` for one queue reads on until
+  the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than
+  the page still lacks, so the token resumes after the last item read and a page is
+  short only behind a longer run of items the caller cannot see. `claim_next` reads
+  past the items it leaves out: its first read is the `CLAIM_NEXT_TIER_PEEK` peek,
+  then up to `CLAIM_NEXT_MAX_PAGES` reads in all, each of `CLAIM_NEXT_SCAN_PAGE`
+  items after the first, so at most 455 full records per queue, for every queue the
+  caller works. A queue whose oldest items are in scope costs
+  the one peek read; the latency of the worst case (many queues, each behind a long
+  out-of-scope backlog) has not been measured; reading those pages on a projection and
+  loading only the candidates would cut what it reads. `QueueDirectory.in_scope` is for a
   queue reference, which has no profile, never for an item. `get_my_queues` applies
   the same decision to every count: for a scoped caller, a queue's depth, unclaimed
   and claimed counts, its oldest enqueue time, and the caller's own `claimedByMe` and
@@ -864,7 +879,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   one adds the set to their `allowedTestSets`. `claimTestSetDocument` is
   `assign(..., only_if_unassigned=True)`: it fails `ALREADY_CLAIMED` or
   `ALREADY_REVIEWED` instead of overriding. While a document is assigned,
-  it carries `OwnerPK=RT#<annotator>`, so My Work › Tasks is one `OwnerIndex`
+  it carries `OwnerPK=RT#<annotator>`, so Home › Tasks is one `OwnerIndex`
   Query, and `SweepPK=TS` at the set's time limit for the reminder. When every
   section is reviewed, `complete_section_review` ends the assignment.
   `releaseTestSetDocument` (`unassign`) hands the document back (Release): the
@@ -886,7 +901,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `getAnnotationQueue` returns the summaries written so far with
   `summaryStatus: BUILDING`.
 - **The Test Studio queue list** is `listTestSetQueues` (every set for an Admin in
-  Review Management, only the sets listing the caller for an Annotator in My Work ›
+  Review Management, only the sets listing the caller for an Annotator in Home ›
   Queues): one DynamoDB read
   of the sets' metadata items, with the counts the build, assignments and reviews
   keep there (`fileCount`, `QueueReviewedDocs`, `QueueAssignedDocs` via
@@ -1258,7 +1273,9 @@ holds the lock or while the DocumentQueue holds at least half of
 low on time. A legacy resubmit carries `ResubmitIdempotencyToken = rsb-sha256(jobId|key)`,
 which `queue_processor` uses only to name the execution, so a retried step starts no
 second run. A dead-lettered job message, or a step that fails on its last receive,
-marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`.
+marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`. A
+step that defers because another job holds the lock records a heartbeat, so a job
+waiting its turn does not read as stalled.
 The requester's scope is snapshotted at submission and intersected with their current
 scope once per step, looked up with the address as issued (`RequesterIssuedEmail`) and
 the recorded sub; a by-profile job whose profile leaves the scope fails
@@ -1273,12 +1290,15 @@ The worker reads the status before each page and stops, releasing the lock, so a
 the page in progress is still skipped. Its start, finish and fail writes are
 conditional on the job still being active, so a cancel is never overwritten.
 `delete_job` deletes a finished job's `META` (conditional on a final status), its two
-list entries, every chunk and result row (paginated), its request-id row, and the lock
-if the job still holds it; an active job is refused (`JOB_ACTIVE`). `META` goes first,
-and every counter and progress write is conditional on it, so a worker
-still finishing the page of a cancelled job writes no header back: its next write
-fails, it removes the result row it had just put, releases the lock and stops. A step
-that finds `META` gone also releases the lock.
+list entries, every chunk and result row (paginated), and its request-id row; an
+active job is refused (`JOB_ACTIVE`). It also releases the one-running-job lock,
+conditional on this job id, so it frees the lock only if this job still holds it (a
+cancelled job holds it until its worker next runs). `META` goes first, and every
+counter and progress write is conditional on it, so a worker still finishing the page
+of a cancelled job writes no header back: its next result write fails, it takes back
+the result row it had just put, raises `BulkJobGone`, releases the lock and stops, so
+at most one more document is skipped after the delete. A worker woken for a deleted
+job releases the lock too.
 
 Job ids are random for every submission. A `clientRequestId` maps to the job it created
 through the request-id row, so the same request sent again returns that job while it

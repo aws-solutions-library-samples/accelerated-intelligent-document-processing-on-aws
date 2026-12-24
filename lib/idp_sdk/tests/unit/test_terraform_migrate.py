@@ -917,6 +917,110 @@ class TestRetention:
         # the current objects alone are fine (10 days, 365-day rule)
         assert row["expiryDays"] == 365 and row["oldestObjectAgeDays"] in (10, 11)
 
+    #: The 0.7.0 module's second rule on the working and discovery buckets: staged
+    #: Lambda-hook files expire after a day, and nothing else does.
+    LAMBDAHOOK_RULE = (
+        "    filter {}\n  }\n"
+        "  rule {\n"
+        "    filter {\n"
+        '      prefix = "temp/lambdahook/"\n'
+        "    }\n"
+        "    expiration {\n      days = 1\n    }\n"
+        "    noncurrent_version_expiration {\n      noncurrent_days = 1\n    }\n"
+        '    id     = "DeleteLambdaHookStagedFiles"\n'
+        '    status = "Enabled"\n'
+        "  }\n}\n"
+    )
+
+    def working_with_lambdahook_rule(self, tmp_path):
+        return module_copy(
+            tmp_path,
+            replace=[
+                (
+                    "      days = var.log_retention_days\n    }\n"
+                    "    noncurrent_version_expiration {\n"
+                    "      noncurrent_days = var.log_retention_days\n    }\n"
+                    "    abort_incomplete_multipart_upload {\n"
+                    "      days_after_initiation = 1\n    }\n"
+                    '    id = "DeleteAfterNDays"\n    status = "Enabled"\n'
+                    "    filter {}\n  }\n}\n",
+                    "      days = var.log_retention_days\n    }\n"
+                    "    noncurrent_version_expiration {\n"
+                    "      noncurrent_days = var.log_retention_days\n    }\n"
+                    "    abort_incomplete_multipart_upload {\n"
+                    "      days_after_initiation = 1\n    }\n"
+                    '    id = "DeleteAfterNDays"\n    status = "Enabled"\n'
+                    + self.LAMBDAHOOK_RULE,
+                )
+            ],
+        )
+
+    def test_a_prefix_scoped_rule_covers_only_its_prefix(self, tmp_path):
+        """A deployment older than a day is not flagged for the 1-day rule on
+        `temp/lambdahook/`: only objects under that prefix expire after a day."""
+        mod = self.working_with_lambdahook_rule(tmp_path)
+        bucket = "oldidp-working-i2pfi4o2"
+        self.s3.put_object(Bucket=bucket, Key="pages/1.json", Body=b"x")
+        rows, findings, _ = self.check(days_later=10, mod=mod)
+        assert [f for f in findings if "working_bucket" in f] == []
+        row = self.row(rows, "working_bucket")
+        assert (row["expiryDays"], row["ok"]) == (30, True)
+        assert row["prefixRules"] == [
+            {
+                "prefix": "temp/lambdahook/",
+                "expiryDays": 1,
+                "oldestObjectAgeDays": None,
+                "noncurrentExpiryDays": 1,
+                "oldestNoncurrentAgeDays": None,
+            }
+        ]
+        assert (
+            "current objects under `temp/lambdahook/` (ListObjectsV2): none"
+            in (row["checked"])
+        )
+
+    def test_an_old_object_under_the_prefix_is_still_a_finding(self, tmp_path):
+        mod = self.working_with_lambdahook_rule(tmp_path)
+        bucket = "oldidp-working-i2pfi4o2"
+        self.s3.put_object(Bucket=bucket, Key="temp/lambdahook/x.json", Body=b"x")
+        rows, findings, _ = self.check(days_later=10, mod=mod)
+        mine = [f for f in findings if "working_bucket" in f]
+        assert len(mine) == 1
+        assert "oldest object under `temp/lambdahook/`" in mine[0]
+        assert "after 1 days" in mine[0] and "fixed in the module" in mine[0]
+        assert self.row(rows, "working_bucket")["ok"] is False
+
+    @pytest.mark.parametrize(
+        "filter_body",
+        [
+            "      prefix = local.hook_prefix\n",
+            '      and {\n        prefix = "a/"\n        prefix = "b/"\n      }\n',
+            '      tag {\n        key = "k"\n        value = "v"\n      }\n',
+        ],
+        ids=["expression", "two-prefixes", "tag-only"],
+    )
+    def test_a_filter_it_cannot_scope_counts_for_the_whole_bucket(
+        self, tmp_path, filter_body
+    ):
+        mod = module_copy(
+            tmp_path,
+            replace=[
+                (
+                    "  bucket = aws_s3_bucket.working_bucket.id\n",
+                    "  bucket = aws_s3_bucket.working_bucket.id\n"
+                    "  rule {\n    filter {\n" + filter_body + "    }\n"
+                    "    expiration {\n      days = 2\n    }\n  }\n",
+                )
+            ],
+        )
+        self.s3.put_object(
+            Bucket="oldidp-working-i2pfi4o2", Key="pages/1.json", Body=b"x"
+        )
+        rows, findings, _ = self.check(days_later=10, mod=mod)
+        row = self.row(rows, "working_bucket")
+        assert row["expiryDays"] == 2 and row["prefixRules"] == []
+        assert any("expires objects after 2 days" in f for f in findings)
+
     def test_a_delete_marker_dates_the_version_it_hides(self):
         s3 = boto3.client("s3", region_name=REGION)
         s3.create_bucket(
@@ -945,6 +1049,7 @@ class FakeRunner:
     state_lists: dict = {}
     plan_json: dict = {}
     pulled: dict = {}
+    after_apply: dict = {}  # directory -> the state an apply leaves
 
     def __init__(self, binary, directory):
         self.directory = Path(directory)
@@ -966,6 +1071,11 @@ class FakeRunner:
 
     def apply_plan(self, plan_file):
         FakeRunner.calls.append(("apply", self.directory))
+        if self.directory in FakeRunner.after_apply:
+            FakeRunner.pulled[self.directory] = FakeRunner.after_apply[self.directory]
+
+    def state_pull(self):
+        return FakeRunner.pulled.get(self.directory, {})
 
     def state_list(self):
         return FakeRunner.state_lists.get(self.directory, [])
@@ -985,7 +1095,8 @@ def fake_tf(monkeypatch):
         FakeRunner.state_lists,
         FakeRunner.plan_json,
         FakeRunner.pulled,
-    ) = [], {}, {}, {}
+        FakeRunner.after_apply,
+    ) = [], {}, {}, {}, {}
     monkeypatch.setattr(tf, "TerraformRunner", FakeRunner)
     return FakeRunner
 
@@ -2156,6 +2267,352 @@ class TestApplyOperation:
 # ---------------------------------------------------------------------------
 
 LINEAGE = "00000000-0000-0000-0000-00000000abcd"
+
+
+# ---------------------------------------------------------------------------
+# remove-mcp
+# ---------------------------------------------------------------------------
+
+MCP = "module.genai_idp_accelerator.module.mcp_integration[0]"
+API = "module.genai_idp_accelerator.module.processing_environment_api[0]"
+GATEWAY_ID = "oldidp-api-analytics-gateway-abcdefghij"
+
+
+def with_mcp(state=None):
+    """The old state with upstream's MCP integration, as `enable_mcp = true`
+    deploys it: the gateway stack, the resource server and a function."""
+    state = state or old_state()
+    add_resource(
+        state,
+        "aws_cloudformation_stack",
+        "agentcore_gateway",
+        {
+            "id": "arn:aws:cloudformation:us-west-2:" + "1" * 12 + ":stack/g/x",
+            "name": "oldidp-api-agentcore-gateway",
+            "outputs": {"GatewayId": GATEWAY_ID},
+        },
+        module_path=MCP,
+    )
+    add_resource(
+        state,
+        "aws_cognito_resource_server",
+        "mcp",
+        {"user_pool_id": POOL, "identifier": tm.MCP_RESOURCE_SERVER},
+        module_path=MCP,
+    )
+    add_resource(
+        state,
+        "aws_lambda_function",
+        "agentcore_mcp_handler",
+        {"function_name": "h"},
+        module_path=MCP,
+    )
+    return state
+
+
+def destroy_change(address, tf_type, actions=("delete",)):
+    return {"address": address, "type": tf_type, "change": {"actions": list(actions)}}
+
+
+#: The targeted destroy the live run planned, by type: inside the MCP module, and
+#: the old API that depends on it.
+LIVE_MCP_DESTROY = {
+    "resource_changes": [
+        destroy_change(
+            f"{MCP}.aws_cloudformation_stack.agentcore_gateway[0]",
+            "aws_cloudformation_stack",
+        ),
+        destroy_change(
+            f"{MCP}.aws_cognito_resource_server.mcp[0]", "aws_cognito_resource_server"
+        ),
+        destroy_change(
+            f"{MCP}.aws_cognito_user_pool_client.mcp_client[0]",
+            "aws_cognito_user_pool_client",
+        ),
+        destroy_change(
+            f"{MCP}.null_resource.build_agentcore_gateway_manager[0]", "null_resource"
+        ),
+        destroy_change(f"{API}.aws_api_gateway_stage.api", "aws_api_gateway_stage"),
+        destroy_change(
+            f"{API}.aws_lambda_function.http_api_dispatcher", "aws_lambda_function"
+        ),
+        destroy_change(
+            f"{API}.aws_ssm_parameter.http_api_field_function_map", "aws_ssm_parameter"
+        ),
+        destroy_change(f"{API}.time_sleep.wait_for_iam_propagation", "time_sleep"),
+    ]
+}
+
+
+class TestRemoveMcpChecks:
+    def test_the_mcp_module_is_found_at_any_depth(self):
+        assert tm.mcp_modules(with_mcp()) == [MCP]
+        assert tm.mcp_modules(old_state()) == []
+
+    def test_the_gateway_and_resource_server_are_read_from_the_state(self):
+        parts = tm.mcp_parts(with_mcp(), [MCP])
+        assert parts.gateway_ids == [GATEWAY_ID]
+        assert parts.resource_servers == [(POOL, tm.MCP_RESOURCE_SERVER)]
+
+    def test_the_live_runs_destroy_is_allowed(self):
+        problems, deleted, outside = tm.mcp_destroy_problems(LIVE_MCP_DESTROY, [MCP])
+        assert problems == []
+        assert len(deleted) == 8 and len(outside) == 4
+        assert all(a.startswith(API) for a in outside)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            destroy_change(
+                f"{API}.aws_dynamodb_table.tracking_table", "aws_dynamodb_table"
+            ),
+            destroy_change(
+                f"{API}.aws_cloudformation_stack.w2_dataset[0]",
+                "aws_cloudformation_stack",
+            ),
+            destroy_change(
+                f"{API}.aws_cognito_resource_server.other",
+                "aws_cognito_resource_server",
+            ),
+            destroy_change(
+                f"{MCP}.aws_lambda_function.h",
+                "aws_lambda_function",
+                actions=("create",),
+            ),
+        ],
+        ids=["table", "stack-outside", "resource-server-outside", "not-a-delete"],
+    )
+    def test_anything_else_is_refused(self, change):
+        plan = {"resource_changes": LIVE_MCP_DESTROY["resource_changes"] + [change]}
+        problems, _, _ = tm.mcp_destroy_problems(plan, [MCP])
+        assert len(problems) == 1 and change["address"] in problems[0]
+
+    @pytest.mark.parametrize(
+        "tf_type", sorted(tm.MCP_IN_FLIGHT_TYPES), ids=sorted(tm.MCP_IN_FLIGHT_TYPES)
+    )
+    def test_processing_resources_outside_the_mcp_module_are_refused(self, tf_type):
+        """The step runs before the freeze, so a queue, state machine, event rule
+        or event source mapping it destroyed could drop documents in flight, though
+        the migration recreates each type later."""
+        change = destroy_change(f"{API}.{tf_type}.x", tf_type)
+        plan = {"resource_changes": LIVE_MCP_DESTROY["resource_changes"] + [change]}
+        problems, _, _ = tm.mcp_destroy_problems(plan, [MCP])
+        assert len(problems) == 1 and "work in flight" in problems[0]
+        assert tf_type in tm.RECREATE_SAFE_TYPES or tf_type == "aws_sqs_queue_policy"
+
+    def test_a_plan_that_deletes_nothing_is_refused(self):
+        problems, _, _ = tm.mcp_destroy_problems({"resource_changes": []}, [MCP])
+        assert problems == ["the targeted destroy deletes nothing"]
+
+    def test_plan_refuses_the_mcp_integration_and_names_remove_mcp(self):
+        with pytest.raises(IDPConfigurationError, match="remove-mcp") as e:
+            build(with_mcp())
+        # Both the stack and the resource server, which `plan` would otherwise
+        # keep in the adopted pool, where it collides with the new deployment's.
+        assert "aws_cloudformation_stack.agentcore_gateway" in str(e.value)
+        assert "aws_cognito_resource_server.mcp" in str(e.value)
+
+
+def _client_error(code):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": code}}, "Op")
+
+
+class TestRemoveMcp:
+    def _setup(
+        self, tmp_path, fake_tf, monkeypatch, gateway_left=False, server_left=False
+    ):
+        from unittest.mock import MagicMock
+
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        old = (tmp_path / "old").resolve()
+        old.mkdir()
+        fake_tf.pulled[old] = with_mcp()
+        fake_tf.after_apply[old] = old_state()
+        fake_tf.plan_json = LIVE_MCP_DESTROY
+        agentcore, cognito = MagicMock(), MagicMock()
+        if not gateway_left:
+            agentcore.get_gateway.side_effect = _client_error(
+                "ResourceNotFoundException"
+            )
+        if not server_left:
+            cognito.describe_resource_server.side_effect = _client_error(
+                "ResourceNotFoundException"
+            )
+        op = migration()
+        sts = MagicMock()
+        sts.get_caller_identity.return_value = {"Account": "1" * 12}
+        clients = {
+            "bedrock-agentcore-control": agentcore,
+            "cognito-idp": cognito,
+            "sts": sts,
+        }
+        monkeypatch.setattr(op, "_boto", lambda service: clients[service])
+        return old, op, agentcore
+
+    def test_a_dry_run_plans_and_checks_but_applies_nothing(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch)
+        result = op.remove_mcp(str(old))
+        assert result.ok is True and result.applied is False
+        planned = next(c for c in fake_tf.calls if c[0] == "run")
+        assert planned[2:5] == ("plan", "-destroy", "-input=false")
+        assert planned[-1] == f"-target={MCP}"
+        assert not [c for c in fake_tf.calls if c[0] == "apply"]
+        assert len(result.changes) == 8
+        assert "old web UI has no API" in result.notes[0]
+        # The note names what it destroys outside the module, by address and type.
+        assert f"{API}.aws_lambda_function.http_api_dispatcher" in result.notes[0]
+        assert "aws_ssm_parameter" in result.notes[0]
+
+    def test_apply_backs_up_applies_and_checks_the_gateway_is_gone(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is True and result.applied is True, result.findings
+        assert [c[0] for c in fake_tf.calls].count("apply") == 1
+        agentcore.get_gateway.assert_called_once_with(gatewayIdentifier=GATEWAY_ID)
+        backup = Path(result.backup_path)
+        assert tm.mcp_modules(json.loads(backup.read_text())) == [MCP]
+        assert oct(backup.stat().st_mode & 0o777) == "0o600"
+        # Outside the old root, which is usually a git checkout.
+        assert (tmp_path / "home" / ".idp-cli" / "terraform-backups") in backup.parents
+        assert list(old.iterdir()) == []
+        assert "state pull > ../old-idp.tfstate" in result.notes[-1]
+
+    def test_a_gateway_the_stack_left_behind_is_a_finding(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch, gateway_left=True)
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False
+        assert len(result.findings) == 1 and GATEWAY_ID in result.findings[0]
+        assert "delete-gateway" in result.findings[0]
+
+    def test_credentials_for_another_account_check_nothing_and_say_so(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """In another account every lookup answers not-found, which would read as
+        deleted, so the check is not run there and the result says why."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        op._boto("sts").get_caller_identity.return_value = {"Account": "2" * 12}
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and len(result.findings) == 1
+        assert "was not checked" in result.findings[0]
+        # A re-run finds nothing left to destroy, so the finding names the lookups.
+        assert f"get-gateway --gateway-identifier {GATEWAY_ID}" in result.findings[0]
+        assert f"--identifier {tm.MCP_RESOURCE_SERVER}" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
+
+    def test_no_recorded_stack_arn_checks_nothing_and_says_so(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """Without the stack's ARN the account cannot be confirmed, and a lookup in
+        another account answers not-found, so nothing is looked up."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                del res["instances"][0]["attributes"]["id"]
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "was not checked" in result.findings[0]
+        assert "does not record" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
+
+    def test_a_stack_id_that_is_not_an_arn_checks_nothing(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """Reached after the destroy has applied, so it must report, not raise."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                res["instances"][0]["attributes"]["id"] = "not-an-arn"
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "an unreadable stack id" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+
+    def test_a_user_pool_in_another_region_checks_nothing(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cognito_resource_server":
+                res["instances"][0]["attributes"]["user_pool_id"] = "eu-west-1_X"
+        fake_tf.pulled[old] = state
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and "eu-west-1" in result.findings[0]
+        op._boto("cognito-idp").describe_resource_server.assert_not_called()
+
+    def test_a_gateway_stack_with_no_recorded_id_is_a_finding(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        """With no GatewayId output the gateway cannot be looked up, which is the
+        case the check exists for, so the result says so instead of passing."""
+        old, op, agentcore = self._setup(tmp_path, fake_tf, monkeypatch)
+        state = with_mcp()
+        for res in state["resources"]:
+            if res["type"] == "aws_cloudformation_stack":
+                res["instances"][0]["attributes"]["outputs"] = {}
+        fake_tf.pulled[old] = state
+        dry = op.remove_mcp(str(old))
+        assert any("list-gateways" in n for n in dry.notes)
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False
+        assert len(result.findings) == 1 and "list-gateways" in result.findings[0]
+        agentcore.get_gateway.assert_not_called()
+
+    def test_an_unreadable_resource_server_is_a_finding_not_a_crash(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch, server_left=True)
+        cognito = op._boto("cognito-idp")
+        cognito.describe_resource_server.side_effect = _client_error(
+            "AccessDeniedException"
+        )
+        result = op.remove_mcp(str(old), apply=True)
+        assert (
+            result.ok is False
+            and "cannot read the resource server" in (result.findings[0])
+        )
+
+    def test_a_resource_server_left_in_the_pool_is_a_finding(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch, server_left=True)
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False
+        assert tm.MCP_RESOURCE_SERVER in result.findings[0]
+
+    def test_a_plan_reaching_a_table_is_refused_and_not_applied(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch)
+        fake_tf.plan_json = {
+            "resource_changes": LIVE_MCP_DESTROY["resource_changes"]
+            + [destroy_change(f"{API}.aws_dynamodb_table.t", "aws_dynamodb_table")]
+        }
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is False and result.applied is False
+        assert not [c for c in fake_tf.calls if c[0] == "apply"]
+        assert result.backup_path is None
+
+    def test_a_state_without_mcp_has_nothing_to_do(
+        self, tmp_path, fake_tf, monkeypatch
+    ):
+        old, op, _ = self._setup(tmp_path, fake_tf, monkeypatch)
+        fake_tf.pulled[old] = old_state()
+        result = op.remove_mcp(str(old), apply=True)
+        assert result.ok is True and result.applied is False
+        assert fake_tf.calls == []
 
 
 class TestDetach:

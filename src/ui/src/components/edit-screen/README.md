@@ -160,6 +160,50 @@ none: the server decides where the run starts, and
   (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
   saved as the reviewer types.
 
+## List items and missing fields (Test Studio)
+
+`EditEditor.structureEdits` (SectionEditor's `structureEdits`) turns on **Add item**,
+the per-item remove button and **Add field** in the Visual Editor. Only the Test Studio
+model sets it: annotation builds ground truth, while a Production review and the direct
+edit correct the values a run extracted, so their editors keep only the value controls
+(and the JSON Editor tab). `document-edit.test.tsx` and `production-item-edit.test.tsx`
+pin that they do not set it.
+
+- **The schema.** The editor finds the open section's class in `mergedConfig`
+  (`findClassSchema` in
+  [`../common/structure-edits.ts`](../common/structure-edits.ts), which the field
+  renderer also imports) and hands the field renderer a `StructureEditing`: the schema
+  and the four operations. The renderer asks `listEditing`, `missingFields` and
+  `nullFillKind` what to offer at each path and calls the operations; the editor
+  applies them to the working copy with the pure functions of the same file. Where the
+  schema does not describe a list's items or an object's fields, nothing is offered
+  there. The controls are hidden read-only, under a Show Fields filter, while
+  comparing with a baseline and while real values are shown.
+- **Explainability follows the row.** `removeListItem` removes the item's entry from
+  `explainability_info` too, which is positional; an added item has no entry, and
+  `addField` and `fillNull` remove any entry at the path they fill.
+- **Types.** The input of an empty field stores text, so before saving
+  `coerceFilledValues` turns text into a number or boolean where the schema types the
+  field so and the text reads as one, but only in values the controls created and in
+  fields that were empty when loaded. The editor keeps the created paths in a ref,
+  moved up by `shiftCreated` as items above them are removed, and the removals
+  themselves, re-based by `shiftRemovals` when an item of an outer list goes, so a
+  value is compared with where its row was when loaded (`loadedIndexOf`, which the
+  edited-field set the renderer gets uses too, so rows that moved up are not shown as
+  edits); it clears both on load, discard, save and any change made in the JSON Editor
+  tab. A structure edit also sets Show Fields back to all fields: the controls are
+  offered under a filter only on a section with no fields, and the first value added
+  would otherwise hide them.
+- **Notes.** While a Show Fields filter hides the controls, or the section's class
+  schema cannot be read (the labelling profile is loading, out of the user's
+  `allowedConfigVersions`, or lacks the class), a line in the Visual Editor says so.
+- **The save check.** Before `onSave`, `introducedViolations` compares the working copy
+  with the section as loaded and refuses the save (the editor's error alert, nothing
+  sent) when the edits introduced a `minItems`, `maxItems` or `required` violation,
+  counted per path with list indices dropped so a removed row does not move an existing
+  violation into a "new" one. The server does not check labels against the schema; the
+  resolvers store the section as sent, as before.
+
 ## Questionnaires and what a queue shows
 
 A Production item's queue can have a questionnaire and can show less than the editor
