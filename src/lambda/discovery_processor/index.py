@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Optional
 import boto3
 import requests
+from botocore.exceptions import ClientError
 from aws_requests_auth.aws_auth import AWSRequestsAuth
 from idp_common.config.configuration_manager import ConfigurationValidationError
 from idp_common.config.hook_only import HookOnlyFeatureRefused
@@ -705,6 +706,13 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
         return False
 
 
+def _row_was_deleted(error):
+    """Whether a conditional status write failed because the job row is gone."""
+    return isinstance(error, ClientError) and (
+        error.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException'
+    )
+
+
 def update_job_status_direct(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Fallback method to update discovery job status directly in DynamoDB.
@@ -752,16 +760,22 @@ def update_job_status_direct(job_id, status, error_message=None, discovered_clas
             update_expression += ", warnings = :warnings"
             expression_attribute_values[':warnings'] = warnings
 
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
         table.update_item(
             Key={'jobId': job_id},
             UpdateExpression=update_expression,
             ExpressionAttributeNames=expression_attribute_names,
-            ExpressionAttributeValues=expression_attribute_values
+            ExpressionAttributeValues=expression_attribute_values,
+            ConditionExpression='attribute_exists(jobId)'
         )
 
         logger.info(f"Updated job {job_id} status to {status} (direct DynamoDB)")
 
     except Exception as e:
+        if _row_was_deleted(e):
+            logger.info(f"Job {job_id} was deleted; status {status} not written")
+            return
         logger.error(f"Error updating job status directly: {str(e)}")
         # Don't fail the processing if status update fails
 

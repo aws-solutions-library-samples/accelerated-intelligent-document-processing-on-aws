@@ -48,6 +48,12 @@ def _meta(env, job_id):
     return env.jobs.get(job_id)
 
 
+def _rows(env, job_id):
+    return env.jobs.client.query(
+        "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 1000, None
+    )["Items"]
+
+
 @pytest.mark.unit
 class TestWorkerStep:
     def test_a_selected_job_runs_to_completion_across_pages(self, env):
@@ -348,11 +354,75 @@ class TestDelete:
         assert env.service.get_job(REV, job_id) is None
         assert env.service.list_jobs(REV).jobs == []
         assert env.service.list_jobs(ADMIN).jobs == []
-        # Its result rows remain only until they expire, unreachable without META.
-        rows = env.jobs.client.query(
-            "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 100, None
-        )["Items"]
-        assert rows and all(r.get("ExpiresAfter") for r in rows)
+        assert _rows(env, job_id) == []
+
+    def test_deleting_removes_every_result_and_chunk_row(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        env.service.run_job_step(job_id, wake, PLENTY)
+        assert len(_rows(env, job_id)) > 30  # results and chunks
+        assert env.service.delete_job(REV, job_id) is True
+        assert _rows(env, job_id) == []
+
+    def test_a_reused_request_id_after_delete_processes_every_document(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        request = BulkSkipRequest(
+            mode="SELECTED",
+            object_keys=keys,
+            reason=REASON,
+            client_request_id="req-1",
+        )
+        first = env.service.submit(REV, request)
+        env.service.run_job_step(first.job_id, env.sent[-1][1], PLENTY)
+        assert env.service.submit(REV, request).job_id == first.job_id
+        assert env.service.delete_job(REV, first.job_id) is True
+        for k in keys:
+            env.doc(k, HITLStatus="Review Pending")
+        second = env.service.submit(REV, request)
+        env.service.run_job_step(second.job_id, env.sent[-1][1], PLENTY)
+        page = env.service.get_job(REV, second.job_id)
+        assert page.job.status is JobStatus.SUCCEEDED
+        assert page.job.processed == 7
+        assert {r.object_key for r in page.results} == set(keys)
+        assert all(env.status(k) == "Review Skipped" for k in keys)
+
+    def test_cancel_then_delete_of_a_running_job_frees_the_lock(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        left = iter([800.0, 10.0])
+        assert env.service.run_job_step(job_id, wake, lambda: next(left)) == 0
+        assert not env.jobs.acquire_lock("brj-" + "5" * 24, 0)  # held by the job
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+        assert env.jobs.acquire_lock("brj-" + "5" * 24, 0)
+
+    def test_a_worker_whose_job_is_gone_frees_the_lock(self, env):
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        left = iter([800.0, 10.0])
+        assert env.service.run_job_step(job_id, wake, lambda: next(left)) == 0
+        env.jobs.client.delete_item(rkeys.bulk_job_key(job_id))
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
+
+    def test_a_delete_during_a_running_page_writes_nothing_back(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+        calls = []
+
+        def delete_midway(*a, **kw):
+            calls.append(a)
+            if len(calls) == 3:
+                env.service.cancel_job(REV, job_id)
+                assert env.service.delete_job(REV, job_id) is True
+            return real(*a, **kw)
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_midway):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert len(calls) == 3  # the worker stopped at the first write after it
+        assert env.jobs.get(job_id) is None
+        assert _rows(env, job_id) == []
+        assert env.jobs.acquire_lock("brj-" + "7" * 24, 0)
 
     def test_a_cancelled_job_can_be_deleted(self, env):
         job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])

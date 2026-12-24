@@ -2035,9 +2035,13 @@ class ConfigurationManager:
             version: Version to activate
 
         Raises:
-            ValueError: If version doesn't exist
+            ValueError: If version doesn't exist, or is a reserved name
             ClientError: If DynamoDB operation fails
         """
+        if version in RESERVED_VERSION_NAMES:
+            raise ValueError(
+                f"'{version}' is a reserved name, not a configuration profile"
+            )
         try:
             # Verify the version exists
             response = self.table.get_item(
@@ -2509,6 +2513,10 @@ class ConfigurationManager:
             if config_type == CONFIG_TYPE_CONFIG:
                 if version is None:
                     raise ValueError("Version is required for Config type")
+                if version in RESERVED_VERSION_NAMES:
+                    raise ValueError(
+                        f"'{version}' is a reserved name, not a configuration profile"
+                    )
 
                 # Prevent deletion of default version
                 if version.lower() == DEFAULT_VERSION.lower():

@@ -36,7 +36,8 @@ Base table (``PK`` / ``SK``):
   selected-mode key chunks; ``R#<sha256(objectKey)[:32]>`` its per-document results.
 * ``BRJOBS#U#<reviewerKey>`` and ``BRJOBS#ALL`` / ``<createdAt>#<jobId>``: the
   requester's and the all-jobs (Admin) job lists. ``BRJOB#ACTIVE`` / ``LOCK``: the
-  one-running-job lock. None of these rows carries a GSI key.
+  one-running-job lock. ``BRJOB#REQ#<sha256(reviewerKey|clientRequestId)[:32]>`` /
+  ``REQ``: the job a request id created. None of these rows carries a GSI key.
 * ``TSDOC#<testSetId>`` / ``D#<objectKey>``: a Test Studio document's summary
   (labels, alerts, classes) and assignment; its content stays in S3. Each section
   draft is a top-level ``Draft#<sectionId>`` map on it (``Revision``, ``S3Key``,
@@ -362,6 +363,7 @@ def position_value(
 # ------------------------------------------------------------- bulk review jobs
 
 BULK_META_SK = "META"
+BULK_REQUEST_SK = "REQ"
 BULK_LOCK_KEY = {"PK": "BRJOB#ACTIVE", "SK": "LOCK"}
 BULK_ALL_INDEX_PK = "BRJOBS#ALL"
 BULK_JOB_ID_RE = re.compile(r"^brj-[0-9a-f]{24}$")
@@ -391,12 +393,20 @@ def bulk_index_sk(created_at: str, job_id: str) -> str:
     return f"{created_at}#{job_id}"
 
 
-def new_bulk_job_id(reviewer_key: str, client_request_id: Optional[str] = None) -> str:
-    """``brj-<24 hex>``: derived from the request id when given (idempotent
-    submission), random otherwise."""
-    if client_request_id:
-        digest = hashlib.sha256(
-            f"{reviewer_key}|{client_request_id}".encode("utf-8")
-        ).hexdigest()
-        return "brj-" + digest[:24]
+def new_bulk_job_id() -> str:
+    """``brj-<24 hex>``, random for every submission.
+
+    Never derived from the request: a job's rows are keyed by its id, so an id that
+    a later submission could reproduce would let that submission find rows left by
+    an earlier job of the same id. Idempotent submission goes through
+    :func:`bulk_request_key` instead."""
     return "brj-" + secrets.token_hex(12)
+
+
+def bulk_request_key(reviewer_key: str, client_request_id: str) -> dict[str, str]:
+    """The row recording which job a requester's ``clientRequestId`` created, so
+    the same request sent again returns that job rather than starting another."""
+    digest = hashlib.sha256(
+        f"{reviewer_key}|{client_request_id}".encode("utf-8")
+    ).hexdigest()
+    return {"PK": f"BRJOB#REQ#{digest[:32]}", "SK": BULK_REQUEST_SK}

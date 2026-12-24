@@ -1248,6 +1248,7 @@ Rows in this table, none with a GSI key:
 | `BRJOB#<jobId>` | `R#<sha256(objectKey)[:32]>` | One document's outcome, put once (`attribute_not_exists(SK)`); the counters move only when the put succeeds |
 | `BRJOBS#U#<reviewerKey>`, `BRJOBS#ALL` | `<createdAt>#<jobId>` | The requester's and the all-jobs (Admin) lists |
 | `BRJOB#ACTIVE` | `LOCK` | The one-running-job lock, with a lease |
+| `BRJOB#REQ#<sha256(reviewerKey\|clientRequestId)[:32]>` | `REQ` | The job a requester's `clientRequestId` created, so the same request sent again returns that job |
 
 A request at or under the inline limit runs in the resolver and is recorded as a
 `SYNC` job; a larger one is an `ASYNC` job advanced by `BulkReviewWorkerFunction` from
@@ -1271,10 +1272,18 @@ reliably; submitting it again records a job that can.
 The worker reads the status before each page and stops, releasing the lock, so at most
 the page in progress is still skipped. Its start, finish and fail writes are
 conditional on the job still being active, so a cancel is never overwritten.
-`delete_job` deletes a finished job's `META` (conditional on a final status) and its two
-list entries; an active job is refused (`JOB_ACTIVE`). The chunk and result rows are
-unreachable without `META` and expire with it (`ExpiresAfter`), so a job of any size is
-deleted in a bounded number of writes.
+`delete_job` deletes a finished job's `META` (conditional on a final status), its two
+list entries, every chunk and result row (paginated), its request-id row, and the lock
+if the job still holds it; an active job is refused (`JOB_ACTIVE`). `META` goes first,
+and the counter writes and every progress write are conditional on it, so a worker
+still finishing the page of a cancelled job writes no header back: its next write
+fails, it removes the result row it had just put, releases the lock and stops. A step
+that finds `META` gone also releases the lock.
+
+Job ids are random for every submission. A `clientRequestId` maps to the job it created
+through the request-id row, so the same request sent again returns that job while it
+exists; after the job is deleted the same `clientRequestId` starts a new job with no
+rows of the old one.
 
 ## Send to review
 

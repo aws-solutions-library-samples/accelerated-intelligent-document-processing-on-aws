@@ -37,6 +37,14 @@ SPDX-License-Identifier: MIT-0
 
 - **Lambda compute is priced at the arm64 rate.** Every function has been arm64 since 0.7.0, but the default pricing still priced `lambda/duration` at the x86_64 rate of $0.0000166667 per GB-second, so the Lambda compute in document cost estimates and the reporting database was about 25% too high. It now uses the arm64 `us-east-1` list price, $0.0000133334 per GB-second; the request price, the same on both architectures, is unchanged. `idp-cli` timing statistics use the same rate. A stack update replaces the default pricing, so a stack that has never saved the Pricing page gets the new rate with no action. Costs are stamped on reporting rows when they are written, so rows recorded before the update keep the old rate. ⚠️ **Action:** if you have ever saved the Pricing page, your saved table holds the old rate and overrides the default; choose **Restore default price** on the `lambda/duration` `gb_seconds` row and then **Save changes** (or **Restore default (All)** if you have no other custom prices). See [Cost calculator](docs/cost-calculator.md#3-processing-infrastructure).
 
+- **Deleting a bulk Skip All Reviews job removes everything it recorded.** Its document results go with it and the one-job lock is freed even when the job was cancelled while running, so a later job sent with the same `clientRequestId` starts afresh instead of skipping documents the deleted job had recorded.
+
+- **A running discovery job is not deleted, and a deleted one stays deleted.** Delete refuses a discovery job that is still running, and a status update for a job whose record is gone no longer recreates it without its owner, profile or expiry.
+
+- **An upload names a configuration profile that exists.** `uploadDocument` and `uploadSampleDocument` refuse a profile or revision that does not exist, and an upload over an existing document is refused while that document is in a review queue or outside the caller's profile scope.
+
+- **Activating a configuration profile applies the profile-name rules.** `setActiveVersion` refuses the names the configuration table reserves for its own records, as saving a profile does.
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.
