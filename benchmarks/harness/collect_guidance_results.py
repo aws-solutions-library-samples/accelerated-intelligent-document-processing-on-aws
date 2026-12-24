@@ -946,6 +946,10 @@ BLUEPRINT_STEPS = {
 }
 
 
+#: The cost-breakdown steps Blueprint mode does in the managed service instead.
+BLUEPRINT_REPLACES = frozenset({"OCR", "Classification", "Extraction"})
+
+
 def blueprint_path_error(result: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     """Why a run asked to run Blueprint mode did not, or None when it did (or was
     not asked to).
@@ -970,10 +974,13 @@ def blueprint_path_error(result: dict[str, Any], cfg: dict[str, Any]) -> str | N
     )
     if not pages:
         return f"it billed no {service} pages (step {step})"
+    # Only the steps Blueprint mode replaces: the shared tail (summarization, say)
+    # may call Bedrock in either mode.
     bedrock = sorted(
         s
         for s, items in breakdown.items()
-        if any(str(k).startswith("bedrock/") for k in (items or {}))
+        if s in BLUEPRINT_REPLACES
+        and any(str(k).startswith("bedrock/") for k in (items or {}))
     )
     if bedrock:
         return f"it made Bedrock calls in {', '.join(bedrock)}, as Pipeline mode does"

@@ -713,7 +713,7 @@ pre-deployed test sets whose class of every document is known: four documents of
 the nine OmniAI-OCR-Benchmark formats (by each document's ground-truth class), four
 RealKIE-FCC-Verified invoices and four Fake-W2 forms, 11 classes and 44 documents in
 all, taken in name order so that the same stack gives the same collection. Each file is
-renamed to a hash, so no file name tells the agent its class. It runs discovery once,
+renamed to a hash, so no file name tells the agent its class. It runs discovery
 locally, with the shipped defaults (Cohere Embed v4 embeddings of each first page,
 KMeans with the cluster count chosen by silhouette, Claude Sonnet 4.6 for the analysis
 and the reflection, `min_cluster_size` 2), and scores discovery's own output:
@@ -738,8 +738,9 @@ and the reflection, `min_cluster_size` 2), and scores discovery's own output:
 
 **Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
 `benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
-collection and clustered and named it the same way both times; the figures are from
-the second run, the one the field match above was applied to. Discovery proposed 12
+collection and clustered and named it the same way both times (the file records the
+first run under `earlier_run`); the figures are from the second run, the one the field
+match above was applied to. Discovery proposed 12
 classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
 classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from
 the true set is a split: the four glossaries became two clusters of two, `Glossary` and
@@ -758,7 +759,7 @@ before you rely on discovered classes, and review every proposed schema.
 ## Configurations measured for GitHub issue #1842
 
 [Issue #1842](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1842)
-listed eight configurations customers ask about that had no measurement. Where each
+listed the configurations customers ask about that had no measurement. Where each
 stands:
 
 | Configuration | Where it is measured, or why it is not |

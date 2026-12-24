@@ -347,3 +347,14 @@ def test_an_unknown_blueprint_service_is_refused_not_skipped():
         {"use_aws_blueprints": True, "blueprint_service": "something-else"},
     )
     assert reason and "'something-else' is not one this check knows" in reason
+
+
+def test_a_blueprint_run_may_still_summarize_with_bedrock():
+    """Summarization runs after either branch, so its Bedrock calls are not a sign
+    the run took Pipeline mode."""
+    result = page_breakdown("BDAProject", 81)
+    result["costBreakdown"]["Summarization"] = {
+        "bedrock/m_inputTokens": {"unit": "inputTokens", "value": 100}
+    }
+    cfg = {"use_aws_blueprints": True, "blueprint_service": "bedrock-data-automation"}
+    assert cgr.blueprint_path_error(result, cfg) is None
