@@ -2701,3 +2701,123 @@ def test_an_execution_failure_renders_its_cause_as_before(cause, expected):
     """The rendering the ``ExecutionFailed`` step has always had, now shared with the
     failure a child execution is attributed."""
     assert index._error_with_cause("E", cause) == expected
+
+
+# --------------------------------------------------------------------------- #
+# Failure detail: the processing functions' stack traces are shown to an Admin only
+# --------------------------------------------------------------------------- #
+_TRACE_LINE = 'File "/var/task/index.py", line 216, in handler'
+_LAMBDA_CAUSE = json.dumps(
+    {
+        "errorMessage": "Profile not found",
+        "errorType": "ConfigurationError",
+        "stackTrace": [f"  {_TRACE_LINE}\n"],
+    }
+)
+
+
+def _failed_execution_history():
+    """A Lambda step that fails with a Python error payload, its Catch carrying the
+    cause into the state's output, and the execution failing with the same cause."""
+    caught = json.dumps(
+        {
+            "document": "x",
+            "error": {"Error": "ConfigurationError", "Cause": _LAMBDA_CAUSE},
+        }
+    )
+    return [
+        {
+            "id": 1,
+            "type": "ExecutionStarted",
+            "timestamp": datetime(2024, 1, 1, 10, 0, 0),
+            "executionStartedEventDetails": {"input": "{}"},
+        },
+        {
+            "id": 2,
+            "type": "TaskStateEntered",
+            "timestamp": datetime(2024, 1, 1, 10, 0, 1),
+            "previousEventId": 1,
+            "stateEnteredEventDetails": {"name": "OCRStep", "input": "{}"},
+        },
+        {
+            "id": 3,
+            "type": "TaskFailed",
+            "timestamp": datetime(2024, 1, 1, 10, 0, 2),
+            "previousEventId": 2,
+            "taskFailedEventDetails": {
+                "error": "ConfigurationError",
+                "cause": _LAMBDA_CAUSE,
+            },
+        },
+        {
+            "id": 4,
+            "type": "TaskStateExited",
+            "timestamp": datetime(2024, 1, 1, 10, 0, 3),
+            "previousEventId": 3,
+            "stateExitedEventDetails": {"name": "OCRStep", "output": caught},
+        },
+        {
+            "id": 5,
+            "type": "ExecutionFailed",
+            "timestamp": datetime(2024, 1, 1, 10, 0, 4),
+            "previousEventId": 4,
+            "executionFailedEventDetails": {
+                "error": "ConfigurationError",
+                "cause": _LAMBDA_CAUSE,
+            },
+        },
+    ]
+
+
+@pytest.fixture
+def failed_execution(sfn):
+    sfn.describe_execution.return_value = {
+        **_describe_response(),
+        "status": "FAILED",
+        "output": json.dumps({"Error": "ConfigurationError", "Cause": _LAMBDA_CAUSE}),
+    }
+    sfn.get_execution_history.return_value = {"events": _failed_execution_history()}
+    return sfn
+
+
+@pytest.mark.unit
+class TestStackTraceDetail:
+    @pytest.mark.parametrize(
+        "groups", [["Viewer"], ["Author"], ["Reviewer"], ["Annotator"]]
+    )
+    def test_withheld_from_a_caller_who_is_not_an_admin(
+        self, failed_execution, scoped_caller, groups
+    ):
+        scoped_caller([], store={"doc#acme/statement.pdf": {"PK": "x"}})
+        result = index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        text = json.dumps(result)
+        assert "/var/task" not in text
+        assert "stackTrace" not in text
+        assert "Stack trace:" not in text
+        # The error itself is still shown, so a user can see why it failed.
+        assert "Profile not found" in text
+        failed = [s for s in result["steps"] if s["status"] == "FAILED"]
+        assert failed and all("ConfigurationError" in s["error"] for s in failed)
+
+    def test_shown_to_an_admin(self, failed_execution, scoped_caller):
+        scoped_caller([])
+        result = index.lambda_handler(_event(_execution_arn(), groups=["Admin"]), None)
+        assert "/var/task/index.py" in json.dumps(result)
+
+    @pytest.mark.parametrize(
+        "text,kept",
+        [
+            ("Task timed out: X - " + json.dumps({"stackTrace": ["a"], "m": 1}), "m"),
+            ("plain error", "plain error"),
+            ("E: boom\n\nStack trace:\n  " + _TRACE_LINE, "E: boom"),
+        ],
+    )
+    def test_every_error_shape_loses_its_trace(self, text, kept):
+        out = index.withhold_stack_traces({"error": text})["error"]
+        assert kept in out
+        assert "stackTrace" not in out and _TRACE_LINE not in out
+
+    def test_an_unparseable_trace_is_withheld_not_returned(self):
+        out = index.withhold_stack_traces({"error": 'E: {"stackTrace": [broken'})
+        assert "broken" not in out["error"]
+        assert out["error"].startswith("E")

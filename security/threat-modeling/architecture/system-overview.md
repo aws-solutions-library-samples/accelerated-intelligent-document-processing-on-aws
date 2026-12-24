@@ -424,7 +424,7 @@ operation, the verified caller and the listing's arguments, and accepted for one
 hour.
 
 Beyond the group check, **71** operations verify config-version scope, **11** filter
-their result rows by it, and **26** verify per-object ownership; no Workflow API
+their result rows by it, and **28** verify per-object ownership; no Workflow API
 operation carries any of the three.
 [`scripts/api_rbac_expectations.yaml`](../../../scripts/api_rbac_expectations.yaml)
 is the manifest of record for all of this and is asserted by
