@@ -3087,7 +3087,9 @@ def _reprocess_options(command):
         ),
         click.option("--force", is_flag=True, help="Skip confirmation prompt"),
         click.option(
-            "--monitor", is_flag=True, help="Monitor progress until completion"
+            "--monitor",
+            is_flag=True,
+            help="Monitor the documents this reprocess queued until they finish",
         ),
         click.option(
             "--refresh-interval",
@@ -5114,7 +5116,8 @@ def _monitor_progress(
     client,
     batch_id: Optional[str],
     refresh_interval: int,
-    # Legacy keyword arguments kept for backward-compat callers not yet migrated
+    # stack_name, region and resources are legacy, kept for callers not yet
+    # migrated; document_ids and document_id say which documents to watch.
     stack_name: Optional[str] = None,
     document_ids: Optional[list] = None,
     region: Optional[str] = None,

@@ -852,7 +852,7 @@ class TestMonitorProgress:
 
         code = cli_module._monitor_progress(
             client=client,
-            batch_id="b-1/a.pdf",
+            batch_id=None,
             refresh_interval=1,
             document_id="b-1/a.pdf",
         )
