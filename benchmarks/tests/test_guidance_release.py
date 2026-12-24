@@ -198,3 +198,38 @@ def test_textract_insights_pages_are_priced_usage():
     )
     assert not unpriced
     assert round(costs["realkie|TI"]["mean"], 6) == 160.0
+
+
+def test_a_fresh_manifest_keeps_hand_set_keys(tmp_path, monkeypatch):
+    """`common_docs` (SC-02, SC-12) changes how the collector pools packet metrics; a
+    release re-run that dropped it would measure something else than the run before."""
+    results_dir = tmp_path / "results"
+    manifests = results_dir / "manifests"
+    manifests.mkdir(parents=True)
+    data = results_file()
+    (results_dir / "SC-99.json").write_text(json.dumps(data), encoding="utf-8")
+    (manifests / "SC-99.json").write_text(
+        json.dumps(
+            {
+                "ablation": "SC-99",
+                "verdict": "stale manifest text",
+                "common_docs": True,
+                "max_failed": {"docsplit": 6},
+                "release": "0.6.15.dev1",
+                "stack": "old-stack",
+                "cache_isolated": ["run-1"],
+                "runs": {"docsplit": {"A": ["run-1"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(release, "RESULTS", results_dir)
+    monkeypatch.setattr(release, "MANIFESTS", manifests)
+    man = json.loads(release.seed_manifest("SC-99", "0.7.1").read_text("utf-8"))
+    assert man["common_docs"] is True
+    assert man["max_failed"] == {"docsplit": 6}
+    assert man["runs"] == {}
+    assert "stack" not in man and "cache_isolated" not in man and "release" not in man
+    # The Finding comes from the results file, which is where it is edited.
+    assert man["verdict"] == data["verdict"]
+    assert man["finding"] == data["finding"]

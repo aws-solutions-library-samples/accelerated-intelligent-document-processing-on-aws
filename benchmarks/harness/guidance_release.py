@@ -99,6 +99,9 @@ FOLLOW_ON: dict[str, list[tuple[str, list[str]]]] = {
 
 RENDERERS = ("render_guidance.py", "render_splitting_approaches.py")
 
+#: Manifest keys that describe one set of runs, which a fresh manifest does not keep.
+RUN_KEYS = {"runs", "cache_isolated", "stack", "region", "release", "measured"}
+
 
 def default_workdir() -> Path:
     return Path(
@@ -152,11 +155,17 @@ def seed_manifest(ab_id: str, release: str) -> Path:
     if old.get("release") == release:
         return mpath
     results = read_json(RESULTS / f"{ab_id}.json")
+    # Keys set by hand in a manifest (such as `common_docs`, which changes how the
+    # collector pools packet metrics) carry over, so a re-run measures what the
+    # previous one did; what the runner writes for a run, and the runs, start fresh.
     fresh: dict[str, Any] = {
-        "ablation": ab_id,
-        "verdict": results.get("verdict") or old.get("verdict") or "",
-        "runs": {},
+        k: v for k, v in old.items() if k not in RUN_KEYS | {"verdict", "finding"}
     }
+    fresh.update(
+        ablation=ab_id,
+        verdict=results.get("verdict") or old.get("verdict") or "",
+        runs={},
+    )
     pin = results.get("finding") or pin_for(results)
     fresh["finding"] = pin
     MANIFESTS.mkdir(parents=True, exist_ok=True)

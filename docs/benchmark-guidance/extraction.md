@@ -570,7 +570,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:c4dffeed7f9a`): Pipeline mode is a good place to start. On RealKIE invoices, Blueprint mode scored within the noise of Pipeline mode on both services (weighted accuracy 0.78 against 0.79) and cost about seven times as much: $162 per 1,000 invoices against $22. On W-2 forms, Textract Insights scored as Pipeline mode did (0.999 against 0.998, and 80% of forms with every field right on both), Bedrock Data Automation scored measurably lower (0.95, and 10% of forms with every field right), and both cost $40 per 1,000 forms against $8. The Blueprint mode costs are floors on W-2 forms: they leave out the charge Textract Insights adds for fields beyond 30 per blueprint, and the W-2 class has 44. Test it on your own documents.
+**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:c4dffeed7f9a`): Pipeline mode is a good place to start. On RealKIE invoices, Blueprint mode scored within the noise of Pipeline mode on both services (weighted accuracy 0.78 against 0.79) and cost about seven times as much: $162 per 1,000 invoices against $22. On W-2 forms, Textract Insights scored as Pipeline mode did (weighted accuracy 1.00 on both, and 80% of forms with every field right on both), Bedrock Data Automation scored measurably lower (0.95, and 10% of forms with every field right), and both cost $40 per 1,000 forms against $8. The Blueprint mode costs are floors on W-2 forms: they leave out the charge Textract Insights adds for fields beyond 30 per blueprint, and the W-2 class has 44. Test it on your own documents.
 
 <details>
 <summary>Details</summary>

@@ -235,7 +235,8 @@ def sync_blueprints(args: argparse.Namespace, profile: str) -> None:
     A Blueprint mode value (`use_aws_blueprints: true`) runs on the project linked to
     its profile, and a newly uploaded profile has none. The link is a property of the
     profile, not of a revision, so the revision just uploaded runs on it. Each run's
-    profile gets a project of its own, which deleting the profile deletes.
+    profile gets a project of its own, and the project and its blueprints outlive the
+    profile and the stack: delete them afterwards as the run-benchmarks skill says.
     """
     out = cli(
         args,
