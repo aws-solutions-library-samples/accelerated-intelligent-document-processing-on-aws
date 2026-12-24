@@ -2203,6 +2203,69 @@ def test_delete_answered_yes_removes_the_record():
 
 
 @pytest.mark.unit
+def test_delete_removes_the_profiles_own_project_and_says_so(monkeypatch):
+    """#3030: the Web UI's delete, so the profile's own Blueprint mode project and
+    the blueprint this stack named go with it, and the output says what happened."""
+    from idp_common.blueprints import profile_delete
+
+    project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+    blueprint = "arn:aws:bedrock:us-east-1:123456789012:blueprint/b1"
+    deleted: list = []
+
+    class _Creator:
+        def list_blueprints(self, project_arn, stage="LIVE"):
+            return {"blueprints": [{"blueprintArn": blueprint}]}
+
+        def list_all_blueprints_with_prefix(self, prefix, strict=False):
+            return [{"blueprintArn": blueprint, "blueprintName": f"{prefix}W2-1"}]
+
+        def delete_blueprint(self, arn, version=None):
+            deleted.append(arn)
+            return True
+
+    class _Service:
+        blueprint_name_prefix = STACK
+
+        def __init__(self, arn, region):
+            self.blueprint_creator = _Creator()
+
+        def delete_project(self, arn):
+            deleted.append(arn)
+            return True
+
+    monkeypatch.setattr(profile_delete, "_service_for", _Service)
+    with config_stack() as stack:
+        stack.seed("lending", class_name="a", active=True)
+        stack.seed("claims", class_name="b")
+        stack.table.put_item(
+            Item={"Configuration": "BdaProject#claims", "ProjectArn": project}
+        )
+        stack.table.update_item(
+            Key={"Configuration": "Config#claims"},
+            UpdateExpression="SET BdaProjectArn = :a",
+            ExpressionAttributeValues={":a": project},
+        )
+
+        result = invoke(
+            [
+                "config-delete",
+                "--stack-name",
+                STACK,
+                "--config-profile",
+                "claims",
+                "--force",
+            ]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert stack.item("claims") is None
+        assert deleted == [project, blueprint]
+        flat = " ".join(result.output.split())
+        assert f"Linked BDA project deleted: {project}" in flat
+        assert "Deleted 1 of its blueprints." in flat
+
+
+@pytest.mark.unit
 def test_delete_with_force_skips_the_prompt_entirely(api_calls):
     """
     `--force` is for scripts, so it must not read stdin — and it must not pay for

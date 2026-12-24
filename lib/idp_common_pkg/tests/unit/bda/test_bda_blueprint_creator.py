@@ -852,10 +852,25 @@ class TestListAllBlueprintsWithPrefix:
         ] == ["idp-b"]
 
     def test_the_live_stage_is_requested(self):
+        """As `blueprintStageFilter`, ListBlueprints' name for it (#3030).
+
+        This pinned `blueprintStage`, which the API does not have; a mocked
+        paginator accepts any keyword, so the test passed while botocore refused
+        every real call. `test_profile_delete.py` checks the request against the
+        service model with a Stubber.
+        """
         creator = _creator()
         paginator = self._paginate(creator, {"blueprints": []})
         creator.list_all_blueprints_with_prefix("idp-")
-        assert paginator.paginate.call_args.kwargs == {"blueprintStage": "LIVE"}
+        assert paginator.paginate.call_args.kwargs == {"blueprintStageFilter": "LIVE"}
+
+    def test_strict_raises_a_failed_listing(self):
+        creator = _creator()
+        paginator = MagicMock()
+        paginator.paginate.side_effect = _client_error("AccessDeniedException")
+        creator.bedrock_client.get_paginator.return_value = paginator
+        with pytest.raises(Exception, match="AccessDenied"):
+            creator.list_all_blueprints_with_prefix("idp-", strict=True)
 
     def test_an_error_returns_what_was_collected_rather_than_raising(self):
         """The contract is a partial list, and the caller cannot tell it is partial.
