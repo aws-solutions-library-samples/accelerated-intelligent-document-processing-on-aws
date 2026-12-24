@@ -1761,8 +1761,8 @@ delete a data source while a job runs; this needs `scheduler:GetSchedule`,
 `iam:PassRole` on each schedule's role,
 `scheduler:UpdateSchedule`, `bedrock:ListIngestionJobs` and `bedrock:StopIngestionJob`,
 and what cannot be done is logged and the delete is attempted anyway
-(`idp_sdk._core.kb_ingestion`). `delete_terraform` does the same from the state, before
-it empties any bucket.
+(`idp_sdk._core.kb_ingestion`). `delete_terraform` does both from the state (the
+crawlers it names, and its schedules and data sources), before it empties any bucket.
 
 With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights
 projects its configuration table records as created by the stack's blueprint syncs

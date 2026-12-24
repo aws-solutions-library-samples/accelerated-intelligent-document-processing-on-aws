@@ -773,10 +773,13 @@ idp-cli delete [OPTIONS]
 **Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
 stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
 stops every running crawler in the stack and its nested stacks and waits up to ten
-minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopCrawler`
-on the stack's crawlers. A crawler whose first state read is throttled or hits a service
-error is read again within those ten minutes; any other refusal is reported at once. If a crawler cannot be stopped, or is not `READY` in time,
-the CLI logs a warning and still attempts the delete.
+minutes for each one to be `READY`; `delete --terraform` does the same for the crawlers
+in the Terraform state before `terraform destroy`, which cannot delete a running crawler
+either. This needs `glue:GetCrawler` and `glue:StopCrawler` on the deployment's
+crawlers. A crawler whose first state read is throttled or hits a service error is read
+again within those ten minutes; any other refusal is reported at once. If a crawler
+cannot be stopped, or is not `READY` in time, the CLI logs a warning and still attempts
+the delete.
 
 **Textract Insights projects and blueprints:** a configuration profile in Blueprint
 mode with `blueprint_service: textract-insights` gets an Amazon Textract Insights

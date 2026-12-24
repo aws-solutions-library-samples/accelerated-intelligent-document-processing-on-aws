@@ -9,6 +9,11 @@ that overlaps a crawl fails. :func:`stop_stack_crawlers` finds every crawler in
 the stack and its nested stacks, stops each one that is running, and waits a
 bounded time for all of them to be ``READY``.
 
+A Terraform deployment has no stack to read: :func:`state_crawlers` reads the
+crawler names from its state (``terraform show -json``), and ``idp-cli delete
+--terraform`` passes them to :func:`stop_crawlers` before ``terraform destroy``,
+which cannot delete a running crawler either.
+
 It never raises: anything it cannot do is logged and returned as a finding, and
 the caller attempts the delete regardless, since a crawler that was not running
 needs nothing and a delete that then fails names the crawler itself.
@@ -22,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +125,24 @@ def stack_crawlers(
     return sorted(set(crawlers))
 
 
+#: The state types of a Glue crawler: the module's, and the awscc type of the
+#: modules up to 0.6.18 (an un-upgraded deployment is deleted from such a state).
+CRAWLER_TYPES = ("aws_glue_crawler", "awscc_glue_crawler")
+
+
+def state_crawlers(resources: Iterable[Dict[str, Any]]) -> List[str]:
+    """Names of the Glue crawlers among the resources of a ``terraform show -json``
+    state (``terraform_deploy._state_resources``)."""
+    names = {
+        str((res.get("values") or {}).get("name"))
+        for res in resources
+        if res.get("mode", "managed") == "managed"
+        and res.get("type") in CRAWLER_TYPES
+        and (res.get("values") or {}).get("name")
+    }
+    return sorted(names)
+
+
 def _state(glue: Any, name: str) -> Optional[str]:
     """READY, RUNNING or STOPPING; None when the crawler does not exist."""
     try:
@@ -140,6 +163,7 @@ def stop_crawlers(
     poll_seconds: int = POLL_SECONDS,
     sleep: Optional[Callable[[float], None]] = None,
     clock: Optional[Callable[[], float]] = None,
+    what: str = "stack delete",
 ) -> List[str]:
     """Stop each running crawler and wait until all are READY. Never raises.
 
@@ -147,7 +171,8 @@ def stop_crawlers(
     A crawler whose state cannot be read at first is read again during the wait
     and stopped then if it is running. Returns findings (a refused stop, a
     crawler not READY by the deadline, including one whose state could still not
-    be read by then), each also logged as a warning.
+    be read by then), each also logged as a warning saying the ``what`` is
+    attempted anyway.
     """
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
@@ -218,7 +243,7 @@ def stop_crawlers(
         waiting = [n for n, _s in pending]
         sleep(poll_seconds)
     for finding in findings:
-        logger.warning(f"{finding}; the stack delete is attempted anyway")
+        logger.warning(f"{finding}; the {what} is attempted anyway")
     return findings
 
 

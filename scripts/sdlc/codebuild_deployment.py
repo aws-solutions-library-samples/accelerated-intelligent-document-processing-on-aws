@@ -9943,82 +9943,34 @@ def generate_deployment_summary(result, stack_name, template_url):
 
 
 def cancel_bedrock_ingestion_jobs(stack_name):
-    """Cancel any running Bedrock ingestion jobs before stack deletion"""
-    print(f"[{stack_name}] Checking for running Bedrock ingestion jobs...")
+    """Quiesce the stack's knowledge base ingestion before the stack is deleted.
 
+    Bedrock refuses to delete a data source while an ingestion job runs, and the
+    stack's schedule starts one every 30 minutes, so stopping the running jobs alone
+    leaves a window in which the schedule starts another before the delete reaches
+    the data source. This is the SDK's ``kb_ingestion.quiesce_stack``, which
+    ``idp-cli delete`` also runs: it disables the stack's ingestion schedules first,
+    then stops every running job on its data sources and waits a bounded time,
+    listing the jobs again on every poll so one started during the wait is stopped
+    too. Never raises; what it could not do is printed and the delete goes ahead.
+    """
+    print(f"[{stack_name}] Quiescing Bedrock knowledge base ingestion...")
     try:
-        cf_client = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
-        bedrock_agent = boto3.client("bedrock-agent", config=_THROTTLE_RETRY_CONFIG)
+        from idp_sdk._core import kb_ingestion  # noqa: TID251
 
-        # Get all resources from main stack and nested stacks
-        stacks_to_check = [stack_name]
-
-        # Find nested stacks
-        try:
-            resources = cf_client.describe_stack_resources(StackName=stack_name)
-            for resource in resources["StackResources"]:
-                if resource["ResourceType"] == "AWS::CloudFormation::Stack":
-                    nested_stack_name = resource["PhysicalResourceId"].split("/")[1]
-                    stacks_to_check.append(nested_stack_name)
-        except Exception as e:
-            print(f"  ⚠️ Could not list nested stacks: {e}")
-
-        jobs_cancelled = 0
-
-        # Check each stack for Bedrock data sources
-        for stack in stacks_to_check:
-            try:
-                resources = cf_client.describe_stack_resources(StackName=stack)
-
-                for resource in resources["StackResources"]:
-                    if resource["ResourceType"] == "AWS::Bedrock::DataSource":
-                        # Parse physical resource ID: knowledgeBaseId|dataSourceId
-                        physical_id = resource["PhysicalResourceId"]
-                        if "|" in physical_id:
-                            kb_id, ds_id = physical_id.split("|")
-
-                            # List ingestion jobs for this data source
-                            try:
-                                response = bedrock_agent.list_ingestion_jobs(
-                                    knowledgeBaseId=kb_id,
-                                    dataSourceId=ds_id,
-                                    maxResults=10,
-                                )
-
-                                for job in response.get("ingestionJobSummaries", []):
-                                    if job["status"] == "IN_PROGRESS":
-                                        job_id = job["ingestionJobId"]
-                                        print(f"  Cancelling ingestion job: {job_id}")
-
-                                        # Stop the ingestion job
-                                        bedrock_agent.stop_ingestion_job(
-                                            knowledgeBaseId=kb_id,
-                                            dataSourceId=ds_id,
-                                            ingestionJobId=job_id,
-                                        )
-                                        jobs_cancelled += 1
-                                        print(f"  ✓ Cancelled ingestion job: {job_id}")
-
-                            except Exception as e:
-                                print(
-                                    f"  ⚠️ Could not check/cancel jobs for {physical_id}: {e}"
-                                )
-
-            except Exception as e:
-                print(f"  ⚠️ Could not check stack {stack}: {e}")
-
-        if jobs_cancelled > 0:
-            print(
-                f"[{stack_name}] ✅ Cancelled {jobs_cancelled} running ingestion job(s)"
-            )
-            # Wait a bit for cancellation to propagate
-            print(f"[{stack_name}] Waiting 10s for job cancellation to complete...")
-            time.sleep(10)
-        else:
-            print(f"[{stack_name}] No running ingestion jobs found")
-
-    except Exception as e:
-        print(f"[{stack_name}] ⚠️ Error checking ingestion jobs: {e}")
+        findings = kb_ingestion.quiesce_stack(
+            boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("scheduler", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("bedrock-agent", config=_THROTTLE_RETRY_CONFIG),
+            stack_name,
+        )
+    except Exception as e:  # noqa: BLE001 - printed; the delete goes ahead
+        print(f"[{stack_name}] ⚠️ Knowledge base ingestion not quiesced: {e}")
+        return
+    for finding in findings:
+        print(f"[{stack_name}] ⚠️ {finding}")
+    if not findings:
+        print(f"[{stack_name}] ✅ No ingestion schedule or job left running")
 
 
 #: template.yaml's stack-created KMS key. `DeletionPolicy: Retain`, so the stack
