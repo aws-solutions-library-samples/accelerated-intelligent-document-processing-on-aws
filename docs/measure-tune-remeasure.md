@@ -49,7 +49,8 @@ scored with.
   version under **Test set version** on the run form, or pass `--test-set-version` to
   `idp-cli process --test-set`. A run left on **Current labels**, or started from the
   CLI without `--test-set-version`, scores the set as it stands, including corrections
-  still in progress. See
+  still in progress. A version marked *No stored labels* is scored against the current
+  labels too; the CLI warns when you pin one. See
   [Publishing a version](test-studio.md#publishing-a-version) and
   [Run pinning](test-studio.md#run-pinning).
 - **The configuration revision.** Every save of a profile cuts a revision. Pick it

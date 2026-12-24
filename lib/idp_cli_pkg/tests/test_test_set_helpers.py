@@ -2274,3 +2274,41 @@ def test_process_test_set_forwards_the_version_to_the_runner_payload():
         "testSetId": "set1",
         "testSetVersion": 2,
     }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stored", "warned"),
+    [(False, True), (True, False), (None, False)],
+    ids=["no-stored-labels", "stored-labels", "unknown"],
+)
+def test_a_pinned_version_with_no_stored_labels_is_warned_about(capsys, stored, warned):
+    """A version with no stored labels is scored against the current labels while the
+    run records the version, which the web UI says on its run form. The CLI must say
+    it too, before the run starts; an unknown answer says nothing and still runs."""
+    from idp_cli.cli import _invoke_test_runner
+
+    versions = [{"version": 2, "hasStoredLabels": True}]
+    if stored is not None:
+        versions.append({"version": 3, "hasStoredLabels": stored})
+    fake = FakeLambdaClient(
+        [[RESOLVER_FUNCTION, RUNNER_FUNCTION]],
+        [
+            lambda_response(versions),
+            lambda_response({"testRunId": "r", "filesCount": 1}),
+        ],
+    )
+
+    with patched_boto3(fake_lambda=fake):
+        _invoke_test_runner("IDP", "set1", None, None, resources(), test_set_version=3)
+
+    first = json.loads(fake.invocations[0]["Payload"])
+    assert fake.invocations[0]["FunctionName"] == RESOLVER_FUNCTION
+    assert first == {
+        "info": {"fieldName": "getTestSetVersions"},
+        "arguments": {"testSetId": "set1"},
+    }
+    runner_input = json.loads(fake.invocations[1]["Payload"])["arguments"]["input"]
+    assert runner_input == {"testSetId": "set1", "testSetVersion": 3}
+    out = " ".join(capsys.readouterr().out.split())
+    assert ("version 3 has no stored labels" in out) is warned, out

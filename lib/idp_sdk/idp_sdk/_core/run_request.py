@@ -3,12 +3,16 @@
 
 """The input a test set run sends to the stack's test runner.
 
-One function, used by ``IDPClient.batch.process(test_set=...)`` and by
-``idp-cli process --test-set``, so the two cannot disagree about what a run pins.
-The field names are the ones the web UI's ``startTestRun`` sends.
+Used by ``IDPClient.batch.process(test_set=...)`` and by ``idp-cli process
+--test-set``, so the two cannot disagree about what a run pins. The field names are
+the ones the web UI's ``startTestRun`` sends.
 """
 
+import json
+import logging
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 
 def validate_test_set_version(test_set_version: Any) -> Optional[int]:
@@ -31,7 +35,7 @@ def validate_test_set_version(test_set_version: Any) -> Optional[int]:
     return test_set_version
 
 
-def test_runner_input(
+def build_test_run_input(
     test_set: str,
     *,
     context: Optional[str] = None,
@@ -63,5 +67,47 @@ def test_runner_input(
     return run_input
 
 
-# Not a pytest test, despite the name.
-test_runner_input.__test__ = False  # type: ignore[attr-defined]
+def version_has_stored_labels(
+    lambda_client, resolver_function: Optional[str], test_set: str, version: int
+) -> Optional[bool]:
+    """Whether published ``version`` of ``test_set`` holds stored labels.
+
+    A version with none has nothing for the file copier to stage, so a run pinned to
+    it scores the set's **current** labels while recording the version it was asked
+    for. The web UI labels such a version on the run form from the same
+    ``getTestSetVersions`` answer. ``None`` when it cannot be told (no resolver, a
+    failed call, a version the answer does not list); the test runner still refuses
+    a version the set has not published.
+    """
+    if not resolver_function:
+        return None
+    try:
+        response = lambda_client.invoke(
+            FunctionName=resolver_function,
+            Payload=json.dumps(
+                {
+                    "info": {"fieldName": "getTestSetVersions"},
+                    "arguments": {"testSetId": test_set},
+                }
+            ),
+        )
+        versions = json.loads(response["Payload"].read())
+    except Exception as exc:  # noqa: BLE001 - advisory read; the run decides
+        logger.debug("getTestSetVersions failed for %s: %s", test_set, exc)
+        return None
+    if not isinstance(versions, list):
+        return None
+    for item in versions:
+        if isinstance(item, dict) and item.get("version") == version:
+            stored = item.get("hasStoredLabels")
+            return stored if isinstance(stored, bool) else None
+    return None
+
+
+def no_stored_labels_warning(test_set: str, version: int) -> str:
+    """What to tell a caller who pinned a version with no stored labels."""
+    return (
+        f"Test set '{test_set}' version {version} has no stored labels, so this run "
+        f"scores the set's current labels while recording version {version}. "
+        "Publish a new version to pin the labels as they are now."
+    )

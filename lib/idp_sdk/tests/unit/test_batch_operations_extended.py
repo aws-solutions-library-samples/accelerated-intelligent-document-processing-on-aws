@@ -843,13 +843,43 @@ class TestProcessTestSet:
             client.batch.process(directory=str(tmp_path), test_set_version=3)
         assert lambda_client.invocations == []
 
-    def test_the_input_builder_is_not_collected_as_a_test(self):
-        """``test_runner_input`` is exported from ``idp_sdk``, so a test module that
-        imports it by name holds a ``test_*`` callable pytest would otherwise try
-        to run. ``__test__ = False`` is what stops that."""
-        from idp_sdk import test_runner_input
+    @pytest.mark.parametrize(
+        ("stored", "warned"), [(False, True), (True, False)], ids=["none", "stored"]
+    )
+    def test_a_pinned_version_with_no_stored_labels_is_warned_about(
+        self, client, fake_lambda, s3, caplog, stored, warned
+    ):
+        """A version with no stored labels is scored against the current labels
+        while the run records the version, so the caller is told before it starts,
+        as the web UI's run form tells its user."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        answers = iter(
+            [
+                {},  # getTestSets (auto-detection)
+                [{"version": 3, "hasStoredLabels": stored}],
+            ]
+        )
+        original = lambda_client.invoke
 
-        assert test_runner_input.__test__ is False
+        def invoke(FunctionName, Payload):  # noqa: N803 - boto3 parameter name
+            if "TestSetResolverFunction" in FunctionName:
+                lambda_client.invocations.append((FunctionName, json.loads(Payload)))
+                body = json.dumps(next(answers)).encode("utf-8")
+                return {"Payload": Mock(read=Mock(return_value=body))}
+            return original(FunctionName=FunctionName, Payload=Payload)
+
+        lambda_client.invoke = invoke
+
+        with caplog.at_level("WARNING"):
+            client.batch.process(test_set="set-a", test_set_version=3)
+
+        asked = [
+            payload["info"]["fieldName"]
+            for name, payload in lambda_client.invocations
+            if "TestSetResolverFunction" in name
+        ]
+        assert asked == ["getTestSets", "getTestSetVersions"]
+        assert ("version 3 has no stored labels" in caplog.text) is warned
 
     @pytest.mark.parametrize("value", [0, -2, True, "3", 2.0])
     def test_a_test_set_version_that_cannot_exist_is_refused_before_any_call(

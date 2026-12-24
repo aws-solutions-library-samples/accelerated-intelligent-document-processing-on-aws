@@ -260,12 +260,17 @@ in an account of any size, and `batch.process(test_set=...)` and `idp-cli proces
 the account. `idp_sdk.ADAPTIVE_RETRIES` is the botocore `Config` (adaptive mode, ten
 attempts) those commands give their CloudFormation and Lambda clients.
 
-`idp_sdk.test_runner_input(test_set, *, context=None, number_of_files=None,
+`idp_sdk.build_test_run_input(test_set, *, context=None, number_of_files=None,
 config_version=None, config_revision=None, test_set_version=None)` returns the
 `arguments.input` object those two send to the test runner, leaving out every field
 that was not given. Both build it with this function, so they pin the same
 configuration revision and test set version. It raises `ValueError` for a
 `test_set_version` that is not a positive integer.
+`idp_sdk.version_has_stored_labels(lambda_client, resolver_function, test_set,
+version)` asks the test set resolver's `getTestSetVersions` whether a published version
+holds stored labels, returning `None` when it cannot tell, and
+`idp_sdk.no_stored_labels_warning(test_set, version)` is the warning both print when it
+does not.
 
 ### Terraform deployments
 
@@ -690,7 +695,7 @@ Process multiple documents through the IDP pipeline.
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
 - `config_revision` (int, optional): Revision of that profile to pin. Omit it to process under the profile's current configuration
 - `context` (str, optional): Context for test set processing
-- `test_set_version` (int, optional, keyword-only): Published version of `test_set` to score the run against, the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `test_set`; a value that is not a positive integer raises `IDPConfigurationError` before anything starts, and the stack refuses a version the set has not published
+- `test_set_version` (int, optional, keyword-only): Published version of `test_set` to score the run against, the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `test_set`; a value that is not a positive integer raises `IDPConfigurationError` before anything starts, and the stack refuses a version the set has not published. A published version with no stored labels is scored against the current labels while the run records the version; the SDK logs a warning before the run starts
 - `attributes` (dict, optional, keyword-only): [Document attributes](./document-attributes.md) for every document in the batch; a manifest row's own `attributes` override them per key. Refused with `test_set`
 - `stack_name` (str, optional): Stack name override
 

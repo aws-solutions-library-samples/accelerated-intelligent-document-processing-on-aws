@@ -82,7 +82,7 @@ held-out run is how you confirm that on yours before you promote it:
 
 ## Scientific validation
 
-The Auto Optimizer system is scientifically validated in [this paper submitted to the 2026 Conference on Empirical Methods in Natural Language Processing (EMNLP)](https://arxiv.org/abs/2607.26075). In controlled experiments it surpassed human expert accuracy on multiple real-world document datasets, and those improvements generalize to unseen documents with no overfitting.
+The Auto Optimizer system is scientifically validated in [this paper submitted to the 2026 Conference on Empirical Methods in Natural Language Processing (EMNLP)](https://arxiv.org/abs/2607.26075). In the paper's controlled experiments it surpassed human expert accuracy on multiple real-world document datasets, and on those datasets its improvements carried over to held-out documents with no sign of overfitting. Your documents are not those datasets, so confirm the result on a held-out set of your own, as [What it optimizes, and checking the result](#what-it-optimizes-and-checking-the-result) describes.
 
 ## Availability
 

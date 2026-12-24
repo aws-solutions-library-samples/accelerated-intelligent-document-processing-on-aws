@@ -452,11 +452,11 @@ class BatchOperation:
         # test set version 3) while the run actually used whatever the profile or
         # the labels currently hold — a silently wrong answer that then goes into a
         # comparison. `idp-cli process --test-set` builds its input the same way.
-        from idp_sdk._core.run_request import test_runner_input
+        from idp_sdk._core.run_request import build_test_run_input
 
         payload = {
             "arguments": {
-                "input": test_runner_input(
+                "input": build_test_run_input(
                     test_set,
                     context=context,
                     # Falsy means "all files" here, as it always has.
@@ -467,6 +467,25 @@ class BatchOperation:
                 )
             }
         }
+        if test_set_version is not None:
+            from idp_sdk._core.run_request import (
+                no_stored_labels_warning,
+                version_has_stored_labels,
+            )
+
+            # A version with no stored labels is scored against the current ones
+            # while the run records the version, so say so before it starts, as the
+            # web UI does on its run form.
+            if (
+                version_has_stored_labels(
+                    lambda_client,
+                    test_set_resolver_function,
+                    test_set,
+                    test_set_version,
+                )
+                is False
+            ):
+                logger.warning(no_stored_labels_warning(test_set, test_set_version))
 
         response = lambda_client.invoke(
             FunctionName=test_runner_function, Payload=json.dumps(payload)

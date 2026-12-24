@@ -5423,7 +5423,13 @@ def _invoke_test_runner(
     """Invoke test runner lambda to start test set processing"""
     import json
 
-    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function, test_runner_input
+    from idp_sdk import (
+        ADAPTIVE_RETRIES,
+        api_resolver_function,
+        build_test_run_input,
+        no_stored_labels_warning,
+        version_has_stored_labels,
+    )
 
     # Read from the stack's own resources, never by scanning every function in the
     # account, which throttles in a busy one (#2894).
@@ -5439,7 +5445,7 @@ def _invoke_test_runner(
     # scored against. Either left out, the run records a pin it did not apply.
     payload = {
         "arguments": {
-            "input": test_runner_input(
+            "input": build_test_run_input(
                 test_set,
                 context=context,
                 number_of_files=number_of_files,
@@ -5457,6 +5463,25 @@ def _invoke_test_runner(
         console.print(
             f"[blue]Scoring against test set version {test_set_version}[/blue]"
         )
+        # A version with no stored labels is scored against the current ones while
+        # the run records the version; the web UI says so on its run form.
+        try:
+            resolver_function = api_resolver_function(
+                cfn, stack_name, "TestSetResolverFunction"
+            )
+        except Exception:  # noqa: BLE001 - advisory read; the run still starts
+            resolver_function = None
+        if (
+            version_has_stored_labels(
+                lambda_client, resolver_function, test_set, test_set_version
+            )
+            is False
+        ):
+            console.print(
+                "[yellow]⚠ "
+                + escape(no_stored_labels_warning(test_set, test_set_version))
+                + "[/yellow]"
+            )
 
     # Invoke test runner lambda
     response = lambda_client.invoke(

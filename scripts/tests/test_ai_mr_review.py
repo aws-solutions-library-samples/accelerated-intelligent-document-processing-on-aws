@@ -903,6 +903,13 @@ def test_a_pinned_file_the_mr_deletes_is_restored_and_reported(
         unpinnable,
     )
     assert f"{relative} (deleted by this MR" in prompt
+    assert "An entry marked deleted is a file the MR removes" in prompt
+    # A plain modification carries no annotation, so the explanation is left out.
+    plain = mod.build_prompt(
+        merge_request, "m.json", "d.patch", False, ["CLAUDE.md"], []
+    )
+    assert "modifies the pinned instruction file(s) CLAUDE.md" in plain
+    assert "An entry marked deleted" not in plain
 
 
 @pytest.mark.unit
