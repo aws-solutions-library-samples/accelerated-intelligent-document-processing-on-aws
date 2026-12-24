@@ -49,6 +49,36 @@ def _test_run_has_ended(batch_info: Dict) -> bool:
     )
 
 
+def _documents_started_at(processor, document_ids: Sequence[str]) -> Optional[datetime]:
+    """The earliest submission time of the batches the documents belong to.
+
+    A document ``process`` submitted is ``<batch id>/<file>``, and the batch's
+    metadata lists it. A document whose prefix names no batch, or a batch that
+    does not list it, contributes nothing, and so does any failure to read the
+    metadata: this only lets a document with no tracking record yet read as
+    queued, and its absence is the behaviour that predates that.
+    """
+    times: List[datetime] = []
+    seen: Dict[str, Optional[Dict]] = {}
+    for document_id in document_ids:
+        prefix, sep, _ = document_id.partition("/")
+        if not sep or not prefix:
+            continue
+        if prefix not in seen:
+            try:
+                seen[prefix] = processor.get_batch_info(prefix)
+            except Exception as e:  # noqa: BLE001 - best effort, see above
+                logger.debug("No batch metadata for %s: %s", prefix, e)
+                seen[prefix] = None
+        info = seen[prefix]
+        if not info or document_id not in (info.get("document_ids") or []):
+            continue
+        started = _batch_started_at(info)
+        if started is not None:
+            times.append(started)
+    return min(times) if times else None
+
+
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     """Return when a batch was submitted, from its stored metadata.
 
@@ -658,7 +688,6 @@ class BatchOperation:
             BatchStatus with batch processing information
         """
         from idp_sdk._core.batch_processor import BatchProcessor
-        from idp_sdk._core.progress_monitor import ProgressMonitor
 
         name = self._client._require_stack(stack_name)
         processor = BatchProcessor(stack_name=name, region=self._client._region)
@@ -684,6 +713,68 @@ class BatchOperation:
                 "queued" + (f": {error}" if error else "")
             )
 
+        return self._status_of(
+            name, processor, batch_id, document_ids, batch_started_at
+        )
+
+    def get_documents_status(
+        self,
+        document_ids: Sequence[str],
+        stack_name: Optional[str] = None,
+        **kwargs,
+    ) -> BatchStatus:
+        """Status of the named documents, in the shape :meth:`get_status` returns.
+
+        For a caller that holds document ids rather than a batch id, such as
+        ``idp-cli status --document-id``. A document id is its key in the input
+        bucket (``<batch id>/<file>`` for a document ``process`` submitted), and it
+        is never read as a batch id: :meth:`get_status` does that, and reports
+        ``Batch not found`` for a document id.
+
+        When a document belongs to a batch ``process`` submitted, the batch's
+        submission time is read too, so a document whose tracking record has not
+        been written yet reads as queued, as it does in :meth:`get_status`, rather
+        than as failed. That read is best effort: without it the document's status
+        is reported as found.
+
+        Args:
+            document_ids: Document identifiers (S3 keys in the input bucket)
+            stack_name: Optional stack name override
+            **kwargs: Additional parameters
+
+        Returns:
+            BatchStatus whose ``batch_id`` is the single document id, or the ids
+            joined with commas, and whose documents are the named ones
+
+        Raises:
+            IDPConfigurationError: No document id was given.
+        """
+        from idp_sdk._core.batch_processor import BatchProcessor
+
+        ids = [str(d) for d in document_ids if str(d)]
+        if not ids:
+            raise IDPConfigurationError("No document id was given")
+        name = self._client._require_stack(stack_name)
+        processor = BatchProcessor(stack_name=name, region=self._client._region)
+        return self._status_of(
+            name,
+            processor,
+            ",".join(ids),
+            ids,
+            _documents_started_at(processor, ids),
+        )
+
+    def _status_of(
+        self,
+        name: str,
+        processor,
+        label: str,
+        document_ids: Sequence[str],
+        batch_started_at: Optional[datetime],
+    ) -> BatchStatus:
+        """The BatchStatus of ``document_ids``, labelled ``label``."""
+        from idp_sdk._core.progress_monitor import ProgressMonitor
+
         monitor = ProgressMonitor(
             stack_name=name, resources=processor.resources, region=self._client._region
         )
@@ -692,7 +783,7 @@ class BatchOperation:
         # Without it every poll in the first seconds after an upload reports the
         # batch complete-and-failed; see NOT_FOUND_GRACE_SECONDS.
         status_data = monitor.get_batch_status(
-            document_ids, batch_started_at=batch_started_at
+            list(document_ids), batch_started_at=batch_started_at
         )
         stats = monitor.calculate_statistics(status_data)
 
@@ -734,7 +825,7 @@ class BatchOperation:
                 )
 
         return BatchStatus(
-            batch_id=batch_id,
+            batch_id=label,
             documents=documents,
             total=stats.get("total", len(documents)),
             completed=stats.get("completed", 0),

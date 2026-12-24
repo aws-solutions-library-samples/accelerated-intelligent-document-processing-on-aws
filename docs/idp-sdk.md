@@ -97,6 +97,7 @@ client.stack.get_bucket_info()
 client.batch.process(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
+client.batch.get_documents_status(...)
 client.batch.get_document_ids(...)
 client.batch.get_results(...)
 client.batch.get_confidence(...)
@@ -784,6 +785,32 @@ print(f"Success Rate: {status.success_rate:.1%}")
 
 for doc in status.documents:
     print(f"  {doc.document_id}: {doc.status.value}")
+```
+
+### batch.get_documents_status()
+
+Get processing status for named documents, in the shape `batch.get_status()`
+returns. Use it when you hold document ids rather than a batch id:
+`batch.get_status()` reads its argument as a batch id and raises
+`IDPResourceNotFoundError` ("Batch not found") for a document id. This is what
+`idp-cli status --document-id` calls.
+
+**Parameters:**
+- `document_ids` (list of str, required): Document ids, each the document's key in
+  the input bucket (`<batch id>/<file>` for a document `batch.process()` submitted)
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `BatchStatus` whose `batch_id` is the document id (the ids joined with
+commas when there are several) and whose `documents` are the named ones. Every
+rule under `batch.get_status()` about `all_complete`, `awaiting_review` and
+`doc.bucket` applies. When a document's id names a batch that lists it, that
+batch's submission time is read, so a document with no tracking record yet is
+reported under `queued` during the first 60 seconds, as in its batch; otherwise
+it settles at once. Raises `IDPConfigurationError` when no id is given.
+
+```python
+status = client.batch.get_documents_status(["batch-123/invoice.pdf"])
+print(status.documents[0].status.value)
 ```
 
 ### batch.get_document_ids()
