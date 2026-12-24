@@ -2558,8 +2558,8 @@ def _renew_source(
     the request is expired"). Assuming the job's own role again from that session
     while it is still valid gives another hour, which ``GitLabRole``'s trust and
     identity policies allow (the integration-test monitor renews itself the same
-    way). The previous values are retired so a review quoting them is withheld.
-    Any refusal is printed and returns None: the caller keeps the session it has,
+    way). The previous and the new values are retired, so a review quoting
+    either is withheld. Any refusal is printed and returns None: the caller keeps the session it has,
     which is the behaviour before this existed.
     """
     if not source_role_arn:
@@ -2648,9 +2648,9 @@ def renew_review_role(
 
     The job's own session is renewed first, from itself (:func:`_renew_source`),
     because it ends an hour after it was minted and a renewal signed with it fails
-    after that. Renewed with the review role's session, it always has as long left
-    as that session does, so the run is no longer bounded by the session the
-    runner gave the job.
+    after that. Renewed at the same moment as the review role's session, it has
+    as long left as that session does, so the run is no longer bounded by the
+    session the runner gave the job.
     """
     session = _ASSUMED_SESSION
     if session is None:
