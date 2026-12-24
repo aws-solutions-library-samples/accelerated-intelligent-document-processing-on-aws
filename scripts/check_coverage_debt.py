@@ -655,9 +655,23 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
     the baseline records zero entries, and the universe-closure check passes because its
     `path in measured` test is false for everything. The first run of this script did
     exactly that, and the only symptom was a cheerful "recorded 0 file(s)".
+
+    A `<source>` outside ``root`` is a report measured in another checkout: a CI job's
+    artifact, or another worktree's run. It is re-rooted onto this checkout by the
+    longest trailing part of its path that names a directory under ``root``
+    (`/builds/x/lib/idp_common_pkg/idp_common` becomes `<root>/idp_common`). A file no
+    `<source>` can place under ``root`` raises :class:`ReportRootError` rather than
+    keeping its bare `filename` when some `<source>` could not be re-rooted: such a key
+    matches no tracked file, so every file of the report fell out of the comparison and
+    `--write-missing` reported "nothing missing" over a report it had not read. A file
+    outside ``root`` in a report whose roots are all here is still left out quietly, as
+    it is not this tree's file.
     """
     tree = ET.parse(report)
     roots = [Path(s.text) for s in tree.iter("source") if s.text]
+    base = (root or REPO_ROOT).resolve()
+    local = [_local_source(source, base) for source in roots]
+    unplaced: list[str] = []
     rates: dict[str, float] = {}
     for cls in tree.iter("class"):
         filename = cls.get("filename")
@@ -665,16 +679,55 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
         if filename is None or rate is None:
             continue
         key = filename
-        base = (root or REPO_ROOT).resolve()
-        for source in roots:
+        placed = not roots
+        for source in local:
+            if source is None:
+                continue
             candidate = (source / filename).resolve()
             try:
                 key = str(candidate.relative_to(base))
+                placed = True
                 break
             except ValueError:
                 continue
+        if not placed and None in local:
+            # Only a file a foreign root could have held: a report measured here may
+            # name a file outside the tree (a child process importing a sibling),
+            # which is not this tree's to compare and is left out as before.
+            unplaced.append(filename)
         rates[key] = round(float(rate) * 100, 2)
+    if unplaced:
+        raise ReportRootError(
+            f"{report}: {len(unplaced)} file(s) of this report cannot be placed under "
+            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}); its <source> root(s) "
+            f"{', '.join(str(r) for r in roots)} name no directory here. It was "
+            f"measured in another checkout whose layout this one does not share, so "
+            f"no file of it can be compared. Re-run the suite in this checkout, or "
+            f"rewrite the <source> element(s) to this checkout's path."
+        )
     return rates
+
+
+class ReportRootError(ValueError):
+    """A coverage report whose files cannot be placed in this checkout."""
+
+
+def _local_source(source: Path, base: Path) -> Path | None:
+    """``source`` as a directory under ``base``, or None if it cannot be one.
+
+    A source already under ``base`` is used as it is, whether or not it exists. One
+    from another checkout is matched by its longest trailing part that names a
+    directory under ``base``.
+    """
+    resolved = source.resolve()
+    if resolved == base or base in resolved.parents:
+        return resolved
+    parts = source.parts
+    for start in range(1, len(parts)):
+        candidate = base.joinpath(*parts[start:])
+        if candidate.is_dir():
+            return candidate.resolve()
+    return None
 
 
 def report_total(report: Path) -> float:
@@ -1069,9 +1122,13 @@ def check(required: tuple[str, ...] = ()) -> CheckResult:
             unchecked.append(Unchecked(tree.name, trust.detail))
             continue
         recorded = trees.get(tree.name, {}).get("files", {})
-        tree_problems, overall = check_tree(
-            tree, recorded, trees.get(tree.name, {}).get("conditions")
-        )
+        try:
+            tree_problems, overall = check_tree(
+                tree, recorded, trees.get(tree.name, {}).get("conditions")
+            )
+        except ReportRootError as e:
+            refusals.append(f"[{tree.name}] refusing to compare: {e}")
+            continue
         if overall is None:  # pragma: no cover - the report resolved a moment ago
             unchecked.append(Unchecked(tree.name, "its report disappeared mid-run"))
             continue
@@ -1155,6 +1212,7 @@ def write_baseline(missing_only: bool = False) -> int:
     trees: dict[str, dict] = {}
     measured_trees: list[str] = []
     refusals: list[str] = []
+    unplaceable: list[str] = []
     recorded_now = load_baseline().get("trees", {})
     for tree in TREES:
         report = _resolve_report(tree)
@@ -1169,8 +1227,12 @@ def write_baseline(missing_only: bool = False) -> int:
             if existing:
                 trees[tree.name] = existing
             continue
+        try:
+            measured = read_report(report, tree_root(tree))
+        except ReportRootError as e:
+            unplaceable.append(f"  ✗ {tree.name}: {e}")
+            continue
         measured_trees.append(tree.name)
-        measured = read_report(report, tree_root(tree))
         tracked = set(tracked_source_files(tree))
         files = {
             path: rate
@@ -1222,6 +1284,19 @@ def write_baseline(missing_only: bool = False) -> int:
             "\npermanent: it regenerates the whole baseline, so a fabricated fall is"
             "\nindistinguishable from a deliberate one afterwards. Re-run the suite and"
             "\nrecord from a clean report."
+        )
+        return 2
+    if unplaceable:
+        print(
+            "\n🚫 recorded nothing. These reports name files this checkout cannot "
+            "place:"
+        )
+        for refusal in unplaceable:
+            print(refusal)
+        print(
+            "\nRecording around them would read every file of those trees as "
+            "unmeasured, and\n--write-missing would find no missing file in a "
+            "report it had not read."
         )
         return 2
     if not measured_trees:

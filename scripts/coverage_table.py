@@ -38,6 +38,7 @@ from check_coverage_debt import (  # noqa: E402
     BASELINE,
     TREES,
     TREES_BY_NAME,
+    ReportRootError,
     _resolve_report,
     read_report,
     report_total,
@@ -132,7 +133,11 @@ def main() -> int:
         return 1
 
     base = tree_root(tree)
-    rates = read_report(report, base)
+    try:
+        rates = read_report(report, base)
+    except ReportRootError as e:
+        print(str(e), file=sys.stderr)
+        return 1
     counts = _statement_counts(report, base)
     recorded, recorded_total = _baseline(tree.name)
 

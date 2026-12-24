@@ -2985,6 +2985,69 @@ class TestWriteMissingCannotMoveAnExistingFloor:
         assert "recorded nothing" in out and "did not finish" in out, out
         assert "leaving its baseline untouched" not in out, out
 
+    @staticmethod
+    def _measured_elsewhere(tree, source: str) -> None:
+        """Point the tree's report at a `<source>` from another checkout, as a CI
+        job's downloaded artifact does."""
+        report = ccd.report_path(tree)
+        text = report.read_text(encoding="utf-8")
+        here = f"<source>{ccd.tree_root(tree) / tree.cov}</source>"
+        assert here in text
+        stamp = report.stat().st_mtime
+        report.write_text(text.replace(here, f"<source>{source}</source>"), "utf-8")
+        # The run record must still vouch for the report, as it did when downloaded.
+        os.utime(report, (stamp, stamp))
+
+    def test_a_report_measured_in_another_checkout_is_re_rooted(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """The live shape: a CI artifact read on a developer's machine. Its `<source>`
+        is the runner's path, which does not exist here; the tree's own `pkg`
+        directory does, so the report is placed there and the missing file is found.
+        Before, every key stayed the bare `filename`, matched no tracked file, and the
+        mode printed "nothing missing" over a report it had not read."""
+        tree, path = self._tree_with(
+            monkeypatch,
+            tmp_path,
+            recorded={"pkg/old.py": 40.0},
+            measured={"old.py": 95.0, "new.py": 97.71},
+            tracked=["pkg/old.py", "pkg/new.py"],
+        )
+        self._measured_elsewhere(tree, "/builds/ci-runner/checkout/faketree/pkg")
+        monkeypatch.setattr(sys, "argv", ["check_coverage_debt.py", "--write-missing"])
+        assert ccd.main() == 0
+        out = capsys.readouterr().out
+        assert "nothing missing" not in out, out
+        files = json.loads(path.read_text())["trees"][tree.name]["files"]
+        assert files == {"pkg/new.py": 97.71, "pkg/old.py": 40.0}, files
+
+    def test_a_report_that_cannot_be_placed_here_is_refused_not_read_as_empty(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """Fail-safe: a `<source>` with no counterpart here is refused by name, the
+        baseline is left as it was, and neither the write nor the check claims a
+        verdict about a report none of whose files it could compare."""
+        tree, path = self._tree_with(
+            monkeypatch,
+            tmp_path,
+            recorded={"pkg/old.py": 40.0},
+            measured={"old.py": 95.0, "new.py": 97.71},
+            tracked=["pkg/old.py", "pkg/new.py"],
+        )
+        self._measured_elsewhere(tree, "/builds/ci-runner/checkout/renamed")
+        before = path.read_bytes()
+        monkeypatch.setattr(sys, "argv", ["check_coverage_debt.py", "--write-missing"])
+        assert ccd.main() == 2
+        out = capsys.readouterr().out
+        assert path.read_bytes() == before, "it wrote despite refusing"
+        assert "nothing missing" not in out, out
+        assert "recorded nothing" in out and "cannot be placed" in out, out
+        assert "/builds/ci-runner/checkout/renamed" in out, out
+        monkeypatch.setattr(sys, "argv", ["check_coverage_debt.py"])
+        assert ccd.main() == 2
+        out = capsys.readouterr().out
+        assert "refusing to compare" in out and "cannot be placed" in out, out
+
     def test_passing_both_write_modes_is_refused(self, monkeypatch, tmp_path, capsys):
         """One re-records every file of every measured tree, the other cannot change a
         single existing figure. There is no reading of both that narrows either."""
