@@ -64,6 +64,7 @@ import {
   type ValuePath,
   type StructureViolation,
 } from '../common/structure-edits';
+import { unresolvedRefs } from '../../utils/idpSchemaExtensions';
 import { collapseKeysAbove, focusFieldNode } from './field-focus';
 import type { FieldFocusRequest } from './field-focus';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -115,6 +116,7 @@ const messages = defineMessages<{
   problemsMore: { readonly count: number };
   structureFiltered: NoMessageValues;
   structureNoSchema: { readonly documentClass: string };
+  structureUnresolvedRefs: { readonly documentClass: string; readonly refs: string };
 }>({
   sectionTab: {
     id: 'editScreen.sectionEditor.sectionTab',
@@ -342,6 +344,13 @@ const messages = defineMessages<{
       'Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.',
     description:
       "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it.",
+  },
+  structureUnresolvedRefs: {
+    id: 'editScreen.sectionEditor.structureUnresolvedRefs',
+    defaultMessage:
+      'The {documentClass} schema refers to {refs}, which it does not define, so the fields there offer no Add item or Add field and Save does not check them. An Admin can correct the class in the configuration.',
+    description:
+      "Warning in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema uses JSON Schema references ($ref) that point at no definition of the class. {documentClass} is the section's document class; {refs} is a comma-separated list of the references, such as #/$defs/Address. Add item and Add field name controls of the editor.",
   },
 });
 
@@ -706,6 +715,12 @@ const SectionEditor = ({
   const classSchema = useMemo(
     () => (structureEdits ? findClassSchema(mergedConfig ?? null, documentClassType ?? null) : null),
     [structureEdits, mergedConfig, documentClassType],
+  );
+  // References in that schema its own `$defs` does not define. `derefLocal`, like the
+  // backend, passes them through as they are, so nothing is offered or checked below one.
+  const classSchemaUnresolved = useMemo(
+    () => (classSchema ? [...new Set(unresolvedRefs(classSchema).map((r) => r.ref))] : []),
+    [classSchema],
   );
   // What Add item, Add field and the null fill made since the section was loaded or
   // saved, so the save gives typed text in them its schema type (coerceFilledValues).
@@ -1186,6 +1201,17 @@ const SectionEditor = ({
                       </Box>
                     )}
                     {structureNote}
+                    {structureEditing && classSchemaUnresolved.length > 0 && (
+                      <Alert type="warning">
+                        <FormattedMessage
+                          {...messages.structureUnresolvedRefs}
+                          values={{
+                            documentClass: documentClassType ?? '',
+                            refs: classSchemaUnresolved.join(', '),
+                          }}
+                        />
+                      </Alert>
+                    )}
                     {hasFieldValues ? (
                       <>
                         {/* One affordance for the selected field rather than a button on

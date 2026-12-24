@@ -162,7 +162,7 @@ nightly schedule or on request.
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
-| **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 3-hour job |
+| **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 4-hour job |
 
 **The RBAC matrix makes its real `createUser` create on the nightly only.** The
 `createUser[Admin]` cell in `scripts/test_api_rbac.py` (Step 12) can either create a
@@ -2436,9 +2436,9 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `--concurrency 3` reviews at once so more of a run fits inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
-  reviews inside the job's 3-hour timeout, so the report names every edge it did not
-  reach. The deadline is `--deadline-minutes 165`, the timeout less about 15 minutes
-  of setup; at 15 minutes a review and three at a time that admits 11 waves, 33
+  reviews inside the job's 4-hour timeout, so the report names every edge it did not
+  reach. The deadline is `--deadline-minutes 225`, the timeout less about 15 minutes
+  of setup; at 15 minutes a review and three at a time that admits 15 waves, 45
   reviews, and `test_the_deadline_fits_a_full_sweep_of_the_map` fails, naming that
   option, when the map holds more edges than that. It is a fixed number rather than
   one derived from the map, because the job's timeout is the bound either way: a

@@ -115,6 +115,11 @@ rolls back, with an `AccessDeniedException` from `CreateIndex` naming
 knowledge base's nested stack. You can leave it out only when the knowledge base
 is disabled or uses OpenSearch Serverless.
 
+The same statement is needed when `SectionVectorSearch` is `ENABLED`, because the
+[section search](section-search.md) bucket and index are encrypted with the same
+key. Without it the `SectionVectorIndex` resource of the root stack fails to create
+with the same `AccessDeniedException`.
+
 The CloudFront statement is needed whenever `WebUIHosting` is `CloudFront`, which
 is the default. The web UI bucket is encrypted with the deployment's key, and the
 CloudFront distribution reads it through origin access control, so the

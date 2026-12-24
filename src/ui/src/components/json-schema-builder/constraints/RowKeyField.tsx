@@ -4,7 +4,7 @@ import React from 'react';
 import { FormField, Multiselect } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { X_AWS_IDP_ROW_KEY } from '../../../constants/schemaConstants';
-import { rowFields } from '../../../utils/idpSchemaExtensions';
+import { classDefsRoot, rowFields } from '../../../utils/idpSchemaExtensions';
 
 interface RowKeyAttribute {
   type?: string;
@@ -51,12 +51,25 @@ const messages = defineMessages<{
 
 /**
  * The item field names of a list attribute, through `rowFields` in
- * `utils/idpSchemaExtensions.ts`. The editor passes no `$defs`, so it resolves inline
- * rows and designer class references only; for rows reached through a `$defs` entry
- * the save check, which has the class's `$defs`, is the authority.
+ * `utils/idpSchemaExtensions.ts`, resolved against the selected class's `$defs` the
+ * way the save check resolves them. `'not-objects'` when the rows are not objects with
+ * fields, and `null` when they come through a `$ref` neither the class's `$defs` nor a
+ * class of the configuration resolves: the save check does not judge a key there, so
+ * neither does the field.
  */
-export const rowFieldNames = (attribute: RowKeyAttribute, availableClasses: RowKeyClass[]): string[] => {
-  const fields = rowFields(attribute as Record<string, unknown>, {}, availableClasses);
+export const rowFieldsOf = (
+  attribute: RowKeyAttribute,
+  availableClasses: RowKeyClass[],
+  selectedClass?: RowKeyClass | null,
+): string[] | 'not-objects' | null => rowFields(attribute as Record<string, unknown>, classDefsRoot(selectedClass), availableClasses);
+
+/** The item field names of a list attribute, or none where they cannot be read (see `rowFieldsOf`). */
+export const rowFieldNames = (
+  attribute: RowKeyAttribute,
+  availableClasses: RowKeyClass[],
+  selectedClass?: RowKeyClass | null,
+): string[] => {
+  const fields = rowFieldsOf(attribute, availableClasses, selectedClass);
   return Array.isArray(fields) ? fields : [];
 };
 
@@ -77,6 +90,8 @@ export const rowKeyValue = (fields: string[]): string | string[] | undefined => 
 interface RowKeyFieldProps {
   attribute: RowKeyAttribute;
   availableClasses: RowKeyClass[];
+  /** The class the attribute belongs to; its `$defs` resolve the rows' `$ref`. */
+  selectedClass?: RowKeyClass | null;
   onUpdate: (updates: Record<string, unknown>) => void;
 }
 
@@ -84,14 +99,16 @@ interface RowKeyFieldProps {
  * Picks `x-aws-idp-row-key` for a top-level list of objects (#2857). Only fields the
  * rows declare are offered, because the configuration refuses a key naming any other.
  */
-const RowKeyField = ({ attribute, availableClasses, onUpdate }: RowKeyFieldProps): React.JSX.Element | null => {
+const RowKeyField = ({ attribute, availableClasses, selectedClass, onUpdate }: RowKeyFieldProps): React.JSX.Element | null => {
   const intl = useIntl();
   const selected = storedRowKey(attribute);
   // Shown for a list, and for any attribute still carrying a key, so it can be removed.
   if (attribute.type !== 'array' && selected.length === 0) return null;
-  const fields = attribute.type === 'array' ? rowFieldNames(attribute, availableClasses) : [];
+  const resolved = attribute.type === 'array' ? rowFieldsOf(attribute, availableClasses, selectedClass) : 'not-objects';
+  const fields = Array.isArray(resolved) ? resolved : [];
   if (fields.length === 0 && selected.length === 0) return null;
-  const unknown = selected.filter((f) => !fields.includes(f));
+  // Rows that cannot be resolved here are not judged, as the save check does not.
+  const unknown = resolved === null ? [] : selected.filter((f) => !fields.includes(f));
   return (
     <FormField
       label={intl.formatMessage(messages.label)}

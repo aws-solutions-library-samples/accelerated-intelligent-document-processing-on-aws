@@ -215,6 +215,82 @@ def test_revision_zero_and_zero_files_are_sent_and_empty_strings_are_not(aws):
     assert ("run_starting", {"test_set": "set1", "number_of_files": 0}) in events
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stored", "warned"),
+    [(False, True), (True, False), (None, False)],
+    ids=["no-stored-labels", "stored-labels", "unknown"],
+)
+def test_a_pinned_version_is_sent_and_one_with_no_stored_labels_is_reported(
+    aws, stored, warned
+):
+    """``testSetVersion`` is the field the web UI's ``startTestRun`` sends (#2951).
+    A version with no stored labels is scored against the current labels while the
+    run records the version, so it is reported before the run starts, as the web
+    UI's run form says it; an answer that does not say leaves the run unreported."""
+    fake = aws["install"]()
+    versions = [] if stored is None else [{"version": 3, "hasStoredLabels": stored}]
+    original = fake.invoke
+
+    def invoke(FunctionName, Payload):  # noqa: N803 - boto3 parameter name
+        if json.loads(Payload).get("info", {}).get("fieldName") == "getTestSetVersions":
+            fake.invocations.append((FunctionName, json.loads(Payload)))
+            return response(versions)
+        return original(FunctionName=FunctionName, Payload=Payload)
+
+    fake.invoke = invoke
+    put_inputs(aws["s3"], "a.pdf")
+
+    _, events = start(test_set_version=3)
+
+    assert fake.payload_for(RUNNER)["arguments"]["input"] == {
+        "testSetId": "set1",
+        "testSetVersion": 3,
+    }
+    asked = [p["info"]["fieldName"] for name, p in fake.invocations if name == RESOLVER]
+    assert asked == ["getTestSets", "getTestSetVersions"]
+    reported = [d for e, d in events if e == "no_stored_labels"]
+    assert bool(reported) is warned
+    if warned:
+        assert set(reported[0]) == set(TEST_SET_PROGRESS_EVENTS["no_stored_labels"])
+        assert reported[0]["test_set_version"] == 3
+        names = [e for e, _ in events]
+        assert names.index("no_stored_labels") < names.index("run_starting")
+
+
+@pytest.mark.unit
+def test_a_failed_resolver_lookup_leaves_the_pinned_run_unwarned_and_started(aws):
+    """The stored-labels probe is advisory: when the resolver cannot be looked up
+    the run still starts, pinned, and nothing claims the version has no labels."""
+
+    class ResolverLookupFails(FakeCloudFormation):
+        def describe_stack_resource(self, StackName, LogicalResourceId):  # noqa: N803
+            if LogicalResourceId == "TestSetResolverFunction":
+                raise client_error("Throttling", "Rate exceeded")
+            return super().describe_stack_resource(StackName, LogicalResourceId)
+
+    fake = aws["install"](cfn=ResolverLookupFails([RESOLVER, RUNNER]))
+    put_inputs(aws["s3"], "a.pdf")
+
+    result, events = start(test_set_version=3)
+
+    assert result.batch_id == "run-1"
+    assert fake.payload_for(RUNNER)["arguments"]["input"]["testSetVersion"] == 3
+    assert [name for name, _ in fake.invocations] == [RUNNER]
+    assert "no_stored_labels" not in [e for e, _ in events]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [0, True, "3"])
+def test_a_version_that_cannot_exist_is_refused_before_any_call(aws, value):
+    from idp_sdk.exceptions import IDPConfigurationError
+
+    fake = aws["install"]()
+    with pytest.raises(IDPConfigurationError, match="positive integer"):
+        start(test_set_version=value)
+    assert fake.invocations == []
+
+
 # -------------------------------------------------------------- finding the functions
 
 

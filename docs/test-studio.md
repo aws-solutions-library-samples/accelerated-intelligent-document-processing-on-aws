@@ -788,7 +788,8 @@ way records `testSetDraftVersion` when a transition was open, so its result can 
 "current labels, draft toward v2" rather than nothing.
 
 To score exactly the labels a published version preserved, pick that version under
-**Test set version** on the run form. The run records it as `testSetVersion`, and the
+**Test set version** on the run form, or pass `--test-set-version` to `idp-cli process
+--test-set` (`test_set_version=` to the SDK's `batch.process`). The run records it as `testSetVersion`, and the
 file copier stages that version's snapshot (`{testSetId}/versions/{n}/baseline/`)
 rather than the live baselines. This is the counterpart of pinning a configuration
 revision, and for the same reason: two runs are comparable only when both name what
@@ -1254,7 +1255,18 @@ The schema's bounds apply: **Add item** is unavailable once a list holds its
 and **Process Changes** also refuse labels that break the schema's list sizes or
 required fields, which the **JSON Editor** tab can still do, and name the first five
 problems with a count of the rest; problems the labels already had when you opened them
-do not block a save.
+do not block a save. The server applies the same rule when a section's labels are saved
+as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
+`saveTestSetDocumentSection`), against the stored labels and the section's
+current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
+labels, else the set's profile, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+not checked where the class schema or the stored labels cannot be read, or where that
+profile is not one you may read: the set's own profile always is, another profile must
+be in your configuration scope, and the active one is used only for an account with no
+scope.
+Labels uploaded in a zip and the completion of a review copy (`completeSectionReview`)
+are not checked on the server.
 
 The controls are hidden in three cases, and in the first and last a note says why. While
 a **Show Fields** filter is on, because an item added there would be hidden as it is
@@ -1265,13 +1277,17 @@ written under is still loading, is not one your account may read, or does not de
 class in a form the controls can read, such as a class from before the JSON Schema
 configuration format. A section whose extraction returned no fields still offers **Add
 field** (or **Add its fields**), so its labels can be written from the schema.
+Where the class schema refers (`$ref`) to a definition it does not have, a warning names
+the reference: the fields there offer no **Add item** or **Add field**, and the save check
+does not look at them, until an Admin corrects the class.
 
 The changes are saved like any other edit: **Save** keeps them in the draft and
 **Process Changes** writes them as reviewed ground truth, with each changed value in the
 label's edit history under your name. A test run evaluates the labels as saved, so an
 added item is a row the extraction is expected to find, and a removed one is not.
-The label's edit history records values by position, so removing an item records
-every item after it as changed, and an item added and left empty records no change.
+The label's edit history matches a list's items by their content, so removing or adding
+an item records that one item, with its values, and an edit inside an item records the
+values that changed.
 
 These controls are in Test Studio annotation only. A Production review, and the direct
 edit of a processed document, correct the values a run extracted and keep their

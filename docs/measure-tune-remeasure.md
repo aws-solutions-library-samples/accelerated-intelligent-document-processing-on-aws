@@ -46,18 +46,17 @@ Two runs are comparable only when each names the labels and the configuration it
 scored with.
 
 - **The test set version.** Click **Publish version** on the test set, then pick that
-  version under **Test set version** on the run form. A run left on **Current labels**
-  scores the set as it stands, including corrections still in progress. See
+  version under **Test set version** on the run form, or pass `--test-set-version` to
+  `idp-cli process --test-set`. A run left on **Current labels**, or started from the
+  CLI without `--test-set-version`, scores the set as it stands, including corrections
+  still in progress. A version marked *No stored labels* is scored against the current
+  labels too; the CLI warns when you pin one. See
   [Publishing a version](test-studio.md#publishing-a-version) and
   [Run pinning](test-studio.md#run-pinning).
 - **The configuration revision.** Every save of a profile cuts a revision. Pick it
   under **Configuration revision** on the run form, or pass `--config-revision` with
   `--config-profile` to `idp-cli process`. See
   [Configuration Profiles and Revisions](test-studio.md#configuration-profiles-and-revisions).
-
-⚠️ `idp-cli process --test-set` has no option for a test set version, so a run started
-from the CLI scores the set's current labels. Publish a version and leave the set
-unedited while you compare, or start the runs from Test Studio.
 
 ## 3. Run a baseline
 
@@ -66,7 +65,8 @@ Run the test set under the profile and revision you start from, from
 
 ```bash
 idp-cli process --stack-name <stack-name> --test-set <test-set-id> \
-    --config-profile <profile> --config-revision <revision> --context "baseline"
+    --test-set-version <version> --config-profile <profile> \
+    --config-revision <revision> --context "baseline"
 idp-cli test-result --stack-name <stack-name> --test-run-id <test-run-id> --wait
 ```
 
@@ -110,7 +110,14 @@ profile, which cuts a new revision, and run the same test set version under that
 revision, as many times as you ran the baseline. Changing two things at once tells you
 what the pair did, not which of them did it. To try changes without doing it by hand,
 the [Auto Optimizer](extensions/auto-optimizer.md) runs this loop within a cost budget
-you set; check what it keeps the same way.
+you set. It maximises the mean Weighted Overall Score Test Studio gives the test set
+you select, scored with the evaluation methods, thresholds and weights you configured,
+which it cannot change
+([what it optimizes](extensions/auto-optimizer.md#what-it-optimizes-and-checking-the-result)).
+It chooses its recommendation on that same set, with no held-out split, so the gain it
+reports is measured on the documents it tuned on and overstates what new documents will
+show. Check what it recommends on a held-out test set version it did not tune on, the
+same way as any other change.
 
 ## 6. Decide whether a difference is real
 

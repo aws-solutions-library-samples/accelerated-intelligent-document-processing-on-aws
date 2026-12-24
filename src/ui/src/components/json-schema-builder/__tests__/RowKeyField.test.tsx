@@ -65,4 +65,35 @@ describe('RowKeyField', () => {
     );
     expect(screen.getByText(/award_no is not a field of this list’s rows/)).toBeTruthy();
   });
+
+  // #2990: the field passed no `$defs`, so rows defined in the class's own `$defs`
+  // read as unresolved, and the stored key as unknown, while Save accepted it.
+  const ownDefs = {
+    name: 'Grants',
+    attributes: {
+      properties: {},
+      $defs: { Award: { type: 'object', properties: { award_number: {}, amount: {} } } },
+    },
+  };
+
+  it('reads rows from the class’s own $defs, as the save check does', () => {
+    const attribute = { type: 'array', items: { $ref: '#/$defs/Award' }, [X_AWS_IDP_ROW_KEY]: 'award_number' };
+    expect(rowFieldNames(attribute, [], ownDefs)).toEqual(['award_number', 'amount']);
+    render(<RowKeyField attribute={attribute} availableClasses={[]} selectedClass={ownDefs} onUpdate={vi.fn()} />);
+    expect(screen.getByText('award_number')).toBeTruthy();
+    expect(screen.queryByText(/is not a field of this list’s rows/)).toBeNull();
+  });
+
+  it('does not report a stored key on rows it cannot resolve', () => {
+    render(
+      <RowKeyField
+        attribute={{ type: 'array', items: { $ref: '#/$defs/Missing' }, [X_AWS_IDP_ROW_KEY]: 'award_number' }}
+        availableClasses={[notice]}
+        selectedClass={ownDefs}
+        onUpdate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('award_number')).toBeTruthy();
+    expect(screen.queryByText(/is not a field of this list’s rows/)).toBeNull();
+  });
 });

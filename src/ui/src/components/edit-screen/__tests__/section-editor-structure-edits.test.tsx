@@ -282,6 +282,23 @@ describe('SectionEditor structure edits', () => {
     );
   });
 
+  it('names a reference the class schema does not define, and offers no Add item below it (#2996)', async () => {
+    const dangling = {
+      ...INVOICE,
+      properties: { ...INVOICE.properties, LineItems: { type: 'array', items: { $ref: '#/$defs/LineItm' } } },
+    };
+    await setup({ mergedConfig: { classes: [dangling] } });
+    expect(button('Add an item to LineItems')).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      'The Invoice schema refers to #/$defs/LineItm, which it does not define, so the fields there offer no Add item or Add field',
+    );
+  });
+
+  it('warns about no reference when every one resolves', async () => {
+    await setup();
+    expect(document.body.textContent).not.toContain('which it does not define');
+  });
+
   it('keeps track of an added item when an item above it is removed', async () => {
     const { onSave, save } = await setup();
     act(() => button('Add an item to LineItems')!.click());
