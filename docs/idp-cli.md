@@ -777,6 +777,21 @@ minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopC
 on the stack's crawlers. If a crawler cannot be read or stopped, or is not `READY` in
 time, the CLI logs a warning and still attempts the delete.
 
+**Knowledge base ingestion:** Amazon Bedrock refuses to delete a knowledge base data
+source while an ingestion job runs on it, and the stack's schedule starts one every 30
+minutes. Before it deletes the stack, `delete` (and `delete --terraform`, before it
+empties any bucket) disables each EventBridge Scheduler schedule in the deployment that
+starts an ingestion job, stops every running job on the deployment's data sources, and
+waits up to 15 minutes until none runs, listing the jobs again on every poll so that a
+job started during the wait is stopped too. This needs `scheduler:GetSchedule` and
+`scheduler:UpdateSchedule` on those schedules (with `iam:PassRole` on the role each one runs as), and `bedrock:ListIngestionJobs` and
+`bedrock:StopIngestionJob` on the knowledge base. A disabled schedule stays disabled
+until the delete removes it. If a schedule or a job cannot be read or stopped, or a job
+is still running at the end of the wait, the CLI logs a warning and still attempts the
+delete. The stack itself also removes each schedule before its custom resource stops the
+running jobs, so a schedule cannot start a job between that stop and the data source's
+delete.
+
 **Force Delete All Behavior:**
 
 The `--force-delete-all` flag performs a comprehensive cleanup AFTER CloudFormation deletion completes:

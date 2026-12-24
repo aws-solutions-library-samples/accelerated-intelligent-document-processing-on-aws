@@ -940,9 +940,23 @@ class StackOperation:
                 # same, and then the bucket it meant is emptied and destroyed below.
                 logger.warning("Retained address not in state, skipped: %s", addr)
 
+        # Bedrock cannot delete a knowledge base data source while an ingestion
+        # job runs, and the module's schedule starts one every 30 minutes, so the
+        # schedules are disabled and running jobs stopped first. Never raises.
+        import boto3
+
+        from idp_sdk._core import kb_ingestion
+
+        region = self._client._region
+        kb_ingestion.quiesce(
+            boto3.client("scheduler", region_name=region),
+            boto3.client("bedrock-agent", region_name=region),
+            kb_ingestion.state_targets(tf._state_resources(state)),
+            what="terraform destroy",
+        )
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:
-            StackDeployer(region=self._client._region)._empty_buckets(buckets)
+            StackDeployer(region=region)._empty_buckets(buckets)
         retained = tf.retained_report(state, remove)
         runner.state_rm(remove)
         runner.destroy()
