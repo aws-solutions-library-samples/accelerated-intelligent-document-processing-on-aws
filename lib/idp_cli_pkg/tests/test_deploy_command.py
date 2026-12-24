@@ -269,7 +269,8 @@ class TestSubmittedParameters:
             "AdminEmail": EMAIL,
             "CustomConfigPath": "s3://my-configs/lending/config.yaml",
         }
-        assert "CustomConfig = s3://my-configs/lending/config.yaml" in result.output
+        # The path is not echoed: deploy used to print it on a DEBUG line.
+        assert "DEBUG" not in result.output
 
     def test_named_options_and_free_form_parameters_are_merged(
         self, api_calls, cfn_template_file
