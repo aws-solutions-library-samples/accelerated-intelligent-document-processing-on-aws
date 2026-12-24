@@ -293,10 +293,11 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. The second member, x-aws-idp-decision-model-description (#2040), is a class's text that the decision-model section labeler sends as its choice criterion; the decision model it is sent to is named by section_classification.decision_model, so the key itself names no call. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
       "issues": [
+        2040,
         2603
       ]
     },
@@ -3383,14 +3384,14 @@
     },
     "scripts/terraform_scan_baseline.json::terraform_scan_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a (checkov check id, resource) pair, plus one pinned count",
-      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform that the CloudFormation side does not fail",
+      "memberKind": "a (checkov check id, resource) pair, plus one pinned count per module (the main one, and each feature-platform extension that has any)",
+      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform (the main module or one feature-platform extension's module, extension:<dir>/... for the latter) that the CloudFormation side does not fail",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
       "ratchetEvidence": "scripts/terraform_scan_diff.py",
-      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
+      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount (and an extension's extensionNotEvaluatedCounts entry) is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
       "crossReferences": [
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ]
@@ -3583,7 +3584,7 @@
     },
     "scripts/terraform_scan_tf_only_baseline.json::terraform_scan_tf_only_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type",
+      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type (extension:<dir>/<type> for a feature-platform extension's module)",
       "turnsOff": "make terraform-scan-diff's failure on findings of that check on the generated Terraform, up to the pinned count for each resource type, and no further",
       "premise": [
         "JUDGEMENT"
@@ -3785,6 +3786,34 @@
       ],
       "memberKind": "template resource",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py"
+    },
+    "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py::NOT_IN_THIS_OFFER": {
+      "kind": "exemption",
+      "memberKind": "a Claude model id suffix in config_library/pricing.yaml whose model the AmazonBedrockFoundationModels offer file does not list",
+      "turnsOff": "the per-row band check of test_anthropic_pricing_bands.py, for that model's rows",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py",
+      "issues": [
+        2852
+      ],
+      "reason": "Discovered by name (NOT_ fragment) and registered rather than renamed. Each member is a model the offer file this test transcribes does not list (Claude 3 Haiku, 3.5 Sonnet twice, 3.7 Sonnet, Sonnet 4 and Opus 4), which is a property of a third party's published price list, so JUDGEMENT. Universe closure: every Claude row in pricing.yaml must be either priced from the transcribed offer table or named here, and the test reports any row that is neither as unaccounted; the set must also equal the models actually present, so a stale entry (a model removed from pricing.yaml, or one that moved into the offer and was transcribed) fails."
+    },
+    "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py::EXPECTED_REFUSED": {
+      "kind": "fixture",
+      "memberKind": "the name of a configuration in the test's CONFIGS table that the Blueprint fallback check must refuse",
+      "turnsOff": "nothing. It is the expected answer of a parity test: each configuration's refusal by blueprint_fallback_error must equal the classification service's own answer AND membership here, so a member makes the check stricter, never looser.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "staleness",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py",
+      "issues": [
+        2891
+      ],
+      "reason": "Discovered by name (EXPECTED_ fragment); not an exemption. JUDGEMENT because membership is the reading of which configurations have no Pipeline classification prompt, which the same test also checks against the service. A stale member, one no configuration in CONFIGS carries, fails its own test."
     }
   }
 }

@@ -538,11 +538,13 @@ beyond that is the token claim, and anything short of it is worth explaining bef
 is published.
 
 Those rates are the `global.` band, and the figures below were priced at it for both
-models, because both `us.` rows carried it when they were measured. Since
-[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812) the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00) while
-the Opus 5 `us.` row carries $5.00/$25.00, so a new run of this pair prices Opus 5.5's
-input and output at 0.88× Opus 5's, and its rate-card prediction is about −12%, not the
-−20% the figures below were measured against.
+models, because both `us.` rows carried it when they were measured. Both `us.` rows now
+carry the regional band, 1.1× the global one ($4.40/$22.00 for Opus 5.5 since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+$5.50/$27.50 for Opus 5 since
+[#2852](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2852)),
+so a new run of this pair prices them at one band again and keeps the 0.8× ratio; its
+absolute costs are 10% above the figures below.
 
 | Doc | Size | What it isolates |
 |---|---|---|
