@@ -1869,10 +1869,15 @@ an upgrade between such releases replaces them. 0.7.0 builds the images when it 
 published and declares none of these resources, so an upgrade to it removes them.
 
 Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM
-propagates its policies, replaced when the role's policies change. Modules up to
-0.6.17 called it `<role>_iam`. An upgrade from one of those destroys each
-`<role>_iam` and creates the `<role>_iam_wait` in its place, each a 10-second wait
-and nothing else, because replacing the old sleep in the same plan as removing a
+propagates its policies, replaced when the role's policies change. The wait is 20
+seconds: in December 2026 a new role passed to Lambda was accepted 7.5 to 10.0
+seconds after it was created over 74 trials in two Regions, and up to 14.2 seconds
+in an earlier probe. Modules up to 0.7.0 waited 10 seconds; the first apply after an
+upgrade from one of them updates every role's wait in place, which takes no time and
+replaces nothing (measured with `hashicorp/time` 0.14.2). Modules up to 0.6.17
+called the wait `<role>_iam`. An upgrade from one of those destroys each
+`<role>_iam` and creates the `<role>_iam_wait` in its place, a wait and nothing
+else, because replacing the old sleep in the same plan as removing a
 policy it waited on is a dependency cycle Terraform refuses before applying
 anything (`Error: Cycle`). The new sleep is `create_before_destroy`, which Terraform
 then records on the role's policies, so a later release that removes a policy plans
