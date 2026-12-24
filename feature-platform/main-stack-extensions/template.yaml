@@ -345,8 +345,8 @@ Parameters:
       What deployed this host: cloudformation, or terraform, which only the
       Terraform module sets. Do not pass it.
 
-  # The client values (idp_feature_sdk.host_values.CLIENT_VALUE_NAMES): what
-  # idp-cli and the SDK need to address the host by name without CloudFormation
+  # The client values (idp_feature_sdk.host_values.CLIENT_VALUE_NAMES) and the
+  # host value EvaluationBaselineBucketName: what idp-cli and the SDK need to address the host by name without CloudFormation
   # (idp_sdk._core.stack_info.CONTRACT_RESOURCES), published under
   # /idp/<MainStackName>/ from contract revision 2. Required, so the parent cannot
   # leave one out and publish a partial set.
@@ -2452,12 +2452,14 @@ Resources:
       Description: Client value HITLTableName for idp-cli and the SDK.
       Value: !Ref HITLTableName
 
-  HostClientEvaluationBaselineBucketNameParameter:
+  # A host value (with its export below) from contract revision 2, which idp-cli
+  # and the SDK also read; extensions that write evaluation baselines read it.
+  HostValueEvaluationBaselineBucketNameParameter:
     Type: AWS::SSM::Parameter
     Properties:
       Name: !Sub '/idp/${MainStackName}/EvaluationBaselineBucketName'
       Type: String
-      Description: Client value EvaluationBaselineBucketName for idp-cli and the SDK.
+      Description: Host value EvaluationBaselineBucketName for extensions (same value as the export).
       Value: !Ref EvaluationBaselineBucketName
 
   HostValueConfigurationBucketNameParameter:
@@ -2893,6 +2895,13 @@ Outputs:
     Value: !Ref UsersTableArn
     Export:
       Name: !Sub '${MainStackName}-UsersTableArn'
+  EvaluationBaselineBucketName:
+    Description: >-
+      Re-export of the main stack's evaluation baseline bucket name, for
+      extensions that read or write evaluation baselines.
+    Value: !Ref EvaluationBaselineBucketName
+    Export:
+      Name: !Sub '${MainStackName}-EvaluationBaselineBucketName'
   TestSetBucketName:
     Condition: HasTestSetBucket
     Description: >-

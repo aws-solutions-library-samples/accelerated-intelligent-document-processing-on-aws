@@ -90,6 +90,7 @@ def test_the_sdk_and_the_feature_sdk_name_the_same_contract():
     assert stack_info.CONTRACT_VERSION_NAME == host_values.CONTRACT_VERSION_NAME
     assert stack_info.CONTRACT_REVISION_NAME == host_values.CONTRACT_REVISION_NAME
     assert stack_info.SUPPORTED_CONTRACT_VERSION == host_values.CONTRACT_VERSION
+    assert stack_info.CLIENT_VALUE_NAMES == host_values.CLIENT_VALUE_NAMES
     assert int(host_values.CONTRACT_REVISION) >= stack_info.MIN_CONTRACT_REVISION
 
 
@@ -147,6 +148,10 @@ def test_the_host_publishes_each_name_stack_info_reads_on_every_host(key):
     resources = _load("template.yaml")["Resources"]
     assert _ref(passed) in resources, (
         f"{parameter} is passed {passed!r}, which may be empty, so "
+        f"/idp/<host>/{name} may be absent on a revision-2 host"
+    )
+    assert "Condition" not in resources[_ref(passed)], (
+        f"{parameter} is passed {_ref(passed)}, a conditional resource, so "
         f"/idp/<host>/{name} may be absent on a revision-2 host"
     )
 

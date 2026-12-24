@@ -146,8 +146,10 @@ WHAT IT DOES NOT COVER
 * That the runner's roles made no CloudFormation call while no run was in
   progress, beyond what the window reads: the window covers the whole run, but
   the delivery of their events is shown for the install only.
-* Anything ``idp-cli`` does by ``--stack-name``, which a deployment without the
-  label cannot have.
+* Anything ``idp-cli`` does by ``--stack-name``. Without the label it resolves the
+  deployment through the host's Parameter Store contract; that read is not driven
+  here, and ``scripts/tests/test_stack_info_contract.py`` and
+  ``lib/idp_sdk/tests/unit/test_stack_info_parameter_store.py`` stand in for it.
 
 SAFETY
 ------

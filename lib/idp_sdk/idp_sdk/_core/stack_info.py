@@ -70,6 +70,15 @@ CONTRACT_RESOURCES: Dict[str, str] = {
     "DocumentsTable": "TrackingTableName",  # the TrackingTable resource
     "HITLTable": "HITLTableName",  # HITLTableName
 }
+#: The names of :data:`CONTRACT_RESOURCES` that are not host values: the client
+#: values a host publishes from revision 2 (``idp_feature_sdk.host_values
+#: .CLIENT_VALUE_NAMES``). No extension reads them.
+CLIENT_VALUE_NAMES = (
+    "DocumentQueueUrl",
+    "HITLTableName",
+    "LookupFunctionName",
+    "StateMachineArn",
+)
 #: Values of :attr:`StackInfo.source`.
 SOURCE_PARAMETER_STORE = "parameter-store"
 SOURCE_CLOUDFORMATION = "cloudformation"

@@ -175,6 +175,7 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | Names | Present |
 | --- | --- |
 | `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
+| `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
@@ -332,10 +333,10 @@ a host that does not publish it is revision 1.
 | Revision | Published by | Adds |
 | --- | --- | --- |
 | 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
-| 2 | 0.7.1 | `ContractRevision`, and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl`, `HITLTableName` and `EvaluationBaselineBucketName` |
+| 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
-the SDK need, together with five of the host values, to address a host by its name
+the SDK need, together with six of the host values, to address a host by its name
 without CloudFormation. They are published unconditionally on every host with the
 Feature Platform, by the CloudFormation template and the Terraform module alike.
 They are not host values: they have no export, so an extension template cannot read
@@ -348,7 +349,10 @@ Compatibility rule: a reader that needs a name added in revision *N* checks that
 revision, another `ContractVersion`, or any missing name as "this host does not
 publish what I need", falling back whole to the source it used before the revision
 existed. A host of an earlier release therefore keeps working with a later client,
-and a later host with an earlier client, which ignores names it does not know.
+and a later host with an earlier client, which ignores names it does not know. An
+extension that reads `EvaluationBaselineBucketName` needs a 0.7.1 or later host: an
+earlier one has neither the parameter nor the export, so the extension's stack
+fails to create there.
 
 ### When a host update changes a host value
 

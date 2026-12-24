@@ -65,6 +65,7 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "ConfigurationTableName",
     "CustomerManagedEncryptionKeyArn",
     "DiscoveryBucketName",
+    "EvaluationBaselineBucketName",
     "HostVersion",
     "HttpApiFieldFunctionMapParameterName",
     "InputBucketName",
@@ -107,7 +108,9 @@ CONTRACT_REVISION_NAME = "ContractRevision"
 CONTRACT_REVISION = "2"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
-#: ``ConfigurationBucketName``, ``TestSetBucketName`` and ``TrackingTableName``,
+#: ``ConfigurationBucketName``, ``TestSetBucketName``,
+#: ``EvaluationBaselineBucketName`` (a host value from revision 2) and
+#: ``TrackingTableName``,
 #: to address a host by name without CloudFormation
 #: (``idp_sdk._core.stack_info.CONTRACT_RESOURCES``). They are not host values:
 #: they have no export, so an extension template cannot read them through the
@@ -115,7 +118,6 @@ CONTRACT_REVISION = "2"
 #: values.
 CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "DocumentQueueUrl",
-    "EvaluationBaselineBucketName",
     "HITLTableName",
     "LookupFunctionName",
     "StateMachineArn",
