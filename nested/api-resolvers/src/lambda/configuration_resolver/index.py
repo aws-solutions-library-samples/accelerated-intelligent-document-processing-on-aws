@@ -30,6 +30,7 @@ from idp_common.config.constants import (
     DEFAULT_VERSION,
     RESERVED_VERSION_NAMES,
 )
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.hook_reachability import InertGatingHookError
 from idp_common.config.migrations import migrate_config
 from idp_common.config.models import IDPConfig, ModelConfigLimitsConfig, PricingConfig
@@ -2813,7 +2814,7 @@ def handle_set_active_version(manager, version):
                 if hasattr(config, "model_dump")
                 else {}
             )
-            use_bda = bool(config_dict.get("use_aws_blueprints", False))
+            use_bda = flag_is_true(blueprint_mode_value(config_dict))
 
             if use_bda:
                 bda_arn = manager.get_bda_project_arn(version)

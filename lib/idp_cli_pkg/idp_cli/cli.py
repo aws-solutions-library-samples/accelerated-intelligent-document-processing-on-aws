@@ -6603,7 +6603,7 @@ def config_routing_import(dmn_file: str, output: str):
     "--config-version",
     "config_version",
     required=True,
-    help="Configuration profile to update (e.g., default, lending). If the profile doesn't exist, it will be created. --config-version is the former name and still works.",
+    help="Configuration profile to update (e.g., default, lending). If the profile doesn't exist, it will be created from the default profile with the file applied over it; if the profile cannot be read, the upload is refused and nothing is written. --config-version is the former name and still works.",
 )
 @click.option(
     "--version-description",
