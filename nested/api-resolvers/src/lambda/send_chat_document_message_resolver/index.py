@@ -96,7 +96,7 @@ def _forwarded_identity(event: dict) -> dict | None:
     Studio run's document is withheld. Forward ONLY those claims: the processor
     logs its event, so the rest of the identity object (tokens, source IP) does not
     belong in its log group. Mirrors ``_forwarded_identity`` in
-    ``agent_chat_resolver``, which forwards only the group claim for the same
+    ``agent_chat_resolver``, which forwards the same three claims for the same
     reason.
 
     The claims here are the ones API Gateway's Cognito authorizer verified —
