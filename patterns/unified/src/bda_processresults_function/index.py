@@ -1734,6 +1734,15 @@ def handler(event, context):
     # Set config version on the new document object
     document.config_version = input_config_version
     document.config_revision = input_config_revision
+    # Carry the test-run markers from the row as well.
+    # They decide whether this is a Test Studio document, which review routing
+    # never places in a queue (idp_common.review_queues.routing_step.decide).
+    # Pipeline mode's document keeps them from intake; this one is built fresh,
+    # so without them every Test Studio document of a Blueprint run read as
+    # production work and, with review on, was held for review.
+    if existing_document:
+        document.submission_source = existing_document.submission_source
+        document.test_set_id = existing_document.test_set_id
     # Carry the document-level processing issues the row already holds (ingest
     # records one when the prefix mappings could not be read). This document is
     # built fresh rather than from the workflow's state, and the whole-document
