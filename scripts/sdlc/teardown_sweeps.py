@@ -188,7 +188,8 @@ def _crawler_state(glue: Any, name: str) -> Optional[str]:
         ):
             return None
         raise
-    return str(crawler.get("State") or "")
+    # A crawler with no State reported is not one there is anything to wait for.
+    return str(crawler.get("State") or "READY")
 
 
 def _is_tolerated_stop_error(exc: BaseException) -> bool:
