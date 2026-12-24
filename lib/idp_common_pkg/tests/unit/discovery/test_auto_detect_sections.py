@@ -195,6 +195,32 @@ class TestSectionsAreAPageMapOfTheDocument:
             "C",
         ]
 
+    def test_an_enclosing_entry_labels_the_pages_finer_sections_do_not_reach(self):
+        reply = [
+            {"start": 1, "end": 10, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=10) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 4, "end": 10, "type": "Whole"},
+        ]
+
+    def test_a_gap_between_finer_sections_keeps_the_enclosing_label(self):
+        reply = [
+            {"start": 1, "end": 10, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 6, "end": 10, "type": "C"},
+        ]
+        assert normalize_detected_sections(reply, page_count=10) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 4, "end": 5, "type": "Whole"},
+            {"start": 6, "end": 10, "type": "C"},
+        ]
+
     def test_out_of_order_sections_are_returned_in_page_order(self):
         reply = [
             {"start": 3, "end": 4, "type": "Invoice"},

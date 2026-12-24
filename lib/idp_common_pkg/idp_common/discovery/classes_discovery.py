@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, Optional, Set, Tuple, cast
+from typing import Any, Dict, List, Optional, Set, Tuple, cast
 
 import jsonschema
 from jsonschema import Draft202012Validator
@@ -86,32 +86,18 @@ def normalize_detected_sections(
 
     Any other key the model wrote is dropped, and an entry that is not a dict, has
     no usable page range, or has no usable label is dropped whole. The entries are
-    returned in page order and never overlap: an entry that shares pages with the
-    one kept before it keeps only its later pages, and is dropped when it has no
-    later page or when another section starts on its first unlabelled page,
-    so there are at most as many entries as pages, and never more than
-    :data:`MAX_AUTO_DETECTED_SECTIONS`. What
+    returned in page order and never overlap: each page goes to the shortest
+    section that claims it (the earliest of equals), so a finer section wins over
+    one that encloses it and the enclosing one keeps the pages no finer section
+    reaches, as one entry per contiguous run. There are therefore at most as many
+    entries as pages, and never more than :data:`MAX_AUTO_DETECTED_SECTIONS`. What
     reaches the caller is therefore a page map of the document, one short label
     per section, never free text from the document, whatever the prompt asked for.
     """
     last_page = page_count if page_count and page_count > 0 else MAX_AUTO_DETECT_PAGE
-    if isinstance(sections, list):
-        # Page order, and the shorter of two sections that start on the same page
-        # first, so the shorter one is kept when two sections start together.
-        # Entries without a usable page number sort last and are dropped below.
-        def _page_order(section: Any) -> tuple:
-            if not isinstance(section, dict):
-                return (last_page + 1, 0)
-            start = _as_page_number(section.get("start"))
-            end = _as_page_number(section.get("end"))
-            return (
-                start if start is not None else last_page + 1,
-                end if end is not None else 0,
-            )
-
-        sections = sorted(sections, key=_page_order)
-    detected = []
-    covered_through = 0
+    if not isinstance(sections, list):
+        return []
+    detected: List[Dict[str, Any]] = []
     candidates = []
     for section in sections:
         if not isinstance(section, dict):
@@ -128,22 +114,50 @@ def normalize_detected_sections(
         if not label:
             continue
         candidates.append((start, end, label))
-    starts = {start for start, _end, _label in candidates}
-    for start, end, label in candidates:
-        if len(detected) >= MAX_AUTO_DETECTED_SECTIONS:
-            break
-        if end <= covered_through:
-            continue
-        if start <= covered_through:
-            # It shares pages with the section kept before it. When another
-            # section begins right after that one, it is the finer answer for
-            # those pages and this one is dropped; otherwise this one keeps only
-            # its later pages. Either way no page carries two labels.
-            if covered_through + 1 in starts:
-                continue
-            start = covered_through + 1
-        detected.append({"start": start, "end": end, "type": label})
-        covered_through = end
+    if not candidates:
+        return detected
+    # Each page goes to the shortest section that claims it (the earliest of
+    # equals), so a finer section wins over one enclosing it, and an enclosing
+    # section still labels the pages no finer one reaches. ``owner[p]`` is the
+    # index of the section page p belongs to; ``next_free`` skips pages already
+    # given out, so the whole pass is linear in pages plus sections.
+    last = max(end for _start, end, _label in candidates)
+    owner: List[Optional[int]] = [None] * (last + 2)
+    next_free = list(range(last + 2))
+
+    def _free_from(page: int) -> int:
+        root = page
+        while next_free[root] != root:
+            root = next_free[root]
+        while next_free[page] != root:
+            next_free[page], page = root, next_free[page]
+        return root
+
+    by_length = sorted(
+        range(len(candidates)),
+        key=lambda i: (candidates[i][1] - candidates[i][0], candidates[i][0], i),
+    )
+    for index in by_length:
+        start, end, _label = candidates[index]
+        page = _free_from(start)
+        while page <= end:
+            owner[page] = index
+            next_free[page] = page + 1
+            page = _free_from(page + 1)
+
+    # Contiguous pages with the same section become one entry, in page order.
+    run_start: Optional[int] = None
+    run_owner: Optional[int] = None
+    for page in range(1, last + 2):
+        if run_start is not None and run_owner is not None and owner[page] != run_owner:
+            if len(detected) >= MAX_AUTO_DETECTED_SECTIONS:
+                break
+            detected.append(
+                {"start": run_start, "end": page - 1, "type": candidates[run_owner][2]}
+            )
+            run_start = run_owner = None
+        if run_start is None and owner[page] is not None:
+            run_start, run_owner = page, owner[page]
     return detected
 
 
