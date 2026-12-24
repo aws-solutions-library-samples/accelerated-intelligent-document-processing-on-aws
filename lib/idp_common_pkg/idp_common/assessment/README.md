@@ -334,18 +334,21 @@ extraction — the granular-assessment replacement — goes through the standalo
 step and is fully covered.
 
 A truncated reply is also salvaged: `repair_truncated_json` (`idp_common.utils`)
-cuts it after its last complete element and closes the structures open there, in
-nesting order. One pass over the reply records every place it can be cut (before a
-comma, or after a closing bracket or brace, never inside a value), and a binary
-search finds the latest cut that parses, so a reply of any length costs a few dozen
-parse attempts. The salvage is what the call keeps when the slice is not halved
+first closes whatever is open at the end of the reply, and when that does not parse
+it cuts the reply after its last complete element and closes the structures open
+there, in nesting order. One pass over the reply records every place it can be cut
+(before a comma, or after a closing bracket or brace), and a binary search finds the
+latest cut that parses, so a reply of any length costs a few dozen parse attempts. The salvage is what the call keeps when the slice is not halved
 again: a single row, a slice the deadline stopped splitting, or a section that
 took the single-call path. When the slice is halved, the halves' rows replace it.
 
 The row the cut falls in keeps the fields that were complete before the cut. Its
-other fields are left without a confidence, and because the row carries some
-scores the missing-row retry does not pick it up: `_row_confidence_missing` in
-`batching.py` judges only the fields a row carries. The bound on the repair matters
+other fields get no confidence leaf, so they show no score and no bounding box, and
+because the row carries some scores the missing-row retry does not pick it up:
+`_row_confidence_missing` in `batching.py` judges only the fields a row carries.
+Closing what is open at the end of the reply produced the same partial row before
+the cut search existed, so this is a known residual of the salvage rather than of
+the bound. The bound on the repair matters
 because it is not a model call: the `deadline_epoch` checks bound every dispatch,
 but nothing can interrupt a parse, and a search over every shorter prefix kept a
 shard's Lambda function busy until its 900-second timeout on a Nova Lite reply cut
