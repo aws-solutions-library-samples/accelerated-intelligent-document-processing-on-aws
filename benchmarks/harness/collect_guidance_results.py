@@ -2002,15 +2002,19 @@ def main() -> int:
                     }
                     timed = [d for d in lat_secs if d in lat_starts]
                     # Percentiles and throughput over some of a run's documents read
-                    # faster than the run was, so a run not wholly timed adds none.
-                    if len(timed) == len(names):
+                    # faster than the run was, and its page count covers them all, so
+                    # a run with any document failed, unscored or untimed adds none.
+                    run_size = (
+                        len(run_docs) if seq_run else int(result.get("filesCount") or 0)
+                    )
+                    if len(timed) == len(names) == run_size:
                         run_lat = run_latency(lat_secs, lat_starts, n_pages)
                         for metric, v in run_lat.items():
                             latency.setdefault(metric, []).append(v)
                     else:
                         print(
                             f"  {run_id}: latency left out, {len(timed)} of "
-                            f"{len(names)} documents timed"
+                            f"{run_size} documents timed"
                         )
             cell = f"{ds_key}|{value}|"
             if common[ds_key]:
