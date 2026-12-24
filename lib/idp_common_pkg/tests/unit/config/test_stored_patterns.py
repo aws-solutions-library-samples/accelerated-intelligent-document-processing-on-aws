@@ -234,9 +234,28 @@ def test_pattern_refusals_names_every_bad_pattern_and_only_those():
 def test_a_pattern_already_stored_is_not_refused():
     config = _policies(BAD["OverflowError"])
     stored = stored_pattern_values({"policy_classes": [config["policy_classes"][1]]})
-    assert stored == [BAD["OverflowError"]]
+    assert stored == [(("Broken", X_AWS_IDP_DOCUMENT_NAME_REGEX), BAD["OverflowError"])]
     assert pattern_refusals(config, stored) == []
     assert len(pattern_refusals(config)) == 1
+
+
+def test_a_stored_pattern_on_another_entry_or_key_is_refused():
+    """Carried forward means the same entry and key: the same value copied onto
+    another policy class, or moved to the other key, is a new pattern there."""
+    bad = BAD["OverflowError"]
+    stored = stored_pattern_values(_policies(bad))
+    moved = {
+        "policy_classes": [
+            _policy("Loan", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: bad}),
+            _policy("Broken", **{X_AWS_IDP_PAGE_CONTENT_REGEX: bad}),
+        ]
+    }
+    refusals = pattern_refusals(moved, stored)
+    assert len(refusals) == 2
+    assert "'Loan'" in refusals[0] and "'Broken'" in refusals[1]
+    # Reordering the entries keeps each one's own pattern carried forward.
+    reordered = {"policy_classes": list(reversed(_policies(bad)["policy_classes"]))}
+    assert pattern_refusals(reordered, stored) == []
 
 
 def test_a_legacy_key_name_holding_a_schema_is_not_read_as_a_pattern():

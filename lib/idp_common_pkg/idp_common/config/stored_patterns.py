@@ -148,7 +148,11 @@ def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, Any
             is_schema_key = key in SCHEMA_PATTERN_KEYS
             if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
                 if value is not None and value != "":
-                    yield (f"{child} (on '{label}')" if label else child), value
+                    where = f"{child} (on '{label}')" if label else child
+                    # The entry is named by its label rather than its position,
+                    # so inserting or reordering entries does not move it.
+                    owner = (label, key) if label else (child, key)
+                    yield where, (owner, value)
                 continue
             yield from _walk(value, child, label)
     elif isinstance(node, list):
@@ -157,8 +161,9 @@ def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, Any
 
 
 def stored_pattern_values(*configs: Any) -> List[Any]:
-    """Every pattern value the given configurations hold, wherever it is."""
-    return [value for config in configs for _, value in _walk(config, "", None)]
+    """Every pattern the given configurations hold, each with the entry and
+    key that hold it."""
+    return [entry for config in configs for _, entry in _walk(config, "", None)]
 
 
 def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[str]:
@@ -166,13 +171,14 @@ def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[st
 
     ``config`` is what a write carries: a whole profile or the part of one it
     changes. Every dictionary in it is read, so a pattern is found wherever the
-    schema puts it. A value in ``already_stored`` (see
-    :func:`stored_pattern_values`) is not refused: the write only carries it
-    forward.
+    schema puts it. A pattern that ``already_stored`` (see
+    :func:`stored_pattern_values`) holds on the same entry (the same class,
+    policy class or page type name) under the same key is not refused: the
+    write only carries it forward. The same value on another entry is refused.
     """
     refusals = []
-    for where, value in _walk(config, "", None):
-        problem = pattern_problem(value)
-        if problem and value not in already_stored:
+    for where, entry in _walk(config, "", None):
+        problem = pattern_problem(entry[1])
+        if problem and entry not in already_stored:
             refusals.append(f"{where} {problem}")
     return refusals
