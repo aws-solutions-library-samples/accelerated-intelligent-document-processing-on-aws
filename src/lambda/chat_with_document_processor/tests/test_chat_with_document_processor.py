@@ -2054,7 +2054,9 @@ class TestProcessorStrictTenantIsolation:
         assert bedrock.converse_stream.call_count == 1
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("groups", [["Admin"], "[Admin, Viewer]"])
+    # A list, the HTTP API authorizer's bracketed string and the REST authorizer's
+    # comma-joined one: the forms the shared group-claim parser reads.
+    @pytest.mark.parametrize("groups", [["Admin"], "[Admin Viewer]", "Admin,Viewer"])
     def test_an_admin_stays_unrestricted_without_a_lookup(self, groups):
         identity = {"claims": {"email": "admin@example.com", "cognito:groups": groups}}
         result, _p, bedrock, users_table = self._strict(

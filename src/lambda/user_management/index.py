@@ -42,6 +42,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.tenants import (
     GRANT_NONE,
     GRANT_TENANT,
@@ -126,13 +127,10 @@ def _get_caller_identity(event):
     """
     identity = event.get("identity", {})
     claims = identity.get("claims", {})
-    groups = claims.get("cognito:groups", [])
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username", "") or claims.get("sub", "")
     email = str(claims.get(SCOPE_KEY_CLAIM) or "").strip()
     caller_sub = str(claims.get(SCOPE_SUB_CLAIM) or "").strip()
-
-    if isinstance(groups, str):
-        groups = [groups]
 
     return {
         "groups": groups,

@@ -66,6 +66,7 @@ from typing import Any, Dict, Optional, Tuple
 import boto3
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
+from cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -135,16 +136,19 @@ _TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
+    """Cognito groups from the HTTP API JWT authorizer claims.
+
+    Read with ``cognito_groups.groups_from_claim``, a byte-identical copy of the
+    host's parser (this function carries no ``idp_common``), so the bracketed
+    form and a malformed claim read exactly as they do on the host.
+    """
     claims = (
         event.get("requestContext", {})
         .get("authorizer", {})
         .get("jwt", {})
         .get("claims", {})
     ) or {}
-    raw = claims.get("cognito:groups") or []
-    if isinstance(raw, str):
-        raw = [g for g in raw.strip("[]").replace(",", " ").split() if g]
-    return list(raw)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _require_write_group(event: Dict[str, Any]) -> None:

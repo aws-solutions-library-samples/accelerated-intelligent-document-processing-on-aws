@@ -41,6 +41,7 @@ from urllib.parse import unquote, urlparse
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -151,8 +152,10 @@ def _get_claim_row(doc_id: str) -> Optional[Dict[str, Any]]:
 def _caller_groups(event: Dict[str, Any]) -> List[str]:
     """Cognito groups from the HTTP API JWT authorizer claims.
 
-    The `cognito:groups` claim arrives as a string like "[Admin Author]"
-    (API GW stringifies the list) or occasionally a real list — handle both.
+    The authorizer flattens the claim into one string, ``"[Admin Author]"``.
+    ``cognito_groups.groups_from_claim`` (a byte-identical copy of the host's
+    parser, since this function carries no ``idp_common``) reads it exactly as
+    the host does, and reads a malformed claim as no groups.
     """
     claims = (
         event.get("requestContext", {})
@@ -160,12 +163,7 @@ def _caller_groups(event: Dict[str, Any]) -> List[str]:
         .get("jwt", {})
         .get("claims", {})
     )
-    raw = claims.get("cognito:groups")
-    if isinstance(raw, list):
-        return [str(g) for g in raw]
-    if isinstance(raw, str):
-        return raw.strip("[]").split()
-    return []
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _get_claim_detail(doc_id: str) -> Optional[Dict[str, Any]]:

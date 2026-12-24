@@ -3748,19 +3748,48 @@
         2626
       ]
     },
-    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+    "scripts/tests/test_cognito_grants.py::PINNED_LIBRARY_COGNITO_CALLS": {
       "kind": "enforced-universe",
-      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
-      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "memberKind": "an (IAM action, module path, function name) triple for a Cognito call site in the shared library (lib/) that a checked function can reach",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the library Cognito call sites the reachability scan derives across every checked function, so a site added or removed fails test_no_library_cognito_call_is_added_without_a_decision.",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
       "issues": [
-        2740
+        2740,
+        2780
       ],
-      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
+      "reason": "The grant check demands a grant for every library call a function reaches, except the calls in EXEMPT_WITHOUT_POOL_ID on a function without USER_POOL_ID. That is sound only while each library call takes its pool id from its caller or, inside an exempt site, from library code reading USER_POOL_ID. Where each pinned site takes its pool id from was read when it was pinned (mcp_access and two annotators functions from an argument, mcp_credentials from services.user_pool_id, the two exempt sites from USER_POOL_ID), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new site, which could find a pool id some other way and pass the check with no grant."
+    },
+    "scripts/tests/test_cognito_grants.py::EXEMPT_WITHOUT_POOL_ID": {
+      "kind": "exemption",
+      "memberKind": "a (module path, function name) pair naming a shared-library function that holds Cognito calls",
+      "turnsOff": "the missing-grant demand for that function's Cognito calls, on a checked Lambda function whose environment has no USER_POOL_ID. The extra-grant and pool-scope checks still apply to it, and a function that has USER_POOL_ID is held to the calls in full.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two entries, each with its own behavioural evidence in the same file rather than a shared reason. notifications/recipients.py::list_group_members is the Inbox's group expansion: NotificationService takes its pool id from USER_POOL_ID and refuses a group recipient without one before a client exists (test_without_a_pool_id_a_group_notice_never_reaches_cognito). review_queues/annotators.py::cognito_user_lookup is built only by create_review_queue_service, and only when USER_POOL_ID is set (test_without_a_pool_id_the_review_queue_service_has_no_user_lookup, which covers both values). The call graph is not branch-sensitive, so it cannot see either gate, which is why this is a judgement held to behaviour rather than a predicate. Non-vacuity: test_each_site_exempt_without_a_pool_id_shields_a_function fails for an entry that shields nothing, and test_each_env_gated_site_is_real for one whose named function has been removed from its module or has stopped calling Cognito."
+    },
+    "scripts/tests/test_cognito_grants.py::SKIPPED_MANAGED_POLICY_PREFIXES": {
+      "kind": "exemption",
+      "memberKind": "a lowercased name prefix of an AWS-managed IAM policy",
+      "turnsOff": "reading of an AWS-managed policy attached to a checked function's role whose name starts with the prefix: the role reader takes it as granting no cognito-idp action instead of refusing it as unreadable. Every other managed policy on a checked role still fails the check.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two prefixes. awslambda covers the Lambda execution-role policies (basic execution, VPC access), which grant CloudWatch Logs and EC2 network-interface actions; awsxray covers the X-Ray write policies, which grant xray actions. Neither family grants a cognito-idp action. That is a fact about AWS's published managed policies, not about this tree, so it is a judgement. Non-vacuity: test_each_skipped_managed_policy_prefix_is_used fails for a prefix that matched nothing on a checked role."
     },
     "scripts/tests/test_harness_user_invites.py::INVITE_EMAIL_ALLOWLIST": {
       "kind": "exemption",
