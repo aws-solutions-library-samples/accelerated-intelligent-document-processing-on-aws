@@ -225,15 +225,26 @@ class TestReportingCallTimeouts:
         tracker["module"].handler(_event(_reprocessed_output()), _Context(900_000))
         assert tracker["reporting_timeouts"] == [module.REPORTING_MAX_READ_SECONDS]
 
-    def test_too_little_time_skips_the_call_and_still_finishes(self, tracker):
+    def test_too_little_time_hands_the_save_over_and_still_finishes(
+        self, tracker, monkeypatch
+    ):
+        """With no time to wait for the answer the save is invoked asynchronously,
+        so the run's usage is still reported, and no marker is written because no
+        answer comes back."""
         module = tracker["module"]
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
         left = module.REPORTING_RESERVE_MS + 1000
         result = tracker["module"].handler(
             _event(_reprocessed_output()), _Context(left)
         )
 
-        assert module.lambda_client.invoke.call_count == 0
-        assert tracker["reporting_timeouts"] == []
+        assert module.lambda_client.invoke.call_count == 1
+        call = module.lambda_client.invoke.call_args.kwargs
+        assert call["InvocationType"] == "Event"
+        assert json.loads(call["Payload"])["document"]["metering"] == OWN
+        assert tracker["reporting_timeouts"] == [module.REPORTING_MIN_READ_SECONDS]
+        marker.assert_not_called()
         assert result["statusCode"] == 200
         module.decrement_counter.assert_called_once()
 

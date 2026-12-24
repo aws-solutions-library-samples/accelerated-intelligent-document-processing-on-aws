@@ -789,37 +789,57 @@ def update_document_completion(
             logger.info("Found rule validation results")
 
         read_timeout_s = _reporting_read_timeout(remaining_ms) if data_to_save else None
-        if data_to_save and read_timeout_s is None:
-            # Starting it could not finish before the work below it needs the
-            # remaining time; reporting is best effort, the decrement is not.
-            logger.warning(
-                f"Not saving reporting data ({', '.join(data_to_save)}) for "
-                f"{object_key}: less than {REPORTING_RESERVE_MS} ms plus "
-                f"{REPORTING_MIN_READ_SECONDS} s of the invocation left"
-            )
-        elif data_to_save:
+        reporting_request = None
+        if data_to_save:
             try:
-                logger.info(
-                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
-                )
                 # The baseline is never reported: reporting counts each run's
                 # own usage once.
                 reporting_payload = document.to_dict()
                 reporting_payload.pop("metering_baseline", None)
                 if reporting_arn:
                     reporting_payload["workflow_execution_arn"] = reporting_arn
+                reporting_request = json.dumps(
+                    {
+                        "document": reporting_payload,
+                        "reporting_bucket": REPORTING_BUCKET,
+                        "data_to_save": data_to_save,
+                        "execution_status": workflow_status,
+                        **({"review": review_payload} if review_payload else {}),
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Error building the SaveReportingData request: {e}")
+        if reporting_request is not None and read_timeout_s is None:
+            # Too little time is left to wait for the answer before the work
+            # below needs it, so the save is handed over asynchronously: Lambda
+            # accepts it at once and runs it. No answer comes back, so the usage
+            # marker is not written, as for a read that timed out.
+            try:
+                _reporting_lambda_client(REPORTING_MIN_READ_SECONDS).invoke(
+                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                    InvocationType="Event",
+                    Payload=reporting_request,
+                )
+                logger.warning(
+                    f"Saving reporting data ({', '.join(data_to_save)}) for "
+                    f"{object_key} asynchronously: less than {REPORTING_RESERVE_MS} "
+                    f"ms plus {REPORTING_MIN_READ_SECONDS} s of the invocation left"
+                )
+            except Exception as e:
+                logger.error(
+                    f"Reporting data ({', '.join(data_to_save)}) for {object_key} "
+                    f"was not saved: the asynchronous SaveReportingData call "
+                    f"failed: {e}"
+                )
+        elif reporting_request is not None:
+            try:
+                logger.info(
+                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
+                )
                 lambda_response = _reporting_lambda_client(read_timeout_s).invoke(
                     FunctionName=SAVE_REPORTING_FUNCTION_NAME,
                     InvocationType="RequestResponse",
-                    Payload=json.dumps(
-                        {
-                            "document": reporting_payload,
-                            "reporting_bucket": REPORTING_BUCKET,
-                            "data_to_save": data_to_save,
-                            "execution_status": workflow_status,
-                            **({"review": review_payload} if review_payload else {}),
-                        }
-                    ),
+                    Payload=reporting_request,
                 )
 
                 # Check the response
