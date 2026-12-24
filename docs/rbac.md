@@ -338,7 +338,11 @@ For a caller without Test Studio:
   names a document refuses one, before the item is looked up, to a caller without
   Test Studio, with the refusal an out-of-scope document gets, and so do
   `revealProtectedValues` and `protectReviewEdits`. Bulk Skip All Reviews and
-  `sendToReview` leave one out for every role.
+  `sendToReview` leave one out for every role, and review routing never places one
+  in a queue: it applies the same three markers. The review-queue listings
+  (`listReviewQueueItems`, `getMyReviewQueues` and `listMyReviewWork`) and
+  `claimNextReviewItem` leave out, item by item, an item of a run's document for a
+  caller without Test Studio; the queue counts are not adjusted.
 - **Chat answers as for a document that does not exist.** A chat turn on one
   (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
   transcript and the model check a key that tracks nothing gets, so the chat does

@@ -578,7 +578,9 @@ class TestWhenNothingIsRouted:
         """The run's folder alone makes it a run's document, as for every reader."""
         use_tracking_table(monkeypatch, RunTable({"run-1"}))
         key = "run-1/a.pdf"
-        decision = _decide(_document(key, _section(key, s3, "1", alert=True)), store, s3)
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
 
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item(key) is None
@@ -588,7 +590,9 @@ class TestWhenNothingIsRouted:
     ):
         use_tracking_table(monkeypatch, RunTable({"run-1"}))
         key = "invoices/a.pdf"
-        decision = _decide(_document(key, _section(key, s3, "1", alert=True)), store, s3)
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
 
         assert decision.decision == "hold"
 

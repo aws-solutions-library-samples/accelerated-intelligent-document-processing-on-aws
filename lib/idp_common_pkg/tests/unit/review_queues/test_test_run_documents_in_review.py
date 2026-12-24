@@ -48,9 +48,7 @@ def _document(key, **markers):
 
 
 class TestRoutingRecognisesARunsFolder:
-    def test_a_document_under_a_runs_folder_with_no_marker_is_a_runs(
-        self, monkeypatch
-    ):
+    def test_a_document_under_a_runs_folder_with_no_marker_is_a_runs(self, monkeypatch):
         runs = use_tracking_table(monkeypatch, RunTable({RUN}))
         assert routing.is_test_studio_document(_document(f"{RUN}/w2.pdf"))
         assert runs.reads == [f"testrun#{RUN}"]

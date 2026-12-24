@@ -262,8 +262,15 @@ or `rejected`.
 
 ### Review mode
 
-A Test Studio document (`submission_source == "test-studio"` or a `test_set_id`)
-always reads as legacy (`review_mode(config, store, document)`): test runs are
+A Test Studio document always reads as legacy (`review_mode(config, store,
+document)`). `is_test_studio_document` recognises one by the rule every reader of a
+document applies, `document_scope.is_test_run_document_key`: a `test_set_id`, a
+`submission_source` of `test-studio`, or a first folder of its key that names a test
+run with a `testrun#<id>` record. The markers come from the document itself, so a
+marker or a key with no folder decides with no read; otherwise the run record is
+read once per folder per process (a "no" is read again after
+`RUN_RECORD_NEGATIVE_TTL_SECONDS`), from `TRACKING_TABLE`, and a failed read raises
+rather than being taken for either answer. Test runs are
 scored on the machine's output and their documents are reviewed as test-set
 annotation work, which the UI lists beside production queues. Otherwise
 `review_mode` is `"queues"` only when all three hold: `config.hitl.enabled` is true,
@@ -870,6 +877,18 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   callers see the whole queue through the cheap counts. The claim cap
   (`max_claims_per_reviewer`) still counts all of the caller's claims, in scope or
   not.
+- **A Test Studio run's items are left out for a caller without Test Studio.**
+  Routing and Send to review never place a run's document, and the operations that
+  name a document refuse one; the listings (`list_queue_items`, the items of
+  `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
+  whose document key's first folder names a test run, for a caller holding none of
+  Admin, Author and Annotator (`ReviewQueueService._without_test_run_items`, over
+  `document_scope.hides_test_run_document`). That costs one projected run-record
+  read per distinct folder per request, none for a key with no folder and none for
+  a caller with Test Studio; the tracking row's markers are not read, since no route
+  places an item for a document carrying one. The counts are not adjusted. The
+  service reads the run record from the `tracking_table` it is given
+  (`create_review_queue_service` passes `TRACKING_TABLE`).
 - **Page tokens are sealed.** Every `nextToken` these listings return
   (`list_queue_items` for one queue or all queues, `list_my_work`, `list_queues`,
   and the bulk job list and job results) is sealed by `idp_common.page_tokens`: KMS
