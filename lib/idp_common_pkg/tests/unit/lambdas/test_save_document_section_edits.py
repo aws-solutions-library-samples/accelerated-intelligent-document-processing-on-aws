@@ -182,3 +182,64 @@ class TestSaveDocumentSectionEdits:
             saved["baselineBaseHash"]
             == hashlib.sha256(_stored(env, BASELINE_BUCKET)).hexdigest()
         )
+
+    @pytest.mark.parametrize(
+        "marker", [{"TestSetId": "ts-1"}, {"SubmissionSource": "test-studio"}]
+    )
+    @pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
+    def test_test_run_baseline_refused_as_copy_to_baseline_refuses_it(
+        self, env, marker, groups
+    ):
+        # A Test Studio run's baseline is its test set's ground truth. The save
+        # refuses it with copyToBaseline's own text, for every role, and writes
+        # neither the baseline nor the section result.
+        from idp_common.document_scope import TEST_RUN_BASELINE_REFUSAL
+
+        _seed(env, **marker)
+        with pytest.raises(ValueError) as raised:
+            _call(
+                env,
+                groups,
+                baselineData=json.dumps({"inference_result": {"Total": "13"}}),
+            )
+        assert str(raised.value) == TEST_RUN_BASELINE_REFUSAL
+        assert type(raised.value) is ValueError
+        _assert_untouched(env)
+        with pytest.raises(env.s3.exceptions.NoSuchKey):
+            _stored(env, BASELINE_BUCKET)
+
+    def test_test_run_baseline_refused_under_a_run_folder(self, env):
+        # The key rule: a document under a folder with a testrun# record.
+        run_key = "run-1/packet.pdf"
+        _seed(env)
+        item = env.tracking.get_item(Key={"PK": f"doc#{OBJECT_KEY}", "SK": "none"})[
+            "Item"
+        ]
+        env.tracking.put_item(
+            Item={**item, "PK": f"doc#{run_key}", "ObjectKey": run_key}
+        )
+        env.tracking.put_item(Item={"PK": "testrun#run-1", "SK": "metadata"})
+        claims = {"email": "author@example.com", "cognito:groups": ["Author"]}
+        with pytest.raises(ValueError, match="cannot be used as an evaluation"):
+            env.mod.handler(
+                {
+                    "info": {"fieldName": "saveDocumentSectionEdits"},
+                    "identity": {"username": "author", "claims": claims},
+                    "arguments": {
+                        "objectKey": run_key,
+                        "sectionId": "1",
+                        "editedData": json.dumps({"inference_result": {}}),
+                        "baseHash": hashlib.sha256(STORED).hexdigest(),
+                        "baselineData": json.dumps({"inference_result": {}}),
+                    },
+                },
+                None,
+            )
+        assert _stored(env) == STORED
+
+    def test_test_run_prediction_edit_without_a_baseline_is_saved(self, env):
+        # Only the baseline is the test set's: editing the run's own result,
+        # with no baseline in the request, is unaffected.
+        _seed(env, TestSetId="ts-1")
+        saved = _call(env, ("Author",))
+        assert json.loads(saved["savedData"])["inference_result"]["Total"] == "12"

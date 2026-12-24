@@ -506,15 +506,45 @@ data are bounded in code rather than by the prompt:
   backslash in `SHOW`/`DESCRIBE` (run on Athena's Hive engine).
 
 - **`execute_python`** runs the agent's code only if `analytics/sandbox_code_checks.py`
-  accepts it: the code must parse, import only `IMPORTABLE_MODULES` (data, charting
-  and standard-library computation), avoid `DYNAMIC_NAMES`, attributes starting with
-  `_` and attributes named like a refused module (`MODULE_ATTRIBUTES`), carry no `://`
-  literal, and call `read_*`, `PATH_OPENERS` and `PATH_WRITERS` only directly, without
-  unpacked arguments, and with a literal file name in the working directory (a writer
-  may also target an empty `io.BytesIO()`/`StringIO()`). Refused code is returned to the agent
-  as `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
+  accepts it. What is accepted is listed: imports of `IMPORTABLE_MODULES` (data,
+  charting and standard-library computation) and of the dotted paths in
+  `IMPORTABLE_SUBMODULES`; attribute chains from an imported module only through
+  `MODULE_NAMESPACES`, `CLASS_NAMESPACES` and `OBJECT_NAMESPACES` (colormaps and
+  SciPy distributions; an
+  imported module may be used only to reach an attribute, never as a value, its
+  attributes cannot be assigned, and a name in `SUBMODULE_NAMES` reached through a
+  module or bound by `from ... import` may only be called); `READERS` among the `read_*` functions; and, for `agg`,
+  `aggregate`, `apply`, `transform` and `aggfunc=`, a callable or a name in
+  `AGGREGATION_NAMES`. Readers, `PATH_OPENERS` and `PATH_WRITERS` must be called
+  directly, without unpacked arguments, with a file name in the working directory
+  ending in one of `FILE_SUFFIXES`, written as a literal or a name bound only to such
+  literals (a reader may also read an `io.StringIO(...)`, and a writer may target an
+  empty `io.BytesIO()`/`StringIO()` or a `pd.ExcelWriter` on such a file name). On
+  receivers known only at run time the check refuses by name: attributes starting
+  with `_` other than `__name__`, `REFUSED_MODULE_NAMES` (every standard-library module outside the import
+  list, `io`, and third-party and package-internal names), `REFUSED_NAMES`,
+  `REFUSED_NAME_PREFIXES` and `REFUSED_NAME_PARTS`, and the built-ins in
+  `DYNAMIC_NAMES`. It also refuses `**` keyword unpacking, `REFUSED_KEYWORDS`,
+  `allow_pickle` other than `False`, string literals holding `://`, a
+  double-underscore name or a refused format field, `DataFrame.query` with anything
+  but a plain literal expression, matplotlib setting keys that are computed or in
+  `REFUSED_SETTINGS`, and pandas options other than full `display.`, `mode.` and
+  `future.` keys. Refused code is returned to the agent as
+  `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
   not a boundary; it is checked after the optional description is prepended, so the
   text checked is the text that runs.
+  `test_sandbox_code_checks.py::test_no_route_from_an_importable_module_is_accepted`
+  walks the module attributes and submodules reachable from each importable module
+  and fails on any module the check accepts as a value and on any route it accepts to
+  a process, native, import, lookup, deserialisation or file function;
+  `test_every_submodule_of_an_importable_package_is_refused_as_a_value` requires
+  every submodule of the installed packages that the namespace lists do not name to
+  be refused as a value and unnavigable, and `TestEveryListEntryIsEnforced`
+  checks each list member on its own. The walk follows modules, not classes or
+  instances, and covers the library versions the tests install: the standard
+  library and the pandas, numpy, SciPy, matplotlib and seaborn versions the `[test]`
+  extra installs. A library version in the
+  sandbox that adds a route under a new name is covered only once that name is added.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
 refused statement corpus), `test_query_scope.py` (each query form run in SQLite

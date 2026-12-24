@@ -72,10 +72,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class BulkJobGone(Exception):
-    """The job's META row is gone (the job was deleted) while its worker ran."""
-
-
 def _condition_failed(exc: BaseException) -> bool:
     from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED
 
@@ -112,6 +108,10 @@ _JOB_LIST_SK_RE = re.compile(
 )
 
 
+class BulkJobGone(Exception):
+    """The job's META row no longer exists: it was deleted while work was running."""
+
+
 def _int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
@@ -132,15 +132,26 @@ class BulkJobStore:
     # ---- create / read
 
     def create(
-        self, meta: dict[str, Any], chunks: Sequence[Sequence[str]] = ()
+        self,
+        meta: dict[str, Any],
+        chunks: Sequence[Sequence[str]] = (),
+        *,
+        request_key: Optional[dict[str, str]] = None,
     ) -> bool:
-        """Write a new job; ``False`` when a job with that id already exists."""
+        """Write a new job; ``False`` when a job with that id already exists, or
+        when ``request_key`` already names another job that still exists.
+
+        META is written before the request id is claimed, so a claimed request id
+        always names a job that exists until that job is deleted."""
         try:
             self.client.put_item(meta, "attribute_not_exists(PK)")
         except Exception as e:
             if _condition_failed(e):
                 return False
             raise
+        if request_key is not None and not self._claim_request(request_key, meta):
+            self.client.delete_item(keys.bulk_job_key(str(meta["JobId"])))
+            return False
         expires = meta.get("ExpiresAfter")
         for seq, chunk in enumerate(chunks):
             self.client.put_item(
@@ -166,6 +177,52 @@ class BulkJobStore:
                 }
             )
         return True
+
+    def _claim_request(self, request_key: dict[str, str], meta: dict[str, Any]) -> bool:
+        """Record ``meta``'s job as the one its request id created; ``False`` when
+        the request id already names a job that still exists."""
+        expires = meta.get("ExpiresAfter")
+        item = {
+            **request_key,
+            "JobId": meta["JobId"],
+            **({"ExpiresAfter": expires} if expires else {}),
+        }
+        try:
+            self.client.put_item(item, "attribute_not_exists(PK)")
+            return True
+        except Exception as e:
+            if not _condition_failed(e):
+                raise
+        current = self.client.get_item(request_key, consistent_read=True) or {}
+        held = str(current.get("JobId") or "")
+        if held == meta["JobId"]:
+            return True
+        if held and self.get(held) is not None:
+            return False
+        # The job it named has been deleted: the request id is free again.
+        try:
+            if held:
+                self.client.put_item(
+                    item, "JobId = :old", expression_attribute_values={":old": held}
+                )
+            else:
+                self.client.put_item(item, "attribute_not_exists(PK)")
+        except Exception as e:
+            if _condition_failed(e):
+                return False
+            raise
+        return True
+
+    def for_request(
+        self, reviewer_key: str, client_request_id: str
+    ) -> Optional[dict[str, Any]]:
+        """The job this requester's ``client_request_id`` created, while it exists."""
+        pointer = self.client.get_item(
+            keys.bulk_request_key(reviewer_key, client_request_id),
+            consistent_read=True,
+        )
+        job_id = str((pointer or {}).get("JobId") or "")
+        return self.get(job_id) if job_id else None
 
     def get(self, job_id: str) -> Optional[dict[str, Any]]:
         if not keys.BULK_JOB_ID_RE.match(job_id or ""):
@@ -269,40 +326,42 @@ class BulkJobStore:
                 return False
             raise
         try:
-            self._add(
-                job_id,
-                "ADD #p :one, #c.#o :one",
-                {"#p": "Processed", "#c": "Counts", "#o": result.outcome.value},
-                {":one": 1},
-            )
-        except BulkJobGone:
-            # The job was deleted since this row was put, so take this row back. The
-            # rest of a deleted job's result rows are unreachable without META and
-            # expire with it (``BulkJobStore.delete``).
-            self.client.delete_item({"PK": item["PK"], "SK": item["SK"]})
-            raise
-        return True
-
-    def add_total(self, job_id: str, n: int) -> None:
-        if n:
-            self._add(job_id, "ADD #t :n", {"#t": "Total"}, {":n": n})
-
-    def _add(
-        self, job_id: str, expression: str, names: dict[str, str], values: dict
-    ) -> None:
-        """An ``ADD`` to an existing META row; ``BulkJobGone`` when it is gone."""
-        try:
+            # Conditional, so a job deleted while this page ran is not given a
+            # header back by its own counter.
             self.client.update_item(
                 keys.bulk_job_key(job_id),
-                expression,
-                expression_attribute_names=names,
-                expression_attribute_values=values,
+                "ADD #p :one, #c.#o :one",
+                expression_attribute_names={
+                    "#p": "Processed",
+                    "#c": "Counts",
+                    "#o": result.outcome.value,
+                },
+                expression_attribute_values={":one": 1},
                 return_values="NONE",
                 condition_expression="attribute_exists(PK)",
             )
         except Exception as e:
             if _condition_failed(e):
-                raise BulkJobGone(job_id) from None
+                self.client.delete_item({"PK": meta_pk, "SK": item["SK"]})
+                raise BulkJobGone(job_id) from e
+            raise
+        return True
+
+    def add_total(self, job_id: str, n: int) -> None:
+        if not n:
+            return
+        try:
+            self.client.update_item(
+                keys.bulk_job_key(job_id),
+                "ADD #t :n",
+                expression_attribute_names={"#t": "Total"},
+                expression_attribute_values={":n": n},
+                return_values="NONE",
+                condition_expression="attribute_exists(PK)",
+            )
+        except Exception as e:
+            if _condition_failed(e):
+                raise BulkJobGone(job_id) from e
             raise
 
     # ---- results and listings
@@ -371,10 +430,12 @@ class BulkJobStore:
         return [found[j] for j in ids if j in found], _last_sk(response)
 
     def delete(self, meta: dict[str, Any]) -> bool:
-        """Delete a finished job's list entries and META; ``False`` when it is no
-        longer finished (or already gone). Its chunk and result rows are unreachable
-        without META and expire with it (``ExpiresAfter``), so a job of any size is
-        deleted in a bounded number of writes."""
+        """Delete a finished job: META, its list entries, its chunk and result rows,
+        its request id and the one-running-job lock if it still holds it. ``False``
+        when it is no longer finished (or already gone).
+
+        META goes first, so a worker still finishing the page of a cancelled job
+        sees the job gone at its next write, removes the row it wrote and stops."""
         job_id = str(meta["JobId"])
         finals = sorted(s.value for s in FINAL_JOB_STATUSES)
         values = {f":f{i}": v for i, v in enumerate(finals)}
@@ -395,7 +456,38 @@ class BulkJobStore:
             keys.BULK_ALL_INDEX_PK,
         ):
             self.client.delete_item({"PK": pk, "SK": sk})
+        self.release_lock(job_id)
+        self._delete_rows(job_id)
+        crid = meta.get("ClientRequestId")
+        if crid:
+            try:
+                self.client.delete_item(
+                    keys.bulk_request_key(str(meta["RequesterKey"]), str(crid)),
+                    condition_expression="JobId = :j",
+                    expression_attribute_values={":j": job_id},
+                )
+            except Exception as e:
+                if not _condition_failed(e):
+                    raise
         return True
+
+    def _delete_rows(self, job_id: str) -> None:
+        """Every row left under the job's partition (chunks and results), a page
+        at a time."""
+        pk = keys.bulk_job_pk(job_id)
+        for response in self.client.query_pages(
+            "PK = :pk",
+            expression_attribute_values={":pk": pk},
+            projection_expression="PK, SK",
+            consistent_read=True,
+            page_size=500,
+        ):
+            self.client.batch_write_items(
+                delete_keys=[
+                    {"PK": item["PK"], "SK": item["SK"]}
+                    for item in response.get("Items") or []
+                ]
+            )
 
     # ---- one-running-job lock
 
@@ -601,7 +693,16 @@ class BulkSkipService:
             meta["SubmittedTo"] = utc_iso(request.submitted_to)
         if caller.allowed_versions is not None and not caller.is_admin:
             meta["ScopeSnapshot"] = list(caller.allowed_versions)
+        if request.client_request_id:
+            meta["ClientRequestId"] = request.client_request_id
         return meta
+
+    def _request_key(
+        self, caller: ReviewCaller, request: BulkSkipRequest
+    ) -> Optional[dict[str, str]]:
+        if not request.client_request_id:
+            return None
+        return keys.bulk_request_key(caller.reviewer_key, request.client_request_id)
 
     def _classify_keys(
         self, caller: ReviewCaller, object_keys: Sequence[str]
@@ -623,7 +724,18 @@ class BulkSkipService:
         ):
             record = ReviewItemRecord.from_item(raw)
             items[record.doc_key] = record
-        return [classify(rows.get(k), items.get(k), caller)[0] for k in object_keys]
+        run_exists = deps.run_exists()
+        return [
+            classify(
+                rows.get(k),
+                items.get(k),
+                caller,
+                object_key=k,
+                tracking_table=deps.tracking_table,
+                run_exists=run_exists,
+            )[0]
+            for k in object_keys
+        ]
 
     # ---------------------------------------------------------------- API
 
@@ -638,8 +750,12 @@ class BulkSkipService:
             )
         if request.dry_run:
             return self.dry_run(caller, request, limit)
-        job_id = keys.new_bulk_job_id(caller.reviewer_key, request.client_request_id)
-        existing = self.jobs.get(job_id) if request.client_request_id else None
+        job_id = keys.new_bulk_job_id()
+        existing = (
+            self.jobs.for_request(caller.reviewer_key, request.client_request_id)
+            if request.client_request_id
+            else None
+        )
         if existing is not None:
             return self._result_of(existing, limit)
         if request.mode is BulkMode.SELECTED:
@@ -735,7 +851,7 @@ class BulkSkipService:
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             results = list(pool.map(work, object_keys))
-        self._record_sync(caller, request, job_id, results)
+        job_id = self._record_sync(caller, request, job_id, results)
         return BulkSkipResult(
             dry_run=False,
             run_mode="SYNC",
@@ -752,8 +868,10 @@ class BulkSkipService:
         request: BulkSkipRequest,
         job_id: str,
         results: list[DocumentOutcome],
-    ) -> None:
-        """Best effort: the run is done whatever happens to its record."""
+    ) -> str:
+        """Best effort: the run is done whatever happens to its record. Returns
+        the id the run is recorded under, which is the earlier job's when the same
+        request id was recorded first."""
         try:
             meta = self._new_meta(
                 caller,
@@ -765,14 +883,24 @@ class BulkSkipService:
             )
             meta["StartedAt"] = meta["CreatedAt"]
             meta["FinishedAt"] = utc_iso(self.clock())
-            if not self.jobs.create(meta):
-                return
+            if not self.jobs.create(
+                meta, request_key=self._request_key(caller, request)
+            ):
+                earlier = (
+                    self.jobs.for_request(
+                        caller.reviewer_key, request.client_request_id
+                    )
+                    if request.client_request_id
+                    else None
+                )
+                return str(earlier["JobId"]) if earlier else job_id
             for result in results:
                 self.jobs.record_result(
                     job_id, result, 0, expires_after=meta["ExpiresAfter"]
                 )
         except Exception:  # noqa: BLE001 — logged; the documents are already skipped
             logger.warning("event=bulk_sync_record_failed", exc_info=True)
+        return job_id
 
     def _result_of(self, meta: dict[str, Any], limit: int) -> BulkSkipResult:
         view = job_view(meta, self.clock())
@@ -811,8 +939,15 @@ class BulkSkipService:
         wake = secrets.token_hex(16)
         meta["WakeToken"] = wake
         meta["Chunks"] = len(chunks)
-        if not self.jobs.create(meta, chunks):
-            return self._result_of(self.jobs.get(job_id) or meta, limit)
+        if not self.jobs.create(
+            meta, chunks, request_key=self._request_key(caller, request)
+        ):
+            existing = (
+                self.jobs.for_request(caller.reviewer_key, request.client_request_id)
+                if request.client_request_id
+                else None
+            )
+            return self._result_of(existing or self.jobs.get(job_id) or meta, limit)
         self.job_sender(job_id, wake, 0)
         logger.info("event=bulk_job_created mode=%s", request.mode.value)
         return BulkSkipResult(
@@ -926,13 +1061,9 @@ class BulkSkipService:
             raise ReviewValidationError(
                 "JOB_ACTIVE", "cancel the job, or wait for it to finish, first"
             )
-        # Release is conditional on this job id, so it frees the lock only if this
-        # job still holds it: a cancelled job holds it until its worker next runs.
-        # A deleted job's worker stops when it records its next result, so at most
-        # one more document is skipped after the delete, and that result's row is
-        # taken back (``record_result``). Another job may take the freed lock while
-        # that worker finishes its document, so for that moment two workers run.
-        self.jobs.release_lock(job_id)
+        # BulkJobStore.delete frees the one-running-job lock if this job still
+        # holds it. Another job may take the freed lock while a cancelled job's
+        # worker finishes its document, so for that moment two workers run.
         logger.info("event=bulk_job_deleted")
         return True
 
@@ -979,6 +1110,7 @@ class BulkSkipService:
         """Mark a job FAILED (unless already final), release its lock, notify."""
         meta = self.jobs.get(job_id)
         if meta is None:
+            self.jobs.release_lock(job_id)
             return
         if meta.get("Status") not in {s.value for s in FINAL_JOB_STATUSES}:
             if self.jobs.update(
@@ -1103,11 +1235,21 @@ class BulkSkipService:
         """Advance a job. Returns the delay of its next wake-up (``0`` = continue
         now), or ``None`` when there is nothing more to do (finished, failed, or a
         stale wake-up)."""
-        meta = self.jobs.get(job_id)
-        if meta is None:
-            # Deleted (only a finished job can be): free a lock it still holds.
+        try:
+            return self._run_job_step(job_id, wake_token, remaining_seconds)
+        except BulkJobGone:
+            # Deleted while it ran. The lock is released per job id, so this frees
+            # it only if this job still holds it.
+            logger.info("event=bulk_job_deleted_while_running")
             self.jobs.release_lock(job_id)
             return None
+
+    def _run_job_step(
+        self, job_id: str, wake_token: str, remaining_seconds: Callable[[], float]
+    ) -> Optional[int]:
+        meta = self.jobs.get(job_id)
+        if meta is None:
+            raise BulkJobGone(job_id)
         if meta.get("Status") in {s.value for s in FINAL_JOB_STATUSES}:
             if meta.get("Status") == JobStatus.CANCELLED.value:
                 # Cancelled between wake-ups: the lock this job held is freed now
@@ -1153,31 +1295,15 @@ class BulkSkipService:
         if caller is None:
             self.fail_job(job_id, "scope_revoked")
             return None
-        try:
-            return self._run_pages(job_id, caller, remaining_seconds)
-        except BulkJobGone:
-            logger.info("event=bulk_job_stopped_deleted")
-            self.jobs.release_lock(job_id)
-            return None
-
-    def _run_pages(
-        self,
-        job_id: str,
-        caller: ReviewCaller,
-        remaining_seconds: Callable[[], float],
-    ) -> Optional[int]:
-        """The page loop of ``run_job_step``, once the job holds the lock. Each page
-        reads the job's META row afresh, so it works from no earlier snapshot."""
         deps = self._deps()
         resubmits = 0
         while remaining_seconds() > WORKER_RESERVE_SECONDS:
             if self.queue_depth is not None and self.queue_depth() >= self.pacing_cap:
                 self._heartbeat(job_id)
                 return DEFER_SECONDS
-            current = self.jobs.get(job_id)
-            if current is None:
+            meta = self.jobs.get(job_id)
+            if meta is None:
                 raise BulkJobGone(job_id)
-            meta = current
             if meta.get("Status") == JobStatus.CANCELLED.value:
                 logger.info("event=bulk_job_stopped_cancelled")
                 self.jobs.release_lock(job_id)

@@ -56,8 +56,10 @@ import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
 import { useIntl } from 'react-intl';
 import useUserRole from '../../hooks/use-user-role';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
+import { ownDiscoveryUploadFolder, ownUploadFolderMessages, prefixForBucket } from './ownUploadFolder';
 
 const client = generateClient();
 
@@ -162,7 +164,8 @@ const MultiDocDiscoveryPanel = () => {
   // Settings & configuration profiles
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
-  const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  const { isAdmin, loading: roleLoading, sessionError, subject } = useUserRole();
+  const ownUploadFolder = ownDiscoveryUploadFolder(subject);
   // Who may create a profile: an Admin, or an Author within their scope (#2366).
   const createAbility = useProfileCreateAbility();
   // Nothing is offered or said until the role is known: an Admin whose role has not
@@ -331,12 +334,19 @@ const MultiDocDiscoveryPanel = () => {
     setIsDeleting(true);
     setError(null);
     try {
-      await Promise.all(selectedJobs.map((job) => client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })));
-      setJobs((prev) => prev.filter((j) => !selectedJobs.find((s) => s.jobId === j.jobId)));
-      setSelectedJobs([]);
-    } catch (err: any) {
-      console.error('Failed to delete jobs:', err);
-      setError('Failed to delete selected jobs');
+      // Settled one by one: a job that is still running is refused, and the others
+      // in the selection are deleted regardless.
+      const outcomes = await Promise.allSettled(
+        selectedJobs.map((job) => client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })),
+      );
+      const deleted = selectedJobs.filter((_, i) => outcomes[i].status === 'fulfilled').map((job) => job.jobId);
+      setJobs((prev) => prev.filter((j) => !deleted.includes(j.jobId)));
+      setSelectedJobs(selectedJobs.filter((job) => !deleted.includes(job.jobId)));
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+      if (refused) {
+        console.error('Failed to delete jobs:', refused.reason);
+        setError(`Failed to delete jobs: ${extractGraphQLErrorMessage(refused.reason)}`);
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -865,12 +875,30 @@ const MultiDocDiscoveryPanel = () => {
               <FormField label="Source Bucket" description="Select the bucket containing your documents">
                 <Select
                   selectedOption={selectedBucket}
-                  onChange={({ detail }) => setSelectedBucket(detail.selectedOption)}
+                  onChange={({ detail }) => {
+                    setSelectedBucket(detail.selectedOption);
+                    setS3Prefix((current) =>
+                      prefixForBucket(
+                        detail.selectedOption.value,
+                        settings.DiscoveryBucket as string | undefined,
+                        current,
+                        ownUploadFolder,
+                      ),
+                    );
+                  }}
                   options={bucketOptions}
                   placeholder="Select a bucket"
                 />
               </FormField>
-              <FormField label="S3 Prefix" description="Folder prefix containing documents">
+              <FormField
+                label="S3 Prefix"
+                description="Folder prefix containing documents"
+                constraintText={
+                  ownUploadFolder && selectedBucket?.value && selectedBucket.value === settings.DiscoveryBucket
+                    ? intl.formatMessage(ownUploadFolderMessages.discoveryBucketHint, { folder: ownUploadFolder })
+                    : undefined
+                }
+              >
                 <Input value={s3Prefix} onChange={({ detail }) => setS3Prefix(detail.value)} placeholder="documents/my-collection/" />
               </FormField>
             </ColumnLayout>
