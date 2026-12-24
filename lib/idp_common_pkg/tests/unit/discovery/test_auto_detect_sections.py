@@ -169,7 +169,7 @@ class TestSectionsAreAPageMapOfTheDocument:
             {"start": 4, "end": 5, "type": "B"},
         ]
 
-    def test_an_enclosing_entry_labels_only_the_pages_still_unlabelled(self):
+    def test_finer_sections_win_over_an_enclosing_entry(self):
         reply = [
             {"start": 1, "end": 5, "type": "Whole"},
             {"start": 1, "end": 2, "type": "A"},
@@ -177,7 +177,22 @@ class TestSectionsAreAPageMapOfTheDocument:
         ]
         assert normalize_detected_sections(reply, page_count=5) == [
             {"start": 1, "end": 2, "type": "A"},
-            {"start": 3, "end": 5, "type": "Whole"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+
+    def test_every_finer_section_survives_an_enclosing_entry(self):
+        reply = [
+            {"start": 1, "end": 5, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 4, "type": "B"},
+            {"start": 5, "end": 5, "type": "C"},
+        ]
+        assert [
+            s["type"] for s in normalize_detected_sections(reply, page_count=5)
+        ] == [
+            "A",
+            "B",
+            "C",
         ]
 
     def test_out_of_order_sections_are_returned_in_page_order(self):
