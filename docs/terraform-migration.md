@@ -66,9 +66,9 @@ are older than an hour has only the second of them:
 | Step | Minutes |
 |---|---|
 | Plan, retention check, freeze, configuration fix | under 1 |
-| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15, waiting for DynamoDB to accept it: a table whose time-to-live was enabled less than about an hour ago refuses the change (only the test's freshly created deployment meets this) |
+| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15 in that run, counted from the first attempt, waiting for DynamoDB to accept it: a table whose time-to-live was turned on shortly before refuses the change. Only the test's freshly created deployment meets this; counted from when the time-to-live was turned on, the refusal lasted 31 minutes in the run [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live) describes |
 | Adopt the user pool | under 1 |
-| Wait before `apply` | 61, because DynamoDB refuses the module's time-to-live setting until about an hour after the disable |
+| Wait before `apply` | 61, a fixed wait the test makes because DynamoDB refuses the module's time-to-live setting for a while after the disable |
 | `apply` (plan, check, apply) | 30 |
 | Restore the configuration, verify | 3 |
 | Detach, destroy plan, `check-destroy` | 1 |
@@ -244,17 +244,21 @@ aws dynamodb update-time-to-live --region us-west-2 --table-name "$table" \
 
 If the command prints no table, the old deployment has no agent jobs table and there
 is nothing to do. If `describe-time-to-live` reports another attribute name, use that
-one in `update-time-to-live`. Then wait **at least an hour** before step 6: turning
-time-to-live off can take up to an hour, and DynamoDB also refuses a second
-time-to-live change on a table within about an hour of the first ("Time to live has
-been modified multiple times within a fixed interval"), even once
-`describe-time-to-live` reports `DISABLED`. `apply` checks the status, and prints
+one in `update-time-to-live`. Then wait **at least an hour** before step 6. DynamoDB
+refuses a second time-to-live change on a table for a while after the first ("Time to
+live has been modified multiple times within a fixed interval"), even once
+`describe-time-to-live` reports `DISABLED`, and its documentation allows up to an hour
+for a change to be processed. The interval measured on 2026-12-23 was shorter: a table
+whose time-to-live had been turned on refused the disable, retried once a minute, until
+31 minutes later, and then accepted it. That run did not measure the interval after the
+disable, because it waited more than an hour before `apply`, so an hour is still the
+wait to plan for. `apply` checks the status, and prints
 these commands with the table's name if time-to-live is still on, but it cannot check
 that interval, so an `apply` run too soon fails part way on this table; run it again
 later.
 
-A table whose time-to-live was turned on less than about an hour ago refuses the
-disable for the same reason; wait and run `update-time-to-live` again.
+A table whose time-to-live was turned on recently refuses the disable for the same
+reason (for 31 minutes in the run above); wait and run `update-time-to-live` again.
 
 ### 2. Check what the expiry rules would delete
 
@@ -292,8 +296,13 @@ It also fails when it cannot see what it is checking:
   call whose source is not a local directory it can read. Either could put a rule on
   a kept bucket, and there is no override, because nothing names the bucket to accept.
 
-The result says what it did not check: rule filters (each rule is treated as covering
-the whole bucket, so a finding may be stricter than the rule),
+A rule whose filter names a key prefix is checked against the objects under that
+prefix only, so the module's one-day rule on `temp/lambdahook/` in the working and
+discovery buckets does not flag a deployment whose other objects are older than a day.
+A rule whose prefix is not a literal string is checked against the whole bucket.
+
+The result says what it did not check: tag and object-size filters (a rule is checked
+against every object under its prefix, so a finding may be stricter than the rule),
 `newer_noncurrent_versions`, storage-class transitions and incomplete multipart
 uploads, and the bucket's current lifecycle configuration, which the module's
 replaces.
@@ -612,11 +621,11 @@ is why the backups under [Before you start](#before-you-start) matter.
 `aws_cloudformation_stack`, because each needs a decision the command does not make
 for you: whether the network stays for the new deployment, and what the stack's
 custom resource does when it is deleted. Upstream creates these resources in three
-places, and each has a manual procedure below that you run **before**
-[step 1](#1-plan), in the old deployment's directory, so that the state `plan` reads
-no longer holds them. After that the migration is the one above, with the extra
-`--parameters` each procedure names. Supporting these shapes in the command itself is
-the next increment; the steps below are what it would automate.
+places, and each has a procedure below that you run **before** [step 1](#1-plan), in
+the old deployment's directory, so that the state `plan` reads no longer holds them.
+For MCP the command does it (`remove-mcp`); the private network and the test datasets
+are manual procedures. After that the migration is the one above, with the extra
+`--parameters` each procedure names.
 
 Run them inside the maintenance window, because each one changes the running old
 deployment, and before [step 3](#3-freeze-the-old-deployment): the MCP and
@@ -636,12 +645,13 @@ else, substitute that name. The commands that list addresses read them from the 
 state rather than assuming them.
 
 How much of each procedure has been exercised is stated in its own section, under
-"What has been tested". **None of the three has been run end to end against a live
-old deployment.** The live test has a variant for MCP
-(`make stacktest-terraform-migration VARIANT=mcp`), which has not been run yet, and one
-for MCP and both datasets (`VARIANT=mcp-datasets`), whose only run stopped at the
-upstream deploy because upstream's dataset stacks did not complete (see
-[Test datasets](#test-datasets)). Rehearse in a non-production account first.
+"What has been tested". The MCP procedure passed end to end against a live old
+deployment on 2026-12-23; the private-network and test-dataset procedures have not been
+run end to end. The live test has a variant for MCP
+(`make stacktest-terraform-migration VARIANT=mcp`) and one for MCP and both datasets
+(`VARIANT=mcp-datasets`), whose only run stopped at the upstream deploy because
+upstream's dataset stacks did not complete (see [Test datasets](#test-datasets)).
+Rehearse in a non-production account first.
 
 The stack names below start with upstream's name prefix, which is the `prefix` you
 gave upstream followed by a random suffix (`<prefix>-<suffix>-api-...`); read the exact
@@ -778,9 +788,10 @@ None of it holds data; it is an access path. The new deployment creates its own
 gateway, clients and resource server when `EnableMCP=true`, so the old ones are
 destroyed **before** `plan`, for two reasons:
 
-- The resource server would otherwise be kept in the adopted pool (`plan` keeps every
-  setting of the pool), and Cognito refuses a second resource server with the same
-  identifier, so the new deployment's apply would fail creating its own:
+- `plan` refuses an old state that still holds the resource server: it would
+  otherwise be kept in the adopted pool, as `plan` keeps the pool's other settings,
+  and Cognito refuses a second resource server with the same identifier, so the new
+  deployment's apply would fail creating its own:
   `idp-mcp-connector already exists in user pool <id>`.
 - The stack's custom resource deletes the gateway when the stack is deleted, and
   finds it by name. Deleting it now, while the old deployment's gateway manager
@@ -789,56 +800,90 @@ destroyed **before** `plan`, for two reasons:
 What changes for MCP users: from this step until the new deployment's apply there is
 no MCP endpoint, and afterwards the endpoint has a new URL, and the app clients have
 new client ids and secrets. Every MCP client has to be reconfigured with the new
-values (see [MCP server](./mcp-server.md)). Nothing else in the deployment is
-affected.
+values (see [MCP server](./mcp-server.md)).
 
-1. Plan the targeted destroy, and read it before applying:
+**The old web UI also stops working at this step.** The targeted destroy reaches
+outside the MCP module, because the old deployment's API depends on it: in the live
+run on 2026-12-23 against upstream `v0.6.9-tf.0` it destroyed 27 resources, 16 in
+`module.mcp_integration[0]` and 11 in `module.processing_environment_api[0]`, among
+them the API's dispatcher and configuration-resolver functions, the API Gateway stage
+and deployment, the dispatcher's field map parameter and its IAM propagation wait. So
+from this step on the old web UI has no API to call and cannot be used, until users
+move to the new deployment's web UI after its apply. Document processing does not use
+any of those resources, so uploads to the input bucket are still processed by the old
+deployment until the [freeze](#3-freeze-the-old-deployment). Plan the maintenance
+window from this step, not from the freeze.
+
+1. Run `remove-mcp` in the old deployment's directory, first without `--apply`:
 
    ```bash
-   cd old-idp
-   terraform plan -destroy -out=mcp-destroy.tfplan \
-       -target='module.genai_idp_accelerator.module.mcp_integration[0]'
-   terraform show -json mcp-destroy.tfplan | jq -r '.resource_changes[]
-     | select(.change.actions != ["no-op"]) | [(.change.actions | join(",")), .address] | @tsv'
+   idp-cli terraform migrate-from-genai-idp-terraform remove-mcp \
+       --stack-name my-idp --region us-west-2 --old-terraform-dir old-idp
    ```
 
-   A targeted destroy also destroys whatever depends on the target. Every address
-   listed must be under `module.mcp_integration[0]`, or be a function, role, policy,
-   log group, permission or API Gateway resource (types `plan` recreates anyway). If
-   it lists a bucket, a table, the user pool, a user, a group or the KMS key, stop.
-   Queues and other resources the migration recreates are allowed by the same rule,
-   but destroying one now, while the old deployment still runs, could drop work in
-   flight; upstream's MCP integration has none among its dependents.
+   It finds every `module.mcp_integration` in the old state, plans a targeted destroy
+   of it (`terraform plan -destroy -target=...`) and lists what the plan deletes, with
+   a note naming how many of those resources are outside the MCP module. A targeted
+   destroy also destroys whatever depends on its target, so the command refuses the
+   plan when it does anything but delete, or deletes anything but a resource of a type
+   the migration recreates anyway (a function, role, policy, log group, permission,
+   SSM parameter, IAM propagation wait, API Gateway resource and the like) or, inside
+   the MCP module, the gateway stack and the resource server. A bucket, a table, the
+   user pool, a user or the KMS key in the plan is refused, and so is a queue, a state
+   machine, an event rule or an event source mapping outside the MCP module, because
+   the old deployment is still processing documents at this step and destroying one
+   could drop work in flight; upstream's MCP integration has none among its
+   dependents. The note lists every address the plan deletes outside the MCP module;
+   read it, because a function the processing path shares would not be refused. If the
+   state records no id for the gateway, the command says so and the gateway has to be
+   looked up by hand (below). Without `--apply` it
+   applies nothing and removes the saved plan again.
 
-2. Apply exactly that plan, then save the state again:
+2. Run it again with `--apply`, then save the state again:
 
    ```bash
-   terraform apply mcp-destroy.tfplan
+   idp-cli terraform migrate-from-genai-idp-terraform remove-mcp \
+       --stack-name my-idp --region us-west-2 --old-terraform-dir old-idp --apply
+   cd old-idp
    terraform state pull > ../old-idp.tfstate
    cd ..
    ```
 
-   **Then check that the gateway is gone.** Upstream's gateway manager answers the
-   delete with success even when deleting the gateway failed (it logs the error and
-   reports success), so the stack reaching `DELETE_COMPLETE` does not show that the
-   gateway was deleted. The gateway is named `<prefix>-<suffix>-api-analytics-gateway`:
-
-   ```bash
-   aws bedrock-agentcore-control list-gateways --region us-west-2 \
-       --query "items[?name=='<prefix>-<suffix>-api-analytics-gateway']"
-   ```
-
-   If it is still listed, delete its targets and then the gateway
-   (`delete-gateway-target`, then `delete-gateway`). It does not collide with the new
-   deployment's gateway, which is named after the new stack, but nothing would manage
-   it.
+   With `--apply` it saves the old state to
+   `~/.idp-cli/terraform-backups/<directory>-<hash>/old-state-backup-before-remove-mcp-<time>.tfstate`,
+   outside the old directory because that is usually a git checkout and the state holds
+   secret values (the file is readable by its owner only; delete it once the migration
+   is done), plans and checks the destroy again, applies exactly that plan, and then checks that the
+   gateway and the resource server are gone. The gateway check matters because
+   upstream's gateway manager answers the delete with success even when deleting the
+   gateway failed (it logs the error and reports success), so the stack reaching
+   `DELETE_COMPLETE` does not show that the gateway was deleted. If the gateway is
+   still there the command fails and says how to delete it: its targets first
+   (`delete-gateway-target`), then the gateway (`delete-gateway`). It does not collide
+   with the new deployment's gateway, which is named after the new stack, but nothing
+   would manage it. If the resource server is still in the pool, the new deployment's
+   apply would fail, so remove it before `plan`. The lookups use the command's own
+   credentials and `--region`, so run it with credentials for the old deployment's
+   account and Region; when the gateway stack recorded in the state is elsewhere, the
+   command checks nothing and says so, because a lookup in the wrong account would
+   answer "not found" for a gateway that still exists.
 
    The stack itself ends in `DELETE_FAILED` only when the function never answered.
    Do not remove the stack from the state to get past that: it would then be left with
    a custom resource whose function the old destroy deletes.
 
+   To do the same by hand, plan
+   `terraform plan -destroy -out=mcp-destroy.tfplan
+   -target='module.genai_idp_accelerator.module.mcp_integration[0]'` in the old
+   directory, read `terraform show -json mcp-destroy.tfplan` against the rule above,
+   apply exactly that plan with `terraform apply mcp-destroy.tfplan`, and look the
+   gateway up with `aws bedrock-agentcore-control list-gateways` (it is named
+   `<prefix>-<suffix>-api-analytics-gateway`).
+
 3. Run [`plan`](#1-plan) with `--parameters "EnableMCP=true"` (together with any other
-   parameters you pass), and the rest of the migration as above.
+   parameters you pass), and the rest of the migration as above. `plan` refuses an old
+   state that still holds the MCP integration's stack or resource server, and names
+   `remove-mcp`.
 
 4. After [step 7](#7-verify-the-new-deployment), give MCP clients the new deployment's
    endpoint and credentials.
@@ -849,17 +894,28 @@ after the migration).
 
 #### What has been tested
 
-Measured: Cognito refuses a second resource server with the identifier
+The manual procedure passed end to end in a live run on 2026-12-23 in `us-west-2`:
+upstream `v0.6.9-tf.0` (`examples/unified-processor` with `enable_mcp = true`) was
+deployed and seeded, the targeted destroy above was planned, checked and applied, and
+the migration then ran every phase with `--apply` and `EnableMCP=true`. After it the old
+gateway was gone and the new deployment's gateway was `READY`, the new deployment had
+its own `idp-mcp-connector` resource server in the adopted pool, both seeded users
+signed in with their old passwords and kept their scopes, both seeded documents were
+listed as completed, a new upload was processed once and by the new deployment only,
+and the old deployment's destroy plan passed `check-destroy` and left every adopted
+bucket and table standing. The DynamoDB time-to-live interval measured in that run is
+in [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live).
+
+The `remove-mcp` command automates that destroy and its checks. Its checks are tested
+offline against a reduction of the plan the live run made, holding one resource of
+each type the plan deleted inside and outside the MCP module, and the live run used the
+manual procedure, so the command itself has not yet been run against a live old
+deployment.
+Not measured: MCP clients calling the new deployment's gateway.
+
+Also measured: Cognito refuses a second resource server with the identifier
 `idp-mcp-connector` in a pool that already has one (on a throwaway pool), which is why
-the old one must go. Upstream `v0.6.9-tf.0` with `enable_mcp = true` deploys its
-gateway stack, and destroying that stack completes (`DELETE_COMPLETE`), in a live
-deployment made by `make stacktest-terraform-migration VARIANT=mcp-datasets`; that
-status does not show the gateway itself was deleted, for the reason given in step 2. Checked
-without AWS: with the stack and the resource server removed from the old state, `plan`
-has no refusal left for them. Not measured: the targeted destroy on its own, the
-migration that follows it, and MCP clients working against the new deployment's
-gateway. The live run that would have measured them stopped earlier, at the upstream
-deploy, for the test-dataset reason below.
+the old one must go.
 
 ### Test datasets
 
