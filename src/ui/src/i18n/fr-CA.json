@@ -7740,8 +7740,8 @@
     "sourceHash": "669e1f03cb95acc5"
   },
   "documents.upload.results.objectKey": {
-    "message": "Clé d’objet : {key}",
-    "sourceHash": "2e7a46eff229d9f2"
+    "message": "Clé d’objet : <link>{key}</link>",
+    "sourceHash": "756898aa8e1ae205"
   },
   "documents.upload.results.success": {
     "message": "Téléversé avec succès",
@@ -17022,6 +17022,10 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "message": "Lecture seule. Il ne vous est pas attribué.",
     "sourceHash": "a05d7c38951d9c25"
+  },
+  "testStudio.metrics.notScored": {
+    "message": "Non noté",
+    "sourceHash": "8d57c61c502937a2"
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "message": "La date et l’heure sont en UTC.",
