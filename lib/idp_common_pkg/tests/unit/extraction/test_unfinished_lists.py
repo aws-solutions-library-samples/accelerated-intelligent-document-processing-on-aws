@@ -304,6 +304,21 @@ class TestTheFollowUpLoop:
         assert len(sent) == 1
         assert agent.state.get("unfinished_lists")["findings"]
 
+    def test_a_kept_follow_up_clears_a_partial_reemitted_assessment(self):
+        """The agent re-scored only the rows it added: index-aligned from row 0,
+        that confidence would land on the wrong rows."""
+        agent = _Agent(dict(UNFINISHED))
+        agent.state.set("field_assessment", {"Claims": [{}, {}]})
+
+        async def _invoke(agent, input):
+            if input and input[0].get("text"):
+                agent.state.set("current_extraction", dict(FINISHED))
+                agent.state.set("field_assessment", {"Adjustments": [{"a": {}}]})
+            return _Done()
+
+        _run(agent, _invoke)
+        assert agent.state.get("field_assessment") is None
+
     def test_a_kept_follow_up_clears_a_stale_inline_assessment(self):
         agent = _Agent(dict(UNFINISHED))
         agent.state.set("field_assessment", {"Claims": [{}, {}]})
@@ -381,3 +396,17 @@ def test_the_section_reports_what_is_still_unfinished():
     assert issue.severity == "warning"
     assert issue.details["fields"] == ["Adjustments"]
     assert "'Adjustments' has no rows." in issue.message
+
+
+def test_a_multi_instance_class_is_not_checked():
+    """Its instances[] wrapper holds whole records, not table rows."""
+    from idp_common.schema.multi_instance import wrap_class_schema
+
+    svc = _service()
+    svc._class_schema = wrap_class_schema({**SCHEMA, "x-aws-idp-multi-instance": True})
+    assert (
+        svc._build_completeness_checker(
+            {"tool_usage_recommended": True, "tables_detected": 2}
+        )
+        is None
+    )

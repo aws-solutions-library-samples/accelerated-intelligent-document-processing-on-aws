@@ -79,6 +79,9 @@ export interface TestSetQueueTarget {
 export const QUEUE_ID_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const DEFAULT_TIME_LIMIT_MINUTES = 60;
 const MAX_TIME_LIMIT_MINUTES = 10080;
+/** A queue's priority range, as the server holds it (`QueueDefinition.priority`). */
+const MIN_PRIORITY = 0;
+const MAX_PRIORITY = 100;
 
 /** True when the API refused a save because the queue changed after it was read. */
 export const isQueueChangedError = (err: unknown): boolean => /\bQUEUE_CHANGED\b/.test(extractGraphQLErrorMessage(err));
@@ -150,6 +153,8 @@ const messages = defineMessages<{
   annotatorsProductionDescription: NoMessageValues;
   annotatorsLoading: NoMessageValues;
   annotatorsPlaceholder: NoMessageValues;
+  annotatorsAddPlaceholder: NoMessageValues;
+  annotatorRemove: { readonly email: string };
   annotatorsEmpty: NoMessageValues;
   generalTab: NoMessageValues;
   questionnaireTab: NoMessageValues;
@@ -204,8 +209,8 @@ const messages = defineMessages<{
   },
   priorityWhole: {
     id: 'reviewQueues.queueSettings.priorityWhole',
-    defaultMessage: 'Enter a whole number.',
-    description: 'Error under the Priority field of the Queue Settings dialog when it is not a whole number.',
+    defaultMessage: 'Enter a whole number from 0 to 100.',
+    description: 'Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100.',
   },
   timeLimitRange: {
     id: 'reviewQueues.queueSettings.timeLimitRange',
@@ -314,7 +319,7 @@ const messages = defineMessages<{
   },
   priorityConstraint: {
     id: 'reviewQueues.queueSettings.priority.constraint',
-    defaultMessage: 'A whole number. For information: orders the queues and Next item.',
+    defaultMessage: 'A whole number from 0 to 100. For information: orders the queues and Next item.',
     description: 'Text under the Priority field. Next item is the label of a button.',
   },
   timeLimitLabel: {
@@ -476,7 +481,7 @@ const messages = defineMessages<{
   annotatorsTestSetDescription: {
     id: 'reviewQueues.queueSettings.annotators.testSetDescription',
     defaultMessage:
-      'The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every test set their configuration-profile scope admits without being listed, and claim their own items.',
+      'The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Only the Annotators listed here work a Test Studio queue; Reviewers work Production queues only.',
     description:
       'Description of the Eligible Annotators field for a Test Studio queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page.',
   },
@@ -496,6 +501,18 @@ const messages = defineMessages<{
     id: 'reviewQueues.queueSettings.annotators.placeholder',
     defaultMessage: 'None (Admins and Reviewers only)',
     description: 'Placeholder of the Eligible Annotators list when no Annotator is chosen. Admin and Reviewer are user roles.',
+  },
+  annotatorsAddPlaceholder: {
+    id: 'reviewQueues.queueSettings.annotators.addPlaceholder',
+    defaultMessage: 'Add Annotators',
+    description:
+      'Placeholder of the Eligible Annotators list once at least one Annotator is chosen; the chosen Annotators are shown under the list. Annotator is a user role.',
+  },
+  annotatorRemove: {
+    id: 'reviewQueues.queueSettings.annotators.remove',
+    defaultMessage: 'Remove {email}',
+    description:
+      "Accessible name of the button that takes a chosen Annotator off the Eligible Annotators list. {email} is the Annotator's e-mail address.",
   },
   annotatorsEmpty: {
     id: 'reviewQueues.queueSettings.annotators.empty',
@@ -670,7 +687,10 @@ const QueueDefinitionModal = ({
         : undefined;
   const nameError = name.trim() ? undefined : intl.formatMessage(messages.nameRequired);
   const priorityNumber = Number(priority);
-  const priorityError = Number.isInteger(priorityNumber) ? undefined : intl.formatMessage(messages.priorityWhole);
+  const priorityError =
+    priority.trim() !== '' && Number.isInteger(priorityNumber) && priorityNumber >= MIN_PRIORITY && priorityNumber <= MAX_PRIORITY
+      ? undefined
+      : intl.formatMessage(messages.priorityWhole);
   const timeLimitNumber = Number(timeLimit);
   const timeLimitError =
     Number.isInteger(timeLimitNumber) && timeLimitNumber >= 1 && timeLimitNumber <= MAX_TIME_LIMIT_MINUTES
@@ -824,7 +844,13 @@ const QueueDefinitionModal = ({
           constraintText={intl.formatMessage(messages.priorityConstraint)}
           errorText={submitted ? priorityError : undefined}
         >
-          <Input type="number" inputMode="numeric" value={priority} onChange={({ detail }) => setPriority(detail.value)} />
+          <Input
+            type="number"
+            inputMode="numeric"
+            value={priority}
+            nativeInputAttributes={{ min: MIN_PRIORITY, max: MAX_PRIORITY, step: 1 }}
+            onChange={({ detail }) => setPriority(detail.value)}
+          />
         </FormField>
         <FormField
           label={intl.formatMessage(messages.timeLimitLabel)}
@@ -832,7 +858,13 @@ const QueueDefinitionModal = ({
           constraintText={intl.formatMessage(messages.timeLimitConstraint, { max: MAX_TIME_LIMIT_MINUTES })}
           errorText={submitted ? timeLimitError : undefined}
         >
-          <Input type="number" inputMode="numeric" value={timeLimit} onChange={({ detail }) => setTimeLimit(detail.value)} />
+          <Input
+            type="number"
+            inputMode="numeric"
+            value={timeLimit}
+            nativeInputAttributes={{ min: 1, max: MAX_TIME_LIMIT_MINUTES, step: 1 }}
+            onChange={({ detail }) => setTimeLimit(detail.value)}
+          />
         </FormField>
         {!testSet && (
           <FormField
@@ -840,7 +872,13 @@ const QueueDefinitionModal = ({
             description={intl.formatMessage(messages.enabledDescription)}
             constraintText={intl.formatMessage(base?.isDefaultQueue ? messages.enabledDefaultConstraint : messages.enabledConstraint)}
           >
-            <Toggle checked={enabled} onChange={({ detail }) => setEnabled(detail.checked)}>
+            {/* Named by the field's label alone: the text beside the switch says its
+                state, and as part of the name it repeated the label ("Enabled Enabled"). */}
+            <Toggle
+              checked={enabled}
+              ariaLabel={intl.formatMessage(messages.enabledLabel)}
+              onChange={({ detail }) => setEnabled(detail.checked)}
+            >
               <FormattedMessage {...(enabled ? messages.enabledOn : messages.enabledOff)} />
             </Toggle>
           </FormField>
@@ -921,7 +959,8 @@ const QueueDefinitionModal = ({
           filteringType="auto"
           statusType={annotatorsLoading ? 'loading' : 'finished'}
           loadingText={intl.formatMessage(messages.annotatorsLoading)}
-          placeholder={intl.formatMessage(messages.annotatorsPlaceholder)}
+          placeholder={intl.formatMessage(eligible.length > 0 ? messages.annotatorsAddPlaceholder : messages.annotatorsPlaceholder)}
+          deselectAriaLabel={(option) => intl.formatMessage(messages.annotatorRemove, { email: option.label ?? option.value ?? '' })}
           empty={intl.formatMessage(messages.annotatorsEmpty)}
         />
       </FormField>

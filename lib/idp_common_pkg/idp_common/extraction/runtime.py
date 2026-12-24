@@ -492,7 +492,9 @@ def _row_key_value(row: Any, fields: tuple[str, ...]) -> tuple[str, ...] | None:
     return tuple(out)
 
 
-def _key_groups(rows: list[Any], fields: tuple[str, ...]) -> list[list[int]]:
+def _key_groups(
+    rows: list[Any], fields: tuple[str, ...], origins: list[int] | None = None
+) -> list[list[int]]:
     """Indices of ``rows`` grouped by row key, in order of first appearance.
 
     A row with an empty key is a group of its own, so it is never merged.
@@ -509,7 +511,20 @@ def _key_groups(rows: list[Any], fields: tuple[str, ...]) -> list[list[int]]:
         else:
             by_key[key] = len(groups)
             groups.append([i])
-    return groups
+    if origins is None:
+        return groups
+    # Merge only rows that different shards returned (#2857): a key one shard
+    # returned more than once may be two real rows the schema's key does not tell
+    # apart, so that key's rows are all kept as they are.
+    split: list[list[int]] = []
+    for group in groups:
+        shards = [origins[i] for i in group]
+        if len(group) > 1 and len(set(shards)) < len(shards):
+            split.extend([i] for i in group)
+        else:
+            split.append(group)
+    split.sort(key=lambda g: g[0])
+    return split
 
 
 def _merge_keyed_rows(
@@ -530,7 +545,7 @@ def _merge_keyed_rows(
     """
     merged_rows: list[Any] = []
     merges: list[dict[str, Any]] = []
-    for group in _key_groups(rows, fields):
+    for group in _key_groups(rows, fields, origins):
         row = _copy_json(rows[group[0]])
         if len(group) > 1:
             key = {f: rows[group[0]].get(f) for f in fields}
@@ -1760,8 +1775,14 @@ def collate_shard_assessments(
     # (or had its inline confidence dropped). Collating the other shards would
     # write explainability_info, and the Assessment step skips a section that has
     # it, so the salvaged shard would never be scored. Leave the whole section to
-    # the Assessment step instead, whatever the shard holds.
-    if any(_was_time_limited(resp) for _data, resp in results):
+    # the Assessment step instead, whatever the shard holds, unless a later
+    # invocation re-ran that shard's assessment (a resume), in which case it is
+    # scored and collates like any other.
+    if any(
+        _was_time_limited(resp)
+        and not (isinstance(resp, dict) and resp.get("_shard_assessment"))
+        for _data, resp in results
+    ):
         logger.warning(
             "Not collating the per-shard confidence assessment: a shard was cut "
             "short by the Lambda time limit and has none. The standalone "
@@ -1854,12 +1875,15 @@ def _apply_row_keys_to_assessment(
     merged_assessment, alerts = collated
     for field, fields in row_keys.items():
         rows: list[Any] = []
-        for data in shard_data:
+        origins: list[int] = []
+        for position, data in enumerate(shard_data):
             value = (data or {}).get(field)
             if isinstance(value, list):
                 drop = set(_phantom_row_indices(value))
-                rows.extend(v for i, v in enumerate(value) if i not in drop)
-        groups = _key_groups(rows, fields)
+                kept = [v for i, v in enumerate(value) if i not in drop]
+                rows.extend(kept)
+                origins.extend([position] * len(kept))
+        groups = _key_groups(rows, fields, origins)
         if all(len(g) == 1 for g in groups):
             continue
         assessed = merged_assessment.get(field)

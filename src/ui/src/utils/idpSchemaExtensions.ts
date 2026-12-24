@@ -12,12 +12,14 @@ import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY }
  * worked. The rejection arrived later, from the server, on a config the user had
  * been told was a problem.
  *
- * Not a second source of truth: `IDPConfig` stays authoritative and these mirror
- * `validate_instance_array` in `idp_common/config/models.py`. Keep the two in
- * step — and note the asymmetry: being **stricter** than the backend is the
- * dangerous direction, because this gate blocks Save, so a schema the pipeline
- * would have accepted becomes one the user cannot store at all. Both checks below
- * therefore reproduce the backend's leniency deliberately.
+ * Not a second source of truth: `IDPConfig` stays authoritative, and these mirror
+ * `validate_instance_array` and `validate_row_keys` in
+ * `idp_common/config/models.py`. Keep them in step — and note the asymmetry: being
+ * **stricter** than the backend is the dangerous direction, because this gate
+ * blocks Save, so a schema the pipeline would have accepted becomes one the user
+ * cannot store at all. The checks below therefore refuse only what the backend
+ * refuses, and stay lenient where the backend has more to resolve against (a row
+ * class the editor cannot find).
  *
  * It lives here rather than in `useSchemaValidation` so the inspector's inline
  * warning and the save gate are literally the same predicate. They used to be two

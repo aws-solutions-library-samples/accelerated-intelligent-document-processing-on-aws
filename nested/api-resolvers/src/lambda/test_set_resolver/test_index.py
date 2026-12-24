@@ -242,7 +242,7 @@ def test_rbac_denies_non_admin_author(resolver, groups):
 
 
 # --------------------------------------------------------------------------
-# Test Studio queues: settings, listing, claim, skip and My Work › Tasks
+# Test Studio queues: settings, listing, claim, skip and Home › Tasks
 # --------------------------------------------------------------------------
 
 HITL_TABLE = "hitl-table"

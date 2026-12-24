@@ -11,8 +11,8 @@
  * The rejection arrived later, from the server, on a configuration the user had
  * already been told was a problem.
  *
- * These mirror `validate_instance_array` in `idp_common/config/models.py`, which
- * stays authoritative; keep the two in step.
+ * These mirror `validate_instance_array` and `validate_row_keys` in
+ * `idp_common/config/models.py`, which stay authoritative; keep them in step.
  */
 
 import { renderHook } from '@testing-library/react';

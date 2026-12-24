@@ -1360,9 +1360,12 @@ from the standalone Assessment step. On the Step Functions runtime the merge
 validates and escalates the merged result as usual; only the time-limited shard's
 own invocation is the one starting no model call. `_save_results` turns the marker into
 `metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
-A section with any time-limited shard is never collated (`collate_shard_assessments`
-returns `None` whatever the shard holds), because collating the other shards would
-write `explainability_info` and the Assessment step skips a section that has it. A
+A section with a time-limited shard that has no assessment is never collated
+(`collate_shard_assessments` returns `None` whatever the shard holds), because
+collating the other shards would write `explainability_info` and the Assessment step
+skips a section that has it. A shard whose assessment a later invocation re-ran is
+scored, and collates like any other. A multi-instance class is not given
+completeness turns, since its `instances` rows are whole records. A
 shard kept this way is persisted as complete, so on the in-process runtime a retry of
 the section reuses it and reruns only the shards that had nothing to keep. The reused
 shard's marker becomes `_time_limit_reached_earlier` (`runtime._resumed_metering`): the
@@ -2273,7 +2276,9 @@ Key behaviors:
   (`runtime.attach_row_keys`), which both merge paths receive. After the
   concatenation and the phantom-row drop, `_merge_shard_results` groups each keyed
   list's rows by their normalised key (`_key_groups`: case-folded, whitespace
-  collapsed; a row with an empty key field is its own group) and `_merge_keyed_rows`
+  collapsed; a row with an empty key field is its own group, and a key one shard
+  returned more than once is split back into single rows, because those may be two
+  real records the key does not tell apart) and `_merge_keyed_rows`
   folds each group into its first row with `_merge_value`, the key fields excluded
   so a spelling difference there is not a conflict. Merges are recorded as
   `_shard_merged_rows` (popped to `metadata.shard_merged_rows`).

@@ -1720,7 +1720,7 @@ input TestSetQueueSettingsInput {
   releaseReasons: [String!]
 }
 
-# A Test Studio document assigned to the caller (My Work › Tasks).
+# A Test Studio document assigned to the caller (Home › Tasks).
 type TestSetTask @aws_cognito_user_pools {
   testSetId: String!
   objectKey: String!
@@ -1815,6 +1815,9 @@ type QueueReference @aws_cognito_user_pools {
   published: Boolean!
   ruleId: String!
   ruleLabel: String
+  # Whether Review Routing (hitl.enabled) is on in that configuration. When it is
+  # off, the rule is not evaluated and sends no document to the queue.
+  reviewRoutingEnabled: Boolean!
 }
 
 # A page covers a number of configuration profiles, so it can hold no reference
@@ -3108,7 +3111,7 @@ type Mutation {
   releaseTestSetDocument(testSetId: String!, objectKey: String!, reason: String!, reviewNote: String): TestSetDocumentReleaseResult
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # An Annotator listed on a set's queue takes one of its unassigned, unreviewed
-  # documents: it is assigned to them and appears in My Work › Tasks.
+  # documents: it is assigned to them and appears in Home › Tasks.
   claimTestSetDocument(testSetId: String!, objectKey: String!): TestSetDocumentAssignment
     @aws_cognito_user_pools(cognito_groups: ["Annotator"])
   releaseReview(objectKey: String!): Document
@@ -3922,12 +3925,12 @@ type Query @aws_cognito_user_pools @aws_iam {
   getAnnotationQueue(testSetId: String!, limit: Int, includeCompleted: Boolean, objectKey: String, mineOnly: Boolean): AnnotationQueue
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # The Test Studio documents assigned to the caller, across every set (one Query
-  # on the assignee key), for My Work › Tasks.
+  # on the assignee key), for Home › Tasks.
   listMyTestSetTasks: [TestSetTask!]
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # Test Studio queues, from DynamoDB only (no S3 reads): every set for an Admin
   # (HITL › Queue Management), only the sets whose queue lists them for an Annotator
-  # (My Work › Queues).
+  # (Home › Queues).
   listTestSetQueues: [TestSetQueueSummary!]
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator"])
   listBucketFiles(bucketType: String!, filePattern: String!, modifiedAfter: String): [String]

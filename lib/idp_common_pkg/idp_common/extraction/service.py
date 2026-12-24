@@ -6432,6 +6432,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if not (ocr.get("tool_usage_recommended") and ocr.get("tables_detected")):
             return None
         class_schema = self._class_schema or {}
+        from idp_common.schema.multi_instance import is_wrapped
+
+        if is_wrapped(class_schema):
+            # A multi-instance class is wrapped in instances[], whose rows are
+            # whole records rather than table rows, so the rules would judge the
+            # wrong thing. Not checked.
+            return None
 
         def _check(data: dict[str, Any]) -> list[dict[str, Any]]:
             from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD

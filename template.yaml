@@ -15159,7 +15159,7 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
-        # OwnerIndex: a reviewer's CLAIMED items (My Work), in claim order.
+        # OwnerIndex: a reviewer's CLAIMED items (Home > Tasks), in claim order.
         - IndexName: OwnerIndex
           KeySchema:
             - AttributeName: OwnerPK
