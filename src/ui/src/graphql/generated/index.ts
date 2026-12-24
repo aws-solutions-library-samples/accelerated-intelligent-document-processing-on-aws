@@ -2841,6 +2841,7 @@ export const listUsers = /* GraphQL */ `
         allowedTestSets
         scopeSource
         scopeTenant
+        isAnnotator
       }
     }
   }
