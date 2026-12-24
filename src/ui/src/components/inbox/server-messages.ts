@@ -327,7 +327,9 @@ export const localizeInboxMessage = <
   message: M,
   intl: IntlShape,
 ): M => {
-  const entry = message.messageKey ? SERVER_MESSAGES[message.messageKey] : undefined;
+  // Own keys only: a key such as `toString` names an inherited member, not an entry.
+  const key = message.messageKey;
+  const entry = key && Object.hasOwn(SERVER_MESSAGES, key) ? SERVER_MESSAGES[key] : undefined;
   if (!entry) return message;
   const args = argumentsFor(entry, message.messageArgs);
   if (args == null) return message;

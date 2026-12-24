@@ -72,6 +72,8 @@ describe('server messages', () => {
     for (const overrides of [
       { messageKey: null },
       { messageKey: 'review.somethingNewer' },
+      { messageKey: 'toString' },
+      { messageKey: 'constructor' },
       { messageArgs: null },
       { messageArgs: '{not json' },
       { messageArgs: JSON.stringify({ item: 'x.pdf' }) },
