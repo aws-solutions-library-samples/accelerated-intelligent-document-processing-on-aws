@@ -154,7 +154,10 @@ def earlier_deadline(deadline_epoch: float | None) -> Iterator[None]:
     :func:`lambda_deadline_scope`. A ``deadline_epoch`` of None, or one no earlier
     than the deadline in force, changes nothing. It does not publish an
     invocation's deadline, so it is not a substitute for
-    :func:`set_lambda_deadline_epoch` in a handler.
+    :func:`set_lambda_deadline_epoch` in a handler. It writes the process-wide
+    value as well, so a ladder running at the same time in another thread, outside
+    the block, reads the earlier deadline too; call it only where nothing else of
+    the invocation runs concurrently.
     """
     global _FALLBACK_DEADLINE_EPOCH
     current = get_lambda_deadline_epoch()

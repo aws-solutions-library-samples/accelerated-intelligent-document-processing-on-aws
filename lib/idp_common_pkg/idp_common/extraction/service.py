@@ -8576,8 +8576,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             enrich_assessment_with_thresholds,
         )
 
-        # The retry leaves the grounding reserve, so grounding and the save still
-        # have time after it (#2957); the correction pass reaches this rung.
+        # The retry stops at the grounding deadline, so the writes that follow
+        # keep their reserve; grounding may then find no time left and report
+        # its leaves ungrounded (#2957). The correction pass reaches this rung.
         from idp_common.assessment.ocr_grounding import grounding_deadline
         from idp_common.assessment.service import AssessmentService
         from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
