@@ -732,12 +732,16 @@ def _local_source(source: Path, base: Path) -> Path | None:
     """``source`` as a directory under ``base``, or None if it cannot be one.
 
     A source already under ``base`` is used as it is, whether or not it exists. One
-    from another checkout is matched by its longest trailing part that names a
-    directory under ``base``.
+    from another checkout that is the tree root itself (its last component is
+    ``base``'s, as for every tree measured with ``cov="."`` and for the fan-out trees,
+    whose source is their prefix) is ``base``. Any other is matched by its longest
+    trailing part that names a directory under ``base``.
     """
     resolved = source.resolve()
     if resolved == base or base in resolved.parents:
         return resolved
+    if source.name and source.name == base.name:
+        return base
     parts = source.parts
     for start in range(1, len(parts)):
         candidate = base.joinpath(*parts[start:])

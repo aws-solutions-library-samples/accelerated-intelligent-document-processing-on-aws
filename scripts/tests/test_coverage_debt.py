@@ -3021,6 +3021,32 @@ class TestWriteMissingCannotMoveAnExistingFloor:
         files = json.loads(path.read_text())["trees"][tree.name]["files"]
         assert files == {"pkg/new.py": 97.71, "pkg/old.py": 40.0}, files
 
+    def test_a_report_whose_source_is_the_tree_root_is_placed_at_the_root(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """The `cov="."` trees: their `<source>` is the tree root and each `filename`
+        is already tree-relative, so a CI artifact's root maps onto this tree's root.
+        No trailing part of it names a directory *under* the root, which is why the
+        root itself has to be a candidate."""
+        root = tmp_path / "rooted"
+        (root / "pkg").mkdir(parents=True)
+        tree = ccd.Tree("rooted", str(root), ".")
+        path = _install(
+            monkeypatch,
+            tmp_path,
+            [tree],
+            {"trees": {tree.name: {"total": 50.0, "files": {"pkg/old.py": 40.0}}}},
+        )
+        _write_tree_report(tree, {"pkg/old.py": 95.0, "pkg/new.py": 97.71}, total=99.0)
+        monkeypatch.setattr(
+            ccd, "tracked_source_files", lambda t: ["pkg/old.py", "pkg/new.py"]
+        )
+        self._measured_elsewhere(tree, "/builds/ci-runner/checkout/rooted")
+        monkeypatch.setattr(sys, "argv", ["check_coverage_debt.py", "--write-missing"])
+        assert ccd.main() == 0, capsys.readouterr().out
+        files = json.loads(path.read_text())["trees"][tree.name]["files"]
+        assert files == {"pkg/new.py": 97.71, "pkg/old.py": 40.0}, files
+
     def test_a_report_that_cannot_be_placed_here_is_refused_not_read_as_empty(
         self, monkeypatch, tmp_path, capsys
     ):
