@@ -533,6 +533,13 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     if (mine) setMySummary(mine.queues.find((q) => q.name === queueId) ?? null);
   }, [isAdmin, queueId, savedDefinitions]);
 
+  // How the list is read. Four refs work together: `pagesShown` is how many pages the list
+  // shows (Load more adds one, a full read records what it read); `firstPageIds` is the
+  // first page as last read, so a poll knows which rows it replaces; `loadsInFlight` and
+  // `loadSeq` let only the latest read apply its result and keep a poll from overlapping
+  // another read; `userReads` counts the reads the user started, which hold Load more
+  // back. The invariant: the rows shown are the first page as last read, followed by the
+  // later pages as last read, and `nextToken` resumes after the last of them.
   const readQueue = useCallback(
     async (mode: 'all' | 'poll') => {
       if (roleLoading) return;

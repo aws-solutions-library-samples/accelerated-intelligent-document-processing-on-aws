@@ -1337,6 +1337,8 @@ class ReviewQueueService:
                     continue
                 # An item the caller just released is not counted towards the peek,
                 # so the queue is read on past a run of them to an item they did not.
+                # A tier holding only such items therefore costs the full bounded scan
+                # on each Next item until the window lapses; that cost is accepted.
                 if self._recently_released_by(caller, item, now_ms):
                     released.append(item)
                 else:
@@ -1362,6 +1364,10 @@ class ReviewQueueService:
             at = datetime.fromisoformat(str(latest.reviewed_at).replace("Z", "+00:00"))
         except (TypeError, ValueError):
             return False
+        if at.tzinfo is None:
+            # Every result is stamped in UTC (``iso``); read a stamp without a zone
+            # as UTC too, never as the host's local time.
+            at = at.replace(tzinfo=timezone.utc)
         # A release stamped ahead of this clock (skew between writer and reader)
         # does not count as recent for ever.
         return 0 <= now_ms - _ms(at) < RECENT_RELEASE_MS
