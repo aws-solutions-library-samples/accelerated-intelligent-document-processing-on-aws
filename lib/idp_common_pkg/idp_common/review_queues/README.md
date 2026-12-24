@@ -1129,11 +1129,12 @@ authorisation, as for every other operation, so grant it as you would Admin.
 `saveTestSetDocumentSection` (authored ground truth) and `completeSectionReview` (a
 document with a review copy) call `write_reviewed`, so a reviewed label always carries
 the same provenance: `labelSource = reviewed-human`, an `_editHistory` entry naming the
-editor, the source and the changed fields (`field_diffs`, with the curve's field
-paths; a list's items are matched by content, the unchanged head and tail and then a
-longest common subsequence, so a removed or added item is one change carrying the whole
-item and only items paired with a differing one are diffed value by value, by position
-beyond `MAX_ALIGNMENT_CELLS` comparisons; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
+editor, the source and the changed fields (`field_diffs`, which is
+`idp_common.field_diff.diff_field_values`, shared with the production section edit
+history: the curve's field paths; a list's items are matched by content, the unchanged
+head and tail and then a longest common subsequence, so a removed or added item is one
+change carrying the whole item and only items paired with a differing one are diffed
+value by value, by position beyond `MAX_ALIGNMENT_CELLS` comparisons; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
 stored label only, so an `_editHistory` in the incoming data is discarded), and the curve
 observations (`record_curve_observations`, only when the replaced label carries
 confidences). The handlers keep the summary, count and HITL bookkeeping;
