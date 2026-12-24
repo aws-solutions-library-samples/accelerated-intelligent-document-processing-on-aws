@@ -47,6 +47,7 @@ from botocore.config import Config
 
 from idp_common import mcp_credentials as mc
 from idp_common.cfn import custom_resource
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
     ScopeLookupError,
@@ -256,9 +257,7 @@ def _actor(claims: Dict[str, Any]) -> str:
 
 
 def _is_admin(claims: Dict[str, Any]) -> bool:
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return "Admin" in groups
 
 

@@ -2936,6 +2936,176 @@ def run_scope_suite(ctx, tokens, results):
     )
 
 
+#: The stack-managed name the create suite asks an Author to create. Refused
+#: whether or not this stack deploys it: an existing managed profile is Admin-only,
+#: and an absent one is a name a later stack update writes.
+_MANAGED_PROFILE_NAME = "fake-w2"
+
+
+def _profile_names(ctx, token):
+    """The profile names ``token`` lists, or ``None`` when the list is unreadable."""
+    st, body = call_body(ctx["api_base"], "getConfigVersions", {}, token)
+    try:
+        versions = (json.loads(body) or {}).get("versions")
+    except Exception:  # noqa: BLE001 - reported by the caller as unreadable
+        return None
+    if st != 200 or not isinstance(versions, list):
+        return None
+    return {v.get("versionName") for v in versions if isinstance(v, dict)}
+
+
+def _delete_profile_as_admin(ctx, tokens, name):
+    st, body = call_body(
+        ctx["api_base"], "deleteConfigVersion", {"versionName": name}, tokens["Admin"]
+    )
+    if st == 200 and _in_band_success(body):
+        print(f"  removed {name}")
+    else:
+        print(
+            f"  WARNING: could not remove {name} ({st} {body[:200]}); delete it as an Admin"
+        )
+
+
+def run_profile_create_suite(ctx, tokens, results):
+    """Who may create a configuration profile (#2366).
+
+    Four arms, each a real ``updateConfiguration`` Save as:
+
+    * the unscoped **Author** creates a new profile, which the Admin then deletes;
+    * the same Author is refused a **stack-managed name**;
+    * the **scoped** Author, whose scope is one exact entry, is refused that very
+      name (an exact entry grants no create) and a name outside it;
+    * the scoped Author's Save as naming an out-of-scope **copyOf** source is
+      refused for the source, before the source is read.
+
+    The pattern-scoped case is a unit-tested function of the name and the scope
+    (``test_profile_create_rule.py``); this suite has no pattern-scoped user.
+    """
+    print("\n=== PROFILE CREATE ===")
+    field = "updateConfiguration"
+    admin_names = _profile_names(ctx, tokens["Admin"])
+    if admin_names is None:
+        print("  SKIP (the Admin could not list profiles)")
+        _record(
+            results,
+            field,
+            "author(create)",
+            "SKIP",
+            False,
+            "profile list unreadable",
+            outcome="SKIP",
+        )
+        return
+
+    def save_as(token, name, extra=None):
+        delta = {"saveAsVersion": True, "description": "api-rbac create probe"}
+        delta.update(extra or {})
+        return call(
+            ctx["api_base"],
+            field,
+            {"versionName": name, "customConfig": json.dumps(delta)},
+            token,
+        )
+
+    def expect(principal, res, want_allowed, what):
+        st, et, ib, rid = res
+        why = inconclusive(st, et)
+        allowed = (
+            (not why) and not _denied(st, et, ib) and _in_band_success(res.body or "")
+        )
+        denied = (not why) and _denied(st, et, ib)
+        passed = allowed if want_allowed else denied
+        _record(
+            results,
+            field,
+            principal,
+            st,
+            passed,
+            f"INCONCLUSIVE: {why}"
+            if why
+            else f"expect {'allowed' if want_allowed else 'denial'} ({what}); got {st}/{et}/{ib} {res.message[:160]}",
+            et,
+            ib,
+            rid,
+            control=res.authz_control,
+            message=res.message or "",
+            gap=_inconclusive_gap(st) if why else None,
+            outcome="ERROR" if why else None,
+        )
+        print(
+            f"  {principal}: {what} -> {st}/{et or ib} ({'OK' if passed else 'PROBLEM'})"
+        )
+        return allowed
+
+    created = f"sectest-rbac-create-{uuid.uuid4().hex[:8]}"
+    if expect(
+        "author(create)",
+        save_as(tokens["Author"], created),
+        True,
+        f"unscoped Author creates '{created}'",
+    ):
+        names = _profile_names(ctx, tokens["Admin"]) or set()
+        _record(
+            results,
+            field,
+            "author(created-listed)",
+            200,
+            created in names,
+            f"the created profile {'is' if created in names else 'is NOT'} listed",
+        )
+        _delete_profile_as_admin(ctx, tokens, created)
+
+    managed_absent = _MANAGED_PROFILE_NAME not in admin_names
+    if (
+        expect(
+            "author(stack-managed-name)",
+            save_as(tokens["Author"], _MANAGED_PROFILE_NAME),
+            False,
+            f"unscoped Author creates '{_MANAGED_PROFILE_NAME}'",
+        )
+        is True
+        and managed_absent
+    ):
+        _delete_profile_as_admin(ctx, tokens, _MANAGED_PROFILE_NAME)
+
+    if "scoped" not in tokens:
+        print("  SKIP scoped arms (scoped user unavailable)")
+        _record(
+            results,
+            field,
+            "scoped(create)",
+            "SKIP",
+            False,
+            "scoped user unavailable",
+            outcome="SKIP",
+        )
+        return
+    for name, what in (
+        (SCOPE_VERSION, "exact scope entry grants no create"),
+        (f"rbac-test-out-of-scope-{uuid.uuid4().hex[:6]}", "name outside the scope"),
+    ):
+        if expect(
+            f"scoped(create {what})", save_as(tokens["scoped"], name), False, what
+        ):
+            _delete_profile_as_admin(ctx, tokens, name)
+    res = save_as(tokens["scoped"], SCOPE_VERSION, {"copyOf": OUT_OF_SCOPE_VERSION})
+    named_source = f"'{OUT_OF_SCOPE_VERSION}'" in (res.message or res.body or "")
+    if expect(
+        "scoped(copyOf out of scope)", res, False, "copyOf source outside the scope"
+    ):
+        _delete_profile_as_admin(ctx, tokens, SCOPE_VERSION)
+    _record(
+        results,
+        field,
+        "scoped(copyOf refused for the source)",
+        res[0],
+        named_source,
+        "the refusal names the copyOf source"
+        if named_source
+        else f"the refusal does not name the copyOf source: {(res.message or res.body or '')[:160]}",
+    )
+
+
 #: The operation the document-bytes arm drives. The single-object presign rather
 #: than ``getFileContents``, because it is the capability-issuing one — a refusal
 #: that leaked here would hand out a URL carrying its own authorization for the
@@ -3579,6 +3749,7 @@ def main():
         skip_fields = apply_dynamic_args(ops, ctx, tokens)
         run_group_matrix(ops, ctx, tokens, results, skip_fields)
         run_scope_suite(ctx, tokens, results)
+        run_profile_create_suite(ctx, tokens, results)
         run_document_bytes_scope_suite(ctx, tokens, results)
         run_token_negatives(ctx, tokens, results)
         _run_mcp_suite(ctx, tokens, results)

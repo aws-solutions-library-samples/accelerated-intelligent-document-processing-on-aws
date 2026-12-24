@@ -10,6 +10,7 @@ import logging
 import os
 
 from idp_common.agents.factory import agent_factory
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging
@@ -33,9 +34,9 @@ def _caller_in_groups(event, allowed):
     invocations (backend/automation) have no identity and are gated by IAM, so
     only real UI callers are group-checked.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

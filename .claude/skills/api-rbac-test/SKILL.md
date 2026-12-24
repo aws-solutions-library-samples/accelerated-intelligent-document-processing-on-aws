@@ -90,8 +90,9 @@ Notes:
   of the four roles the matrix drives is an allowed role for that op (it is
   `ANY_GROUP`), so the matrix reads any refusal as a failure.
 - **A live run creates and removes a Configuration Profile,
-  `sectest-rbac-author-profile`.** Writing `default`, a stack-managed profile or a
-  profile that does not exist yet is Admin-only, so `apply_dynamic_args` creates
+  `sectest-rbac-author-profile`.** Writing `default` or a stack-managed profile is
+  Admin-only, and an Author's write to a profile that does not exist yet is a
+  create, which the profile-create suite measures, so `apply_dynamic_args` creates
   that profile as Admin (removing one an earlier run left, if any) and points
   `updateConfiguration`, `restoreConfigProfileRevision`, `syncBdaIdp`,
   `syncBlueprints` and `uploadMultiDocDiscoveryZip` at it, with the arguments the
@@ -99,6 +100,13 @@ Notes:
   authorization check and changes nothing. Teardown deletes the profile; a run
   that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
   and the profile can then be deleted by hand from the Configuration page.
+- **The profile-create suite (`run_profile_create_suite`) creates and removes one
+  more profile, `sectest-rbac-create-<hex>`, as the unscoped Author.** It checks
+  that an Author creates a profile within their scope and is refused a stack-managed
+  name, that the scoped Author (scoped to one exact name) creates nothing, and that
+  a Save as whose `copyOf` names an out-of-scope profile is refused for the source.
+  The Admin deletes what it created; a profile a broken stack let through is
+  deleted too, and a delete that fails prints a `WARNING` naming it.
 - The Cognito pre-token IdP group-mapping trigger is NOT covered here — it is not
   an API operation. See `.claude/skills/live-auth-checks/SKILL.md`.
 
