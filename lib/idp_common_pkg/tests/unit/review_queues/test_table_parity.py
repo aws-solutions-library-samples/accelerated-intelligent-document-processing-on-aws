@@ -74,7 +74,9 @@ def test_the_previous_release_lacks_at_most_one_of_this_tables_indexes(
 ):
     """DynamoDB creates at most one GSI per table update, so an in-place upgrade from
     the previous release may add at most one to HITLTable, and removes none. The
-    release is named by the CHANGELOG; a checkout without its tag skips."""
+    release is named by the CHANGELOG. Both CIs check out the full history with its
+    tags, so there a missing tag fails; a local checkout without it skips."""
+    import os
     import subprocess
 
     import yaml
@@ -91,7 +93,10 @@ def test_the_previous_release_lacks_at_most_one_of_this_tables_indexes(
         check=False,
     )
     if shown.returncode != 0:
-        pytest.skip(f"{tag} is not in this checkout (git fetch --tags)")
+        message = f"{tag} is not in this checkout (git fetch --tags)"
+        if os.environ.get("CI"):
+            pytest.fail(message)
+        pytest.skip(message)
 
     class _Loader(yaml.SafeLoader):
         pass

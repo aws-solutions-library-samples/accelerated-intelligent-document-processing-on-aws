@@ -1070,6 +1070,7 @@ class BulkSkipService:
                 job_id,
                 type(exc).__name__,
                 failures,
+                exc_info=True,
             )
             if failures >= MAX_ROLE_CHECK_FAILURES:
                 return JOB_ERROR_ROLE_CHECK_FAILED
