@@ -88,8 +88,9 @@ sns = boto3.client("sns", config=_CLIENT_CONFIG)
 #: status event (which starts no attempt with less than ``status_event.RESERVE_MS``
 #: left), the run record, the metrics and the counter decrement.
 REPORTING_RESERVE_MS = status_event.RESERVE_MS + 3000
-#: The shortest read timeout worth starting the reporting call with; with less
-#: time than this left above the reserve, the call is skipped and logged.
+#: The shortest read timeout worth waiting with; with less time than this left
+#: above the reserve, the report is handed over without waiting for the answer
+#: (`_hand_over_reporting`).
 REPORTING_MIN_READ_SECONDS = 2
 #: The longest read timeout the reporting call gets, when the invocation's
 #: remaining time is unknown or ample.
@@ -99,7 +100,7 @@ _REPORTING_CLIENTS: Dict[int, Any] = {}
 
 def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
     """Whole seconds the reporting call may wait for its response, or None when
-    the invocation has too little time left to start it."""
+    the invocation has too little time left to wait for it."""
     if remaining_ms is None:
         return REPORTING_MAX_READ_SECONDS
     try:
@@ -562,7 +563,10 @@ def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> No
     large for it is sent synchronously with the shortest read timeout instead:
     Lambda runs the function once it has accepted the request whether or not the
     caller is still reading. No answer comes back either way, so the usage marker
-    is not written, as for a read that timed out.
+    is not written, as for a read that timed out, and a save that then fails shows
+    only in SaveReportingData's own log: it answers the failures it catches with a
+    status code rather than an error, so Lambda neither retries those nor records
+    them as failed.
     """
     what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
     client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
@@ -893,6 +897,11 @@ def update_document_completion(
             except Exception as e:
                 logger.error(f"Error invoking SaveReportingData Lambda: {str(e)}")
                 # Continue execution - don't fail the entire function if reporting fails
+        elif data_to_save:
+            logger.error(
+                f"Reporting data ({', '.join(data_to_save)}) for {object_key} was "
+                "not sent: its request could not be built"
+            )
         else:
             logger.info(
                 "No reporting data available to save (no metering data or sections with extraction results)"

@@ -330,3 +330,26 @@ class TestReportingHandOverTooLarge:
         marker.assert_not_called()
         assert result["statusCode"] == 200
         module.decrement_counter.assert_called_once()
+
+
+@pytest.mark.unit
+class TestReportingRequestNotBuilt:
+    def test_a_request_that_cannot_be_built_is_logged_as_not_sent(
+        self, tracker, monkeypatch, caplog
+    ):
+        """The log must not then say there was no reporting data to save."""
+        module = tracker["module"]
+        real_dumps = module.json.dumps
+
+        def _dumps(obj, *a, **k):
+            if isinstance(obj, dict) and "data_to_save" in obj:
+                raise TypeError("not serializable")
+            return real_dumps(obj, *a, **k)
+
+        monkeypatch.setattr(module.json, "dumps", _dumps)
+        with caplog.at_level("INFO"):
+            module.handler(_event(_reprocessed_output()), _Context(24_000))
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("its request could not be built" in m for m in messages)
+        assert not any("No reporting data available" in m for m in messages)
+        assert module.lambda_client.invoke.call_count == 0
