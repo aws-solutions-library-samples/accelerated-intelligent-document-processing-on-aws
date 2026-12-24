@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 """Which configuration settings are Admin-only, and how a change to one is found."""
 
+from typing import Any, Dict
+
 import pytest
 from pydantic import BaseModel
 
@@ -64,9 +66,9 @@ class TestWhatIsAdminOnly:
         change must be found under that field's path.
         """
         *parents, leaf = path.split(".")
-        value = [{"featureId": "f", "arn": HOOK}] if leaf == "postHook" else HOOK
-        delta = value
-        for name in reversed([*parents, leaf]):
+        value: Any = [{"featureId": "f", "arn": HOOK}] if leaf == "postHook" else HOOK
+        delta: Dict[str, Any] = {leaf: value}
+        for name in reversed(parents):
             delta = {name: delta}
         assert path in admin_only_setting_changes(IDPConfig(), IDPConfig(**delta))
 
