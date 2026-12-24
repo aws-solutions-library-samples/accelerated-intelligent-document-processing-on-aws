@@ -148,7 +148,8 @@ RECORD_SCHEMA = 1
 BUNDLE_SCHEMA = 1
 RUNTIME_CONFIG_SCHEMA = 1
 
-#: Limits on the bundle, far above today's (about 13 MB in 42 files).
+#: Limits on the bundle, far above today's (about 29 MB in about 160 files, most of
+#: them the Monaco editor under monaco/vs/).
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
 MAX_FILES = 5000
