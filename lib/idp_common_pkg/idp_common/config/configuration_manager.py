@@ -2933,7 +2933,7 @@ class ConfigurationManager:
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
             self._reject_multi_doc_analysis_hook(config_dict)
-            self._reject_invalid_patterns(config_dict)
+            self._reject_invalid_patterns(config_dict, version)
             self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
@@ -2983,7 +2983,7 @@ class ConfigurationManager:
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
-                self._reject_invalid_patterns(config_dict)
+                self._reject_invalid_patterns(config_dict, version)
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3013,7 +3013,7 @@ class ConfigurationManager:
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
-                self._reject_invalid_patterns(config_dict)
+                self._reject_invalid_patterns(config_dict, version)
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3078,7 +3078,7 @@ class ConfigurationManager:
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
         self._reject_multi_doc_analysis_hook(config_dict)
-        self._reject_invalid_patterns(config_dict)
+        self._reject_invalid_patterns(config_dict, version)
         self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
@@ -3126,28 +3126,37 @@ class ConfigurationManager:
         if refusal:
             raise ConfigurationValidationError(refusal)
 
-    @staticmethod
-    def _reject_invalid_patterns(delta: Any) -> None:
-        """Refuse a write that carries a document name or page-content pattern
-        that is too long or does not compile.
+    def _reject_invalid_patterns(self, delta: Any, version: str) -> None:
+        """Refuse a write that carries a new document name or page-content
+        pattern that is too long or does not compile.
 
-        Scoped to ``delta``, what this write submitted, like
-        ``_reject_multi_doc_analysis_hook``: a save that does not carry a
-        pattern is not refused over one already stored. Every pattern key is
-        read wherever it sits (classes, policy classes, page types, and the
-        legacy spellings); see ``stored_patterns.pattern_refusals``.
+        Scoped to ``delta``, what this write submitted, and within it to
+        patterns that ``version`` and the default profile do not already store.
+        The web UI resends every policy class and class on each save, and the
+        raw writers resend whole lists, so a pattern stored before this check
+        existed would otherwise refuse every edit to the profile. Every pattern
+        key is read wherever it sits (classes, policy classes, page types, and
+        the legacy spellings); see ``stored_patterns.pattern_refusals``. The
+        stored profiles are read only when the write carries a pattern that
+        would be refused.
 
         This is the WRITE boundary only, not an ``IDPConfig`` validator. A
-        stored pattern that does not compile is ignored, and logged as an error, where it
-        is compiled (``stored_patterns.compile_stored_pattern``), so the profile
-        still loads and its documents still process.
+        stored pattern that does not compile is ignored, and logged as an
+        error, where it is compiled (``stored_patterns.compile_stored_pattern``),
+        so the profile still loads and its documents still process.
 
         Raises:
             ConfigurationValidationError: naming every refused pattern.
         """
-        from .stored_patterns import pattern_refusals
+        from .stored_patterns import pattern_refusals, stored_pattern_values
 
-        refusals = pattern_refusals(delta)
+        if not pattern_refusals(delta):
+            return
+        stored = stored_pattern_values(
+            self.get_raw_configuration(CONFIG_TYPE_CONFIG, version),
+            self.get_raw_configuration(CONFIG_TYPE_CONFIG, DEFAULT_VERSION),
+        )
+        refusals = pattern_refusals(delta, stored)
         if refusals:
             raise ConfigurationValidationError(
                 "Invalid pattern: " + "; ".join(refusals)
@@ -3846,9 +3855,9 @@ class ConfigurationManager:
 
         # Every writer through here (classes discovery, the blueprint optimizer,
         # the synthesis bootstrap, the discovery upload) is refused over a
-        # pattern it writes that does not compile, as an edit is.
+        # new pattern it writes that does not compile, as an edit is.
         try:
-            self._reject_invalid_patterns(config_dict)
+            self._reject_invalid_patterns(config_dict, version)
         except ConfigurationValidationError as e:
             raise ConfigurationValidationError(
                 f"Configuration profile '{version}' was not saved: {e}"

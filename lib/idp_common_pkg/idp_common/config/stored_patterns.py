@@ -11,34 +11,40 @@ holds the two halves of how they are handled.
 
 * **When a profile is saved**, :func:`pattern_refusals` reads every pattern the
   write carries and names each one that is longer than
-  :data:`MAX_PATTERN_LENGTH` characters or that does not compile. The
-  configuration manager refuses such a write.
+  :data:`MAX_PATTERN_LENGTH` characters or that does not compile, except a
+  pattern the profile already stores. The configuration manager refuses such a
+  write. A pattern already stored is not refused because the web UI and most
+  writers resend whole lists (every policy class, every class), so refusing it
+  would refuse every edit to that profile until the pattern was rewritten.
 * **When a pattern is compiled**, :func:`compile_stored_pattern` returns ``None``
   and logs an error for a pattern that does not compile, so one bad pattern
   leaves only its own rule without a pattern. A profile stored before the save
-  check existed must still load and its documents must still process.
+  check existed, or written by a route that does not run it (the deployment's
+  ``CustomConfigPath`` load, an extension's preset), must still load and its
+  documents must still process.
 
 ``re.compile`` raises more than ``re.error``: a repetition count above the
 engine's limit raises ``OverflowError``, and deeply nested groups raise
 ``RecursionError``. :data:`COMPILE_ERRORS` is every type it is known to raise
 for a bad pattern, and both halves catch all of them.
 
-Standard library only, so any caller can import it.
+The module itself imports only the standard library.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
 #: The longest pattern a save accepts. A document name or page-content pattern
-#: is a short expression; this bound keeps a save from storing one whose
-#: compile or match cost is unreasonable. It is checked when a profile is saved,
-#: not when a stored pattern is compiled, so a longer pattern already stored
-#: keeps working.
+#: is a short expression, and this bound keeps a save from storing one that is
+#: not. It bounds the pattern's size, not the time it takes to match: a short
+#: pattern can still be slow on some text. It is checked when a profile is
+#: saved, not when a stored pattern is compiled, so a longer pattern already
+#: stored keeps working.
 MAX_PATTERN_LENGTH = 1000
 
 #: What ``re.compile`` raises for a pattern it cannot compile.
@@ -133,19 +139,16 @@ def _label(node: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, str]]:
+def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, Any]]:
+    """Every pattern value in ``node``, with where it is, empty ones excluded."""
     if isinstance(node, dict):
         label = _label(node) or label
         for key, value in node.items():
             child = f"{path}.{key}" if path else str(key)
             is_schema_key = key in SCHEMA_PATTERN_KEYS
             if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
-                if value is None or value == "":
-                    continue
-                problem = pattern_problem(value)
-                if problem:
-                    where = f"{child} (on '{label}')" if label else child
-                    yield where, problem
+                if value is not None and value != "":
+                    yield (f"{child} (on '{label}')" if label else child), value
                 continue
             yield from _walk(value, child, label)
     elif isinstance(node, list):
@@ -153,11 +156,23 @@ def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, str
             yield from _walk(value, f"{path}[{index}]", label)
 
 
-def pattern_refusals(config: Any) -> List[str]:
+def stored_pattern_values(*configs: Any) -> List[Any]:
+    """Every pattern value the given configurations hold, wherever it is."""
+    return [value for config in configs for _, value in _walk(config, "", None)]
+
+
+def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[str]:
     """One message per pattern in ``config`` that a save must refuse.
 
     ``config`` is what a write carries: a whole profile or the part of one it
     changes. Every dictionary in it is read, so a pattern is found wherever the
-    schema puts it.
+    schema puts it. A value in ``already_stored`` (see
+    :func:`stored_pattern_values`) is not refused: the write only carries it
+    forward.
     """
-    return [f"{where} {problem}" for where, problem in _walk(config, "", None)]
+    refusals = []
+    for where, value in _walk(config, "", None):
+        problem = pattern_problem(value)
+        if problem and value not in already_stored:
+            refusals.append(f"{where} {problem}")
+    return refusals

@@ -89,13 +89,12 @@ _ACCOUNTS_AFTER_MASKED = (re.compile(r"\bending (?:in|with) \d{3,}\b", re.I),)
 
 # A masked number is one or more groups of at least two mask characters, each
 # group optionally followed by a separator, then two to six digits; it starts
-# at a mask character not preceded by a word character. As a single pattern,
-# (?<!\w)(?:[x*•#]{2,}[-\s]?)+\d{2,6}(?!\d), that reading is ambiguous: a run of
-# n mask characters splits into groups in exponentially many ways, and every
-# start inside the run is tried again, so a long run with no digits after it
-# took seconds. _MASK_REGION reads each maximal run of mask characters and
+# at a mask character not preceded by a word character. Written as one pattern,
+# (?<!\w)(?:[x*•#]{2,}[-\s]?)+\d{2,6}(?!\d), that reading is ambiguous (a run
+# of mask characters splits into groups in many ways), so its cost grew faster
+# than the text. _MASK_REGION reads each maximal run of mask characters and
 # separators once, and _masked_numbers finds the earliest start in it the
-# single pattern would have used.
+# single pattern would have used, which keeps the cost linear.
 _MASK_REGION = re.compile(r"[x*•#]+(?:[-\s][x*•#]+)*", re.I)
 _MASK_GROUP = re.compile(r"[x*•#]+", re.I)
 _MASK_TAIL = re.compile(r"[-\s]?\d{2,6}(?!\d)")
@@ -135,12 +134,15 @@ def _masked_numbers(text: str) -> list[str]:
 
 _HYPHENATED_NUMBER = re.compile(r"(?<!\d)\d{2,6}(?:-\d{2,6}){2,}(?!\d)")
 # Each run of spaces is read by one \s*: the optional label and the colon carry
-# their own trailing \s*, so a long run of spaces is not split three ways.
+# their own trailing \s*. The identifier's first character is checked before the
+# lookahead that looks for a digit in it, so a reference word followed by a
+# hyphen fails at once instead of scanning the rest of the word run. Both keep
+# the cost linear in the text's length.
 _REFERENCE = re.compile(
     r"\b(?:account|acct|invoice|inv|claim|member|reference|ref|check|cheque|"
     r"receipt|transaction|order|loan|confirmation|case|ticket)\b\.?\s*"
     r"(?:(?:number|no\.?|num|id|#)\s*)?(?:[:#]\s*)?"
-    r"(?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,}\b",
+    r"(?=[a-z0-9])(?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,}\b",
     re.I,
 )
 _PERSON = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Mx|Dr)\.?\s+[A-Z][a-z]+")

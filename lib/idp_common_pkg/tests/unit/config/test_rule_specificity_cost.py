@@ -4,16 +4,13 @@
 """The document-specific check reads rule text in time linear in its length.
 
 ``config.rule_specificity`` runs over every policy rule's name and description
-when a profile is read, so its cost is part of every configuration read. Two of
-its patterns took super-linear time on some text:
+when a profile is read, so its cost is part of every configuration read. The
+previous masked-number pattern was ambiguous on a run of mask characters, and
+the previous reference pattern split a run of spaces between three ``\\s*`` and
+scanned the rest of a word run for a digit at every reference word in it, so
+their cost grew faster than the text.
 
-* the masked-number pattern, ``(?<!\\w)(?:[x*•#]{2,}[-\\s]?)+\\d{2,6}(?!\\d)``,
-  is ambiguous on a run of mask characters, so 32 asterisks took about half a
-  second and each further character multiplied that;
-* the reference pattern had three ``\\s*`` in a row separated only by optional
-  parts, so a reference word followed by a thousand spaces took seconds.
-
-The timing tests below hold each of those inputs, and a long input of every
+The timing tests below hold text of those shapes, and a long input of every
 other shape, under a bound far above what the current code needs and far below
 what the previous patterns took. The equivalence tests compare the rewritten
 patterns with the previous ones over generated text, so the rewrite changes the
@@ -58,6 +55,7 @@ SLOW_BEFORE = {
     "hashes": "#" * 34,
     "mixed mask characters": "*#•*" * 9,
     "reference word then spaces": "account" + " " * 1000,
+    "hyphen-joined reference words": "acct-" * 8000,
 }
 
 LONG = 100_000
@@ -69,6 +67,9 @@ LONG_INPUTS = {
     "reference word then spaces": "account" + " " * LONG,
     "repeated reference words": ("account" + " " * 300 + "\n") * (LONG // 300),
     "reference word then letters": "account " + "a" * LONG,
+    "hyphen-joined reference words": "acct-" * (LONG // 5),
+    "hyphen-joined words after a reference word": "loan-a-" * (LONG // 7),
+    "label then a word run": ("ref no.abc-" * (LONG // 11)),
     "limit words and amounts": ("over" + " " * 38 + "1.23 ") * (LONG // 40),
     "digits": "1" * LONG,
     "spaces": " " * LONG,

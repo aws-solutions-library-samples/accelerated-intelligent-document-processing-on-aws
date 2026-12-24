@@ -13,7 +13,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **A document name or page-content pattern that cannot be compiled is refused when a profile is saved, and a stored one no longer fails the profile.** Saving refuses such a pattern, or one longer than 1,000 characters, on a class, policy class or page type, naming where it is; a stored pattern that does not compile is now ignored and logged as an error instead of failing the document's processing, and the document-specific rule check reads long rule text in linear time. See [Error Handling](docs/classification.md#error-handling).
+- **A document name or page-content pattern that cannot be compiled is refused when a profile is saved, and a stored one no longer fails the profile.** Saving refuses such a pattern, or one longer than 1,000 characters, on a class, policy class or page type, naming where it is, unless the profile already stores it; a stored pattern that does not compile is now ignored and logged as an error instead of failing the document's processing, and the document-specific rule check reads long rule text in linear time. See [Error Handling](docs/classification.md#error-handling).
 
 - **`idp-cli process --test-set` and the SDK find the test runner from the stack, not by listing every function in the account.** They read `TestRunnerFunction` and `TestSetResolverFunction` from the stack's API-resolver nested stack with `DescribeStackResource`, and give their CloudFormation and Lambda clients adaptive retries, so the command no longer fails with a throttled `ListFunctions` in an account with many functions. The caller needs `cloudformation:DescribeStackResource` on the stack and its nested stacks instead of `lambda:ListFunctions` (#2894).
 

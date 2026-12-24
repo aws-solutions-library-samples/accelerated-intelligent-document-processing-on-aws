@@ -50,6 +50,7 @@ from idp_common.config.stored_patterns import (
     compile_stored_pattern,
     pattern_problem,
     pattern_refusals,
+    stored_pattern_values,
 )
 from idp_common.extraction.page_type_resolver import resolve_page_types
 from idp_common.rule_validation.models import PolicyClass
@@ -99,7 +100,7 @@ def test_a_pattern_that_does_not_compile_is_a_problem(kind, monkeypatch):
 
 
 def test_nesting_too_deep_to_compile_is_refused_as_too_long_first():
-    assert "characters long" in pattern_problem(BAD["RecursionError"])
+    assert "characters long" in str(pattern_problem(BAD["RecursionError"]))
 
 
 def test_a_pattern_over_the_length_limit_is_a_problem():
@@ -111,7 +112,7 @@ def test_a_pattern_over_the_length_limit_is_a_problem():
 
 @pytest.mark.parametrize("value", [123, ["a"], {"a": 1}])
 def test_a_pattern_that_is_not_a_string_is_a_problem(value):
-    assert "must be a string" in pattern_problem(value)
+    assert "must be a string" in str(pattern_problem(value))
 
 
 @pytest.mark.parametrize("pattern", ["", r"^invoice_\d+\.pdf$", "(?i)statement"])
@@ -228,6 +229,14 @@ def test_pattern_refusals_names_every_bad_pattern_and_only_those():
     assert len(refusals) == 2
     assert "policy_classes[1]" in refusals[0] and "'Bad1'" in refusals[0]
     assert "policy_classes[2]" in refusals[1] and "characters long" in refusals[1]
+
+
+def test_a_pattern_already_stored_is_not_refused():
+    config = _policies(BAD["OverflowError"])
+    stored = stored_pattern_values({"policy_classes": [config["policy_classes"][1]]})
+    assert stored == [BAD["OverflowError"]]
+    assert pattern_refusals(config, stored) == []
+    assert len(pattern_refusals(config)) == 1
 
 
 def test_a_legacy_key_name_holding_a_schema_is_not_read_as_a_pattern():
@@ -437,6 +446,60 @@ def test_a_stored_bad_pattern_still_loads_and_an_unrelated_save_is_accepted(
         {"summarization": {"enabled": False}}, "old"
     )
     assert _stored_policy_types(manager, "old") == ["Loan", "Broken"]
+
+
+STORED_KINDS = {**BAD, "long": "a|" * 600 + "b"}
+
+
+def _store_old(manager, pattern: str) -> None:
+    stored = merge_config_with_defaults(_policies(pattern))
+    manager.save_configuration(
+        CONFIG_TYPE_CONFIG, IDPConfig.model_validate(stored), version="old"
+    )
+
+
+@pytest.mark.parametrize("pattern", list(STORED_KINDS.values()), ids=list(STORED_KINDS))
+def test_an_edit_that_resends_a_stored_pattern_is_accepted(manager, pattern):
+    """The web UI sends every policy class on every save, so an edit to one
+    policy class carries the others' stored patterns forward unchanged."""
+    _store_old(manager, pattern)
+    resent = _policies(pattern)
+    resent["policy_classes"][0]["description"] = "edited"
+    assert manager.handle_update_custom_configuration(resent, "old")
+    stored = manager._get_full_config_for_version("old")
+    assert stored is not None
+    assert stored.policy_classes[0]["description"] == "edited"
+
+
+@pytest.mark.parametrize("pattern", list(STORED_KINDS.values()), ids=list(STORED_KINDS))
+def test_a_raw_write_that_resends_a_stored_pattern_is_accepted(manager, pattern):
+    _store_old(manager, pattern)
+    resent = _policies(pattern)
+    resent["classes"] = [{X_AWS_IDP_DOCUMENT_TYPE: "Discovered", "type": "object"}]
+    manager.save_raw_configuration(CONFIG_TYPE_CONFIG, resent, version="old")
+    assert _stored_policy_types(manager, "old") == ["Loan", "Broken"]
+
+
+def test_a_new_bad_pattern_is_refused_beside_a_stored_one(manager):
+    _store_old(manager, BAD["OverflowError"])
+    resent = _policies(BAD["OverflowError"])
+    resent["policy_classes"].append(
+        _policy("Added", **{X_AWS_IDP_PAGE_CONTENT_REGEX: BAD["re.error"]})
+    )
+    with pytest.raises(ConfigurationValidationError) as excinfo:
+        manager.handle_update_custom_configuration(resent, "old")
+    message = str(excinfo.value)
+    assert "'Added'" in message and "'Broken'" not in message
+
+
+def test_a_stored_pattern_in_another_profile_is_not_carried_into_a_new_one(manager):
+    """Only the profile written to and the default profile count as storing a
+    pattern, so Save as does not copy a bad pattern into a new profile."""
+    _store_old(manager, BAD["OverflowError"])
+    body = {**_policies(BAD["OverflowError"]), "saveAsVersion": True}
+    with pytest.raises(ConfigurationValidationError):
+        manager.handle_update_custom_configuration(body, "copy")
+    assert manager._get_full_config_for_version("copy") is None
 
 
 @pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)

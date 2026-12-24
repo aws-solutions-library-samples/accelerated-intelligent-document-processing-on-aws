@@ -53,8 +53,10 @@ def _compile_page_type_patterns(
 ) -> list[tuple[str, re.Pattern[str]]]:
     """Extract and compile ``(name, pattern)`` pairs from a class schema.
 
-    Page-type entries without a name or without a valid regex are skipped
-    with a warning so a single bad entry doesn't break the whole resolver.
+    Page-type entries without a name or a regex are skipped with a warning,
+    and one whose regex does not compile is skipped and logged as an error
+    (``compile_stored_pattern``), so a single bad entry does not break the
+    whole resolver.
     """
     page_types_raw = class_schema.get(X_AWS_IDP_PAGE_TYPES) or []
     if not isinstance(page_types_raw, list):
