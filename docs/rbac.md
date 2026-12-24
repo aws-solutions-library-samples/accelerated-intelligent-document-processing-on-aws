@@ -372,7 +372,7 @@ CONFIGURATION
   View config profiles             ✅      ✅†      ✅†       ✅†       ✅†
   View configuration               ✅      ✅†      ❌        ✅†       ❌
   Edit configuration               ✅      ✅†      ❌        ❌        ❌
-  Save as Profile (new profile)    ✅      ✅§      ❌        ❌        ❌
+  Save as Profile (new profile)    ✅      ✅†      ❌        ❌        ❌
   Save as Default                  ✅      ❌       ❌        ❌        ❌
   Delete config profile            ✅      ❌       ❌        ❌        ❌
   Set active profile               ✅      ✅†      ❌        ❌        ❌
@@ -427,7 +427,6 @@ MODEL LIMITS
 ✅* = Reviewer sees only docs awaiting review that are unclaimed (pending, or released back to the queue) or claimed by them (server-side filtered); see Document Filtering below
 ✅† = Scoped by allowedConfigVersions if set (see Configuration-Profile Scoping below)
 ✅‡ = Annotator: only the work given to them (the test sets in their allowedTestSets, the queues that list them, the items they hold); see the row notes below
-✅§ = Author: only a name their allowedConfigVersions covers (any name when unscoped, a name one of their patterns matches when scoped by pattern, none when scoped to exact names); see the row notes below
 
 The Annotator cells say what the REST API admits of the feature as a whole; the row notes name where a transport or a reduced payload differs, and where an Annotator-only user's console, which is Home (Inbox, Tasks, Queues), Deployment Info and a document's edit page, offers less.
 List documents, View document details: an Annotator-only console has no Document List or document page; it opens a document on its edit page (#/documents/<document>/edit), which Tasks and Inbox messages link to. A Viewer or Reviewer who holds no Admin, Author or Annotator group is not shown Test Studio run documents and cannot read them (see Test Studio run documents above)
@@ -438,7 +437,7 @@ Regroup pages, Claim/Release review, Complete section review, Skip all section r
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
 Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes a profile that is neither default nor stack-managed; writing default or a stack-managed profile is Admin-only on every route (see Profiles only an Admin writes below)
-§ Save as Profile (new profile): an Author creates a profile within their configuration scope, by Save as Profile, Create profile, discovery's Create profile or a save that names a new profile. An Author with no scope may create any new name, and an Author scoped by a pattern only a name one of their patterns matches; an Author scoped to exact names creates nothing. default and the stack-managed names, prefix mappings and deleting a profile stay Admin-only, and a profile an Author copies must also be in their scope (see Who can create a profile in docs/configuration-profiles.md)
+Save as Profile (new profile): an Author creates a profile within their configuration scope, by Save as Profile, Create profile, discovery's Create profile or a save that names a new profile. An Author with no scope may create any new name, and an Author scoped by a pattern only a name one of their patterns matches; an Author scoped to exact names creates nothing. default and the stack-managed names, prefix mappings and deleting a profile stay Admin-only, and a profile an Author copies must also be in their scope (see Who can create a profile in docs/configuration-profiles.md)
 Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
 Label a revision: a label keeps a revision from retention pruning, so an Author may label an unlabelled revision but only an Admin may clear or replace an existing label
 Delete config profile: a linked BDA project is deleted with the profile only when this deployment created it for that profile and no other profile links it; otherwise the profile is unlinked and the project left in place
