@@ -360,6 +360,75 @@ At `false` the project is not created and its OCR backend is unavailable in the 
 
 After deployment, check the Outputs tab in the CloudFormation console to find links to dashboards, buckets, workflows, and other solution resources.
 
+## Sending Cognito's emails through Amazon SES
+
+The web UI's Cognito user pool emails users their invitation (the temporary password),
+email verification codes and password-reset codes. By default it uses Cognito's own
+email, which allows only a small number of emails a day per account; once that is used
+up, creating a user fails with `LimitExceededException` (the web UI's **Add user**
+answers with an error) until the next day. To send them through an Amazon SES identity
+you own, with SES's sending quota, set two optional stack parameters:
+
+| Parameter | Terraform variable | Value |
+|---|---|---|
+| `CognitoEmailSesIdentityArn` | `cognito_email_ses_identity_arn` | The ARN of a verified SES identity in the stack's account, `arn:aws:ses:<region>:<account>:identity/<email address or domain>`. Empty (the default) keeps Cognito's default email. |
+| `CognitoEmailFromAddress` | `cognito_email_from_address` | The From address, `idp@example.com` or `IDP Admin <idp@example.com>`, an address of that identity. Required when the identity is a domain; for an email-address identity, empty sends from that address. Setting it without `CognitoEmailSesIdentityArn` is refused. |
+
+With the identity set, the user pool's `EmailConfiguration` uses
+`EmailSendingAccount: DEVELOPER` with the identity as its `SourceArn`. Clearing the
+parameter on an update returns the pool to Cognito's default email. The invitation and
+verification messages themselves are unchanged.
+
+Before you set it:
+
+1. **Verify the identity in SES**, an email address or a domain, in a Region the user
+   pool may send from. Cognito allows the user pool's own Region in most Regions, and
+   also `us-east-1`, `us-west-2` or `eu-west-1` in many; some Regions allow only their
+   own, and Regions without SES use a named other Region. The
+   [Region table in the Cognito Developer Guide](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html#user-pool-email-developer-region-mapping)
+   lists them.
+2. **Move the account out of the SES sandbox** in that Region. In the sandbox SES
+   delivers only to verified addresses, so invitations to anyone else are not
+   delivered.
+3. **Let the deploying principal create Cognito's email service-linked role.** Cognito
+   sends with the service-linked role `AWSServiceRoleForAmazonCognitoIdpEmailService`,
+   which allows only `ses:SendEmail` and `ses:SendRawEmail` and is defined by AWS. Cognito
+   creates it, with the credentials of whoever creates or updates the user pool, the
+   first time a pool in the account uses SES, so that principal (the CloudFormation
+   service role, if the stack uses one, or the identity running `idp-cli deploy` or
+   Terraform) needs `iam:CreateServiceLinkedRole` once. A grant scoped to that role is:
+
+   ```json
+   {
+     "Effect": "Allow",
+     "Action": "iam:CreateServiceLinkedRole",
+     "Resource": "arn:aws:iam::<account>:role/aws-service-role/email.cognito-idp.amazonaws.com/AWSServiceRoleForAmazonCognitoIdpEmailService",
+     "Condition": {"StringEquals": {"iam:AWSServiceName": "email.cognito-idp.amazonaws.com"}}
+   }
+   ```
+
+   The [CloudFormation service role](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md)
+   in `iam-roles/` already allows service-linked roles. Once the role exists, later
+   deployments need nothing more.
+
+The stack itself grants no SES permission, and needs no sending authorization policy on
+the identity: those policies are for Cognito's default email with a custom From address,
+which this option does not use. If the identity already has a sending authorization
+policy that denies access, Cognito's sends are refused by it.
+
+What is checked, and when:
+
+- The parameters' patterns are checked when the stack is created or updated.
+- A From address without an identity is refused when the stack is created, and by any
+  update that changes something else too. An update that changes only that parameter
+  changes no resource, so CloudFormation answers `No updates are to be performed`
+  instead.
+- Cognito checks the identity when it applies the user pool change: an ARN naming no
+  SES identity in the account fails the `UserPool` resource with
+  `Invalid FROM email address ARN`, and the update rolls back.
+- Nothing checks whether the account is out of the sandbox. In the sandbox the update
+  succeeds, and emails to addresses SES has not verified are not delivered.
+
 ## Container-Based Lambda Deployment
 
 Every Lambda function of the solution is a container image for arm64, except the one that delivers the images, `ImageBootstrapFunction`, which is inline code. `idp-cli publish` builds every image; the stack deployment builds nothing.

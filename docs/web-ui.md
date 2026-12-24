@@ -1405,6 +1405,7 @@ The following parameters are configured during stack deployment:
 
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
+- `CognitoEmailSesIdentityArn` and `CognitoEmailFromAddress`: Optional Amazon SES identity that sends the invitation and verification emails, instead of Cognito's default email. See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)
 
 ### Runtime configuration (`runtime-config.json`)
 
