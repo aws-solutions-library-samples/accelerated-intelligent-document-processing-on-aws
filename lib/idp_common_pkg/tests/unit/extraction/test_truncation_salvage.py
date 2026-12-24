@@ -169,7 +169,9 @@ class TestTheSalvage:
             "a later turn ran into the model's output ceiling"
         )
         assert len(result.Transactions) == 239
-        assert isinstance(response, _agentic.TruncatedAgentRun)
+        # Exactly the output-ceiling stand-in: TimeLimitedAgentRun (#2875) shares
+        # its base class and must not satisfy this.
+        assert type(response) is _agentic.TruncatedAgentRun
 
     def test_the_salvaged_run_still_meters_the_tokens_it_spent(self):
         """A truncated turn is expensive; a salvage that reported zero would hide it."""

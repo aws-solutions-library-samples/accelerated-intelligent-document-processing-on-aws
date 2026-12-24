@@ -401,6 +401,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
             mergedConfig={editor.mergedConfig}
             evaluation={editor.evaluation}
             defaultFilter={editor.defaultFilter}
+            structureEdits={editor.structureEdits}
             unsavedChangesMessage={editor.unsavedChangesMessage}
             headerExtras={editor.slots?.headerExtras}
             classSlot={editor.slots?.classSlot}

@@ -1772,6 +1772,7 @@ export const getReviewQueueReferences = /* GraphQL */ `
         published
         ruleId
         ruleLabel
+        reviewRoutingEnabled
       }
       nextToken
     }

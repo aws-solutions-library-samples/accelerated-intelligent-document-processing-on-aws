@@ -920,3 +920,24 @@ def test_instance_profile_with_two_roles_fails(vendored):
             },
             vendored,
         )
+
+
+def test_a_policys_propagation_wait_is_as_long_as_a_roles(vendored):
+    """A custom resource that uses a new grant at once is refused until IAM has
+    propagated it, which takes as long as for a new role (ROLE_SLEEP_DURATION)."""
+    from idp_tf.aws_mappers import ROLE_SLEEP_DURATION
+
+    resources = {
+        "GrantPolicy": {
+            "Type": "AWS::IAM::Policy",
+            "Properties": {
+                "PolicyName": "grant",
+                "PolicyDocument": POLICY_PROPS["PolicyDocument"],
+                "Roles": ["some-role"],
+            },
+        }
+    }
+    out = translate(resources, vendored).render()["main.tf"]
+    sleep = block(out, 'resource "time_sleep" "grant_policy_iam"')
+    assert f'create_duration = "{ROLE_SLEEP_DURATION}"' in sleep
+    assert ROLE_SLEEP_DURATION == "20s"
