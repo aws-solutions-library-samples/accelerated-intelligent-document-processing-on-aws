@@ -68,7 +68,7 @@ def _build_dir(root: Path) -> Path:
 # --- manifest -----------------------------------------------------------------------
 
 
-def test_cache_classes_are_immutable_only_for_hashed_assets():
+def test_hashed_assets_are_immutable_and_other_files_outside_monaco_are_not():
     assert webui_bundle.cache_class("assets/index-C_5S1Czb.js") == "immutable"
     assert webui_bundle.cache_class("assets/all.en-GB-CIY-xvRn.js") == "immutable"
     assert webui_bundle.cache_class("assets/pdf.worker-BgryrOlp.mjs") == "immutable"

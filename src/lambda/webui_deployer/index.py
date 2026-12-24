@@ -144,7 +144,9 @@ CACHE_CLASSES = {"immutable": CACHE_IMMUTABLE, "no-cache": CACHE_NO_CACHE}
 HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
 #: A file of the Monaco editor the UI build copies in under its npm version:
 #: ``monaco/<x.y.z>/...``. A published npm version never changes its contents and
-#: another version is another path, so these never change in place either.
+#: another version is another path, so these never change in place either. The
+#: build also puts the package's own LICENSE and ThirdPartyNotices.txt there; a
+#: change to what it copies into that directory needs a new editor version.
 VERSIONED_EDITOR_ASSET = re.compile(
     r"^monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*$"
 )

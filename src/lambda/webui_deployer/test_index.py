@@ -249,7 +249,9 @@ class TestRuntimeConfig:
 
 
 class TestBundle:
-    def test_only_hashed_assets_are_immutable_whatever_the_manifest_says(self):
+    def test_only_the_two_immutable_classes_are_immutable_whatever_the_manifest_says(
+        self,
+    ):
         assert (
             mod.cache_control("assets/main-d8_rodXZ.js", "immutable")
             == mod.CACHE_IMMUTABLE

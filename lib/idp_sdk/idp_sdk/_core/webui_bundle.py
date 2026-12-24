@@ -58,6 +58,8 @@ HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
 #: monaco-editor package to ``monaco/<version>/`` (src/ui/scripts/
 #: vite-plugin-monaco-assets.mjs). A published npm version never changes its
 #: contents, and another version is another path, so these never change in place.
+#: The build also puts the package's own LICENSE and ThirdPartyNotices.txt there; a
+#: change to what it copies into that directory needs a new editor version.
 VERSIONED_EDITOR_ASSET = re.compile(
     r"^monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*$"
 )

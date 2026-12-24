@@ -17,7 +17,9 @@
  *
  * The version is in the path so that the files can be cached as immutable: a
  * published npm version never changes its contents, and a different version is a
- * different path. The deployment applies that cache class to `monaco/<version>/`
+ * different path. The licence files copied beside `vs/` are this plugin's choice,
+ * so a change to `MONACO_LICENSE_FILES` or to what is copied there needs a new
+ * editor version too. The deployment applies that cache class to `monaco/<version>/`
  * (`VERSIONED_EDITOR_ASSET` in `lib/idp_sdk/idp_sdk/_core/webui_bundle.py` and
  * `src/lambda/webui_deployer/index.py`).
  *

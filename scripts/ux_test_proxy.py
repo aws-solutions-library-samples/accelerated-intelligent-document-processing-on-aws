@@ -146,8 +146,10 @@ HEAD_TIMEOUT = 30.0
 
 #: Hosts a deployed-stack run may tunnel to, whatever the stack. A web UI from
 #: release 0.7.0 or earlier loads the Monaco editor from this CDN at run time;
-#: later ones serve it from their own origin (``monaco/<version>/vs/``), so a
-#: local-build run, which renders the MR's own build, is never given it. Pinned by
+#: later ones serve it from their own origin (``monaco/<version>/vs/``), so the
+#: rules for a local build of the MR's UI (no ``web_url``) do not include it; only
+#: the ``ux_runner.browser`` command line, given both ``--build-dir`` and
+#: ``--web-url``, renders a local build with deployed-stack rules. Pinned by
 #: ``scripts/tests/test_ux_test_proxy.py``, because a host added here becomes
 #: reachable by the page code the browser renders.
 EGRESS_ALLOWED_DEPLOYED_UI_HOSTS: tuple[str, ...] = ("cdn.jsdelivr.net:443",)
@@ -382,9 +384,8 @@ def stack_rules(
     names, plus ``UX_TEST_BUCKETS``) on the hosts :func:`_bucket_hosts` gives it, a
     Cognito domain when the stack has one, and in deployed-stack mode (``web_url``
     given) the web host and :data:`EGRESS_ALLOWED_DEPLOYED_UI_HOSTS`. Any other
-    key, or one that is absent
-    or empty, adds nothing. Every value that is present is shape-checked, and a
-    malformed one raises naming its key.
+    key, or one that is absent or empty, adds nothing. Every value that is present
+    is shape-checked, and a malformed one raises naming its key.
     """
     if _STACK_RE.fullmatch(stack) is None:
         raise EgressConfigError("the stack name is not a CloudFormation stack name")
