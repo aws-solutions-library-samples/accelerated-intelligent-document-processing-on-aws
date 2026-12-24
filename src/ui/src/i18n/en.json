@@ -15883,6 +15883,14 @@
     "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
     "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
   },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "defaultMessage": "A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections."
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "defaultMessage": "A row key is set inside \"{field}\". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name."
+  },
   "schemaBuilder.rowKey.validation.notAList": {
     "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
     "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."

@@ -6403,6 +6403,7 @@ class IDPConfig(BaseModel):
             X_AWS_IDP_ROW_KEY,
         )
         from idp_common.config.schema_utils import deref_schema
+        from idp_common.schema.multi_instance import is_multi_instance
 
         def _nested_row_keys(node: Any, path: str, out: list[str]) -> None:
             if isinstance(node, dict):
@@ -6453,6 +6454,24 @@ class IDPConfig(BaseModel):
                             _nested_row_keys(
                                 value, f"$defs.{def_name}.{key}", misplaced
                             )
+            if (
+                not misplaced
+                and is_multi_instance(doc_class)
+                and any(
+                    isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                    for spec in properties.values()
+                )
+            ):
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' cannot be combined with "
+                    f"x-aws-idp-multi-instance: that wraps the class in an "
+                    f"'instances' list, so its lists are no longer top-level and the "
+                    f"shard merge would ignore the row key. Remove one of the two."
+                )
             if misplaced:
                 raise ValueError(
                     f"{X_AWS_IDP_ROW_KEY} on '{label}' is set at {misplaced}. A row "

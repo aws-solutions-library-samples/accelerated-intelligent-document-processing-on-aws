@@ -421,3 +421,20 @@ def test_a_row_key_the_merge_would_ignore_is_refused(where):
         schema["$defs"] = {"Wrapper": {"type": "object", "properties": {"x": nested}}}
     with pytest.raises(ValueError, match="nested list would be ignored"):
         IDPConfig(classes=[schema])
+
+
+def test_a_row_key_on_a_multi_instance_class_is_refused_and_ignored(caplog):
+    """x-aws-idp-multi-instance wraps the class in instances[], so its lists are
+    no longer top-level and the merge would not read the key."""
+    import copy
+
+    from idp_common.config.models import IDPConfig
+    from idp_common.schema.multi_instance import wrap_class_schema
+
+    schema = copy.deepcopy(TestTheServiceWiring.SCHEMA)
+    schema["x-aws-idp-multi-instance"] = True
+    with pytest.raises(ValueError, match="multi-instance"):
+        IDPConfig(classes=[schema])
+    with caplog.at_level("WARNING"):
+        assert runtime.row_keys_from_schema(wrap_class_schema(schema)) == {}
+    assert "ignored on a multi-instance class" in caplog.text

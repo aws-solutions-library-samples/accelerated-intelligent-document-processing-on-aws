@@ -2250,9 +2250,11 @@ Key behaviors:
   and an `extraction_suspected_duplicate_rows` warning. `IDPConfig.validate_row_keys`
   refuses a key naming a field the rows do not declare, and a key anywhere the merge
   does not read it (a list nested in a row, or a `$defs` entry no top-level property
-  references), which would otherwise be ignored silently. The schema editor's save
-  gate (`validateIdpClassExtensions` in `src/ui/src/utils/idpSchemaExtensions.ts`)
-  mirrors the unknown-field and not-a-list cases. Tests:
+  references), which would otherwise be ignored silently, and a key on a class that
+  sets `x-aws-idp-multi-instance`, whose wrapper moves every list inside `instances`
+  (`row_keys_from_schema` logs a warning and returns no keys for such a wrapped
+  schema). The schema editor's save gate (`validateIdpClassExtensions` in
+  `src/ui/src/utils/idpSchemaExtensions.ts`) mirrors each of these. Tests:
   `tests/unit/extraction/test_shard_row_key.py`.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and

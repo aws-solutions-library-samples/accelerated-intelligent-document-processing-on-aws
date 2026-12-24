@@ -245,3 +245,39 @@ describe('row key preflight (#2857)', () => {
     expect(validateWith(keyed('anything'), []).valid).toBe(true);
   });
 });
+
+describe('row keys the merge would not read (#2857)', () => {
+  const validateWith = (c: Record<string, unknown>) => {
+    const { result } = renderHook(() => useSchemaValidation());
+    return result.current.validateSchema(c, []);
+  };
+  const row = (inner: Record<string, unknown> = {}) => ({
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { award_number: {}, budget: { type: 'array', items: { type: 'object', properties: { line: {} } }, ...inner } },
+    },
+  });
+
+  it('blocks a row key on a list nested inside a row', () => {
+    const result = validateWith(cls({}, { history: row({ 'x-aws-idp-row-key': 'line' }) }));
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].message).toContain('nested list');
+  });
+
+  it('blocks a row key on a class that is not a document type', () => {
+    const rowClass = { name: 'Notice', attributes: { properties: { budget: { ...row(), 'x-aws-idp-row-key': 'award_number' } } } };
+    expect(validateWith(rowClass).valid).toBe(false);
+  });
+
+  it('blocks a row key on a multi-instance class', () => {
+    const c = cls({ 'x-aws-idp-multi-instance': true }, { history: { ...row(), 'x-aws-idp-row-key': 'award_number' } });
+    const result = validateWith(c);
+    expect(result.valid).toBe(false);
+    expect(result.errors.map((e) => e.message).join(' ')).toContain('Multi-instance');
+  });
+
+  it('still accepts a top-level row key on a document class', () => {
+    expect(validateWith(cls({}, { history: { ...row(), 'x-aws-idp-row-key': 'award_number' } })).valid).toBe(true);
+  });
+});

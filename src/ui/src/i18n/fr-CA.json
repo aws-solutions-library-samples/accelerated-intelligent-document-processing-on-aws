@@ -15883,6 +15883,14 @@
     "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
     "sourceHash": "1f21d922fff60d89"
   },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "Une clé de ligne ne peut pas être combinée avec les sections multi-instance : celles-ci placent la classe dans une liste d’instances, de sorte que ses listes ne sont plus de premier niveau et que la clé de ligne serait ignorée.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "Une clé de ligne est définie à l’intérieur de « {field} ». Une clé de ligne n’est lue que sur une liste de premier niveau d’une classe de document; sur une liste imbriquée, elle serait ignorée. Déplacez-la ou retirez-la.",
+    "sourceHash": "004c2b51af870455"
+  },
   "schemaBuilder.rowKey.validation.notAList": {
     "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
     "sourceHash": "70cb10106dc713f7"

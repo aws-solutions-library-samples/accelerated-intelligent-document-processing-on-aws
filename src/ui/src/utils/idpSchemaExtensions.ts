@@ -1,4 +1,4 @@
-import { createIntl, defineMessages, type IntlShape } from 'react-intl';
+import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { SchemaValidationError } from '../types/common';
 import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY } from '../constants/schemaConstants';
 
@@ -107,7 +107,22 @@ const rowKeyMessages = defineMessages<{
   notAList: { readonly field: string };
   notFieldNames: { readonly field: string };
   unknownFields: { readonly field: string; readonly fields: string; readonly available: string };
+  nested: { readonly field: string };
+  multiInstance: NoMessageValues;
 }>({
+  nested: {
+    id: 'schemaBuilder.rowKey.validation.nested',
+    defaultMessage:
+      'A row key is set inside "{field}". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.',
+    description:
+      'Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name.',
+  },
+  multiInstance: {
+    id: 'schemaBuilder.rowKey.validation.multiInstance',
+    defaultMessage:
+      'A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.',
+    description: 'Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections.',
+  },
   notAList: {
     id: 'schemaBuilder.rowKey.validation.notAList',
     defaultMessage: 'Row key is set on "{field}", which is not a list. A row key names the field that identifies a row of a list.',
@@ -157,10 +172,26 @@ const rowFields = (spec: Record<string, unknown>, defsRoot: Record<string, unkno
 const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[], intl: IntlShape): SchemaValidationError[] => {
   const errors: SchemaValidationError[] = [];
   const { properties, defsRoot } = readShape(cls);
+  const isDocumentClass = Boolean(cls['x-aws-idp-document-type']);
+  let keyed = false;
   for (const [field, raw] of Object.entries(properties)) {
     if (!raw || typeof raw !== 'object') continue;
     const spec = derefLocal(raw, defsRoot);
+    // Anywhere below the property itself is a nested list, which the merge does not read.
+    const { [X_AWS_IDP_ROW_KEY]: _own, ...below } = spec;
+    if (hasRowKey(below)) {
+      errors.push({ path: `/attributes/properties/${field}`, message: intl.formatMessage(rowKeyMessages.nested, { field }) });
+    }
     if (!(X_AWS_IDP_ROW_KEY in spec)) continue;
+    keyed = true;
+    if (!isDocumentClass) {
+      // A class that is not a document type is a row class, so its lists are nested.
+      errors.push({
+        path: `/attributes/properties/${field}/${X_AWS_IDP_ROW_KEY}`,
+        message: intl.formatMessage(rowKeyMessages.nested, { field }),
+      });
+      continue;
+    }
     const declared = spec[X_AWS_IDP_ROW_KEY];
     const path = `/attributes/properties/${field}/${X_AWS_IDP_ROW_KEY}`;
     const names = typeof declared === 'string' ? [declared] : declared;
@@ -186,7 +217,18 @@ const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[],
       });
     }
   }
+  if (keyed && isDocumentClass && isTruthyFlag(cls[X_AWS_IDP_MULTI_INSTANCE])) {
+    errors.push({ path: `/${X_AWS_IDP_MULTI_INSTANCE}`, message: intl.formatMessage(rowKeyMessages.multiInstance) });
+  }
   return errors;
+};
+
+/** Whether a row key appears anywhere inside a schema node. */
+const hasRowKey = (node: unknown): boolean => {
+  if (Array.isArray(node)) return node.some(hasRowKey);
+  if (!node || typeof node !== 'object') return false;
+  const obj = node as Record<string, unknown>;
+  return X_AWS_IDP_ROW_KEY in obj || Object.values(obj).some(hasRowKey);
 };
 
 export const validateIdpClassExtensions = (

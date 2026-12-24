@@ -416,6 +416,26 @@ def row_keys_from_schema(schema: dict[str, Any] | None) -> dict[str, tuple[str, 
         return {}
     from idp_common.config.schema_utils import deref_schema
 
+    if ROW_KEY_EXTENSION not in json.dumps(schema, default=str):
+        return {}
+    props = schema.get("properties") or {}
+    instances = props.get("instances") if isinstance(props, dict) else None
+    if (
+        isinstance(instances, dict)
+        and len(props) == 1
+        and ROW_KEY_EXTENSION in json.dumps(instances, default=str)
+    ):
+        # A multi-instance class wrapped into instances[] (#715): its lists are
+        # inside each instance, where the merge does not read a row key. The
+        # configuration refuses this combination; say so if one gets here.
+        logger.warning(
+            "%s is ignored on a multi-instance class: its lists are nested in "
+            "'instances', and the shard merge reads a row key only on a top-level "
+            "list",
+            ROW_KEY_EXTENSION,
+        )
+        return {}
+
     keys: dict[str, tuple[str, ...]] = {}
     for name, spec in (schema.get("properties") or {}).items():
         if not isinstance(spec, dict):

@@ -1850,8 +1850,8 @@ class ExtractionService:
         request's image count, and on the agentic path a section is not one
         request. Two things bound it, and only one is a ceiling on page COUNT:
 
-        * ``max_images_per_agent`` is — ``_cap_agent_images`` truncates the
-          attached list to it before every invocation.
+        * ``max_images_per_agent`` is — ``_limit_content_images`` trims the
+          prompt's attached images to it before every invocation.
         * ``max_pages_per_shard`` is not, and nor is any arithmetic on it.
           ``plan_shards`` closes a shard at that many pages, but when that would
           produce more shards than ``max_concurrent_batches``,
