@@ -588,19 +588,34 @@ def _check_action_against_install(
             )
         except (ResourceNotFound, ReportedServerError):
             command = None
+        if action == "uninstall":
+            # Nothing is left to manage after an uninstall, so the tail says what
+            # goes with it rather than that the runner can manage it afterwards.
+            does = (
+                "uninstalls it, and its registration on this host goes with it, "
+                "as with an uninstall here."
+            )
+            fallback = (
+                " Use idp-feature-cli deploy --terraform --terraform-state runner "
+                "--destroy from the directory it was installed from, which "
+                "uninstalls it there."
+            )
+        else:
+            does = (
+                f"{action}s it and moves its state to the runner's, after which "
+                "the runner can manage it too."
+            )
+            fallback = (
+                " Use idp-feature-cli deploy --terraform --terraform-state runner "
+                "from the directory it was installed from, which moves its state "
+                "to the runner's."
+            )
         how = (
             f" From the machine it was installed from, run `{command}` (pass the "
-            "--terraform-dir it was installed with if that is not the default): it "
-            + (
-                "uninstalls it"
-                if action == "uninstall"
-                else f"{action}s it and moves its state to the runner's"
-            )
-            + ", after which the runner can manage it too."
+            "--terraform-dir it was installed with if that is not the default): "
+            "it " + does
             if command
-            else " Use idp-feature-cli deploy --terraform --terraform-state runner "
-            "from the directory it was installed from, which moves its state to "
-            "the runner's."
+            else fallback
         )
         raise ValueError(
             f"{feature_id} has no state where this host's extension Terraform runner "
