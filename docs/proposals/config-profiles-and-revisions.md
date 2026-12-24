@@ -39,12 +39,12 @@ Because lineage has no home, users express it by **minting new identities**
 document-visibility partition, a new confidence-curve bucket, and a new row an Admin
 must add to every scoped user's `allowedConfigVersions`.
 
-Concrete consequences in the current code:
+Concrete consequences in the code this proposal was written against (before
+revisions, and before Authors could create profiles within their scope):
 
 - **A scoped Author cannot iterate without destroying history.** `saveAsVersion` is
-  Admin-only (`nested/api-resolvers/src/lambda/configuration_resolver/index.py:272`),
-  while a plain `updateConfiguration` on an in-scope version *is* permitted
-  (`:253`). So the only move available to an Author is an in-place overwrite: no
+  Admin-only, while a plain `updateConfiguration` on an in-scope version *is*
+  permitted. So the only move available to an Author is an in-place overwrite: no
   undo, no diff-against-yesterday, no rollback.
 - **Lineage-as-identity is already happening automatically.**
   `feature-platform/main-stack-extensions/lambdas/apply_feature_config_preset/index.py`
@@ -202,7 +202,9 @@ permission-model change**, because the only reason an Author needs Admin-only
 `saveAsVersion` today is to avoid destroying the previous config.
 
 The invariant worth writing down: **revisions are content; profiles are
-access-control objects. Authors move content, only Admins mint objects.**
+access-control objects. Authors move content; minting an object is bounded by the
+minter's own scope.** As shipped, an Author creates a profile only under a name their
+scope already covers ([Who can create a profile](../configuration-profiles.md#who-can-create-a-profile), #2366).
 
 | Operation | Today | Proposed |
 |---|---|---|
@@ -211,7 +213,7 @@ access-control objects. Authors move content, only Admins mint objects.**
 | Restore an earlier revision (as a new revision) | n/a | Admin, Author (scoped) |
 | Publish / promote a revision within an in-scope profile | n/a | Admin, Author (scoped) |
 | Label a revision | n/a | Admin, Author (scoped) |
-| Create a **new profile** (`saveAsVersion`) | Admin | **stays Admin** — minting an RBAC object is a privilege boundary |
+| Create a **new profile** (`saveAsVersion`) | Admin | Admin; an Author only under a name their scope already covers (an unscoped Author any new name, a pattern-scoped Author a name a pattern matches), so the create widens no access (#2366) |
 | Save as Default | Admin | unchanged |
 | Set active profile | Admin, Author (scoped) | unchanged |
 | Delete a revision | n/a | **Admin** (mirrors `deleteDocumentVersion`) |
@@ -225,7 +227,8 @@ there is exactly one place to get right.
 
 Support prefix patterns in `allowedConfigVersions` (`lending-*`) in the three scope
 check sites. ~20 lines, makes today's `usecaseA_v1/v2/v3` convention survivable, and
-is safe here specifically *because* Authors cannot create profiles. Glob ACLs age
+is safe because a profile an Author creates must match one of that Author's own
+pattern entries, so a pattern widens no one's access. Glob ACLs age
 badly — treat as a stopgap, not a destination.
 
 ### 5.2 Pre-existing scope holes to fix while in this code
@@ -460,12 +463,11 @@ badly (§5.1), so their spread is itself worth watching.
    `confidenceFingerprint` so the switch is cheap once all three call sites can
    supply it. Tracked as
    [#698](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/698).
-5. **Author-created profiles**, ever? Staying Admin-only keeps the privilege boundary
-   clean, but a scoped Author still needs an Admin to start a genuinely new use case.
-   An alternative is "Author may create a profile *within a family they are scoped
-   to*", which requires the families work closed above. **Open on purpose**: this is
-   the question a customer request would answer, and answering it speculatively is
-   how the grouping layer would get built for nobody.
+5. ~~**Author-created profiles**, ever?~~ **Resolved:** yes, within the creator's own
+   scope: an unscoped Author may create any new name and a scoped Author a name one
+   of their pattern entries matches, with no grouping layer. See
+   [Who can create a profile](../configuration-profiles.md#who-can-create-a-profile)
+   (#2366).
 6. ~~**A revision picker in Capacity Planning?**~~ **Decided against.** Capacity
    Planning estimates throughput and cost *from* a configuration, so pinning a
    revision would let you ask "what would this have cost under r5?" — coherent, and

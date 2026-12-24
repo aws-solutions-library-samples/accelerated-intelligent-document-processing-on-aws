@@ -15,6 +15,7 @@ from datetime import datetime
 
 import boto3
 from botocore.exceptions import ClientError
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 # Configure logging
@@ -60,9 +61,7 @@ def validate_user_identity(identity):
 def _forwarded_identity(identity):
     """The ``identity`` the agent processor reads, built from the verified one."""
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return {
         "claims": {
             "cognito:groups": [str(group) for group in groups],
@@ -133,9 +132,7 @@ def handler(event, context):
         # Cognito authorizer only authenticates, so re-enforce the group check
         # here (dispatcher maps PermissionError -> 403).
         claims = identity.get("claims") or {}
-        groups = claims.get("cognito:groups") or []
-        if isinstance(groups, str):
-            groups = [groups]
+        groups = groups_from_claim(claims.get("cognito:groups"))
         if not ({"Admin", "Author", "Viewer"}.intersection(groups)):
             logger.warning(
                 "Forbidden: caller %s (groups=%s) attempted submitAgentQuery",

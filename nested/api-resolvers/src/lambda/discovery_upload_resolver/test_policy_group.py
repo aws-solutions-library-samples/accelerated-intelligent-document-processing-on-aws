@@ -49,7 +49,9 @@ def index(monkeypatch):
     importlib.reload(module)
     # A profile an Author may write; which profiles are Admin-only is covered by
     # test_profile_write_rules.py.
-    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
+    monkeypatch.setattr(
+        module, "_profile_write_refusal", lambda version, creator_scope=None: None
+    )
     table = mock.MagicMock()
     table.get_item.return_value = {}
     monkeypatch.setattr(module, "dynamodb", mock.MagicMock(Table=lambda _n: table))

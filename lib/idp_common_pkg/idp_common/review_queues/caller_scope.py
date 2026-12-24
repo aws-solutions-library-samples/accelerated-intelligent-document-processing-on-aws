@@ -24,6 +24,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     caller_email_from_claims,
     caller_sub_from_claims,
@@ -88,8 +89,7 @@ def user_scope_lookup(
 
 
 def _groups(claims: Mapping[str, Any]) -> frozenset[str]:
-    groups = claims.get("cognito:groups") or []
-    return frozenset([groups] if isinstance(groups, str) else list(groups))
+    return frozenset(groups_from_claim(claims.get("cognito:groups")))
 
 
 def review_identity_from_claims(
