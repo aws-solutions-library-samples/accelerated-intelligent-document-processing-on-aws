@@ -587,13 +587,66 @@ def test_a_new_bad_pattern_is_refused_beside_a_stored_one(manager):
 
 
 def test_a_stored_pattern_in_another_profile_is_not_carried_into_a_new_one(manager):
-    """Only the profile written to and the default profile count as storing a
-    pattern, so Save as does not copy a bad pattern into a new profile."""
+    """A Save as that does not name the profile it copies (``copyOf``) carries
+    nothing forward from it: only the profile written to and the default
+    profile count as storing a pattern."""
     _store_old(manager, BAD["OverflowError"])
     body = {**_policies(BAD["OverflowError"]), "saveAsVersion": True}
     with pytest.raises(ConfigurationValidationError):
         manager.handle_update_custom_configuration(body, "copy")
     assert manager._get_full_config_for_version("copy") is None
+
+
+def _discovered_class(pattern: str) -> dict:
+    return {
+        X_AWS_IDP_DOCUMENT_TYPE: "Discovered",
+        "$id": "Discovered",
+        "type": "object",
+        "properties": {},
+        X_AWS_IDP_PAGE_CONTENT_REGEX: pattern,
+    }
+
+
+def test_copying_a_profile_carries_its_stored_patterns_forward(manager):
+    """Create profile (Save as with ``copyOf``) copies the source profile's
+    stored values, so a long pattern discovery wrote there is not a new write;
+    a new invalid pattern added in the same save is still refused."""
+    long_pattern = "a|" * 600 + "b"
+    manager.save_raw_configuration(
+        CONFIG_TYPE_CONFIG, {"classes": [_discovered_class(long_pattern)]}, "src"
+    )
+    source = manager._get_full_config_for_version("src")
+    assert source is not None
+    copied = source.model_dump(mode="python")
+
+    added = {**copied, "classes": list(copied["classes"])}
+    added["classes"].append(
+        {
+            X_AWS_IDP_DOCUMENT_TYPE: "Added",
+            "$id": "Added",
+            "type": "object",
+            "properties": {},
+            X_AWS_IDP_DOCUMENT_NAME_REGEX: BAD["OverflowError"],
+        }
+    )
+    with pytest.raises(ConfigurationValidationError) as excinfo:
+        manager.handle_update_custom_configuration(
+            {**added, "saveAsVersion": True, "copyOf": "src"}, "copy"
+        )
+    message = str(excinfo.value)
+    assert "'Added'" in message and "'Discovered'" not in message
+    assert manager._get_full_config_for_version("copy") is None
+
+    assert manager.handle_update_custom_configuration(
+        {**copied, "saveAsVersion": True, "copyOf": "src"}, "copy"
+    )
+    stored = manager._get_full_config_for_version("copy")
+    assert stored is not None
+    assert [
+        c[X_AWS_IDP_PAGE_CONTENT_REGEX]
+        for c in stored.classes
+        if c.get(X_AWS_IDP_DOCUMENT_TYPE) == "Discovered"
+    ] == [long_pattern]
 
 
 def test_save_raw_configuration_accepts_a_long_pattern_that_compiles(manager):
