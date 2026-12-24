@@ -103,7 +103,7 @@ def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
         return REPORTING_MAX_READ_SECONDS
     try:
         left = int(remaining_ms())
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         return REPORTING_MAX_READ_SECONDS
     budget = (left - REPORTING_RESERVE_MS) // 1000
     if budget < REPORTING_MIN_READ_SECONDS:

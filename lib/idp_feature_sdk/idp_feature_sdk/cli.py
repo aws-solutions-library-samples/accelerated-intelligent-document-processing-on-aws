@@ -575,9 +575,9 @@ def publish_pack_cmd(
     is_flag=True,
     default=False,
     help="Make the published artifacts readable without credentials: the "
-    "pack's [<prefix>/]extensions/<featureId>/ prefix and, on the default "
-    "artifacts bucket, `host/*`, through bucket-policy statements (no object "
-    "ACLs). ONLY needed to share published artifacts for CROSS-ACCOUNT pack "
+    "pack's [<prefix>/]extensions/<featureId>/ prefix and, with --build "
+    "accelerator|all, the --host-artifacts-prefix, through bucket-policy "
+    "statements (no object ACLs). ONLY needed to share published artifacts for CROSS-ACCOUNT pack "
     "deploys. Default: private (same-account). An existing --bucket-basename "
     "bucket's Block Public Access is never changed; one that blocks public "
     "policies is refused.",
@@ -758,6 +758,7 @@ def deploy_pack_cmd(
                     artifacts_prefix=host_artifacts_prefix,
                     region=region,
                     console=console,
+                    make_public=make_public,
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")

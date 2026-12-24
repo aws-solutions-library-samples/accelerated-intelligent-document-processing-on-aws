@@ -223,7 +223,9 @@ omit `--bucket-basename`) is hardened by `ensure_artifacts_bucket`:
 (`BucketOwnerEnforced`) refuse them, so every grant is a bucket-policy statement, one
 per published prefix (`grant_public_read_on_prefix`). After uploading, the publish
 requests the template with no credentials and does not move `latest.json` if that
-is refused.
+is refused. `deploy-pack --from-code --public` grants the host accelerator's
+`--host-artifacts-prefix` the same way, on any bucket, after `idp-cli publish` has
+written it, and checks `idp-main.yaml` without credentials.
 
 Two deliberate asymmetries:
 

@@ -240,13 +240,15 @@ def delete_owned_projects(
         pinned = _pinned_blueprints(project)
         try:
             textract.delete_project(ProjectArn=owned.arn)
+            report.projects_deleted.append(owned.name)
         except Exception as exc:  # noqa: BLE001 - reported per project
             if _error_code(exc) != "ResourceNotFoundException":
                 report.findings.append(
                     f"Textract Insights project {owned.name} not deleted: {exc}"
                 )
                 continue
-        report.projects_deleted.append(owned.name)
+            # Gone between the read and the delete: its blueprints are still
+            # candidates, but it is not counted as deleted by this run.
         for arn, version in pinned:
             versions = candidates.setdefault(arn, set())
             if version and str(version).isdigit():

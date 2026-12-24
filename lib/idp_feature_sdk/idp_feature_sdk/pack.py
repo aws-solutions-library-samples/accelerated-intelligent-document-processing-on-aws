@@ -1290,11 +1290,20 @@ def publish_host_accelerator(
     artifacts_prefix: str,
     region: str,
     console: Optional[Console] = None,
+    make_public: bool = False,
+    s3_client: Any = None,
+    anonymous_s3_client: Any = None,
 ) -> str:
     """Run `idp-cli publish` to (re)publish the IDP accelerator artifacts
-    under the given bucket/prefix, then make idp-main.yaml plus the version
-    directory public-read so cross-account pack deploys can fetch them.
-    Returns the public HTTPS URL of idp-main.yaml.
+    under the given bucket/prefix and return the HTTPS URL of idp-main.yaml.
+
+    With ``make_public`` (``deploy-pack --from-code --public``), the prefix is
+    then made readable without credentials with
+    :func:`grant_public_read_on_prefix` on ``artifacts_prefix`` itself, whatever
+    the bucket and prefix, and ``idp-main.yaml`` is requested unsigned to prove
+    it; either failing raises ``RuntimeError``. Cross-account pack deploys fetch
+    it over plain HTTPS. ``s3_client`` and ``anonymous_s3_client`` default to
+    clients for ``region``.
 
     The caller is expected to have boto3 credentials in the environment.
 
@@ -1343,11 +1352,37 @@ def publish_host_accelerator(
 
     # idp-cli publish wrote the main template to <bucket>/<prefix>/idp-main.yaml
     # plus a content-hashed version dir (e.g. 0.5.12.dev4/) holding nested
-    # templates + Lambda zips. Public read is granted by the bucket policy
-    # `host/*` prefix set up by ensure_artifacts_bucket — no per-object
-    # ACL calls needed (and ACLs would fail on BucketOwnerEnforced buckets
-    # anyway). Just compute and return the public URL.
-    main_key = f"{artifacts_prefix}/idp-main.yaml"
+    # templates + Lambda zips, all under the prefix. With --public that prefix
+    # gets its own bucket-policy grant: the default bucket's host/* statement
+    # covers neither a named bucket nor another --host-artifacts-prefix, and an
+    # object ACL would be refused by a BucketOwnerEnforced bucket (#2980).
+    main_key = f"{artifacts_prefix.strip('/')}/idp-main.yaml"
     url = _public_https_url(artifacts_bucket, region, main_key)
+    if make_public:
+        from .s3_owner import default_bucket_owner
+
+        s3 = s3_client or boto3.client("s3", region_name=region)
+        owner = default_bucket_owner(artifacts_bucket, region)
+        if owner:
+            bind_expected_bucket_owner(s3, artifacts_bucket, owner)
+        grant_public_read_on_prefix(
+            s3, artifacts_bucket, artifacts_prefix, console=cons
+        )
+        anon = anonymous_s3_client
+        if anon is None:
+            from botocore import UNSIGNED
+            from botocore.config import Config
+
+            anon = boto3.client(
+                "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+            )
+        try:
+            anon.head_object(Bucket=artifacts_bucket, Key=main_key)
+        except Exception as exc:
+            raise RuntimeError(
+                f"--public: {url} is not readable without credentials ({exc}). "
+                "The bucket policy grant was written; the usual cause is "
+                "account-level S3 Block Public Access overriding it."
+            ) from exc
     cons.log(f"[green]✓[/green] Host accelerator published: {url}")
     return url

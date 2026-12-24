@@ -241,3 +241,102 @@ def test_publish_to_a_new_named_bucket_with_public_succeeds_without_acls(
         assert public_read(s3, BUCKET, key)
         assert not public_acl(s3, BUCKET, key)
         assert not public_read(s3, BUCKET, "extensions/another/template.yaml")
+
+
+# --- the host accelerator (deploy-pack --from-code) -----------------------------
+
+
+class _AnonOK:
+    def __init__(self):
+        self.heads = []
+
+    def head_object(self, **kw):
+        self.heads.append(kw)
+        return {}
+
+
+@pytest.mark.parametrize("prefix", ["host", "custom/hosted"])
+def test_a_public_host_publish_grants_its_own_prefix_on_a_named_bucket(
+    tmp_path, aws_credentials, monkeypatch, public_read, prefix
+):
+    """The default bucket's host/* statement covers neither a named bucket nor
+    another --host-artifacts-prefix, so the host publish grants its own prefix
+    and checks idp-main.yaml without credentials (review of #2980)."""
+    from idp_feature_sdk.pack import publish_host_accelerator
+
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run", lambda cmd, cwd=None, check=None: None
+    )
+    anon = _AnonOK()
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        ensure_artifacts_bucket(
+            region=REGION, bucket=BUCKET, make_public=True, s3_client=s3
+        )
+        publish_host_accelerator(
+            source_dir=tmp_path,
+            artifacts_bucket=BUCKET,
+            artifacts_prefix=prefix,
+            region=REGION,
+            make_public=True,
+            s3_client=s3,
+            anonymous_s3_client=anon,
+        )
+        assert public_read(s3, BUCKET, f"{prefix}/idp-main.yaml")
+        assert public_read(s3, BUCKET, f"{prefix}/0.7.1/nested.yaml")
+        assert not public_read(s3, BUCKET, "extensions/x/template.yaml")
+    assert anon.heads == [{"Bucket": BUCKET, "Key": f"{prefix}/idp-main.yaml"}]
+
+
+def test_a_private_host_publish_grants_nothing(tmp_path, aws_credentials, monkeypatch):
+    from idp_feature_sdk.pack import publish_host_accelerator
+
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run", lambda cmd, cwd=None, check=None: None
+    )
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(Bucket=BUCKET)
+        publish_host_accelerator(
+            source_dir=tmp_path,
+            artifacts_bucket=BUCKET,
+            artifacts_prefix="host",
+            region=REGION,
+            s3_client=s3,
+            anonymous_s3_client=pytest.fail,
+        )
+        with pytest.raises(Exception, match="NoSuchBucketPolicy"):
+            s3.get_bucket_policy(Bucket=BUCKET)
+
+
+def test_a_public_host_publish_that_is_not_readable_fails(
+    tmp_path, aws_credentials, monkeypatch
+):
+    from idp_feature_sdk.pack import publish_host_accelerator
+
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run", lambda cmd, cwd=None, check=None: None
+    )
+
+    class _Denied:
+        def head_object(self, **_kw):
+            raise RuntimeError("403 Forbidden")
+
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        ensure_artifacts_bucket(
+            region=REGION, bucket=BUCKET, make_public=True, s3_client=s3
+        )
+        with pytest.raises(RuntimeError, match="not readable without credentials"):
+            publish_host_accelerator(
+                source_dir=tmp_path,
+                artifacts_bucket=BUCKET,
+                artifacts_prefix="host",
+                region=REGION,
+                make_public=True,
+                s3_client=s3,
+                anonymous_s3_client=_Denied(),
+            )
