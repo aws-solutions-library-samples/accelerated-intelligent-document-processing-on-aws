@@ -1801,6 +1801,20 @@ Terraform deployment without its label stack can be addressed, and a caller need
 no `cloudformation:` permission for it. See
 [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
 
+
+### stack.section_vector_index()
+
+The stack's section vector index ARN, or `None` when the stack was deployed without
+`SectionVectorSearch` ([Section Search](./section-search.md)). The deletes call it
+to remove a document's vectors with the document. `get_resources()` carries it as
+`section_vector_index` for a stack resolved through CloudFormation; the Parameter
+Store contract does not publish it, so for a stack resolved that way this reads the
+stack's outputs, and a deployment with no CloudFormation stack answers `None`.
+
+```python
+arn = client.stack.section_vector_index()
+```
+
 ### stack.exists()
 
 Check whether a CloudFormation stack exists.

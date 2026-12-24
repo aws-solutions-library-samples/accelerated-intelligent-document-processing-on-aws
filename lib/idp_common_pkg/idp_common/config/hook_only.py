@@ -183,6 +183,13 @@ REJECTED_OPTIONS: dict[str, RejectedOption] = {
             "the Bedrock Data Automation OCR backend runs its own models on the "
             "document, so they cannot go through a LambdaHook",
         ),
+        RejectedOption(
+            "section_vectors",
+            Condition("classification.section_vectors.enabled", (True,)),
+            "section search embeds each section with the stack's pinned Bedrock "
+            "embedding model, which no profile setting can route through a "
+            "LambdaHook",
+        ),
     )
 }
 
@@ -226,6 +233,7 @@ HOOK_ONLY_TREATMENT: dict[str, Treatment] = {
     "knowledge_base_query": Treatment("refused_feature", "knowledge_base_query"),
     "blueprint_mode": Treatment("rejected_option", "blueprint_mode"),
     "bda_ocr_backend": Treatment("rejected_option", "bda_ocr_backend"),
+    "section_vectors": Treatment("rejected_option", "section_vectors"),
     "sdk_local_discovery": Treatment(
         "outside_the_stack",
         reason=(

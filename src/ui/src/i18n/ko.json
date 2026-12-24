@@ -2651,6 +2651,10 @@
     "message": "\"{name}\"은(는) 내 범위({patterns})를 벗어납니다. 관리자에게 이 이름을 포함하는 범위 항목을 추가해 달라고 요청하세요.",
     "sourceHash": "9ae72cd8a04ce784"
   },
+  "configuration.profileCreate.noTenantReason": {
+    "message": "프로필을 만들 수 없습니다. 이 스택은 테넌트를 서로 분리하며, 내 계정에 테넌트나 구성 범위가 없거나 범위를 확인할 수 없어 사용할 수 있는 프로필이 없습니다. 페이지를 다시 로드하여 다시 확인하거나, 관리자에게 범위를 부여해 달라고 요청하세요.",
+    "sourceHash": "c9ec2a8d4f7e4d13"
+  },
   "configuration.profileCreate.patternsHint": {
     "message": "{patterns} 이름의 프로필을 만들 수 있습니다.",
     "sourceHash": "f5890de1521d988f"
@@ -8827,6 +8831,10 @@
     "message": "항목 추가, 제거 버튼, 필드 추가에는 {documentClass} 스키마가 필요하지만 여기서는 사용할 수 없습니다. 이 레이블을 작성할 때 사용한 구성이 아직 로드 중이거나, 읽을 수 있는 구성이 아니거나, 이 클래스를 이 컨트롤이 읽을 수 있는 형식으로 정의하지 않습니다.",
     "sourceHash": "4e7f5242e29ae61c"
   },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "message": "{documentClass} 스키마가 정의하지 않은 {refs}을(를) 참조하므로, 해당 위치의 필드에는 항목 추가나 필드 추가가 제공되지 않으며 저장 시 검사되지 않습니다. 관리자가 구성에서 클래스를 수정할 수 있습니다.",
+    "sourceHash": "928e6d3cdfbfa720"
+  },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "저장하지 않은 정답 데이터 변경 사항이 있습니다. 변경 사항을 취소하고 섹션을 전환하시겠습니까?",
     "sourceHash": "793881ced049ac0b"
@@ -11198,6 +11206,14 @@
   "inbox.serverMessage.itemReassigned.body": {
     "message": "관리자가 **{queue}** 대기열의 **{item}**을(를) 나에게 할당했습니다.",
     "sourceHash": "c460a15760781aa2"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "message": "MCP 자격 증명 {name}({clientId})이(가) {expiresAt}에 만료됩니다. 호출자가 계속 작동하도록 MCP 구성 페이지에서 교체하세요.",
+    "sourceHash": "4fae5d13dd4c7f48"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "message": "MCP 자격 증명 {name}이(가) 곧 만료됩니다",
+    "sourceHash": "7ed34829d3b53477"
   },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "message": "**{queue}**({profile})에서 검토를 기다리는 문서가 있습니다.",
@@ -16574,6 +16590,14 @@
   "schemaBuilder.inspector.excludeDescription": {
     "message": "선택하면 이 클래스로 분류된 섹션은 다운스트림 단계(추출, 신뢰도 평가, 요약, 정책 규칙 검증, 평가)에서 건너뜁니다. 추출할 데이터가 없는 정적 상용구 페이지(안내, 법적 고지, 표지)에 사용하세요.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "message": "이 속성은 여기서 확인할 수 없는 참조 {count, plural, other {#개}}({refs})를 사용합니다. 이 클래스의 정의나 구성의 클래스 중 해당 이름을 가진 것이 없거나, 참조가 이 클래스의 정의(#/$defs/…)를 가리키지 않습니다. 편집기와 추출 모두 이 속성에 무엇이 담기는지 알 수 없습니다.",
+    "sourceHash": "2894ee37671b34fd"
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "message": "{className} 클래스가 {location} 위치에서 {ref}을(를) 참조하지만, 해당 클래스의 정의나 구성의 클래스 중 그 이름을 가진 것이 없어 구성을 저장할 수 없습니다. 존재하는 클래스를 가리키도록 하거나 참조를 제거하세요.",
+    "sourceHash": "bf7f95e6340c2a47"
   },
   "schemaBuilder.rowKey.description": {
     "message": "행 하나를 식별하는 필드입니다(예: 수여 번호). Advanced 추출이 긴 섹션을 샤드로 나누면 여러 샤드가 같은 레코드에 대해 각각 추출한 행을 하나로 병합하며, 필드마다 처음 찾은 값을 유지합니다. 행 키가 없으면 행을 그대로 유지하고, 반복된 것처럼 보이는 행은 처리 문제로 보고합니다.",

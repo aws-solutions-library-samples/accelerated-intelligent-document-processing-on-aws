@@ -131,6 +131,7 @@ number will move to the tables above when that issue is done.
 | Blueprint mode (Bedrock Data Automation, Textract Insights) | A managed blueprint service runs OCR, classification and extraction itself | — |
 | Bedrock Data Automation OCR backend (ocr.backend bda) | Bedrock Data Automation is a managed service that runs its own models on the document | — |
 | SageMaker classification backend | Calls a SageMaker endpoint the deployment owns, not Bedrock | — |
+| Section search embeddings (classification.section_vectors, #2176) | The stack pins one embedding model for its section vector index, because vectors from different models cannot be compared; no profile setting chooses the model, so there is no hook ARN to send the call to | — |
 | Feature-platform extensions that call a model (PII anonymizer, data generator) | Separately deployed, with their own Bedrock clients and no hook setting | — |
 
 These tables are written to match one source,
@@ -212,6 +213,7 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
 |---------|---------------|-----|
 | `use_aws_blueprints` | `true` | Blueprint mode runs OCR, classification and extraction on a managed service that calls its own models |
 | `ocr.backend` | `bda` | The Bedrock Data Automation OCR backend runs its own models on the document |
+| `classification.section_vectors.enabled` | `true` | Section search embeds each section with the stack's pinned Bedrock embedding model, which no profile setting can route through a hook |
 
 Agentic extraction, SEMANTIC evaluation and classification by embeddings are
 accepted, as long as their models are `LambdaHook`: they all have hook paths.

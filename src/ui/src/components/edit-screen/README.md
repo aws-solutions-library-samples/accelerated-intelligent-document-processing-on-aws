@@ -177,7 +177,9 @@ pin that they do not set it.
   `nullFillKind` what to offer at each path and calls the operations; the editor
   applies them to the working copy with the pure functions of the same file. Where the
   schema does not describe a list's items or an object's fields, nothing is offered
-  there. The controls are hidden read-only, under a Show Fields filter, while
+  there. A `$ref` the class's own `$defs` does not define is one such place, and the
+  editor names it in a warning (`unresolvedRefs` in `utils/idpSchemaExtensions.ts`,
+  which the schema editor's save check also uses). The controls are hidden read-only, under a Show Fields filter, while
   comparing with a baseline and while real values are shown.
 - **Explainability follows the row.** `removeListItem` removes the item's entry from
   `explainability_info` too, which is positional; an added item has no entry, and

@@ -2651,6 +2651,10 @@
     "defaultMessage": "\"{name}\" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.",
     "description": "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*."
   },
+  "configuration.profileCreate.noTenantReason": {
+    "defaultMessage": "You cannot create a profile: this stack keeps tenants apart, and your account resolves to no profile, either because it has no tenant or configuration scope or because the scope could not be checked. Reload the page to check again, or ask an Admin to grant you a scope.",
+    "description": "Why the Create profile and Save as Profile actions are disabled for an Author the server resolves to no profile: on a stack that isolates tenants, an account with no configuration scope, or one whose scope could not be read. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items."
+  },
   "configuration.profileCreate.patternsHint": {
     "defaultMessage": "You can create profiles named {patterns}.",
     "description": "Help text under the new profile name field, shown to an Author whose configuration scope is limited by name patterns. {patterns} is the comma-separated list of their patterns, such as claims-*."
@@ -8827,6 +8831,10 @@
     "defaultMessage": "Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.",
     "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it."
   },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "defaultMessage": "The {documentClass} schema refers to {refs}, which it does not define, so the fields there offer no Add item or Add field and Save does not check them. An Admin can correct the class in the configuration.",
+    "description": "Warning in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema uses JSON Schema references ($ref) that point at no definition of the class. {documentClass} is the section's document class; {refs} is a comma-separated list of the references, such as #/$defs/Address. Add item and Add field name controls of the editor."
+  },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "defaultMessage": "You have unsaved ground truth changes. Discard them and switch sections?",
     "description": "Confirmation the browser shows when the user picks another section in the Section menu of the edit page's section editor with unsaved edits."
@@ -11198,6 +11206,14 @@
   "inbox.serverMessage.itemReassigned.body": {
     "defaultMessage": "An Admin assigned **{item}** in queue **{queue}** to you.",
     "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a review item. {item} is the document's file name (or a case's title) and {queue} the queue's id. Admin and Annotator are user roles."
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "defaultMessage": "The MCP credential {name} ({clientId}) expires on {expiresAt}. Rotate it on the MCP Configuration page to keep its callers working.",
+    "description": "Body of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, {clientId} its client id and {expiresAt} its expiry as an ISO 8601 time, as stored. MCP Configuration is a page name; to rotate is to replace the credential's secret."
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "defaultMessage": "MCP credential {name} expires soon",
+    "description": "Title of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, as its creator typed it. MCP is a product name."
   },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "defaultMessage": "Documents are waiting for review in **{queue}** ({profile}).",
@@ -16574,6 +16590,14 @@
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "defaultMessage": "This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.",
+    "description": "Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many."
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "defaultMessage": "The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.",
+    "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {className} is the class holding the reference; {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items. The refusal blocks saving the whole configuration, whichever class is being edited."
   },
   "schemaBuilder.rowKey.description": {
     "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",

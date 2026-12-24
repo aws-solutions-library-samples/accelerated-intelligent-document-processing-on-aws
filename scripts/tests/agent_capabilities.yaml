@@ -56,6 +56,13 @@ vocabulary:
         and free text other models wrote about them: the LLM evaluation method's
         reason per field and the rule-validation reasoning per rule
         (reporting/save_reporting_data.py).
+    section_search_hits:
+      origin: document
+      note: >-
+        Section vector search results (#2176): each hit's object key, section id,
+        class, page range, profile and similarity, from the metadata the
+        classification step stored. The object key and the class are
+        document-derived text (an uploader names the key).
     logs_and_records:
       origin: document
       note: >-
@@ -158,6 +165,11 @@ vocabulary:
     knowledge_base:
       private: true
       note: Every document indexed into the knowledge base.
+    section_vectors:
+      private: true
+      note: >-
+        The section vector index (#2176): an embedding and the metadata of every
+        stored section of every document, whatever its profile.
     configuration_profiles:
       private: false
       note: Configuration profiles and the schema catalog.
@@ -503,9 +515,17 @@ entries:
       - construct:lib/idp_common_pkg/idp_common/agents/analytics/tools/code_interpreter_tools.py::CodeInterpreterTools._get_code_interpreter_client::CodeInterpreter
       - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/get_database_info_tool.py::get_table_info
       - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/get_database_info_tool.py::get_database_overview
+      - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/section_search_tool.py::search_document_sections
     note: >-
       get_database_overview is a tool function the agent's tool list does not
-      include. The MCP search tool runs this agent too (see mcp-search). Under the
+      include. search_document_sections is in the tool list only on a stack with
+      section search (SECTION_VECTOR_INDEX_ARN set); it reads the whole section
+      vector index with the processor's role and returns only hits the caller may
+      read: with no recorded caller it refuses before any read
+      (caller_context.reporting_limits), the query is filtered on a literal-only
+      profile scope, a pattern scope is applied to each hit's profile, and every
+      hit then passes caller_context.authorize_document (the profile on the
+      document's tracking row, and the Test Studio rule). The MCP search tool runs this agent too (see mcp-search). Under the
       Agent Chat routes it runs as an orchestrator tool on orchestrator_query; a
       submitAgentQuery job that names only this agent (AgentProcessorFunction, the
       Agent Analysis page) runs it directly on the user's own question. Its system
@@ -523,8 +543,9 @@ entries:
       an unresolvable scope or an unreadable run list, nothing runs.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
             AgentCoreMCPHandlerFunction]
-    reads: [reporting_tables, configuration_profiles]
-    inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration]
+    reads: [reporting_tables, configuration_profiles, section_vectors]
+    inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration,
+             section_search_hits]
     outputs: [ui_rendered, code_interpreter_sandbox, sub_agent, mcp_client]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_validation.py::validate_read_only_query,
@@ -547,6 +568,10 @@ entries:
       - &safe_markdown_schema
         {symbol: src/ui/src/components/common/safe-markdown-policy.ts::safeSchema,
          limits: ui_rendered}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/tools/section_search_tool.py::search_sections,
+         limits: section_vectors}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_document,
+         limits: section_vectors}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::verify_caller,
          limits: mcp_client}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::authorize_tool,
@@ -571,6 +596,11 @@ entries:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheAthenaTool::test_a_viewer_query_is_sent_limited
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_search_runs_the_analytics_agent_as_the_verified_caller
       - lib/idp_common_pkg/tests/unit/test_mcp_provenance.py::test_document_derived_results_carry_the_envelope
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_scoped_caller_sees_only_their_profiles_and_the_query_is_filtered
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_pattern_scope_is_applied_after_the_query
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_viewer_is_not_shown_a_test_studio_run_document
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_no_recorded_caller_is_refused_before_anything_is_read
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_the_agent_gets_the_tool_only_when_the_stack_has_an_index
 
   error-analyzer-agent:
     surfaces:
@@ -741,9 +771,10 @@ entries:
       opt-in agent returns does not, so in a session that opts in to both kinds
       the orchestrator can pass one external service's answer to the other.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
-    reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles]
+    reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles,
+            section_vectors]
     inputs: [user_prompt, conversation_history, reporting_rows, logs_and_records,
-             remote_tool_results, configuration]
+             remote_tool_results, configuration, section_search_hits]
     outputs: [ui_rendered, deepwiki_mcp_server, external_mcp_server, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_session_owner.py::holds_session_row,
@@ -1402,8 +1433,8 @@ entries:
       run, so the agent's queries return only that caller's rows; a caller with a
       configuration scope is refused the tool before the agent runs (unscoped_only).
     roles: [AgentCoreMCPHandlerFunction]
-    reads: [reporting_tables, configuration_profiles]
-    inputs: [mcp_tool_arguments, reporting_rows, configuration]
+    reads: [reporting_tables, configuration_profiles, section_vectors]
+    inputs: [mcp_tool_arguments, reporting_rows, configuration, section_search_hits]
     outputs: [mcp_client, code_interpreter_sandbox]
     control:
       - *scope_query
