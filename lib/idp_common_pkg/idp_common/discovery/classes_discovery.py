@@ -86,25 +86,29 @@ def normalize_detected_sections(
 
     Any other key the model wrote is dropped, and an entry that is not a dict, has
     no usable page range, or has no usable label is dropped whole. The entries are
-    returned in page order and never overlap: an entry that starts on or before the
-    last page of the one kept before it is dropped, so there are at most as many
-    entries as pages, and never more than :data:`MAX_AUTO_DETECTED_SECTIONS`. What
+    returned in page order and never overlap: an entry that shares pages with the
+    one kept before it keeps only its later pages, and one with no later page is
+    dropped, so there are at most as many entries as pages, and never more than
+    :data:`MAX_AUTO_DETECTED_SECTIONS`. What
     reaches the caller is therefore a page map of the document, one short label
     per section, never free text from the document, whatever the prompt asked for.
     """
     last_page = page_count if page_count and page_count > 0 else MAX_AUTO_DETECT_PAGE
     if isinstance(sections, list):
-        # Page order, so the overlap rule below keeps the earliest section of a run.
-        # Entries without a usable start sort last and are dropped below.
-        def _start_page(section: Any) -> int:
-            start = (
-                _as_page_number(section.get("start"))
-                if isinstance(section, dict)
-                else None
+        # Page order, and the shorter of two sections that start on the same page
+        # first, so the overlap rule below keeps the finer section of a run.
+        # Entries without a usable page number sort last and are dropped below.
+        def _page_order(section: Any) -> tuple:
+            if not isinstance(section, dict):
+                return (last_page + 1, 0)
+            start = _as_page_number(section.get("start"))
+            end = _as_page_number(section.get("end"))
+            return (
+                start if start is not None else last_page + 1,
+                end if end is not None else 0,
             )
-            return start if start is not None else last_page + 1
 
-        sections = sorted(sections, key=_start_page)
+        sections = sorted(sections, key=_page_order)
     detected = []
     covered_through = 0
     for section in sections:
@@ -116,8 +120,11 @@ def normalize_detected_sections(
         end = _as_page_number(section.get("end"))
         if start is None or end is None or start > end or end > last_page:
             continue
-        if start <= covered_through:
+        if end <= covered_through:
             continue
+        # A section that shares pages with the one kept before it keeps only its
+        # pages after that one, so no page carries two labels.
+        start = max(start, covered_through + 1)
         raw_type = section.get("type")
         if not isinstance(raw_type, str):
             continue

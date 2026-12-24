@@ -147,17 +147,37 @@ class TestSectionsAreAPageMapOfTheDocument:
     """Sections come back in page order and never overlap, so a reply can name at
     most one label per page however many entries the model writes."""
 
-    def test_repeated_and_overlapping_sections_are_dropped(self):
+    def test_a_page_already_labelled_gets_no_second_label(self):
         reply = [
             {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
             {"start": 1, "end": 1, "type": "Page-one-text-part-2"},
-            {"start": 1, "end": 3, "type": "Overlaps"},
             {"start": 2, "end": 2, "type": "Letter"},
-            {"start": 2, "end": 3, "type": "Overlaps-too"},
+            {"start": 2, "end": 2, "type": "Letter-again"},
         ]
         assert normalize_detected_sections(reply, page_count=3) == [
             {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
             {"start": 2, "end": 2, "type": "Letter"},
+        ]
+
+    def test_a_shared_boundary_page_keeps_the_later_pages_labelled(self):
+        reply = [
+            {"start": 1, "end": 3, "type": "A"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=5) == [
+            {"start": 1, "end": 3, "type": "A"},
+            {"start": 4, "end": 5, "type": "B"},
+        ]
+
+    def test_an_enclosing_entry_labels_only_the_pages_still_unlabelled(self):
+        reply = [
+            {"start": 1, "end": 5, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=5) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 5, "type": "Whole"},
         ]
 
     def test_out_of_order_sections_are_returned_in_page_order(self):

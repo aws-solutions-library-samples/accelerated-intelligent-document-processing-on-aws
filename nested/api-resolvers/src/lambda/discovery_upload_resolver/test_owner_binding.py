@@ -195,7 +195,10 @@ class TestAutoDetectReadsOnlyTheCallersOwnUpload:
     def test_a_key_outside_the_callers_area_is_refused_before_any_read(
         self, index, detector, key, groups
     ):
-        with pytest.raises((index.ResourceAccessDenied, ValueError)):
+        with pytest.raises(
+            (index.ResourceAccessDenied, ValueError),
+            match="must name one of your own discovery uploads|not a canonical relative path",
+        ):
             _detect(index, key, groups=groups)
         detector.assert_not_called()
 
@@ -269,7 +272,10 @@ class TestAPrefixJobNamesAFolderTheCallerMayRead:
     def test_a_discovery_prefix_outside_the_callers_area_starts_nothing(
         self, index, prefix, groups
     ):
-        with pytest.raises((index.ResourceAccessDenied, ValueError)):
+        with pytest.raises(
+            (index.ResourceAccessDenied, ValueError),
+            match="must name one of your own discovery uploads|not a canonical relative path",
+        ):
             _start(index, DISCOVERY_BUCKET, prefix, groups=groups)
         index.sfn_client.start_execution.assert_not_called()
 
@@ -309,6 +315,32 @@ class TestAPrefixJobNamesAFolderTheCallerMayRead:
                 None,
             )
         clear.assert_not_called()
+
+    def test_a_refused_prefix_records_no_job(self, index, monkeypatch):
+        table = mock.MagicMock()
+        monkeypatch.setenv("DISCOVERY_TRACKING_TABLE", "jobs")
+        monkeypatch.setattr(index.dynamodb, "Table", lambda name: table)
+        with pytest.raises(index.ResourceAccessDenied):
+            _start(index, DISCOVERY_BUCKET, f"discovery-uploads/{OTHER_SUB}/")
+        table.put_item.assert_not_called()
+
+    def test_a_zip_start_naming_a_bucket_still_needs_the_callers_zip_key(self, index):
+        """With zipFileName the bucket argument is ignored and the key rule decides."""
+        with pytest.raises(ValueError, match="uploadMultiDocDiscoveryZip"):
+            index.handler(
+                _event(
+                    "startMultiDocDiscovery",
+                    {
+                        "configVersion": "staging",
+                        "s3Bucket": INPUT_BUCKET,
+                        "s3Prefix": f"multi-doc-discovery/uploads/{OTHER_SUB}/"
+                        "0b1c2d3e-0000-0000-0000-000000000000/docs.zip",
+                        "zipFileName": "docs.zip",
+                    },
+                ),
+                None,
+            )
+        index.sfn_client.start_execution.assert_not_called()
 
     def test_an_input_bucket_folder_still_runs_for_an_unscoped_caller(self, index):
         assert _start(index, INPUT_BUCKET, "lending/2026/")["status"] == "QUEUED"

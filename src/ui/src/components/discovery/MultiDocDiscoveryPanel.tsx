@@ -862,7 +862,7 @@ const MultiDocDiscoveryPanel = () => {
                   placeholder="Select a bucket"
                 />
               </FormField>
-              <FormField label="S3 Prefix" description="Folder prefix containing documents">
+              <FormField label="S3 Prefix" description="Folder prefix containing documents. In the Discovery bucket, only a folder of your own uploads.">
                 <Input value={s3Prefix} onChange={({ detail }) => setS3Prefix(detail.value)} placeholder="documents/my-collection/" />
               </FormField>
             </ColumnLayout>

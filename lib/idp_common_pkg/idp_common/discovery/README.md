@@ -98,9 +98,10 @@ the PDF's page count when pypdfium2 can read it (otherwise within
 `MAX_AUTO_DETECT_PAGE`). `type` is reduced to letters, digits, hyphens and
 underscores (`sanitize_class_name`) and cut to 64 characters. Any other key is
 dropped, and a section with no usable page range or label is dropped whole.
-Sections are returned in page order and never overlap: one that starts on or
-before the last page of the section kept before it is dropped, so a reply names
-at most one label per page, and never more than `MAX_AUTO_DETECTED_SECTIONS`. A custom
+Sections are returned in page order and never overlap: one that shares pages with
+the section kept before it keeps only its later pages, and one with no later page
+is dropped, so a reply names at most one label per page, and never more than
+`MAX_AUTO_DETECTED_SECTIONS`. A custom
 `auto_split.user_prompt` therefore changes how sections are found, not what shape
 the answer takes.
 

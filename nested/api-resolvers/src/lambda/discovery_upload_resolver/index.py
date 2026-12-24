@@ -1179,14 +1179,14 @@ def _sanitized_zip_name(file_name):
 
 
 def _verified_upload_sub(event):
-    """The caller's verified ``sub`` for a zip key, or a refusal.
+    """The caller's verified ``sub`` for a discovery upload key, or a refusal.
 
-    An upload key is bound to its uploader, so a request whose claims carry no
-    usable ``sub`` gets no key and starts nothing.
+    Every upload key is bound to its uploader, so a request whose claims carry no
+    usable ``sub`` gets no key, reads no upload back and starts nothing.
     """
     caller_sub = _caller_sub(event)
     if not _SUB_PATTERN.fullmatch(caller_sub):
-        logger.warning("Refusing multi-document zip request: the caller has no verified sub")
+        logger.warning("Refusing discovery request: the caller has no verified sub")
         raise PermissionError("Unauthorized: your identity could not be verified")
     return caller_sub
 

@@ -866,9 +866,13 @@ for a prompt, 200 for other values and 10 example values per field. String value
 the field names in `required` must keep matching the properties, so those are saved
 as discovered. Classes you wrote yourself are not changed. Multi-document
 discovery's agent views only documents in the cluster it is analysing, and at most
-the configured `max_sample_size` of them, and for a user with a configuration-profile
-scope it reads only the discovery bucket or an Input-bucket prefix that a
-configuration prefix mapping places inside that scope.
+the configured `max_sample_size` of them. A folder (S3 path) job must name a
+prefix, never a whole bucket. In the discovery bucket it reads only a folder of
+your own uploads, for every user, Admins included: a prefix starting with
+`discovery-uploads/<your Cognito sub>/` or
+`multi-doc-discovery/uploads/<your Cognito sub>/`. For a user with a
+configuration-profile scope, the other buckets are limited to an Input-bucket
+prefix that a configuration prefix mapping places inside that scope.
 
 **Monitoring Progress:**
 - Progress messages refreshed by 10-second polling (e.g., "Analyzing document structure with AI...", "Saving to configuration..."); GraphQL subscriptions are not used
