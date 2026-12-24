@@ -590,7 +590,7 @@ nothing, while a finding has no disposition. The export does not carry the task 
 used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
 not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
-### M. Terraform with CloudFormation denied (one deployment of the `VERSION` module)
+### M. Terraform with CloudFormation denied (the `VERSION` standard and headless modules, one deployment each)
 
 docs/terraform.md says the module deploys where every `cloudformation:` action is
 denied, once the label stack is off. This tier checks that against the release's own
@@ -629,9 +629,31 @@ the deny is empty, no CloudFormation stack is named after the deployment,
 runner runs SUCCEEDED), and CloudTrail holds no CloudFormation or Cloud Control event by
 any denied session or by a role named after the deployment, refused or not, with the
 runner's roles shown to be covered. Record the `CloudTrail:`, `Extension:`, `Runner`
-and `Runner roles in CloudTrail:` lines from `summary.txt`. On GitLab it also
-runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
-see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+and `Runner roles in CloudTrail:` lines from `summary.txt`.
+
+**Run it a second time with the headless module.** Every release publishes
+`idp-terraform-headless-<VERSION>.zip` beside the standard module (its pointer is
+`<prefix>/terraform/idp-terraform-headless-latest.json`), and this run is the only
+apply test it gets:
+
+```bash
+make stacktest-terraform-no-cloudformation \
+    MODULE_URL=<VERSION headless module zip url> \
+    STACK_NAME=nocfnhN REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [DEPLOY_ROLE_ARN=<role your session may assume>]
+```
+
+The driver reads the variant from the URL and runs the deploy, re-plan, label check,
+document and CloudTrail phases, then the teardown; it leaves out the extension and
+runner phases and `cli-process`, because the headless module has no web UI, Cognito or
+feature platform (and so no Parameter Store host contract for `idp-cli --stack-name`),
+and it refuses `EnableFeaturePlatform=true` in `PARAMETERS`. **Pass:** exit
+0, `result.json` status `PASS` with `variant` `headless`, an empty re-plan, a SUCCEEDED
+document and a clean CloudTrail line. Record it as its own row of tier M. An upgrade of
+the headless module from the previous release is not tested: tier K refuses a headless
+pair. On GitLab the standard module's run (not the headless one) also runs on the weekly
+Terraform no-CloudFormation schedule, while that schedule is active; see
+`scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 ### N. In-place upgrade `PREV → VERSION` with an extension installed (scripted, before the publish)
 

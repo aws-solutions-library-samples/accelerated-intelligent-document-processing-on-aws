@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MODULE = (
     "https://s3.us-west-2.amazonaws.com/b/p/0.6.19/terraform/idp-terraform-0.6.19.zip"
 )
+HEADLESS_MODULE = MODULE.replace("idp-terraform-0", "idp-terraform-headless-0")
 STACK = "nocfn1"
 CREDS = {
     "AccessKeyId": "ASIASCOPEDKEYEXAMPLE",
@@ -702,6 +703,23 @@ def test_the_deploy_runs_without_the_label_under_the_denied_session(tmp_path):
     assert CREDS["SecretAccessKey"] not in (tmp_path / "context.json").read_text()
 
 
+def test_the_headless_deploy_passes_only_the_callers_parameters(tmp_path):
+    """The headless module has no feature platform: nothing is added, and with no
+    parameters of the caller's no --parameters is passed at all."""
+    run = _Deploying(_settings(tmp_path, module_url=HEADLESS_MODULE))
+    run.phase_deploy()
+    assert run.args[:3] == ["deploy", "--terraform", "--terraform-no-label"]
+    assert run.args[run.args.index("--terraform-module-url") + 1] == HEADLESS_MODULE
+    assert "--parameters" not in run.args
+    run = _Deploying(
+        _settings(
+            tmp_path, module_url=HEADLESS_MODULE, parameters="PermissionsBoundaryArn=b"
+        )
+    )
+    run.phase_deploy()
+    assert run.args[run.args.index("--parameters") + 1] == "PermissionsBoundaryArn=b"
+
+
 def test_a_probe_that_fails_stops_the_deploy_before_anything_is_created(tmp_path):
     run = _Deploying(_settings(tmp_path))
 
@@ -825,6 +843,30 @@ def test_the_check_waits_for_every_witness_then_judges_the_whole_window(
     assert (tmp_path / "cloudtrail-events.json").is_file()
 
 
+def test_a_headless_check_has_no_runner_to_cover(monkeypatch, tmp_path):
+    """A headless host has no runner, so the runner coverage is not asked for; the
+    rest of the check is the same."""
+    monkeypatch.setattr(nocfn, "time", _Clock())
+
+    class _HeadlessTrail(_Trail):
+        def runner_coverage(self):
+            raise AssertionError("a headless run has no runner")
+
+    run = _HeadlessTrail(
+        _settings(tmp_path, module_url=HEADLESS_MODULE), [MARKERS], ALL_WITNESSES
+    )
+    detail = run.phase_cloudtrail()
+    assert "headless: no runner" in detail
+    assert run.ctx["runnerCoverage"] == {}
+    run = _HeadlessTrail(
+        _settings(tmp_path, module_url=HEADLESS_MODULE),
+        [MARKERS],
+        [_event(name="CreateStack"), *ALL_WITNESSES],
+    )
+    with pytest.raises(nocfn.PhaseFailed, match="cloudformation:CreateStack"):
+        run.phase_cloudtrail()
+
+
 def test_an_offending_event_in_the_window_fails_the_check(monkeypatch, tmp_path):
     monkeypatch.setattr(nocfn, "time", _Clock())
     run = _Trail(
@@ -893,6 +935,26 @@ def test_the_phases_run_deploy_checks_then_teardown():
     assert order("extension-teardown") == order("destroy") - 1
 
 
+def test_a_headless_run_leaves_out_only_the_extension_phases():
+    headless = nocfn.phases_for(nocfn.HEADLESS)
+    assert nocfn.phases_for(None) == nocfn.PHASES
+    assert headless == tuple(p for p in nocfn.PHASES if p in headless)
+    assert set(nocfn.PHASES) - set(headless) == set(nocfn.FEATURE_PLATFORM_PHASES)
+    # The extension's phases, and the one that needs the feature platform's
+    # Parameter Store contract.
+    assert set(nocfn.FEATURE_PLATFORM_PHASES) == {
+        *nocfn.EXTENSION_PHASES,
+        "cli-process",
+    }
+    assert "cli-process" in nocfn.PHASES
+    for phase in ("deploy", "replan", "no-label", "process", "cloudtrail"):
+        assert phase in headless
+    assert headless[-3:] == ("destroy", "sweep", "leftover-check")
+    assert all(p.startswith(("extension-", "runner-")) for p in nocfn.EXTENSION_PHASES)
+    assert nocfn.module_variant(HEADLESS_MODULE) == nocfn.HEADLESS
+    assert nocfn.module_variant(MODULE) is None
+
+
 class _Scripted(nocfn.Run):
     def __init__(self, settings, fail=None):
         super().__init__(settings)
@@ -938,6 +1000,26 @@ def test_a_failed_phase_still_destroys_and_sweeps(tmp_path, phase):
     assert run.execute() == 1
     assert run.calls[run.calls.index(phase) + 1 :] == list(nocfn.TEARDOWN_PHASES)
     assert json.loads((tmp_path / "result.json").read_text())["status"] == "FAIL"
+
+
+def test_a_clean_headless_run_executes_its_phases_in_order(tmp_path):
+    run = _Scripted(_settings(tmp_path, module_url=HEADLESS_MODULE))
+    assert run.execute() == 0
+    assert run.calls == list(nocfn.phases_for(nocfn.HEADLESS))
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["status"] == "PASS" and result["variant"] == "headless"
+    assert "(headless)" in (tmp_path / "summary.txt").read_text()
+
+
+@pytest.mark.parametrize("phase", ["deploy", "replan", "process", "cloudtrail"])
+def test_a_failed_headless_phase_still_destroys_and_sweeps(tmp_path, phase):
+    run = _Scripted(_settings(tmp_path, module_url=HEADLESS_MODULE), fail=phase)
+    assert run.execute() == 1
+    assert run.calls[run.calls.index(phase) + 1 :] == [
+        "destroy",
+        "sweep",
+        "leftover-check",
+    ]
 
 
 def test_a_preflight_failure_runs_no_teardown(tmp_path):
@@ -1017,6 +1099,45 @@ def test_every_flag_reaches_the_settings(tmp_path):
 def test_unusable_arguments_are_refused(tmp_path, extra):
     with pytest.raises(SystemExit):
         _parse(tmp_path, *extra)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # A headless run has no extension phase to stop after.
+        ["--stop-after", "extension-deploy"],
+        ["--stop-after", "runner-install"],
+        ["--parameters", "EnableFeaturePlatform=true"],
+    ],
+)
+def test_unusable_headless_arguments_are_refused(tmp_path, extra):
+    with pytest.raises(SystemExit):
+        nocfn.parse_args(
+            [
+                "--module-url",
+                HEADLESS_MODULE,
+                "--terraform-bin",
+                str(tmp_path / "terraform"),
+                *extra,
+            ]
+        )
+
+
+def test_a_headless_run_takes_the_parameters_a_standard_run_refuses(tmp_path):
+    settings = nocfn.parse_args(
+        [
+            "--module-url",
+            HEADLESS_MODULE,
+            "--terraform-bin",
+            str(tmp_path / "terraform"),
+            "--parameters",
+            "EnableFeaturePlatform=false",
+            "--stop-after",
+            "process",
+        ]
+    )
+    assert settings.parameters == "EnableFeaturePlatform=false"
+    assert settings.stop_after == "process"
 
 
 # -- the Makefile target ----------------------------------------------------------
@@ -1196,11 +1317,31 @@ def test_the_real_preflight_refuses_without_cloudtrail_access(tmp_path):
     assert not run.preflight_passed
 
 
-def test_the_real_preflight_refuses_a_module_variant(tmp_path):
+def test_the_real_preflight_refuses_the_govcloud_variant(tmp_path):
     settings = _parse(tmp_path, "--stack-name", STACK)
-    settings.module_url = MODULE.replace("idp-terraform-0", "idp-terraform-headless-0")
+    settings.module_url = MODULE.replace("idp-terraform-0", "idp-terraform-govcloud-0")
     run = _Preflight(settings, _clients(SESSION_ARN))
-    with pytest.raises(nocfn.PhaseFailed, match="headless variant"):
+    with pytest.raises(nocfn.PhaseFailed, match="govcloud variant"):
+        run.phase_preflight()
+
+
+def test_the_real_preflight_takes_the_headless_variant(tmp_path):
+    settings = _parse(tmp_path, "--stack-name", STACK)
+    settings.module_url = HEADLESS_MODULE
+    run = _Preflight(settings, _clients(SESSION_ARN))
+    run.phase_preflight()
+    assert run.preflight_passed and run.ctx["variant"] == "headless"
+
+
+def test_a_resumed_run_refuses_another_variant(tmp_path):
+    """A work directory's run of one variant cannot be resumed with the other's
+    module: the deployment is the one the first run made."""
+    settings = _parse(tmp_path, "--stack-name", STACK)
+    run = _Preflight(settings, _clients(SESSION_ARN))
+    run.phase_preflight()
+    assert run.ctx["variant"] is None
+    settings.module_url = HEADLESS_MODULE
+    with pytest.raises(nocfn.PhaseFailed, match="headless variant here but standard"):
         run.phase_preflight()
 
 
@@ -1267,6 +1408,19 @@ def test_the_host_is_deployed_with_the_feature_platform_and_its_runner():
         nocfn.host_parameters("EnableExtensionTerraformRunner=false")
     with pytest.raises(ValueError, match="not K=V"):
         nocfn.parse_parameters("PermissionsBoundaryArn")
+
+
+def test_the_headless_host_gets_the_callers_parameters_alone():
+    assert nocfn.host_parameters(None, nocfn.HEADLESS) == ""
+    assert nocfn.host_parameters("PermissionsBoundaryArn=arn:b", "headless") == (
+        "PermissionsBoundaryArn=arn:b"
+    )
+    # Saying the feature platform is off is harmless; asking for it is refused.
+    assert nocfn.host_parameters("EnableFeaturePlatform=false", "headless") == (
+        "EnableFeaturePlatform=false"
+    )
+    with pytest.raises(ValueError, match="no feature platform"):
+        nocfn.host_parameters("EnableFeaturePlatform=true", "headless")
 
 
 def test_a_list_value_stays_one_parameter():
