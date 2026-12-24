@@ -73,6 +73,9 @@ describe('structure edits', () => {
     expect(findClassSchema(CONFIG, 'invoice')).toBe(INVOICE);
     expect(findClassSchema(CONFIG, 'Receipt')).toBeNull();
     expect(findClassSchema(null, 'Invoice')).toBeNull();
+    // A class whose fields cannot be read (pre-migration attributes, allOf) is not offered.
+    expect(findClassSchema({ classes: [{ name: 'Invoice', attributes: [{ name: 'Total' }] }] }, 'Invoice')).toBeNull();
+    expect(findClassSchema({ classes: [{ $id: 'Invoice', allOf: [{ properties: { A: {} } }] }] }, 'Invoice')).toBeNull();
   });
 
   it('resolves the schema at a value path through $ref', () => {

@@ -245,8 +245,11 @@ describe('SectionEditor structure edits', () => {
     ]);
   });
 
-  it('says why the controls are missing when the class schema cannot be read', async () => {
-    await setup({ mergedConfig: undefined });
+  it.each([
+    ['no configuration', undefined],
+    ['a class whose fields are not readable', { classes: [{ name: 'Invoice', attributes: [{ name: 'InvoiceNumber' }] }] }],
+  ])('says why the controls are missing when the class schema cannot be read (%s)', async (_case, mergedConfig) => {
+    await setup({ mergedConfig });
     expect(button('Add an item to LineItems')).toBeUndefined();
     expect(document.body.textContent).toContain(
       'Add item, the remove buttons and Add field need the Invoice schema, which is not available here',

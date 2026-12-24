@@ -329,7 +329,7 @@ const messages = defineMessages<{
   structureNoSchema: {
     id: 'editScreen.sectionEditor.structureNoSchema',
     defaultMessage:
-      'Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class.',
+      'Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.',
     description:
       "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it.",
   },
@@ -677,16 +677,14 @@ const SectionEditor = ({
     () => (structureEdits ? findClassSchema(mergedConfig ?? null, documentClassType ?? null) : null),
     [structureEdits, mergedConfig, documentClassType],
   );
-  /*
-   * Not while real values are shown: those edits live outside the working copy until
-   * they are turned back into tokens, and the structure edits act on the working copy.
-   */
   // What Add item, Add field and the null fill made since the section was loaded or
   // saved, so the save gives typed text in them its schema type (coerceFilledValues).
   const createdPaths = useRef<ValuePath[]>([]);
   const latestData = useRef(localData);
   latestData.current = localData;
   const structureEditing = useMemo<StructureEditing | null>(() => {
+    // Not while real values are shown: those edits live outside the working copy until
+    // they are turned back into tokens, and the structure edits act on the working copy.
     if (!classSchema || isReadOnly || protectedValues.shown) return null;
     const apply = (change: (data: Record<string, unknown>) => Record<string, unknown>, created?: ValuePath) => {
       const current = latestData.current;

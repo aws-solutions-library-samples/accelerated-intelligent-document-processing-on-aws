@@ -8784,8 +8784,8 @@
     "sourceHash": "6b67ebcbdc7b8ef4"
   },
   "editScreen.sectionEditor.structureNoSchema": {
-    "message": "항목 추가, 제거 버튼, 필드 추가에는 {documentClass} 스키마가 필요하지만 여기서는 사용할 수 없습니다. 이 레이블을 작성할 때 사용한 구성이 아직 로드 중이거나, 읽을 수 있는 구성이 아니거나, 이 클래스를 정의하지 않습니다.",
-    "sourceHash": "11019537a8f88a6c"
+    "message": "항목 추가, 제거 버튼, 필드 추가에는 {documentClass} 스키마가 필요하지만 여기서는 사용할 수 없습니다. 이 레이블을 작성할 때 사용한 구성이 아직 로드 중이거나, 읽을 수 있는 구성이 아니거나, 이 클래스를 이 컨트롤이 읽을 수 있는 형식으로 정의하지 않습니다.",
+    "sourceHash": "4e7f5242e29ae61c"
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "저장하지 않은 정답 데이터 변경 사항이 있습니다. 변경 사항을 취소하고 섹션을 전환하시겠습니까?",

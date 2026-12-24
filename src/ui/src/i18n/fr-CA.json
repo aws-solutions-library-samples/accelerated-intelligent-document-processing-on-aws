@@ -8784,8 +8784,8 @@
     "sourceHash": "6b67ebcbdc7b8ef4"
   },
   "editScreen.sectionEditor.structureNoSchema": {
-    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe.",
-    "sourceHash": "11019537a8f88a6c"
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe sous une forme que ces commandes peuvent lire.",
+    "sourceHash": "4e7f5242e29ae61c"
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "Vous avez des modifications de vérité terrain non enregistrées. Voulez-vous les abandonner et changer de section?",

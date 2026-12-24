@@ -1246,15 +1246,17 @@ The schema's bounds apply: **Add item** is unavailable once a list holds its
 `maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
 and **Process Changes** also refuse labels that break the schema's list sizes or
 required fields, which the **JSON Editor** tab can still do, and name each problem;
-problems the labels already had when you opened them do not block a save. The controls
-are hidden while a **Show Fields** filter is on (a note under the filter says so),
-because an item added there would be hidden as it is added, and while real values of a
-tokenized document are shown. They need the section's class schema, so where the
-configuration the labels were written under cannot be read (it is still loading, it is
-not one your account may read, or it does not define the class) a note says so and
-they are not offered. A section whose extraction returned no fields still
-offers **Add field** (or **Add its fields**), so its labels can be written from the
-schema.
+problems the labels already had when you opened them do not block a save.
+
+The controls are hidden in three cases, and in the first and last a note says why. While a **Show Fields**
+filter is on, because an item added there would be hidden as it is added; a document
+with confidence alerts opens filtered to them, so choose **All fields** to add or
+remove items. While real values of a tokenized document are shown. And where the
+section's class schema cannot be read: the configuration the labels were written under
+is still loading, is not one your account may read, or does not define the class in a
+form the controls can read, such as a class from before the JSON Schema configuration
+format. A section whose extraction returned no fields still offers **Add field** (or
+**Add its fields**), so its labels can be written from the schema.
 
 The changes are saved like any other edit: **Save** keeps them in the draft and
 **Process Changes** writes them as reviewed ground truth, with each changed value in the

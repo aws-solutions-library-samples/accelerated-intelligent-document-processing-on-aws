@@ -32,17 +32,21 @@ import { configClassName } from './config-class-options';
 type Json = Record<string, unknown>;
 export type ValuePath = (string | number)[];
 
-/** The class schema of `documentClass` in the configuration, or null. */
+/** The class schema of `documentClass` in the configuration, or null where there is none whose fields can be read. */
 export const findClassSchema = (mergedConfig: Json | null | undefined, documentClass: string | null | undefined): Json | null => {
   if (!mergedConfig || !documentClass) return null;
   const classes = mergedConfig.classes;
   if (!Array.isArray(classes)) return null;
   const nameOf = configClassName;
   const objects = classes.filter((c): c is Json => !!c && typeof c === 'object');
-  const exact = objects.find((c) => nameOf(c) === documentClass);
-  if (exact) return exact;
   const lower = documentClass.toLowerCase();
-  return objects.find((c) => nameOf(c).toLowerCase() === lower) ?? null;
+  const found = objects.find((c) => nameOf(c) === documentClass) ?? objects.find((c) => nameOf(c).toLowerCase() === lower) ?? null;
+  // Only a class whose fields these helpers can read: a pre-migration class (fields
+  // under `attributes`) or one built with `allOf` would offer no control anywhere, so
+  // it is reported as unavailable instead, which the editor explains.
+  if (!found) return null;
+  const props = resolve(found, found).properties;
+  return props && typeof props === 'object' && !Array.isArray(props) && Object.keys(props).length > 0 ? found : null;
 };
 
 const typesOf = (node: Json): string[] => {
