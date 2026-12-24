@@ -1049,3 +1049,110 @@ class TestMigrateLocalState:
         assert not (directory / "backend.tf").exists()
         assert any("not moved into S3" in n for n in result.notes)
         assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
+
+    def test_a_resource_with_no_instances_is_not_expected_in_the_bucket(
+        self, monkeypatch, tmp_path, aws
+    ):
+        """`state list` reports nothing for a resource the state records with an
+        empty ``instances`` list, so the migration check must not expect a bare
+        address for it."""
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        state = json.loads(json.dumps(LOCAL_STATE))
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_sqs_queue",
+                "name": "gone",
+                "instances": [],
+            }
+        )
+        (directory / "terraform.tfstate").write_text(json.dumps(state))
+        result, commands = self._migrate(monkeypatch, directory)
+        assert result.operation == "UPDATE"
+        assert MIGRATE in commands
+        assert not (directory / "terraform.tfstate").exists()
+        assert any(
+            "moved the local state (4 resource instances)" in n for n in result.notes
+        )
+
+
+class TestPlanOnlyCreatesNoAwsResource:
+    """A plan-only run (``upgrade check --terraform-dir``, ``deploy --terraform
+    --terraform-plan-only``) reads an S3 backend where it is and never creates
+    the state bucket, the lock table, or a setting either lacks."""
+
+    def test_a_new_directory_is_refused_without_creating_the_backend(
+        self, monkeypatch, tmp_path, aws
+    ):
+        directory = tmp_path / "mistyped"
+        with pytest.raises(IDPConfigurationError, match="creates no AWS resources"):
+            _deploy(monkeypatch, directory, plan_only=True)
+        assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
+        assert (
+            boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"]
+            == []
+        )
+        assert not directory.exists() or not any(directory.iterdir())
+
+    def test_a_bucket_without_its_lock_table_is_refused_without_creating_it(
+        self, monkeypatch, tmp_path, aws
+    ):
+        boto3.client("s3", region_name=REGION).create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        with pytest.raises(IDPConfigurationError, match="state lock table"):
+            _deploy(monkeypatch, tmp_path / "d", plan_only=True)
+        assert (
+            boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"]
+            == []
+        )
+
+    def test_an_existing_backend_is_planned_against_with_reads_only(
+        self, monkeypatch, tmp_path, aws
+    ):
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        s3.put_object(Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate", Body=b"{}")
+        ddb = boto3.client("dynamodb", region_name=REGION)
+        ddb.create_table(
+            TableName=f"idp-tf-lock-{STACK}",
+            AttributeDefinitions=[{"AttributeName": "LockID", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "LockID", "KeyType": "HASH"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        result, commands = _deploy(monkeypatch, tmp_path / "d", plan_only=True)
+        assert result.operation == "PLAN" and result.planned_operation == "UPDATE"
+        assert ["apply", "-input=false", tf.PLAN_FILE] not in commands
+        # The bucket lacked every protective setting; a plan-only run adds none.
+        assert s3.get_bucket_versioning(Bucket=BUCKET).get("Status") is None
+        with pytest.raises(ClientError):
+            s3.get_bucket_policy(Bucket=BUCKET)
+
+    def test_ensure_without_create_makes_read_calls_only(self, aws):
+        # A bare bucket and table: a deploy would add every protective setting.
+        boto3.client("s3", region_name=REGION).create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        boto3.client("dynamodb", region_name=REGION).create_table(
+            TableName=f"idp-tf-lock-{STACK}",
+            AttributeDefinitions=[{"AttributeName": "LockID", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "LockID", "KeyType": "HASH"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        s3, s3_calls = _recording("s3")
+        ddb, ddb_calls = _recording("dynamodb")
+        backend = tf.ensure_state_backend(
+            REGION,
+            STACK,
+            s3=s3,
+            dynamodb=ddb,
+            sts=boto3.client("sts", REGION),
+            create=False,
+        )
+        assert backend["bucket"] == BUCKET and backend["state_exists"] is False
+        assert not [c for c in s3_calls if c.startswith(("Create", "Put", "Delete"))]
+        assert not [c for c in ddb_calls if c.startswith(("Create", "Put", "Delete"))]

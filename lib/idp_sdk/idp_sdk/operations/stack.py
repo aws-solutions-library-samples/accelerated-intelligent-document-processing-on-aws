@@ -414,7 +414,10 @@ class StackOperation:
                 only), and stop before the apply: the state is put back as it was
                 (the adoption and any dependency rewrite the plan needed are
                 undone), nothing is applied, a local state is not moved into S3,
-                and the result's ``operation`` is ``"PLAN"`` with
+                no AWS resource is created (an S3 backend whose bucket or lock
+                table does not exist yet raises ``IDPConfigurationError`` before
+                anything is written), and the result's ``operation`` is
+                ``"PLAN"`` with
                 ``plan_summary``. The directory is left configured for the new
                 module, as after a refused deploy; the next deploy plans again.
 
@@ -497,13 +500,15 @@ class StackOperation:
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
-        # A plan-only run leaves a local state where it is, and creates no bucket
-        # for it.
-        backend = (
-            tf.ensure_state_backend(region, name)
-            if state_choice == tf.STATE_S3 and not (migrate and plan_only)
-            else None
-        )
+        # A plan-only run creates no AWS resources: it leaves a local state where
+        # it is, and plans against an S3 backend only when the bucket and the lock
+        # table already exist (a missing one is refused).
+        if state_choice != tf.STATE_S3 or (migrate and plan_only):
+            backend = None
+        elif plan_only:
+            backend = tf.ensure_state_backend(region, name, create=False)
+        else:
+            backend = tf.ensure_state_backend(region, name)
         if migrate and plan_only:
             notes.append(
                 f"the local {tf.LOCAL_STATE_FILE} is not moved into S3 by a plan-only "
