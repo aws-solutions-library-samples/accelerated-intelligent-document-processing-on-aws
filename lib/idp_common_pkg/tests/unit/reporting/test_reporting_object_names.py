@@ -29,6 +29,7 @@ import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_common.models import Document, Section
@@ -105,6 +106,16 @@ class TestNameEncodings:
         assert legacy_section_table_name(section_type) == (
             "document_sections_" + section_type.lower().replace("-", "_")
         )
+
+    def test_a_long_key_is_named_by_its_digest_and_stays_injective(self):
+        first = "가" * 300 + ".pdf"
+        second = "가" * 299 + "나.pdf"
+        names = {encode_name_component(first), encode_name_component(second)}
+        assert len(names) == 2
+        for name in names:
+            assert name.startswith("~h")
+            assert len(name) < 100
+        assert not encode_name_component("가" * 10).startswith("~h")
 
     def test_the_alternate_table_name_differs_per_class(self):
         assert alternate_section_table_name("w-2") != alternate_section_table_name(
@@ -212,9 +223,28 @@ class TestSectionObjects:
         assert _rows(s3, key) == [
             {"document_id": victim, "inference_result.name": "victim"}
         ]
-        assert "0 sections processed" in result["body"] or result["body"].startswith(
-            "No sections"
-        )
+        assert result["statusCode"] == 409
+        assert "1 not saved" in result["body"]
+
+    def test_an_object_that_cannot_be_read_is_not_replaced(self, aws):
+        s3, _ = aws
+        key = LEGACY_SECTION.format("acme~2FW2.pdf")
+        _legacy_object(s3, key, "someone-else.pdf")
+        saver = _saver(s3)
+        real_get = s3.get_object
+
+        def denied(**kwargs):
+            if kwargs["Key"] == key:
+                raise ClientError(
+                    {"Error": {"Code": "AccessDenied", "Message": "kms"}}, "GetObject"
+                )
+            return real_get(**kwargs)
+
+        with patch.object(s3, "get_object", side_effect=denied):
+            result = _save_sections(saver, _document("acme/W2.pdf"), "other")
+
+        assert result["statusCode"] == 409
+        assert _rows(s3, key)[0]["document_id"] == "someone-else.pdf"
 
     def test_the_same_documents_earlier_object_is_replaced_not_duplicated(self, aws):
         s3, _ = aws
@@ -260,6 +290,27 @@ class TestSectionObjects:
 
 
 class TestOtherObjects:
+    def test_the_same_executions_earlier_metering_object_is_replaced(self, aws):
+        s3, _ = aws
+        doc = _document("acme/W2.pdf")
+        doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run_1"
+        saver = _saver(s3)
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save_metering_data(doc)
+        (key,) = _keys(s3, "metering/")
+        prefix = key.rsplit("/", 1)[0]
+        legacy = f"{prefix}/acme_W2.pdf_exec_run_1_results.parquet"
+        s3.copy_object(
+            Bucket=BUCKET, Key=legacy, CopySource={"Bucket": BUCKET, "Key": key}
+        )
+        s3.delete_object(Bucket=BUCKET, Key=key)
+
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save_metering_data(doc)
+
+        assert _keys(s3, "metering/") == [key]
+
     def test_document_reviews_are_kept_apart_and_never_replaced(self, aws):
         s3, _ = aws
         victim = "acme~2FW2.pdf"

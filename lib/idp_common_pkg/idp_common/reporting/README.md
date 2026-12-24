@@ -656,20 +656,31 @@ mapping there is injective, so no two documents share an object:
   `~XX`, so classes that differ other than by case get distinct prefixes. Other
   classes keep their earlier prefix.
 - `legacy_section_table_name` is the earlier table name and cannot be injective,
-  because Athena table names hold only `a-z 0-9 _`. `_create_or_update_glue_table`
-  treats a table as the class's own only when its location's key path is the class's
-  prefix (the bucket may differ, and a trailing `/` is ignored); otherwise it uses
+  because Athena table names hold only `a-z 0-9 _`.
+  `_create_or_update_named_section_table` treats a table as the class's own only when
+  its location's key path is the class's prefix (the bucket may differ, and a trailing
+  `/` is ignored) and returns None otherwise; `_create_or_update_glue_table` then tries
   `alternate_section_table_name` (the legacy name plus 12 hex digits of a SHA-256 of
-  the lowercased class) and never repoints the other class's table.
+  the lowercased class). Neither ever repoints another class's table. A class whose
+  name holds one of the escaped characters therefore moves to the alternate table at
+  upgrade, and its earlier rows stay in the earlier one.
+- An encoded name longer than `MAX_ENCODED_NAME` (600) characters is replaced by `~h`
+  plus the SHA-256 of the value, which keeps the key under S3's 1,024-byte limit; each
+  non-ASCII byte takes three characters, so a long key in Korean reaches it. No escape
+  starts `~h`, so the two forms cannot meet.
 
 `_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
 the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
 replace an object that holds another document's rows. An object written by an earlier
 release has no such metadata, so its `document_id` column is read instead. When
 `legacy_key` (the name an earlier release used) differs from the new key and holds only
-this document's rows, it is deleted, so a reprocessed document is not counted twice.
-The sections, document-review and rule-validation writers pass a `legacy_key`; the
-evaluation and metering writers do not, because each run writes a new object there.
+this document's rows, it is deleted, so a reprocessed document is not counted twice
+(within one `date=` partition: a run with a new event time writes a new partition, as
+before). An object that exists but cannot be read (`ClientError` on `GetObject`) is
+treated as another document's. The sections, document-review and rule-validation
+writers pass a `legacy_key`, and so does the metering writer for an execution-named
+object, because a redelivery in the same hour replaces it; the evaluation writers and
+the time-named metering objects do not, because each run writes a new object there.
 
 This structure is designed to be compatible with AWS Glue and Amazon Athena for analytics. The document sections are partitioned by `section_type` (classification) as the first partition level, followed by a single date-based partition using the format `YYYY-MM-DD`. Each file is uniquely named with the document ID and section ID to avoid conflicts, and the document ID is included as a column in the Parquet data for filtering and analysis.
 

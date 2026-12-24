@@ -16,7 +16,11 @@ File names
     well as a leading ``.``, which Athena would otherwise treat as a hidden
     file. The output never contains ``_``, so ``_`` separates a name's parts
     unambiguously. A document id made only of the kept characters keeps the
-    file name earlier releases gave it.
+    file name earlier releases gave it. An encoding longer than
+    ``MAX_ENCODED_NAME`` characters, which a long key of non-ASCII characters
+    can reach (each such byte takes three), is replaced by ``~h`` and the
+    SHA-256 of the value, so the S3 key stays within S3's 1,024-byte limit.
+    No escape starts ``~h``, so the two forms cannot meet.
 
 Section prefixes
     :func:`section_type_prefix` lowercases the class (classes compare ignoring
@@ -55,6 +59,10 @@ _LEGACY_TABLE = re.compile(r"[/\\:*?\"<>|-]")
 
 SECTION_TABLE_PREFIX = "document_sections_"
 
+# The longest encoded file-name part kept as is. S3 keys are at most 1,024
+# bytes, and the rest of a reporting key takes well under 200.
+MAX_ENCODED_NAME = 600
+
 
 def _escape_bytes(char: str) -> str:
     return "".join(f"~{byte:02X}" for byte in char.encode("utf-8"))
@@ -68,7 +76,10 @@ def encode_name_component(value: str) -> str:
             out.append(char)
         else:
             out.append(_escape_bytes(char))
-    return "".join(out)
+    encoded = "".join(out)
+    if len(encoded) > MAX_ENCODED_NAME:
+        return "~h" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return encoded
 
 
 def legacy_document_name(document_id: str) -> str:

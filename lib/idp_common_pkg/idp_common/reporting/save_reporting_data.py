@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
@@ -50,10 +51,12 @@ logger = logging.getLogger(__name__)
 # S3 user metadata naming the document whose rows an object holds, as a
 # SHA-256 hex digest of the document id (metadata values must be ASCII).
 _OWNER_METADATA_KEY = "idp-document-id-sha256"
-# Returned by ``_stored_document_digest`` for a missing object, and for one
-# holding rows of more than one document. Neither is a hex digest.
+# Returned by ``_stored_document_digest`` for a missing object, for one
+# holding rows of more than one document, and for one that exists but cannot
+# be read. None is a hex digest.
 _ABSENT = "absent"
 _MIXED = "mixed"
+_UNREADABLE = "unreadable"
 
 
 def _document_digest(document_id: str) -> str:
@@ -171,7 +174,9 @@ class SaveReportingData:
         None when no document can be identified (an unreadable object, or no
         ``document_id`` column). An object this module wrote records the digest
         in its metadata; one written by an earlier release is read instead.
-        Rows of more than one document return ``_MIXED``.
+        Rows of more than one document return ``_MIXED``, and an object S3
+        refuses to return (for example one encrypted with a key this function
+        cannot use) returns ``_UNREADABLE``.
         """
         try:
             head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
@@ -189,12 +194,19 @@ class SaveReportingData:
             body = self.s3_client.get_object(Bucket=self.reporting_bucket, Key=s3_key)[
                 "Body"
             ].read()
+        except ClientError as error:
+            # The object exists but cannot be read, so whose rows it holds is
+            # unknown: treat it as another document's rather than replace it.
+            logger.warning(f"Could not read {s3_key} to check its document: {error}")
+            return _UNREADABLE
+        try:
             ids = (
                 pq.read_table(io.BytesIO(body), columns=["document_id"])
                 .column("document_id")
                 .to_pylist()
             )
         except Exception as error:
+            # Not Parquet with a document_id column: no document's rows to keep.
             logger.debug(f"Could not read document ids from {s3_key}: {error}")
             return None
         distinct = {value for value in ids if isinstance(value, str) and value}
@@ -1150,7 +1162,7 @@ class SaveReportingData:
             evaluation_date = datetime.datetime.now()
             date_partition = evaluation_date.strftime("%Y-%m-%d")
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
         escaped_doc_id = encode_name_component(document_id)
 
@@ -1514,7 +1526,7 @@ class SaveReportingData:
                 tzinfo=datetime.timezone.utc
             )
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
         escaped_doc_id = encode_name_component(document_id)
 
@@ -1654,16 +1666,26 @@ class SaveReportingData:
             # Keyed by execution when it is known, so the same execution's usage
             # written twice in one hour lands on one object, not two. Without an
             # execution, the write time keeps names unique as before.
+            # The name an earlier release gave the same execution's object is
+            # passed as ``legacy_key``, so a redelivery across an upgrade within
+            # the hour replaces it rather than adding a second copy.
+            hour_prefix = f"metering/date={date_partition}/hour={hour_partition}/"
             run_suffix = timestamp_str
+            legacy_key = None
             if document.workflow_execution_arn:
                 execution_name = document.workflow_execution_arn.rsplit(":", 1)[-1]
                 run_suffix = "exec_" + encode_name_component(execution_name)
-            metering_key = (
-                f"metering/date={date_partition}/hour={hour_partition}/"
-                f"{escaped_doc_id}_{run_suffix}_results.parquet"
-            )
+                legacy_key = (
+                    f"{hour_prefix}{legacy_document_name(document_id)}_exec_"
+                    f"{re.sub(r'[^A-Za-z0-9._-]', '_', execution_name)}_results.parquet"
+                )
+            metering_key = f"{hour_prefix}{escaped_doc_id}_{run_suffix}_results.parquet"
             self._save_records_as_parquet(
-                metering_records, metering_key, metering_schema, document_id=document_id
+                metering_records,
+                metering_key,
+                metering_schema,
+                document_id=document_id,
+                legacy_key=legacy_key,
             )
             logger.info(f"Saved {len(metering_records)} metering records")
         else:
@@ -1736,13 +1758,14 @@ class SaveReportingData:
             timestamp = current_time
             date_partition = current_time.strftime("%Y-%m-%d")
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
         escaped_doc_id = encode_name_component(document_id)
         legacy_doc_name = legacy_document_name(document_id)
 
         sections_processed = 0
         sections_with_errors = 0
+        sections_refused = 0
         total_records_saved = 0
         section_types_processed = set()  # Track unique section types
 
@@ -1927,6 +1950,7 @@ class SaveReportingData:
                     legacy_key=legacy_key,
                 ):
                     sections_with_errors += 1
+                    sections_refused += 1
                     continue
 
                 sections_processed += 1
@@ -1961,6 +1985,14 @@ class SaveReportingData:
             f"{sections_with_errors} sections had errors, "
             f"{total_records_saved} total records saved"
         )
+
+        if sections_refused:
+            return {
+                "statusCode": 409,
+                "body": f"Saved {sections_processed} document sections; "
+                f"{sections_refused} not saved because their objects hold "
+                f"another document's rows",
+            }
 
         if sections_processed == 0:
             return {
