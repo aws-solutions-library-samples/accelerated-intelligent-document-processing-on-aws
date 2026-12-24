@@ -824,6 +824,7 @@
         "idp_sdk/_core/remote_arm64_builder.py": 90.73,
         "idp_sdk/_core/reprocess.py": 100.0,
         "idp_sdk/_core/resolver_invoke.py": 100.0,
+        "idp_sdk/_core/run_request.py": 100.0,
         "idp_sdk/_core/s3_security.py": 100.0,
         "idp_sdk/_core/search_processor.py": 100.0,
         "idp_sdk/_core/stack.py": 99.8,
