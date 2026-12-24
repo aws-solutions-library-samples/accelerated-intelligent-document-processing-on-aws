@@ -423,6 +423,7 @@ def generate_configuration(
     host: str,
     permissions_boundary_arn: Optional[str] = None,
     runner: Optional[RunnerState] = None,
+    access_log_bucket: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The root configuration and commands for one action, for a pipeline of the
     customer's own: ``{"stackName", "files": [{"name", "content"}], "commands",
@@ -434,7 +435,8 @@ def generate_configuration(
     --terraform-state runner`` share one state. Without it the host knows no
     state location: ``backend.tf`` is a commented example, the CLI command keeps
     its state in its default directory, and ``backendNote`` says so. No command
-    holds a placeholder."""
+    holds a placeholder. ``access_log_bucket`` (the host's logging bucket) is set
+    on the module's bridge access-log variable when the module declares one."""
     check_action(action)
     location = module.location
     region = location.region
@@ -443,6 +445,7 @@ def generate_configuration(
         module.manifest,
         module_parameters(module, host, permissions_boundary_arn),
         stack_name,
+        access_log_bucket=access_log_bucket,
     )
     zip_url = module.module_url
     header = [
