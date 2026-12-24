@@ -794,8 +794,7 @@ def _annotator_group_members():
             response = cognito.list_users_in_group(**kwargs)
             for member in response.get("Users", []):
                 attributes = {
-                    a.get("Name"): a.get("Value")
-                    for a in member.get("Attributes", [])
+                    a.get("Name"): a.get("Value") for a in member.get("Attributes", [])
                 }
                 if attributes.get("sub"):
                     subs.add(attributes["sub"])
@@ -828,9 +827,7 @@ def _mark_annotator_members(users, items):
         # The sub when the row records one, since an address can be shared or
         # change; the email only for a row the sub back-fill has not reached.
         sub = item.get(USERS_TABLE_SUB_ATTRIBUTE)
-        member = (
-            sub in subs if sub else str(item.get("email", "")).lower() in emails
-        )
+        member = sub in subs if sub else str(item.get("email", "")).lower() in emails
         user["isAnnotator"] = item.get("persona") == "Annotator" or member
 
 

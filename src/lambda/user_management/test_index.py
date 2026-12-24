@@ -174,7 +174,9 @@ class TestUserResponseShape:
             patch.object(index, "sync_cognito_users_to_dynamodb"),
             patch.object(index, "_get_caller_identity", return_value=caller),
             patch.object(index, "sync_user_to_cognito"),
-            patch.object(index, "_annotator_group_members", return_value=(set(), set())),
+            patch.object(
+                index, "_annotator_group_members", return_value=(set(), set())
+            ),
         ):
             listed = index.list_users({})["users"][0]
             profile = index.get_my_profile({})
@@ -204,7 +206,10 @@ ADMIN_CALLER = {
 def _member(sub, email):
     return {
         "Username": sub,
-        "Attributes": [{"Name": "sub", "Value": sub}, {"Name": "email", "Value": email}],
+        "Attributes": [
+            {"Name": "sub", "Value": sub},
+            {"Name": "email", "Value": email},
+        ],
     }
 
 
