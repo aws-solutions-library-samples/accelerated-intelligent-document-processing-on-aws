@@ -1323,15 +1323,14 @@ Resources:
       KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
 
+  # Each schedule below DependsOn its ingestion resource, so a delete removes the
+  # schedule first and only then sends this resource's Delete, which stops the
+  # running jobs; the data source, which this resource names, is deleted last.
+  # The other way round, a schedule that fired after the drain started a job the
+  # data source's delete was refused for.
   StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsWebDataSource
-    # DependsOn is the delete-order lever: CFN deletes in reverse, so this
-    # ensures the EventBridge schedule is gone before the Delete handler
-    # tries to drain in-progress jobs (otherwise the schedule could fire a
-    # new job mid-drain).
-    DependsOn:
-      - WebDataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1340,8 +1339,6 @@ Resources:
   StartS3IngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsS3DataSource
-    DependsOn:
-      - S3DataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1351,6 +1348,9 @@ Resources:
   S3DataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsS3DataSource
+    # Deleted before StartS3IngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartS3IngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB S3 datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
@@ -1372,6 +1372,9 @@ Resources:
   WebDataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsWebDataSource
+    # Deleted before StartWebIngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartWebIngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB Web datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
