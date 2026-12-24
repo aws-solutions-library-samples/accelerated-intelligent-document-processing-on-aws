@@ -374,3 +374,57 @@ def test_the_bda_listing_sends_a_request_bedrock_accepts(monkeypatch):
     with stub:
         found = creator.list_all_blueprints_with_prefix(f"{PREFIX}-", strict=True)
     assert [bp["blueprintArn"] for bp in found] == [_bp("own-1")]
+
+
+class TestOrphanCleanupKeepsBlueprintsInUse:
+    """`cleanup_orphaned_blueprints` reads the BDA listing #3030 corrected, which
+    found no blueprint before; a blueprint another project uses is not an orphan."""
+
+    def _service(self, manager, monkeypatch, world):
+        from idp_common.blueprints import service as service_module
+
+        svc = service_module.BlueprintService.__new__(service_module.BlueprintService)
+        svc.dataAutomationProjectArn = ARN_A
+        svc.region = REGION
+        svc.backend = "bedrock-data-automation"
+        svc.blueprint_name_prefix = PREFIX
+        svc.config_manager = manager
+        svc.blueprint_creator = FakeCreator(world)
+        deleted: List[str] = []
+        svc.blueprint_creator.update_project_with_custom_configurations = (
+            lambda *a, **k: None
+        )
+        svc.blueprint_creator.delete_blueprint = lambda arn, version=None: (
+            deleted.append(arn) or True
+        )
+        monkeypatch.setattr(
+            profile_delete, "_service_for", lambda arn, region: FakeService(world, arn)
+        )
+        return svc, deleted
+
+    def test_a_blueprint_another_profiles_project_uses_is_kept(
+        self, stack, monkeypatch
+    ):
+        manager, _, world = stack
+        # Profile b links project B, which associates own-2; profile a's classes
+        # account for neither blueprint, so both read as orphans by name alone.
+        world.projects[ARN_B] = [_bp("own-2")]
+        manager.set_bda_project_arn("b", ARN_B)
+        svc, deleted = self._service(manager, monkeypatch, world)
+
+        result = svc.cleanup_orphaned_blueprints(version="a")
+
+        assert result["success"] is True, result
+        assert deleted == [_bp("own-1")]
+
+    def test_unreadable_use_deletes_nothing(self, stack, monkeypatch):
+        manager, _, world = stack
+        world.projects[ARN_B] = [_bp("own-2")]
+        world.unreadable.add(ARN_B)
+        manager.set_bda_project_arn("b", ARN_B)
+        svc, deleted = self._service(manager, monkeypatch, world)
+
+        result = svc.cleanup_orphaned_blueprints(version="a")
+
+        assert result["success"] is False
+        assert deleted == []

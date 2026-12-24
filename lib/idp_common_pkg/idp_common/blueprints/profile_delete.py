@@ -106,9 +106,27 @@ def _other_project_arns(manager: Any, project_arn: str) -> Set[str]:
             if arn and arn != project_arn:
                 others.add(str(arn))
         last_key = response.get("LastEvaluatedKey")
-        if not last_key:
+        # A page key is a dict; anything else ends the scan rather than looping.
+        if not isinstance(last_key, dict) or not last_key:
             return others
         scan_kwargs["ExclusiveStartKey"] = last_key
+
+
+def blueprints_in_use_elsewhere(
+    manager: Any,
+    project_arn: Optional[str],
+    *,
+    region: Optional[str] = None,
+    service_factory: Optional[Callable[[str], Any]] = None,
+) -> Set[str]:
+    """The blueprints a project other than ``project_arn`` associates: one a
+    profile links or this deployment records. Raises when any of them cannot be
+    read, so "cannot tell" never reads as "unused"."""
+    factory = service_factory or (lambda arn: _service_for(arn, region))
+    in_use: Set[str] = set()
+    for other in _other_project_arns(manager, project_arn or ""):
+        in_use.update(_blueprint_arns(factory(other), other))
+    return in_use
 
 
 def _plan(manager: Any, version: str, service_factory: Callable[[str], Any]) -> _Plan:
@@ -148,10 +166,9 @@ def _plan(manager: Any, version: str, service_factory: Callable[[str], Any]) -> 
     try:
         service = service_factory(arn)
         plan.blueprints = _blueprint_arns(service, arn)
-        in_use: Set[str] = set()
-        for other in _other_project_arns(manager, arn):
-            in_use.update(_blueprint_arns(service_factory(other), other))
-        plan.in_use_elsewhere = in_use
+        plan.in_use_elsewhere = blueprints_in_use_elsewhere(
+            manager, arn, service_factory=service_factory
+        )
     except Exception as e:  # noqa: BLE001 - fail closed: keep the blueprints
         logger.warning(
             f"Could not read which blueprints project {arn} or the other "

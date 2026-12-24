@@ -4297,10 +4297,16 @@ idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** Blueprints
-belonging to a *different* profile of the same stack are orphans as far as this command
-is concerned, so naming the wrong profile — or letting it fall back to the active one
-when you meant another — deletes live blueprints. There is no dry run.
+⚠️ **The profile decides what survives, and the scope is the whole account.** A
+blueprint that another project uses is kept: one a profile links (`BdaProjectArn`) or
+one this deployment created and still records. When which blueprints those projects use
+cannot be read, nothing is deleted and the command fails. A blueprint carrying the
+stack's prefix that no such project uses, and the named profile's classes do not account
+for, is deleted, so naming the wrong profile, or letting it fall back to the active one
+when you meant another, can still delete blueprints you wanted. There is no dry run.
+
+Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
+parameter the service rejects, and reported none.
 
 It prompts for confirmation and will not proceed on an empty answer; `--force` skips the
 prompt, which is what a script wants. `--mode` is not read. The command reports how many

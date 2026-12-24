@@ -3236,6 +3236,43 @@ class BlueprintService:
                 if is_orphaned:
                     orphaned_blueprints.append(blueprint)
 
+            # A blueprint another project associates is not an orphan, whatever the
+            # named profile's classes say: another profile's project, or one this
+            # deployment created and still tracks (#3030). The same rule the
+            # profile delete applies, read the same way; when it cannot be read,
+            # nothing is deleted. This listing found no BDA blueprint at all until
+            # #3030 corrected its parameter, so the rule arrives with it.
+            if orphaned_blueprints:
+                from idp_common.blueprints.profile_delete import (
+                    blueprints_in_use_elsewhere,
+                )
+
+                try:
+                    in_use = blueprints_in_use_elsewhere(
+                        self.config_manager,
+                        self.dataAutomationProjectArn,
+                        region=self.region,
+                    )
+                except Exception as e:  # noqa: BLE001 - fail closed
+                    logger.warning(
+                        f"Could not read which blueprints the other projects use: {e}"
+                    )
+                    return {
+                        "success": False,
+                        "message": (
+                            "Could not read which blueprints the other projects "
+                            "use, so no blueprint was deleted"
+                        ),
+                        "deleted_count": 0,
+                        "failed_count": 0,
+                        "details": [],
+                    }
+                orphaned_blueprints = [
+                    bp
+                    for bp in orphaned_blueprints
+                    if bp.get("blueprintArn") not in in_use
+                ]
+
             logger.info(
                 f"Found {len(orphaned_blueprints)} orphaned blueprints to delete"
             )

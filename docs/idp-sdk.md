@@ -2672,8 +2672,11 @@ as `bda_orphaned_blueprint_arns`.
 sync, with a direction that is not one. It deletes every blueprint carrying the stack's
 name prefix that the named profile's classes do not account for, **account-wide**, which
 is what makes it the only thing that can reach a blueprint no project-scoped read can
-see. Because the scope is the account and the survivors are decided by the profile you
-name, naming the wrong profile deletes live blueprints. It reports
+see. A blueprint that another project uses (one a profile links, or one this deployment
+created and still records) is kept, and when that cannot be read nothing is deleted and
+`success` is False. Because the scope is the account and the survivors are otherwise
+decided by the profile you name, naming the wrong profile can still delete blueprints you
+wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
 processes no classes. It returns `success=False` without deleting anything unless the
 profile **exists** — a name that is not a profile is refused, and so is having none at
