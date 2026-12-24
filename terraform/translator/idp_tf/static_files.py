@@ -470,6 +470,13 @@ locals {{
           Version = {hcl.string(version)}
           Iac     = "terraform"
           Purpose = {hcl.string(purpose)}
+          # CloudFormation performs no update when only parameter values or
+          # outputs change ("No updates are to be performed", which the aws
+          # provider reports as success). Without this the label would keep the
+          # values of its first apply, and a later deploy would read them back
+          # as the values in effect. A hash of both makes every such change a
+          # change to this resource.
+          Settings = md5(jsonencode([local.cfn_label_parameter_values, local.cfn_label_outputs]))
         }}
       }}
     }}

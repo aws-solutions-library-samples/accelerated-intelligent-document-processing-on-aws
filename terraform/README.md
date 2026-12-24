@@ -343,7 +343,12 @@ outputs plus `TerraformResourceDirectory` and `TerraformResourceDirectoryVersion
 template is passed by URL from the bridge bucket, because with its parameters and
 outputs it exceeds the 51,200 bytes CloudFormation accepts inline; the key carries a
 hash of the content, so a change is a new URL and Terraform updates the stack.
-`enable_cfn_stack_label = false` turns it off. The user-facing description is in
+CloudFormation performs no update when only parameter values or outputs change (it
+answers "No updates are to be performed", which the provider reports as success), so
+the handle's `Metadata.Settings` is an `md5` of the parameters and outputs: any change
+to either is a change to the resource, and the stack's parameters keep showing the
+values in effect, which `idp-cli deploy --terraform` reads back as the deployment's
+kept settings. `enable_cfn_stack_label = false` turns it off. The user-facing description is in
 [docs/terraform.md](../docs/terraform.md#the-read-only-label-stack).
 
 ### The resource directory
@@ -825,7 +830,11 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   updates, and a pool user's attributes, delivery mediums and message action, which are
   create-only. The second differs from CloudFormation in one case: CloudFormation
   replaces a user whose attributes change, Terraform leaves it. Both let an existing
-  pool be adopted with an `import {}` block instead of being replaced.
+  pool be adopted with an `import {}` block instead of being replaced. The OpenSearch
+  Serverless data access policy's `description` is kept for another reason: the
+  template sets none, the knowledge base's index custom resource writes one at run
+  time, and the provider cannot clear it, so a plan to remove it is an update the
+  service refuses, which would fail every apply after the first.
 - **`TERRAFORM_DIRECTORY_READERS`**, keyed by function logical ID. These functions walk
   the stack tree at run time through CloudFormation: `DataMartRollupFunction`, and
   `AgentCoreMCPHandlerFunction`, whose MCP batch tools read the stack's resources
