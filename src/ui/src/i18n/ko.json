@@ -9099,6 +9099,50 @@
     "message": "문서 편집",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.cloudformation.cliDescription": {
+    "message": "idp-feature-cli로 같은 작업을 수행하며, 이 호스트가 알고 있는 모든 값이 채워져 있습니다. 이 계정에서 IAM 역할을 포함하여 확장 기능을 만들 수 있는 AWS 자격 증명으로 실행하세요. 확장 기능 템플릿에 기본값이 없는 파라미터가 있으면 --parameters Name=value로 추가하세요. 그렇지 않으면 CloudFormation이 스택 생성을 거부합니다.",
+    "sourceHash": "0cc3bdca088119cb"
+  },
+  "featurePage.cloudformation.cliHeader": {
+    "message": "터미널에서",
+    "sourceHash": "1a41f9b71a0199dd"
+  },
+  "featurePage.cloudformation.close": {
+    "message": "닫기",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.cloudformation.consoleButton": {
+    "message": "{action, select, install {콘솔에서 스택 만들기} other {콘솔에서 스택 업데이트}}",
+    "sourceHash": "687c86ecc8648e9e"
+  },
+  "featurePage.cloudformation.consoleDescription": {
+    "message": "템플릿과 파라미터가 채워진 CloudFormation 콘솔을 새 탭에서 엽니다. 콘솔에서 검토한 뒤 확인하세요. 콘솔은 사용자 본인의 AWS 권한을 사용하며, 이 권한으로 IAM 역할을 포함하여 확장 기능이 만드는 모든 것을 만들 수 있어야 합니다.",
+    "sourceHash": "41718dfcf7bfa62e"
+  },
+  "featurePage.cloudformation.consoleHeader": {
+    "message": "CloudFormation 콘솔에서",
+    "sourceHash": "c820034ec5a0f894"
+  },
+  "featurePage.cloudformation.copyCliCommand": {
+    "message": "명령 복사",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.cloudformation.installButton": {
+    "message": "설치",
+    "sourceHash": "569ca49f4aaf7846"
+  },
+  "featurePage.cloudformation.installHelp": {
+    "message": "이 버튼을 누르면 확장 기능을 CloudFormation 스택으로 설치하는 방법을 보여 주는 대화 상자가 열립니다. 템플릿과 파라미터가 미리 채워진 CloudFormation 콘솔에서 설치하거나, 이 호스트가 명령을 제공하는 경우 터미널에서 명령으로 설치할 수 있습니다. 확장 기능은 스택이 배포되면 보통 몇 분 안에 이 UI에 스스로 등록됩니다.",
+    "sourceHash": "5731e2988f88ddb7"
+  },
+  "featurePage.cloudformation.intro": {
+    "message": "{action, select, install {{name}은(는) 자체 CloudFormation 스택으로 설치됩니다.} other {{name}은(는) 해당 CloudFormation 스택을 업데이트하여 업데이트됩니다.}} {cli, select, yes {CloudFormation 콘솔에서 하거나 터미널에서 명령으로 할 수 있습니다. 어느 방법이든 확장 기능은} other {CloudFormation 콘솔에서 하세요. 확장 기능은}} 스택이 배포되면 보통 몇 분 안에 이 UI에 스스로 등록됩니다.",
+    "sourceHash": "9c75a363691e5a7e"
+  },
+  "featurePage.cloudformation.title": {
+    "message": "{action, select, install {{name} 설치} other {{name} 업데이트}}",
+    "sourceHash": "b232289b7bd28bc9"
+  },
   "featurePage.landing.update": {
     "message": "업데이트",
     "sourceHash": "c1c1009d3f37ec05"
@@ -9366,6 +9410,10 @@
   "featurePage.terraform.title": {
     "message": "{action, select, install {Terraform으로 {name} 설치} update {Terraform으로 {name} 업데이트} other {Terraform으로 {name} 제거}}",
     "sourceHash": "7a5d2f68ef8c28de"
+  },
+  "featurePage.terraform.unavailableHeader": {
+    "message": "아직 Terraform 배포에서는 사용할 수 없음",
+    "sourceHash": "ab22a1f2e657abcd"
   },
   "featurePage.terraform.uninstall": {
     "message": "제거",

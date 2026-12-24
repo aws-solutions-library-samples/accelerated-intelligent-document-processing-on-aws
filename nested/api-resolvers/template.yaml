@@ -3158,12 +3158,30 @@ Resources:
         LogGroup: !Ref GetStepFunctionExecutionResolverFunctionLogGroup
       Policies:
         - Statement:
+            # Also covers a DISTRIBUTED Map's child executions, whose ARN is
+            # `execution:<state machine>/<Map Run label>:<id>`: the wildcard spans the
+            # `/<label>` part, so the resolver reads a section child's history here.
             - Effect: Allow
               Action:
                 - states:DescribeExecution
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${StackName}-*:*"
+            # The child executions of the Map Runs in this state machine's histories
+            # (#2498), read with ListExecutions(mapRunArn=...). The service
+            # authorization reference lists two resource types for ListExecutions,
+            # `maprun` and `statemachine`, without saying which one a mapRunArn
+            # request is checked against, so both are granted, each for the
+            # document-processing state machine only: its Map Runs
+            # (`mapRun:<name>/<label>:<id>`) and the state machine itself.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Ref StateMachineArn
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${DocumentStateMachineName}/*"
+                  - DocumentStateMachineName: !Select [6, !Split [":", !Ref StateMachineArn]]
             - Effect: Allow
               Action:
                 - ssm:GetParameter

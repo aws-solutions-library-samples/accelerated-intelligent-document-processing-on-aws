@@ -2036,6 +2036,7 @@ class TestTheCommandSurface:
             "terraform_allow_replace_retained",
             "terraform_state",
             "terraform_label",
+            "terraform_plan_only",
             "allow_stale_extensions",
         }
 

@@ -49,6 +49,9 @@ participants:
   test-studio:
     name: Test Studio
     docs: docs/test-studio.md
+  sdk-batch-status:
+    name: SDK and CLI batch status (idp_sdk batch.get_status)
+    docs: docs/idp-sdk.md
   configuration:
     name: Configuration profiles
     docs: docs/configuration.md
@@ -601,6 +604,59 @@ edges:
       - scripts/tests/test_extension_runner_names.py
       - feature-platform/main-stack-extensions/tests/test_extension_terraform.py
 
+  cli-shares-the-runners-extension-state:
+    between: [feature-sdk, extension-terraform-runner]
+    summary: >-
+      idp-feature-cli deploy --terraform --terraform-state runner keeps an
+      extension's state where the host's extension Terraform runner keeps it, tags
+      its resources and records the applied module as the runner does, so either can
+      update or uninstall what the other installed. The host publishes the runner's
+      bucket for it, the generated configuration uses the same location, and the
+      runner's refusal for an extension installed elsewhere names that command. The
+      SDK and two Lambdas each refuse a release with no Terraform module by the same
+      rule.
+    contract:
+      - kind: shared-record
+        detail: the state at extensions/<host>-feature-<id>/terraform.tfstate and the
+          installed-module.zip record beside it (sha256, version and featurebucket
+          metadata), written by either side and read by the other
+      - kind: metadata-value
+        detail: the idp:extension-runner=<host> tag the CLI stamps and the runner's
+          role requires on every resource it changes
+      - kind: host-parameter
+        detail: /idp/<host>/ExtensionTerraformStateBucketName, which the host
+          publishes when the runner is on and the CLI reads
+      - kind: host-parameter
+        detail: /idp/<host>/ExtensionTerraformPermissionsBoundaryArn, the boundary the
+          runner puts on every extension role (its task's PERMISSIONS_BOUNDARY_ARN),
+          which the CLI applies under runner state and the configuration Lambda
+          passes to the generated configuration and its command
+      - kind: shared-rule
+        detail: a catalog entry with no ssm in hostValueSources has no Terraform
+          module (terraform_unavailable_reason, and _terraform_unavailable in the
+          catalog and launch-URL Lambdas)
+    sides:
+      feature-sdk:
+        - lib/idp_sdk/idp_sdk/operations/terraform.py
+        - lib/idp_sdk/idp_sdk/_core/extension_terraform.py
+        - lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py
+        - lib/idp_feature_sdk/idp_feature_sdk/cli.py
+      extension-terraform-runner:
+        - feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+        - feature-platform/main-stack-extensions/terraform_runner/runner.py
+        - feature-platform/main-stack-extensions/template.yaml
+        - feature-platform/main-stack-extensions/lambdas/list_catalog_features/index.py
+        - feature-platform/main-stack-extensions/lambdas/get_feature_launch_url/index.py
+    docs:
+      - docs/feature-platform.md#one-state-per-extension
+      - docs/feature-platform-developer-guide.md#terraform-hosts---terraform
+    tests:
+      - lib/idp_sdk/tests/unit/test_extension_terraform.py
+      - lib/idp_sdk/tests/unit/test_extension_terraform_host.py
+      - feature-platform/main-stack-extensions/tests/test_extension_terraform.py
+      - feature-platform/main-stack-extensions/tests/test_terraform_runner.py
+      - scripts/tests/test_feature_stack_host_contract.py
+
   release-check-installs-decider:
     between: [release-checks, decision-model-decider, docs-by-status]
     summary: >-
@@ -892,6 +948,35 @@ edges:
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/test_submission_provenance.py
+
+  sdk-batch-status-reads-test-runs:
+    between: [sdk-batch-status, test-studio]
+    summary: >-
+      The SDK's batch status, and through it idp-cli process --test-set --monitor
+      and idp-cli status --batch-id, reads a test run by its id from the run's
+      testrun# record: its Files become the documents <run id>/<file> the file
+      copier writes to the input bucket, and its Status, against the shared set of
+      terminal run statuses, decides whether a document not copied yet is queued.
+    contract:
+      - kind: shared-record
+        detail: the testrun# metadata record (run_record_key) and its Files,
+          FilesCount, Status, CreatedAt and Error attributes
+      - kind: shared-rule
+        detail: which run statuses are terminal (RUN_STATUS_TERMINAL in testrun_status)
+    sides:
+      sdk-batch-status:
+        - lib/idp_sdk/idp_sdk/_core/batch_processor.py
+        - lib/idp_sdk/idp_sdk/operations/batch.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+        - lib/idp_common_pkg/idp_common/testrun_status.py
+        - nested/api-resolvers/src/lambda/test_runner/index.py
+        - src/lambda/test_file_copier/index.py
+    docs:
+      - docs/idp-sdk.md#batchget_status
+    tests:
+      - lib/idp_sdk/tests/unit/test_batch_processor_status.py
+      - lib/idp_sdk/tests/unit/test_batch_operations_extended.py
 
   features-answer-custom-resources-under-the-contract:
     between: [custom-resource-contract, confbench-testset, decision-model-decider, docs-by-status, idp-data-generator, my-feature, pii-anonymizer, sample-health-insurance-review]

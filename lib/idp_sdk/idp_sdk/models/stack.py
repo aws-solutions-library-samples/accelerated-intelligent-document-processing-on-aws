@@ -46,6 +46,29 @@ class StackDeploymentResult(BaseModel):
             "(deploy_terraform only); the update itself succeeded"
         ),
     )
+    notes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "What the deploy did besides the plan and apply: a state moved into S3, "
+            "a dependency rewrite a cycle needed, inline policies created again "
+            "(deploy_terraform only)"
+        ),
+    )
+    plan_summary: Optional[Dict[str, int]] = Field(
+        default=None,
+        description=(
+            "Counts of the plan's changes by kind (create, update, delete, replace, "
+            "import, forget); set by a plan-only deploy_terraform"
+        ),
+    )
+    plan_file: Optional[str] = Field(
+        default=None,
+        description="The plan as text, written by a plan-only deploy_terraform",
+    )
+    planned_operation: Optional[str] = Field(
+        default=None,
+        description="CREATE or UPDATE: what a plan-only deploy_terraform planned",
+    )
 
 
 class StackDeletionResult(BaseModel):
