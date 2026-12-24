@@ -1449,11 +1449,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       // not change them, and would otherwise be refused for differing from
       // `default`'s), and relaxes the save checks only when the routing section is
       // that profile's unchanged (#2365, #2366).
-      const result = await saveAsNewVersion(
-        { ...builtObject, copyOf: currentVersionName },
-        saveAsVersionName,
-        saveAsVersionDescription,
-      );
+      const result = await saveAsNewVersion({ ...builtObject, copyOf: currentVersionName }, saveAsVersionName, saveAsVersionDescription);
 
       if (result.success) {
         // Replaces the save's own message, so its warnings are repeated here.
