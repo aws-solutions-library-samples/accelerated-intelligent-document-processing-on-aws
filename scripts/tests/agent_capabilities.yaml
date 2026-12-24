@@ -211,6 +211,9 @@ vocabulary:
       note: >-
         The AgentCore Code Interpreter session, which can reach Amazon S3 in its own
         region (docs/agent-analysis.md, "Network reach of the Python interpreter").
+        The analytics agent's code runs there under a run-time guard that refuses
+        sockets, name resolution, processes and native code, so that code itself
+        reaches no network (sandbox_runtime_guard.py).
     deepwiki_mcp_server:
       external: true
       note: The public DeepWiki MCP server the Code Intelligence agent asks.
@@ -562,6 +565,12 @@ entries:
       - &check_sandbox_code
         {symbol: lib/idp_common_pkg/idp_common/agents/analytics/sandbox_code_checks.py::check_sandbox_code,
          limits: code_interpreter_sandbox}
+      # Starts every executeCode call: an audit hook in the session's Python process
+      # that refuses processes, sockets, native code and files outside the working
+      # directory, whatever the checked code's text says.
+      - &sandbox_runtime_guard
+        {symbol: lib/idp_common_pkg/idp_common/agents/analytics/sandbox_runtime_guard.py::guarded_code,
+         limits: code_interpreter_sandbox}
       - &safe_markdown_images
         {symbol: src/ui/src/components/common/safe-markdown-policy.ts::rehypeRestrictImages,
          limits: ui_rendered}
@@ -589,6 +598,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_code_interpreter_tools.py::TestWriteQueryResultsToCodeSandbox::test_refuses_when_no_query_has_run
       - &record_query_wiring_test lib/idp_common_pkg/tests/unit/agents/analytics/test_code_interpreter_tools.py::TestAgentWiresTheQueryResultToTheSandboxTool::test_a_successful_query_is_recorded_and_a_refused_one_clears_it
       - &sandbox_check_test lib/idp_common_pkg/tests/unit/agents/analytics/test_sandbox_code_checks.py::TestExecutePython::test_refused_code_is_not_sent_to_the_sandbox
+      - &sandbox_guard_sent_test lib/idp_common_pkg/tests/unit/agents/analytics/test_sandbox_code_checks.py::TestExecutePython::test_accepted_code_is_sent
+      - &sandbox_guard_test lib/idp_common_pkg/tests/unit/agents/analytics/test_sandbox_runtime_guard.py::test_refused
       - &safe_markdown_test "src/ui/src/components/common/__tests__/SafeMarkdown.test.tsx::SafeMarkdown loads nothing from another origin"
       - &markdown_surfaces_test "src/ui/src/components/common/__tests__/markdown-surfaces.test.ts::markdown and raw HTML reach the page only through SafeMarkdown"
       - &csp_test scripts/tests/test_csp_policies_in_sync.py::test_every_fetch_directive_names_specific_sources
@@ -1446,6 +1457,7 @@ entries:
       - *reporting_limits
       - *record_query_result
       - *check_sandbox_code
+      - *sandbox_runtime_guard
       - &mcp_verify_caller
         {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::verify_caller, limits: mcp_client}
       - &mcp_authorize_tool
@@ -1464,6 +1476,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_a_document_derived_result_leaves_the_handler_with_its_envelope
       - *record_query_wiring_test
       - *sandbox_check_test
+      - *sandbox_guard_sent_test
+      - *sandbox_guard_test
 
   mcp-document-tools:
     surfaces: [mcp:get_results, mcp:status]

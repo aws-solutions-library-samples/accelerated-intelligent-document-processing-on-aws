@@ -130,7 +130,11 @@ def _case(case_id: str):
 
 
 def run_case(
-    case_id: str, review_store=None, existing_issues=None, written=None
+    case_id: str,
+    review_store=None,
+    existing_issues=None,
+    written=None,
+    existing_markers=None,
 ) -> dict:
     """Run one case against the real handler and return the normalised outcome."""
     config, event, custom_output = _case(case_id)
@@ -144,6 +148,8 @@ def run_case(
     existing.sections = []
     if existing_issues is not None:
         existing.processing_issues = list(existing_issues)
+    for name, value in (existing_markers or {}).items():
+        setattr(existing, name, value)
     doc_service = MagicMock()
     doc_service.get_document.return_value = existing
     update_calls: list = []
@@ -240,3 +246,56 @@ def test_the_rows_ingest_issue_survives_the_rebuilt_document():
         "config_prefix_mapping_lookup_failed"
     ]
     assert final.processing_issue_count >= 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "markers",
+    [
+        {"test_set_id": "realkie-20", "submission_source": "test-studio"},
+        {"test_set_id": "realkie-20", "submission_source": None},
+    ],
+    ids=["source-and-set", "set-only"],
+)
+def test_a_test_studio_document_stays_one_through_blueprint_results(markers):
+    """A Blueprint mode Test Studio document must reach review routing as one.
+
+    This handler builds a fresh Document, and review routing recognises a Test
+    Studio document first from that document's markers (its later check reads the
+    run's folder). Before that second check existed, a Blueprint mode Test Studio
+    document without the markers read as production work and, with review on, was
+    held (#3029); the markers also keep the rebuilt document a test-run one.
+    """
+    from idp_common.review_queues import routing_step
+
+    written: list = []
+    outcome = run_case("alerts_hitl_on", written=written, existing_markers=markers)
+    assert written, "the handler made no whole-document write"
+    final = written[-1]
+    assert final.test_set_id == markers["test_set_id"]
+    assert final.submission_source == markers["submission_source"]
+    returned = outcome["response"]["document"]
+    assert returned, "the handler returned no document"
+
+    decision = routing_step.decide(
+        final,
+        _config(hitl_enabled=True),
+        mode="bda",
+        execution_arn=_EXEC,
+        run_plan=None,
+        store=MagicMock(),
+    )
+    assert (decision.decision, decision.reason) == (
+        "continue",
+        routing_step.REASON_TEST_STUDIO,
+    )
+
+
+@pytest.mark.unit
+def test_a_production_document_carries_no_test_run_marker():
+    """The row of a production document has none, and none is invented."""
+    written: list = []
+    run_case("alerts_hitl_on", written=written, existing_markers={})
+    final = written[-1]
+    assert final.test_set_id is None
+    assert final.submission_source is None

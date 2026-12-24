@@ -48,6 +48,11 @@
       "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *) under `!If [DeployInVPC, ...]`, which checkov evaluates at the default on the CloudFormation side and does not evaluate on the Terraform side, where it is its own aws_iam_role_policy with a count. Both deploy it under the same condition; the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
     },
     {
+      "check": "CKV_AWS_290",
+      "resource": "WebUIDeployerRole",
+      "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *), a policy of its own under `!If [DeployInVPC, ...]` so that a Terraform destroy can keep it until Lambda has released the function's network interfaces (issue 3044). checkov evaluates the condition at the default on the CloudFormation side and does not evaluate the count on the Terraform side; both deploy it under the same condition, and the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
+    },
+    {
       "check": "CKV_AWS_116",
       "resource": "extension:confbench-testset/aws_lambda_function.cfn_bridge",
       "reason": "feature-platform/confbench-testset/template.yaml's module, the custom-resource bridge the translator adds to it as to every module with custom resources; the same as the main module's bridge for this check: CloudFormation runs custom resources inside the service and has no resource to compare it with. A dead-letter queue applies to asynchronous invocations only; Terraform's aws_lambda_invocation calls the bridge synchronously and a failure fails the apply, so there is nothing for a DLQ to catch."

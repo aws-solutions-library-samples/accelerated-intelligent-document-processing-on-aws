@@ -6399,6 +6399,10 @@
     "message": "추출 행 일부 부족",
     "sourceHash": "a1aafaef6cce0e09"
   },
+  "documents.processingIssue.code.extractionRepeatedRowsRemoved": {
+    "message": "반복 행 제거됨",
+    "sourceHash": "92d24bc1ae29dbb9"
+  },
   "documents.processingIssue.code.extractionRowCountUnverified": {
     "message": "추출 행 수 미확인",
     "sourceHash": "08520f7ea1bee3a7"
