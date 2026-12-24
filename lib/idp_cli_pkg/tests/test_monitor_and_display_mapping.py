@@ -1208,6 +1208,27 @@ class TestMonitorProgress:
         assert "idp-cli status --stack-name my-stack --batch-id batch-1" in out
         assert "--stack-name batch-1" not in out
 
+    def test_the_hint_shows_a_placeholder_when_no_stack_is_known(
+        self, monkeypatch, pinned_console
+    ):
+        """With no stack at all the hint must not read `--stack-name  --batch-id`."""
+        clock = Clock()
+        monkeypatch.setattr(cli_module, "time", clock)
+        client = IDPClient(region="us-east-1")
+
+        def explode(_batch_id):
+            raise RuntimeError("no stack")
+
+        client.batch.get_status = explode  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            cli_module._monitor_progress(
+                client=client, batch_id="batch-1", refresh_interval=5
+            )
+        out = captured.get()
+
+        assert "idp-cli status --stack-name <stack-name> --batch-id batch-1" in out
+
     def test_a_legacy_caller_passing_a_stack_name_builds_its_own_client(
         self, monkeypatch, pinned_console
     ):

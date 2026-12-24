@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from idp_common.models import DOCUMENT_STATUS_VALUES
+from idp_common.testrun_status import RUN_STATUS_TERMINAL
 from idp_sdk._core.document_processor import _section_instances
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import (
@@ -35,11 +36,6 @@ from idp_sdk.models import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-#: Test run statuses under which its documents may still be on their way: the run
-#: is queued for the file copier, or the copier is copying (``RUNNING``).
-TEST_RUN_IN_PROGRESS = frozenset({"QUEUED", "RUNNING"})
 
 
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
@@ -661,9 +657,12 @@ class BatchOperation:
         # so a document not copied yet would read as failed. While the run says it
         # is still in progress every missing document is reported as queued; once
         # it has ended, a missing document settles as it does for a batch.
-        run_status = batch_info.get("test_run_status")
-        if run_status:
-            if run_status in TEST_RUN_IN_PROGRESS:
+        # Whether a run has ended is decided by the one shared set of terminal run
+        # statuses, as the sweeper and the queue sender decide it, so a status that
+        # set does not hold reads as in progress rather than as ended.
+        if batch_info.get("test_run"):
+            run_status = batch_info.get("test_run_status") or ""
+            if run_status not in RUN_STATUS_TERMINAL:
                 batch_started_at = datetime.now(timezone.utc)
             elif not document_ids:
                 error = batch_info.get("test_run_error")

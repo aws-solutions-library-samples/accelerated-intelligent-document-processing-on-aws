@@ -726,12 +726,16 @@ Get processing status for all documents in a batch.
 **A test run is read from its record in the tracking table.** It has no batch
 metadata, so its documents are the files the run's file copier lists,
 `<test run id>/<file>`. Until the copier has listed them the status has no
-documents and `all_complete` is false. While the run's own status is `QUEUED` or
-`RUNNING`, a document with no tracking row is reported under `queued` however long
-the copying takes; once the run has ended it settles as described below. A run
-that ended before any file was listed raises `IDPProcessingError` with the run's
-status and error. `batch.get_document_ids`, `download_results` and the other
-batch-id operations read a test run the same way.
+documents and `all_complete` is false. Until the run's own status is a terminal
+one (`COMPLETE`, `PARTIAL_COMPLETE`, `ABORTED` or `FAILED`, the set
+`idp_common.testrun_status.RUN_STATUS_TERMINAL` holds), a document with no tracking
+row is reported under `queued` however long the copying takes; once the run has
+ended it settles as described below. A run that ended before any file was listed
+raises `IDPProcessingError` with the run's status and error. Reading the run's
+record needs `dynamodb:GetItem` on the stack's tracking table; when that read
+fails for any reason other than a missing table, `IDPProcessingError` is raised
+rather than "Batch not found". `batch.get_document_ids`, `download_results` and the
+other batch-id operations read a test run the same way.
 
 ⚠️ **`all_complete` is the only correct thing to poll on.** It is
 `completed + failed + awaiting_review == total` — true once no document is

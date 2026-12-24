@@ -21,6 +21,7 @@ from idp_sdk._core import document_attributes as doc_attributes
 from idp_sdk._core.ids import generate_timestamped_id
 from idp_sdk._core.manifest_parser import parse_manifest
 from idp_sdk._core.stack_info import StackInfo, tracking_table_name
+from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -937,20 +938,33 @@ class BatchProcessor:
         Args:
             test_run_id: Test run identifier (the batch id ``process`` printed)
 
+        The caller needs ``dynamodb:GetItem`` on the stack's tracking table.
+
         Returns:
             The batch metadata, with ``test_run_status`` and ``test_run_error``, or
-            None when no such run exists or the tracking table cannot be read
+            None when no such run exists or the stack has no tracking table
+
+        Raises:
+            IDPProcessingError: The tracking table could not be read (access denied,
+                throttling), which is not the same answer as "no such batch"
         """
         try:
-            table = self.dynamodb.Table(
-                tracking_table_name(self.resources, self.stack_name)
-            )
-            item = table.get_item(
-                Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"}
-            ).get("Item")
-        except Exception as e:
-            logger.error(f"Error retrieving test run {test_run_id}: {e}")
+            table_name = tracking_table_name(self.resources, self.stack_name)
+        except IDPResourceNotFoundError:
             return None
+        try:
+            item = (
+                self.dynamodb.Table(table_name)
+                .get_item(Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"})
+                .get("Item")
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                return None
+            raise IDPProcessingError(
+                f"Could not read test run {test_run_id} from tracking table "
+                f"{table_name}: {e}"
+            ) from e
         if not item:
             return None
         files = [str(f) for f in item.get("Files") or []]
@@ -960,6 +974,7 @@ class BatchProcessor:
             "queued": int(item.get("FilesCount") or len(files)),
             "timestamp": item.get("CreatedAt"),
             "source": f"test-set:{item.get('TestSetId') or ''}",
+            "test_run": True,
             "test_run_status": str(item.get("Status") or ""),
             "test_run_error": item.get("Error"),
         }

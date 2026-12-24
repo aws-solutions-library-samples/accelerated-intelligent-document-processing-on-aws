@@ -1120,7 +1120,10 @@ class TestGetStatus:
             "all_complete": False,
             "total": total,
         }
-        monitor.calculate_statistics.return_value = {"total": total}
+        monitor.calculate_statistics.return_value = {
+            "total": total,
+            "all_complete": False,
+        }
         monitor_cls.return_value = monitor
         return monitor
 
@@ -1159,18 +1162,30 @@ class TestGetStatus:
             batch_started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
         )
 
+    @pytest.mark.parametrize("run_status", ["QUEUED", "RUNNING", "EVALUATING", ""])
     @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
     def test_a_test_run_not_yet_copied_is_still_in_progress(
-        self, monitor_cls, client, idp_stack
+        self, monitor_cls, client, idp_stack, run_status
     ):
-        self._store_test_run(idp_stack, "run-1", "QUEUED", [])
-        self._idle_monitor(monitor_cls, 0)
+        """Any status outside the shared terminal set is a run that has not ended.
 
-        status = client.batch.get_status("run-1")
+        ``RUN_STATUS_TERMINAL`` in ``idp_common.testrun_status`` is the one
+        definition the sweeper and the queue sender use; a status it does not hold
+        must not be reported as ended.
+        """
+        self._store_test_run(idp_stack, "run-1", run_status, [])
+        monitor = self._idle_monitor(monitor_cls, 0)
+        before = datetime.now(timezone.utc)
 
-        assert status.all_complete is False
+        client.batch.get_status("run-1")
 
-    @pytest.mark.parametrize("run_status", ["FAILED", "ABORTED"])
+        args, kwargs = monitor.get_batch_status.call_args
+        assert args == ([],)
+        assert kwargs["batch_started_at"] >= before
+
+    @pytest.mark.parametrize(
+        "run_status", ["FAILED", "ABORTED", "COMPLETE", "PARTIAL_COMPLETE"]
+    )
     def test_a_test_run_that_ended_before_copying_is_reported(
         self, client, idp_stack, run_status
     ):

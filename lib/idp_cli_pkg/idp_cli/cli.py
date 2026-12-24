@@ -3641,7 +3641,11 @@ def status(
                 )
                 sys.exit(1)
 
-            if search_results.get("count", 0) == 0:
+            if search_results.get("count", 0) == 0 and not (
+                not object_status
+                and not get_time
+                and _batch_is_known(stack_name, region, batch_id)
+            ):
                 msg = f"No documents found matching batch-id '{batch_id}'"
                 if object_status:
                     msg += f" with status '{object_status}'"
@@ -4874,6 +4878,27 @@ def _with_single_document_review(client, batch_status, document_id: str):
     return batch_status.model_copy(update={"documents": documents})
 
 
+def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bool:
+    """Whether the SDK knows ``batch_id`` as a batch or a test run.
+
+    ``status --batch-id`` first searches the tracking table for document rows, and a
+    batch has none until its documents are queued: a test run whose file copier has
+    not copied them yet, or a batch submitted moments ago. Such a batch is still
+    reported, as queued, through ``batch.get_status``, rather than as "No documents
+    found". An id the SDK does not know, or cannot read, keeps that answer.
+    """
+    from idp_sdk import IDPClient as _IDPClient
+
+    try:
+        _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
+            batch_id
+        )
+    except Exception as e:  # noqa: BLE001 - any failure keeps the search's answer
+        logger.debug(f"Batch {batch_id} is not known to the SDK: {e}")
+        return False
+    return True
+
+
 def _batch_status_to_display_dicts(batch_status):
     """
     Convert a BatchStatus Pydantic model to the legacy dict format expected by display.py.
@@ -5061,7 +5086,9 @@ def _monitor_progress(
     display.show_monitoring_header(batch_id)
     # The stack the hints below name. Every current caller passes a client and no
     # `stack_name`, so the client's stack is the one the command ran against.
-    hint_stack_name = stack_name or idp_client.stack_name or ""
+    # A visible placeholder when there is none, so the hint reads as incomplete
+    # rather than as a command whose --stack-name swallows the next flag.
+    hint_stack_name = stack_name or idp_client.stack_name or "<stack-name>"
 
     start_time = time.time()
     status_data = {}

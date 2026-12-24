@@ -39,13 +39,14 @@ once passed here.
 import base64
 import json
 import os
+from unittest.mock import Mock
 
 import boto3
 import pytest
 from moto import mock_aws
 
 from idp_sdk._core.batch_processor import BatchListDict, BatchProcessor
-from idp_sdk.exceptions import IDPResourceNotFoundError
+from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 STACK_NAME = "test-idp-stack"
 TABLELESS_STACK = "test-idp-stack-no-table"
@@ -297,6 +298,29 @@ class TestGetBatchInfo:
 
     def test_no_test_run_on_a_stack_without_a_tracking_table(self, tableless_processor):
         assert tableless_processor.get_batch_info("run-1") is None
+
+    def test_a_tracking_table_that_does_not_exist_reads_as_no_run(self, processor):
+        processor.resources["DocumentsTable"] = "table-that-does-not-exist"
+
+        assert processor.get_batch_info("run-1") is None
+
+    def test_an_unreadable_tracking_table_is_not_reported_as_no_such_batch(
+        self, processor
+    ):
+        """Access denied or throttling is an error, not "Batch not found"."""
+        from botocore.exceptions import ClientError
+
+        denied = ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "no GetItem"}},
+            "GetItem",
+        )
+        table = Mock()
+        table.get_item.side_effect = denied
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
+            processor.get_batch_info("run-1")
 
 
 @pytest.mark.unit

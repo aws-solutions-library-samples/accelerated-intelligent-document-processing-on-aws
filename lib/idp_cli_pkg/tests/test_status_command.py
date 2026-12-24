@@ -206,6 +206,57 @@ class TestStatusCommandSearch:
         assert result.exit_code != 0
         assert "No documents found" in result.output
 
+    def test_a_known_batch_with_no_document_rows_yet_is_reported(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        """#2912: a test run has no document rows until its files are copied.
+
+        The search finds nothing, but the SDK knows the id (as a test run here), so
+        its status is reported through ``batch.get_status`` instead of "No documents
+        found".
+        """
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.return_value = []
+
+        with patch("idp_cli.cli.display") as mock_display:
+            mock_display.show_final_status_summary.return_value = 0
+            result = runner.invoke(
+                cli,
+                ["status", "--stack-name", "test-stack", "--batch-id", "run-1"],
+            )
+
+        assert "No documents found" not in result.output
+        mock_batch_processor.batch.get_document_ids.assert_called_once_with("run-1")
+        mock_batch_processor.batch.get_status.assert_called_once_with("run-1")
+        assert result.exit_code == 0
+
+    def test_an_unknown_batch_with_no_document_rows_is_still_refused(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        from idp_sdk.exceptions import IDPResourceNotFoundError
+
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.side_effect = (
+            IDPResourceNotFoundError("Batch not found: nonexistent")
+        )
+
+        result = runner.invoke(
+            cli,
+            ["status", "--stack-name", "test-stack", "--batch-id", "nonexistent"],
+        )
+
+        assert result.exit_code == 1
+        assert "No documents found" in result.output
+        mock_batch_processor.batch.get_status.assert_not_called()
+
     def test_status_with_batch_id_search_error(
         self, runner, mock_batch_processor, mock_tracking_searcher
     ):
