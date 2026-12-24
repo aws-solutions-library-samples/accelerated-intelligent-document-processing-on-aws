@@ -80,9 +80,13 @@ When both are set, the **Unsubscribe** call (`/admin/entitlements/expire`) goes 
 the control endpoint with a SigV4 signature for service `lambda`, made with the
 Feature Platform resolver role. That role is then granted `lambda:InvokeFunctionUrl`
 and `lambda:InvokeFunction` on that one function ARN and nothing else; with the
-parameters empty it holds no Lambda invoke permission at all. For a function in
-another account, that account must also allow the role in the function's resource
-policy. The host publishes the endpoint as
+parameters empty it holds no Lambda invoke permission at all. Both actions are
+what the [Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html)
+requires for a function URL with `AuthType: AWS_IAM`, and `lambda:InvokeFunction`
+also lets the role invoke that one function directly; a simulator that wants
+function URL calls only can require `lambda:InvokedViaFunctionUrl` in its resource
+policy. For a function in another account, that account must also allow the role
+in the function's resource policy. The host publishes the endpoint as
 `/idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint` (host contract
 revision 4), and `idp-feature-cli` signs its own simulator calls for it (see
 [Seeding a simulator with an IAM-authorized control endpoint](feature-platform-developer-guide.md#seeding-a-simulator-with-an-iam-authorized-control-endpoint)).
