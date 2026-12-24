@@ -2230,8 +2230,11 @@ and this command can each update or uninstall what another installed:
   refusal prints the parameter's ARN.
 - `--destroy --terraform-state runner` destroys a runner state from any directory,
   writing the configuration from the recorded module when the directory holds none,
-  and removes the record; in a directory that still holds its own state it destroys
-  that one there.
+  and removes the record, the emptied state and its lock file; in a directory that
+  still holds its own state it destroys that one there.
+- A runner state with no managed resources in it (one an uninstall emptied) counts as
+  no state in each of these decisions, and one that cannot be read as a Terraform
+  state is refused rather than read as empty.
 
 The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
 `arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`,

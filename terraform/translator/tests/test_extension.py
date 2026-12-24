@@ -411,7 +411,9 @@ def test_an_http_api_body_carries_the_providers_default_tags():
     main_tf = files["main.tf"]
     assert 'data "aws_default_tags" "api" {}' in main_tf
     body = main_tf[main_tf.index("body = jsonencode(merge(") :]
-    body = body[: body.index("cors_configuration") if "cors_configuration" in body else None]
+    body = body[
+        : body.index("cors_configuration") if "cors_configuration" in body else None
+    ]
     assert "for k, v in data.aws_default_tags.api.tags" in body
     assert '"x-amazon-apigateway-tag-value" = v' in body
     # A default tag the body already names is not given twice.

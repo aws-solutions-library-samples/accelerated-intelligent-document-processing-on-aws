@@ -336,6 +336,35 @@ def _retained_commands(manifest: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def state_holds_resources(data: bytes, where: str) -> bool:
+    """Whether the Terraform state ``data`` (read from ``where``) holds a managed
+    resource. A state an uninstall emptied (``"resources": []``, or data sources
+    only) holds none, and counts as no state: the extension is not installed from
+    it. One that cannot be read as a state raises, so a decision about which
+    side holds the extension is never made on a guess."""
+    try:
+        state = json.loads(data)
+    except ValueError:
+        state = None
+    resources = state.get("resources") if isinstance(state, dict) else None
+    if not isinstance(resources, list):
+        raise ExtensionModuleError(
+            f"{where} is not a Terraform state this can read, so whether it holds "
+            "the extension cannot be told; nothing was changed. Inspect it, and "
+            "remove it only if it holds nothing"
+        )
+    return any(
+        isinstance(r, dict) and r.get("mode", "managed") == "managed" for r in resources
+    )
+
+
+def runner_state_objects(stack_name: str) -> List[str]:
+    """The objects an extension's runner state is kept in: the state and the
+    lock file S3-native locking writes beside it."""
+    key = state_key(stack_name)
+    return [key, f"{key}.tflock"]
+
+
 @dataclass(frozen=True)
 class RunnerState:
     """Where the host's extension Terraform runner keeps an extension's state: the

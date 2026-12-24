@@ -528,6 +528,15 @@ class TerraformOperation:
             artifact_prefix=artifact_prefix,
         )
 
+    @staticmethod
+    def host_extension_state_holds_resources(data: bytes, where: str) -> bool:
+        """Whether a runner state read from ``where`` holds a managed resource
+        (``extension_terraform_host.state_holds_resources``); raises
+        ``ExtensionModuleError`` for one that cannot be read as a state."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.state_holds_resources(data, where)
+
     def host_extension_apply(
         self,
         module: Any,
@@ -575,10 +584,13 @@ class TerraformOperation:
         state_kms_key_id: Optional[str] = None,
         permissions_boundary_arn: Optional[str] = None,
         terraform_bin: str = "terraform",
+        s3_client: Any = None,
     ) -> List[str]:
         """Uninstall an extension the runner installed, with the module zip and
         the ``FeatureBucket`` its install applied. Returns the retained addresses
-        removed from state (left in the account)."""
+        removed from state (left in the account). The state and its lock file
+        are deleted afterwards."""
+        from idp_sdk._core import extension_terraform_host as eth
         from idp_sdk._core import terraform_deploy as tf
 
         deployment = self._host_deployment(
@@ -596,7 +608,16 @@ class TerraformOperation:
         if permissions_boundary_arn and "PermissionsBoundaryArn" in declared:
             values["PermissionsBoundaryArn"] = permissions_boundary_arn
         deployment.write(module_data, "the installed module", values)
-        return deployment.destroy()
+        kept = deployment.destroy()
+        # The emptied state and its lock file, so a later install from the CLI
+        # or the runner starts from nothing (eth.runner_state_objects).
+        if s3_client is None:
+            import boto3
+
+            s3_client = boto3.client("s3", region_name=self._extension_region())
+        for key in eth.runner_state_objects(deployment.stack_name):
+            s3_client.delete_object(Bucket=state_bucket, Key=key)
+        return kept
 
     def _host_deployment(
         self,
@@ -899,20 +920,6 @@ class _RunnerStateMode:
             default_tags={RUNNER_TAG: host},
         )
 
-    def _exists(self, key: str) -> bool:
-        try:
-            self.s3.head_object(Bucket=self.location.bucket, Key=key)
-            return True
-        except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
-            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
-            if code in ("404", "NoSuchKey", "NotFound"):
-                return False
-            raise IDPConfigurationError(
-                f"cannot read s3://{self.location.bucket}/{key} ({code or exc}); "
-                "--terraform-state runner needs read and write access to the "
-                "runner's state bucket"
-            ) from None
-
     def apply_boundary(self, values: Dict[str, str], declared: Any) -> None:
         """Give the module the permissions boundary the runner puts on every role
         it creates, so sharing the runner's state never plans its removal. A
@@ -939,6 +946,40 @@ class _RunnerStateMode:
     @property
     def _where(self) -> str:
         return f"s3://{self.location.bucket}/{self.location.key}"
+
+    def _holds_state(self) -> bool:
+        """Whether the runner's location holds a state of the extension: one with
+        a managed resource in it. An emptied state, which an uninstall leaves
+        when its object could not be removed, is no state. An unreadable one is
+        refused rather than guessed."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        try:
+            response = self.s3.get_object(
+                Bucket=self.location.bucket, Key=self.location.key
+            )
+        except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return False
+            raise IDPConfigurationError(
+                f"cannot read {self._where} ({code or exc}); --terraform-state "
+                "runner needs read and write access to the runner's state bucket "
+                "and its KMS key"
+            ) from None
+        try:
+            return eth.state_holds_resources(response["Body"].read(), self._where)
+        except eth.ExtensionModuleError as exc:
+            raise IDPConfigurationError(str(exc)) from None
+
+    def _remove_state(self) -> None:
+        """After an uninstall: the emptied state and its lock file go with the
+        module record, so a later install from either side starts from nothing
+        rather than from a state object that only looks like an install."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        for key in eth.runner_state_objects(self.stack_name):
+            self.s3.delete_object(Bucket=self.location.bucket, Key=key)
 
     def _registered_version(self) -> Optional[str]:
         """The installed version the host's registration records, or None when
@@ -978,7 +1019,7 @@ class _RunnerStateMode:
         from idp_sdk._core import terraform_deploy as tf
 
         here = self.deployment.state_kept_elsewhere()
-        there = self._exists(self.location.key)
+        there = self._holds_state()
         if here and there:
             raise IDPConfigurationError(
                 f"{self.deployment.directory} keeps a state of {self.stack_name} and "
@@ -1052,7 +1093,7 @@ class _RunnerStateMode:
 
         directory = self.deployment.directory
         here = self.deployment.state_kept_elsewhere()
-        there = self._exists(self.location.key)
+        there = self._holds_state()
         if here and there:
             raise IDPConfigurationError(
                 f"{directory} keeps a state of {self.stack_name} and {self._where} "
@@ -1100,6 +1141,7 @@ class _RunnerStateMode:
             (directory / "backend.tf").write_text(backend or "")
         kept = self.deployment.destroy()
         self.s3.delete_object(Bucket=self.location.bucket, Key=self.module_key)
+        self._remove_state()
         return kept
 
 

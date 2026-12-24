@@ -51,6 +51,13 @@ MANIFEST = {
 }
 
 
+#: A runner state holding the extension, and the one an uninstall leaves.
+HELD_STATE = json.dumps(
+    {"version": 4, "resources": [{"mode": "managed", "type": "aws_s3_bucket"}]}
+).encode()
+EMPTIED_STATE = json.dumps({"version": 4, "resources": []}).encode()
+
+
 class _Ecs:
     def __init__(self):
         self.started = []
@@ -714,7 +721,7 @@ def test_an_update_of_a_runner_install_starts(env):
     env["s3"].put_object(
         Bucket="state",
         Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
-        Body=b"{}",
+        Body=HELD_STATE,
     )
     run = _call(
         env["mod"],
@@ -751,7 +758,7 @@ def test_an_install_resumes_from_the_runners_own_state(env):
     env["s3"].put_object(
         Bucket="state",
         Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
-        Body=b"{}",
+        Body=HELD_STATE,
     )
     run = _call(
         env["mod"],
@@ -871,9 +878,7 @@ def test_the_configuration_uses_the_runners_state_location(env):
     assert "<" not in out["cliCommand"]
 
 
-def test_the_configuration_and_its_command_carry_the_runners_boundary(
-    env, monkeypatch
-):
+def test_the_configuration_and_its_command_carry_the_runners_boundary(env, monkeypatch):
     """The runner puts its boundary on every role; the configuration and its
     command must apply the same one, or a plan from either strips it."""
     boundary = "arn:aws:iam::123456789012:policy/h-extension-role-boundary"
@@ -922,6 +927,57 @@ def test_a_missing_module_pointer_says_the_release_publishes_none(env):
             featureId="sample-feature",
             action="install",
         )
+
+
+@pytest.mark.parametrize("action", ["update", "uninstall"])
+def test_an_emptied_runner_state_is_refused_as_installed_elsewhere(env, action):
+    """An uninstall leaves the runner's state object with no resources. An
+    extension installed again from the command line, with its own state, is not
+    the runner's: the run is refused with the command, and nothing is started
+    against the empty state (which would plan every resource a second time)."""
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={
+            "featureId": "sample-feature",
+            "installedVersion": "1.0.0",
+            "artifact": {"deployer": "terraform"},
+        }
+    )
+    env["s3"].put_object(
+        Bucket="state",
+        Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
+        Body=EMPTIED_STATE,
+    )
+    with pytest.raises(ValueError, match="no state where this host"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action=action,
+        )
+    assert env["mod"]._ecs.started == []
+
+
+def test_an_unreadable_runner_state_refuses_the_run(env):
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={
+            "featureId": "sample-feature",
+            "installedVersion": "1.0.0",
+            "artifact": {"deployer": "terraform"},
+        }
+    )
+    env["s3"].put_object(
+        Bucket="state",
+        Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
+        Body=b"not json",
+    )
+    with pytest.raises(ValueError, match="not a Terraform state"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="update",
+        )
+    assert env["mod"]._ecs.started == []
 
 
 @pytest.mark.parametrize("action", ["update", "uninstall"])

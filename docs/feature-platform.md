@@ -1005,7 +1005,11 @@ Each extension's module is published beside its template: `idp-cli publish
   stack. One installed from the command line with its state elsewhere is refused,
   and the refusal names the `idp-feature-cli` command, filled in, that does the
   action from the directory it was installed from and moves its state to the
-  runner's, after which the runner manages it too. An install or update whose apply fails is planned and applied once
+  runner's, after which the runner manages it too. A state location holding no
+  resources, such as one an earlier uninstall emptied, counts as no state there, and
+  one that cannot be read as a Terraform state is a refusal. An uninstall, by the
+  runner or by the command, removes the state, its lock file and the recorded module,
+  so a later install starts from nothing. An install or update whose apply fails is planned and applied once
   more after 30 seconds before the run is recorded as failed, because IAM can refuse
   to pass a role the apply created a few seconds earlier, and Terraform does not
   retry that refusal. A run that fails part way leaves its state, so starting the same

@@ -196,9 +196,13 @@ def _installed(feature_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _state_exists(state_key: str) -> bool:
+    """Whether the runner holds a state of the extension: an object with a managed
+    resource in it. An uninstall empties the state (``"resources": []``), and one
+    whose object was left behind is no state, or a later update would plan a second
+    install beside one made another way. An object that cannot be read as a state
+    is a refusal, never "empty"."""
     try:
-        _s3.head_object(Bucket=_STATE_BUCKET, Key=state_key)
-        return True
+        response = _s3.get_object(Bucket=_STATE_BUCKET, Key=state_key)
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") in (
             "404",
@@ -207,6 +211,13 @@ def _state_exists(state_key: str) -> bool:
         ):
             return False
         raise
+    where = f"s3://{_STATE_BUCKET}/{state_key}"
+    try:
+        return _terraform.host_extension_state_holds_resources(
+            response["Body"].read(), where
+        )
+    except IDPError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _runs():

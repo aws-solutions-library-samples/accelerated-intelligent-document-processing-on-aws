@@ -282,6 +282,28 @@ def test_the_runner_refusal_command_is_filled_in():
     )
 
 
+@pytest.mark.parametrize(
+    "state, holds",
+    [
+        ({"version": 4, "resources": []}, False),
+        ({"version": 4, "resources": [{"mode": "data", "type": "aws_region"}]}, False),
+        (
+            {"version": 4, "resources": [{"mode": "managed", "type": "aws_s3_bucket"}]},
+            True,
+        ),
+        ({"version": 4, "resources": [{"type": "aws_s3_bucket"}]}, True),
+    ],
+)
+def test_a_state_holds_the_extension_only_with_a_managed_resource(state, holds):
+    assert host.state_holds_resources(json.dumps(state).encode(), "s3://b/k") is holds
+
+
+@pytest.mark.parametrize("data", [b"not json", b"{}", b"[]", b'{"resources": {}}'])
+def test_a_state_that_cannot_be_read_is_refused(data):
+    with pytest.raises(host.ExtensionModuleError, match="not a Terraform state"):
+        host.state_holds_resources(data, "s3://b/k")
+
+
 def test_the_runner_parameter_name_is_the_contract_name():
     from idp_feature_sdk import host_values
 
@@ -645,6 +667,11 @@ def test_the_runner_destroy_uses_the_installed_module_and_its_values(
             calls.append("destroy")
 
     monkeypatch.setattr(tf, "TerraformRunner", _Recorder)
+
+    class _S3:
+        def delete_object(self, Bucket, Key):
+            calls.append(("delete", Bucket, Key))
+
     kept = IDPClient(region=REGION).terraform.host_extension_destroy(
         _zip(MANIFEST),
         host="xc-host",
@@ -652,12 +679,17 @@ def test_the_runner_destroy_uses_the_installed_module_and_its_values(
         feature_bucket=BUCKET,
         terraform_dir=str(tmp_path / "root"),
         state_bucket="state-bucket",
+        s3_client=_S3(),
     )
     assert kept == ["module.idp.aws_s3_bucket.kept"]
+    key = "extensions/xc-host-feature-sample-feature/terraform.tfstate"
+    # After the destroy, the emptied state and its lock file are removed.
     assert calls == [
         "init",
         ("state rm", ("module.idp.aws_s3_bucket.kept",)),
         "destroy",
+        ("delete", "state-bucket", key),
+        ("delete", "state-bucket", f"{key}.tflock"),
     ]
     tfvars = (tmp_path / "root" / "terraform.tfvars").read_text()
     assert f'feature_bucket  = "{BUCKET}"' in tfvars
