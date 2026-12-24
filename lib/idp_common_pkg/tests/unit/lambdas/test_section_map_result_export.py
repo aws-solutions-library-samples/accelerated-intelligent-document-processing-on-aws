@@ -143,6 +143,17 @@ class TestReadMapResults:
         got = read_map_results(_export(review_env, outputs), order=["1", "2", "3"])
         assert [o["section_id"] for o in got] == ["1", "2", "3", "x"]
 
+    def test_an_unhashable_key_sorts_to_the_tail_instead_of_raising(self, review_env):
+        """The policy Map binds ``section_id`` to the section entry it iterates,
+        which is an id only while the document is compressed; a dict there, or in
+        ``order``, has no position and must not fail the consolidation."""
+        entry = {"section_id": "4", "classification": "c"}
+        outputs = [{"section_id": "2"}, {"section_id": entry}, {"section_id": "1"}]
+        got = read_map_results(
+            _export(review_env, outputs), order=["1", ["not", "an", "id"], "2"]
+        )
+        assert [o["section_id"] for o in got] == ["1", "2", entry]
+
     def test_a_failed_child_is_refused_rather_than_dropped(self, review_env):
         export = _export(
             review_env,

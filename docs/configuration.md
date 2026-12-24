@@ -1200,10 +1200,19 @@ Three things are particular to the DISTRIBUTED branch:
   `$$.Execution.Input.execution_input.runPlan` where the INLINE states read
   `$$.Execution.Id` and `$$.Execution.Input.runPlan`.
 - **Open Map Runs are a per-account quota.** An account holds at most 1,000 open Map
-  Runs; a Map Run past that waits to start. A large document holds one for its section
-  stage, and each sharded section opens one more for its shards, so a deployment that
-  runs on the order of 1,000 large documents at once with sharded extraction can fill
-  the quota with section stages whose shards are waiting to start.
+  Runs in each Region, a hard quota; a Map Run past it waits at its `MapRunStarted`
+  event until one closes. A document opens one Map Run for each section loop it runs
+  on the DISTRIBUTED branch (`ProcessSectionsDistributed`, and
+  `ValidatePolicyRulesBySectionDistributed` when it runs policy rule validation), plus
+  one for each sharded section on either branch, because the shard Map is DISTRIBUTED
+  in both processors (`ExtractionShardMap`, `ChildExtractionShardMap`); a document of
+  30 sections or fewer therefore opens one per sharded section too. The two loops run
+  one after the other, and each runs at most 10 sections at once, so one document holds
+  at most 11 open Map Runs at a time: its extraction stage and the shard Map Runs of 10
+  sharded sections. About 90 large documents with sharded extraction running at once,
+  fewer than the default `MaxConcurrentWorkflows` of 100, can therefore fill the quota,
+  and the section stages then hold their Map Runs open while their shards wait to
+  start.
 
 The failing step of a DISTRIBUTED section is in its child execution. The web UI's
 flow view, the Error Analyzer, the monitoring timeline and the deployment test
