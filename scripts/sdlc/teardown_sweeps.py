@@ -474,6 +474,8 @@ def lambda_manages(eni: Dict[str, Any]) -> bool:
 
 # The product copy of this sweep, with the same description pattern and bounds, is
 # idp_sdk/_core/lambda_enis.py, which idp-cli delete uses (#3071); fix both together.
+# cleanup_stack runs `idp-cli delete --wait` first, so this sweep normally finds
+# nothing left; with an interface another deployment still uses, both wait in turn.
 def sweep_lambda_enis(
     record: StackRecord,
     ec2: Any,

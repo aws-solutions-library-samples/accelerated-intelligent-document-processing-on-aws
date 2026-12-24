@@ -37,6 +37,12 @@ stack delete is not affected.
 The integration-test harness has the same sweep, with the same description
 pattern and bounds, in ``scripts/sdlc/teardown_sweeps.py`` (``sweep_lambda_enis``),
 which does not depend on this package; fix both copies together.
+``test_lambda_enis_after_delete.py`` holds the pattern and the bounds equal. The
+two delete the same interfaces (each matching one that is ``available``) and
+differ only in how they report one still attached at the deadline: the harness
+can hand an interface Lambda is still releasing to a later sweep, and reports
+any other separately, while this copy reports every one in the same warning,
+since it has no later sweep to hand it to.
 """
 
 from __future__ import annotations

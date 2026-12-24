@@ -1052,6 +1052,7 @@ class StackDeployer:
         stack_name: str,
         empty_buckets: bool = False,
         wait: bool = True,
+        defer_eni_release: bool = False,
     ) -> Dict:
         """
         Delete CloudFormation stack
@@ -1060,6 +1061,10 @@ class StackDeployer:
             stack_name: Name of stack to delete
             empty_buckets: Whether to empty S3 buckets before deletion
             wait: Whether to wait for deletion to complete
+            defer_eni_release: Leave the wait for the network interfaces Lambda
+                releases after the delete to the caller, who runs
+                :meth:`release_lambda_enis` with the result once its own quick
+                cleanups are done. Without it the wait runs last in this call.
 
         Returns:
             Dictionary with deletion result including stack_id
@@ -1074,7 +1079,9 @@ class StackDeployer:
         try:
             response = self.cfn.describe_stacks(StackName=stack_name)
             stack_id = response["Stacks"][0]["StackId"]
-            in_vpc = any(
+            # True or False from the stack's DeployInVPC; None when unknown, which
+            # is treated like True so that an unreadable stack is still swept.
+            in_vpc: Optional[bool] = any(
                 p.get("ParameterKey") == "DeployInVPC"
                 and p.get("ParameterValue") == "true"
                 for p in response["Stacks"][0].get("Parameters") or []
@@ -1082,7 +1089,7 @@ class StackDeployer:
         except Exception as e:
             logger.warning(f"Could not get stack ID: {e}")
             stack_id = stack_name  # Fallback to name
-            in_vpc = False
+            in_vpc = None
 
         # Get stack resources to find buckets
         bucket_info = self._get_stack_buckets(stack_name)
@@ -1129,12 +1136,17 @@ class StackDeployer:
         # The stack's functions, read now because the stack's resource list is
         # the record of which network interfaces are its own: Lambda releases a
         # VPC function's interface after the delete, with a role the delete has
-        # already removed, and the interface is then left behind (#3071).
-        from idp_sdk._core import lambda_enis
+        # already removed, and the interface is then left behind (#3071). A
+        # stack outside a VPC has none, so nothing is read for it.
+        functions: List[str] = []
+        if in_vpc is not False:
+            from idp_sdk._core import lambda_enis
 
-        functions, function_findings = lambda_enis.stack_functions(self.cfn, stack_id)
-        for finding in function_findings:
-            logger.warning(finding)
+            functions, function_findings = lambda_enis.stack_functions(
+                self.cfn, stack_id
+            )
+            for finding in function_findings:
+                logger.warning(finding)
 
         # Delete stack
         try:
@@ -1159,7 +1171,6 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
-                self._release_lambda_enis(stack_name, functions, result)
 
                 if ti_projects and result.get("status") == "DELETE_COMPLETE":
                     try:
@@ -1191,6 +1202,14 @@ class StackDeployer:
                         f"{stack_name} and their blueprints are left in place: "
                         + ", ".join(p.name for p in ti_projects)
                     )
+                # Last: it can wait up to lambda_enis.DEFAULT_WAIT_SECONDS, and the
+                # cleanups above take seconds.
+                result["eni_release"] = {
+                    "functions": functions,
+                    "complete": result.get("status") == "DELETE_COMPLETE",
+                }
+                if not defer_eni_release:
+                    self.release_lambda_enis(stack_name, result)
             else:
                 if in_vpc:
                     logger.warning(
@@ -1213,17 +1232,18 @@ class StackDeployer:
             logger.error(f"Error deleting stack: {e}")
             raise
 
-    def _release_lambda_enis(
-        self, stack_name: str, functions: List[str], result: Dict
-    ) -> None:
-        """Delete the network interfaces Lambda left behind for ``functions``.
+    def release_lambda_enis(self, stack_name: str, result: Dict) -> None:
+        """Delete the network interfaces Lambda left behind for the functions
+        :meth:`delete_stack` recorded in ``result["eni_release"]``.
 
         After a complete delete it waits for those still attached to come free
         (lambda_enis.DEFAULT_WAIT_SECONDS at most, and only while one of them is
         still there); after a failed one it makes one pass, because functions the
         stack still holds keep theirs. Findings go to ``result["warnings"]``.
-        Never raises: the stack delete is done either way.
+        Runs once per result. Never raises: the stack delete is done either way.
         """
+        record = result.pop("eni_release", None) or {}
+        functions = record.get("functions") or []
         if not functions:
             return
         from idp_sdk._core import lambda_enis
@@ -1233,7 +1253,7 @@ class StackDeployer:
         except Exception as e:  # noqa: BLE001 - the stack is deleted
             logger.warning(f"Lambda network interfaces not checked: {e}")
             return
-        complete = result.get("status") == "DELETE_COMPLETE"
+        complete = bool(record.get("complete"))
         findings = lambda_enis.release_stack_enis(
             ec2,
             stack_name,

@@ -1771,9 +1771,9 @@ that no other project still pins, versions first. Nothing is deleted when the st
 delete fails or is not waited for. The permissions are listed under
 [`delete`](./idp-cli.md#delete) in the CLI reference.
 
-With `wait`, the network interfaces Lambda left behind for the stack's functions in a
-VPC are deleted too: the functions of the stack and its nested stacks are read before
-the delete, and once the stack is `DELETE_COMPLETE` the interfaces whose description
+With `wait`, and `DeployInVPC=true` on the stack, the network interfaces Lambda left
+behind for the stack's functions are deleted too, last, after the `force_delete_all`
+cleanup: the functions of the stack and its nested stacks are read before the delete, and once the stack is `DELETE_COMPLETE` the interfaces whose description
 names one of them exactly are deleted as each becomes `available`, waiting up to 25
 minutes while one is still attached; after a failed delete, one pass is made without
 waiting (`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one

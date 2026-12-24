@@ -788,7 +788,9 @@ the subnets. When `delete` waits for the delete (`--wait`, which `--force-delete
 implies), it reads the stack's function names first and, once the stack is
 `DELETE_COMPLETE`, waits up to 25 minutes while one of their interfaces is still
 attached and deletes each one whose description names one of those functions exactly
-once it is `available`; after a failed delete it makes one pass without waiting. This
+once it is `available`; after a failed delete it makes one pass without waiting. It
+runs last, after the `--force-delete-all` cleanup, and not at all for a stack with
+`DeployInVPC=false`. This
 needs `ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`, and what it
 cannot do is printed as a warning. Without `--wait` it warns that interfaces may be
 left behind. See

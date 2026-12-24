@@ -255,12 +255,16 @@ class StackOperation:
                 stack_name=name,
                 empty_buckets=empty_buckets,
                 wait=effective_wait,
+                defer_eni_release=True,
             )
 
             cleanup_result = None
             if force_delete_all:
                 stack_identifier = result.get("stack_id", name)
                 cleanup_result = deployer.cleanup_retained_resources(stack_identifier)
+            # Last, because it can wait up to 25 minutes for Lambda to release the
+            # functions' network interfaces (#3071), and the cleanup above is quick.
+            deployer.release_lambda_enis(name, result)
 
             # When deletion was only initiated (no wait), success is not set in the
             # underlying result dict.  Treat INITIATED as a successful initiation so

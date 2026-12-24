@@ -11,6 +11,7 @@ and only interfaces whose description names one of them exactly are touched.
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -239,12 +240,19 @@ def test_an_unreadable_interface_list_is_a_finding_not_an_error():
 # --- through the real delete_stack -------------------------------------------
 
 
-def _deployer(monkeypatch, delete_status: str, ec2: FakeEc2, in_vpc: bool = True):
+def _deployer(
+    monkeypatch, delete_status: str, ec2: FakeEc2, in_vpc: Optional[bool] = True
+):
+    """``in_vpc=None``: the stack cannot be described, so its DeployInVPC is unknown
+    and the stack is read by its name."""
     events: List[str] = []
     tree = {k: list(v) for k, v in TREE.items()}
+    tree["S1"] = tree["arn:S1"]
 
     class Cfn(FakeCfn):
         def describe_stacks(self, StackName: str):  # noqa: N803
+            if in_vpc is None:
+                raise _ClientError("Throttling")
             return {
                 "Stacks": [
                     {
@@ -262,9 +270,10 @@ def _deployer(monkeypatch, delete_status: str, ec2: FakeEc2, in_vpc: bool = True
 
         def delete_stack(self, StackName: str) -> None:  # noqa: N803
             events.append("delete_stack")
-            # Afterwards the root lists its resources as deleted, and they are
-            # still listed by id; the record was taken before this point anyway.
+            # The record was taken before this point; whatever is read now is not
+            # used.
             self.tree["arn:S1"] = []
+            self.tree["S1"] = []
 
     class Glue:
         def get_crawler(self, Name):  # noqa: N803
@@ -373,6 +382,68 @@ def test_an_ec2_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     assert events == ["delete_stack", "waited:DELETE_COMPLETE"]
 
 
+def test_a_waited_delete_outside_a_vpc_reads_no_function_and_no_interface(
+    monkeypatch, caplog
+):
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(
+        monkeypatch, "DELETE_COMPLETE", ec2, in_vpc=False
+    )
+    with caplog.at_level("WARNING"):
+        result = deployer.delete_stack("S1", wait=True)
+    assert ec2.reads == 0 and ec2.deleted == []
+    assert not any(c.startswith("list:") for c in deployer.cfn.calls)
+    assert not result.get("warnings")
+    assert not any("network interface" in r.getMessage() for r in caplog.records)
+
+
+def test_a_stack_whose_vpc_setting_cannot_be_read_is_still_swept(monkeypatch):
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(
+        monkeypatch, "DELETE_COMPLETE", ec2, in_vpc=None
+    )
+    deployer.delete_stack("S1", wait=True)
+    assert sorted(ec2.deleted) == ["eni-nested", "eni-root"]
+
+
+def test_the_interface_wait_runs_after_the_force_delete_cleanup(monkeypatch):
+    """The sweep can wait 25 minutes; the retained-resource cleanup takes seconds,
+    so it runs first, and the deferred sweep runs exactly once."""
+    from idp_sdk.operations.stack import StackOperation
+
+    ec2 = _world()
+    deployer, events, _clock = _deployer(monkeypatch, "DELETE_COMPLETE", ec2)
+    original = deployer.release_lambda_enis
+
+    def _release(stack_name, result):
+        events.append("release_enis")
+        return original(stack_name, result)
+
+    monkeypatch.setattr(deployer, "release_lambda_enis", _release)
+    monkeypatch.setattr(
+        deployer,
+        "cleanup_retained_resources",
+        lambda sid: events.append("cleanup_retained") or {},
+    )
+    monkeypatch.setattr(stack_mod, "StackDeployer", lambda region: deployer)
+
+    class Client:
+        _region = "us-west-2"
+
+        def _require_stack(self, name):
+            return name
+
+    result = StackOperation(Client()).delete("S1", force_delete_all=True)
+    assert events == [
+        "delete_stack",
+        "waited:DELETE_COMPLETE",
+        "cleanup_retained",
+        "release_enis",
+    ]
+    assert sorted(ec2.deleted) == ["eni-nested", "eni-root"]
+    assert result.success and result.warnings == []
+
+
 def test_the_sdk_result_carries_the_warnings(monkeypatch):
     from idp_sdk.operations.stack import StackOperation
 
@@ -382,7 +453,8 @@ def test_the_sdk_result_carries_the_warnings(monkeypatch):
         def _require_stack(self, name):
             return name
 
-    def _delete_stack(self, stack_name, empty_buckets, wait):
+    def _delete_stack(self, stack_name, empty_buckets, wait, defer_eni_release):
+        assert defer_eni_release is True
         return {
             "stack_name": stack_name,
             "stack_id": "arn:S1",
@@ -396,3 +468,24 @@ def test_the_sdk_result_carries_the_warnings(monkeypatch):
     result = StackOperation(Client()).delete("S1", wait=True)
     assert result.success
     assert result.warnings == ["network interface eni-1 not deleted: refused"]
+
+
+def test_the_harness_copy_of_the_sweep_selects_and_waits_the_same_way(monkeypatch):
+    """scripts/sdlc/teardown_sweeps.py cannot import this package, so its pattern
+    and bounds are separate literals; a pattern that once required the UUID
+    matched none of the image bootstrap function's interfaces there."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[4] / "scripts/sdlc/teardown_sweeps.py"
+    spec = importlib.util.spec_from_file_location("_teardown_sweeps", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # Its dataclasses resolve their annotations through sys.modules.
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    assert (
+        module.LAMBDA_ENI_DESCRIPTION_RE.pattern == lambda_enis.DESCRIPTION_RE.pattern
+    )
+    assert module.DEFAULT_ENI_WAIT_SECONDS == lambda_enis.DEFAULT_WAIT_SECONDS
+    assert module.ENI_POLL_SECONDS == lambda_enis.POLL_SECONDS

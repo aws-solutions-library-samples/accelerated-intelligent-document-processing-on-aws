@@ -862,12 +862,13 @@ they could not be released until it was deleted, and its role would go with it. 
 function outside the VPC is not an option either: an account can require every
 function to be in a VPC with the `lambda:VpcIds` condition key.
 
-So `idp-cli delete` removes them once the stack is gone. Before the delete it reads
-the name of every function in the stack and its nested stacks. When the delete is
-waited for (`--wait`, which `--force-delete-all` implies) and completes, it then waits
-up to 25 minutes, only while one of those functions' interfaces is still attached, and
-deletes each interface whose description names one of them exactly once it is
-`available`. It never selects an interface by a name prefix, so another stack whose
+So `idp-cli delete` removes them once the stack is gone. For a stack with
+`DeployInVPC=true` it reads the name of every function in the stack and its nested
+stacks before the delete. When the delete is waited for (`--wait`, which
+`--force-delete-all` implies) and completes, it then waits up to 25 minutes, only
+while one of those functions' interfaces is still attached, and deletes each interface
+whose description names one of them exactly once it is `available`. This runs last,
+after the other cleanups the command makes. It never selects an interface by a name prefix, so another stack whose
 name starts with this one's is not touched, and it never detaches one. After a delete
 that fails it makes one pass without waiting. This needs
 `ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`; what it cannot do is
