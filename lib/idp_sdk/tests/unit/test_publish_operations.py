@@ -750,21 +750,14 @@ class TestBuildHeadlessVariant:
         assert "Headless template validation failed" in result.error
         assert result.headless_template_path is not None
 
-    def test_a_failed_headless_transform_is_swallowed_and_reported_as_success(
+    def test_a_failed_headless_transform_fails_the_publish_with_its_own_error(
         self, source_tree, publisher, aws_credentials, monkeypatch
     ):
-        """DEFECT (operations/publish.py:278-279). The headless branch is
-        ``if headless_result.success and headless_result.output_path:`` with no
-        ``else``, so a transform that fails is discarded: ``build`` returns
-        ``success=True``, ``error=None`` and ``headless_template_path=None``, and
-        the transform's own error message is lost. The GovCloud branch a few lines
-        above returns a failure for the same condition.
-
-        Observable consequence: ``idp-cli publish --headless`` exits successfully
-        having published no headless template, and the operator finds out when the
-        1-click launch URL 404s. Pinned as-is — the asymmetry with the GovCloud
-        branch is the evidence that success is not the intended answer.
-        """
+        """A transform that fails fails the build and says so, as the GovCloud
+        branch does. It used to be discarded: ``build`` returned ``success=True``
+        with no headless template, and with ``terraform=True`` (every release
+        line, issue #2296) the only error was the Terraform step's "the headless
+        template was not published"."""
         _fake_transformer(monkeypatch, "HeadlessTemplateTransformer", result=False)
 
         with mock_aws():
@@ -775,8 +768,10 @@ class TestBuildHeadlessVariant:
                 headless=True,
             )
 
-        assert result.success is True
-        assert result.error is None
+        assert result.success is False
+        assert result.error is not None
+        assert result.error.startswith("Headless template transformation failed: ")
+        assert result.template_path is not None
         assert result.headless_template_path is None
         assert result.headless_template_url is None
 

@@ -80,8 +80,12 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, the image layout under `images/` that each stack copies its images from, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
-`idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
-they are the only keys that move when you publish or roll back.
+`idp-main.yaml` and `idp-main-latest.json` are the keys a CloudFormation deployment
+follows. A release also overwrites `<prefix>/idp-headless.yaml` and, for the Terraform
+modules, `<prefix>/terraform/idp-terraform-latest.json` and
+`<prefix>/terraform/idp-terraform-headless-latest.json` and the versions index beside
+each. Those are the keys that move when you publish or roll back; everything under
+`<prefix>/<VERSION>/` is written once.
 
 `idp-cli deploy` does not take a bucket from configuration. When it is not given a
 template, it uses the URLs in `TEMPLATE_URLS` in `lib/idp_cli_pkg/idp_cli/cli.py`, which

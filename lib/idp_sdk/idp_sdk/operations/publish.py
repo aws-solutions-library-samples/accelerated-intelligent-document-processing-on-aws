@@ -570,6 +570,22 @@ class PublishOperation:
                     ),
                     update_govcloud_config=is_govcloud,
                 )
+                if not (headless_result.success and headless_result.output_path):
+                    # Reported as the transform's failure, as the GovCloud one is:
+                    # otherwise the Terraform step below would report only that
+                    # the headless template "was not published".
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=(
+                            "Headless template transformation failed: "
+                            f"{headless_result.error or 'no output was written'}"
+                        ),
+                    )
                 if headless_result.success and headless_result.output_path:
                     headless_template_path = headless_result.output_path
                     _refuse_a_non_ascii_template(headless_template_path)

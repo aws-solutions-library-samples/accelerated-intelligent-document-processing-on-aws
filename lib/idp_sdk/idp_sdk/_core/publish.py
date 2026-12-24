@@ -4114,12 +4114,13 @@ STDERR:
         # The GovCloud template, and a headless publish for a GovCloud Region, keep
         # resource types (CloudFront, AppSync) the transformer strips later in the
         # publish flow and that do not exist in those Regions, so linting the main
-        # template there always fails; it is skipped, and the transformed template
-        # is not linted by this publish. A headless publish for a commercial Region
-        # (every release Region publishes with --headless) lints the main and nested
-        # templates exactly as a standard publish does: they are the release's
-        # standard templates, and the headless one is generated from them after
-        # this step, so an idp-headless.yaml on disk here is a previous run's.
+        # template there always fails and it is skipped. For a headless publish into
+        # a GovCloud Region an idp-headless.yaml already on disk is linted in its
+        # place; it is a previous run's, because the headless template is generated
+        # after this step. A headless publish for a commercial Region (every release
+        # Region publishes with --headless) lints the main and nested templates
+        # exactly as a standard publish does: they are the release's standard
+        # templates.
         main_packaged = ".aws-sam/idp-main.yaml"
         gov_region = str(self.region or "").startswith("us-gov-")
         headless_in_gov = self.headless and gov_region
@@ -4139,7 +4140,9 @@ STDERR:
             templates_to_lint.append(("Main template", main_packaged))
 
         # Nested templates (packaged versions). A headless publish for a GovCloud
-        # Region skips the nested stacks the headless transformer strips.
+        # Region skips a nested directory named appsync, which no longer exists
+        # (the stack is nested/api-resolvers; see
+        # test_the_headless_nested_skip_names_a_directory_that_no_longer_exists).
         headless_skip_nested = {"appsync"} if headless_in_gov else set()
         nested_dir = "nested"
         if os.path.exists(nested_dir):
