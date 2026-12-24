@@ -4099,7 +4099,13 @@ class Sweeper:
 
 
 #: How long the sweep waits for Lambda to release a run function's network
-#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default.
+#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default: the
+#: twenty minutes Lambda documents for releasing one, plus a margin. Unlike the
+#: integration run's teardowns, this one passes no ``deferred`` and so still fails
+#: on an interface left attached: this standalone driver has no record store and
+#: no later startup sweep to hand one to (record_lambda_enis_for_later and
+#: cleanup_stale_lambda_enis are codebuild_deployment's, and run only in the
+#: integration build), so such an interface stays a reported failure.
 ENI_SWEEP_WAIT_SECONDS = teardown_sweeps.DEFAULT_ENI_WAIT_SECONDS
 
 #: KMS key states in which deletion is already under way: a key in one of them
