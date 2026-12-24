@@ -16641,7 +16641,7 @@
   },
   "userManagement.testSets.editDescription": {
     "defaultMessage": "Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.",
-    "description": "Help text under the test-set field in the Edit access scope dialog, shown only for an Annotator."
+    "description": "Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role."
   },
   "userManagement.testSets.empty": {
     "defaultMessage": "No test sets found",
@@ -16649,7 +16649,7 @@
   },
   "userManagement.testSets.label": {
     "defaultMessage": "Assigned test sets",
-    "description": "Label of the test-set field in the Edit access scope dialog, shown only for an Annotator."
+    "description": "Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role."
   },
   "userManagement.testSets.labelOptional": {
     "defaultMessage": "Assigned test sets <em>- optional</em>",

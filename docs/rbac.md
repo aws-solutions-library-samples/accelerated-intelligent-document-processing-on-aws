@@ -1834,6 +1834,14 @@ Admins can create users with any of the five roles via the User Management page.
 | `source` | `cognito` on a row the sign-in trigger created for an existing Cognito user, so the user-sync stream does not create a second account |
 | `createdAt` | Creation timestamp |
 
+`listUsers` also returns `isAnnotator`, which is not stored in the table: whether the
+user holds the Annotator role, as their persona or through membership of the Annotator
+group read from Cognito for every listed user. It is left out
+when the group cannot be read. `persona` is the highest role a user holds, so a Reviewer
+who is also in the Annotator group has `persona` Reviewer and `isAnnotator` true, and
+User Management shows and edits their `allowedTestSets`, which the test-set scope check
+applies to anyone in the Annotator group. Admin and Author are never test-set scoped.
+
 ## Architecture
 
 ```

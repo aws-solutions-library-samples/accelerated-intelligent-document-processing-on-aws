@@ -17,6 +17,32 @@ publish the results by problem set: [Digitization](digitization.md),
 [Key Information Extraction](extraction.md), [Confidence Assessment](confidence-assessment.md)
 and [Token Use and Cost](token-use.md).
 
+## Choosing a configuration
+
+Find the row that describes your documents, start from its configuration, and confirm
+it on your own documents ([Measure, Tune, Re-measure](../measure-tune-remeasure.md)).
+Change only what a row names, starting from the [baseline setup](#baseline-setup) that
+most of these benchmarks also start from. Each row repeats the finding of the benchmark
+it links to, measured on that benchmark's dataset, release and models, and names that
+release. All of them were measured in Pipeline mode, in us-east-1, in November 2026.
+
+| Your documents | Start from | What the benchmark measured | Benchmark and release |
+|---|---|---|---|
+| One form per file with a fixed layout, such as W-2 forms or bank checks | Textract with Layout only (`ocr.features`); single-pass extraction with Claude Haiku 5.5, reading the page image as well as the OCR text | Layout only got every field right on 82% of W-2 forms, against 55% with tables, layout and signatures, for the lowest cost. OCR text alone scored lowest on W-2 forms and bank checks (W-2s 0.91 against 0.997; checks 0.89 against 0.994). | [DG-06](digitization.md#textract-features), [EX-06](extraction.md#document-modality); 0.6.15.dev1 |
+| Invoices or receipts with up to about 100 line items | Textract with Layout only at 300 DPI; single-pass extraction (`extraction.mode: simple`) with Claude Haiku 5.5 | No model got a measurably higher weighted accuracy on RealKIE invoices, and Claude Haiku 5.5 cost the least: $23 per 1,000 invoices, against $59 to $601 for the other Claude, OpenAI and xAI models. Below about 100 line items, single-pass scored as well as agentic extraction or better. | [EX-02](extraction.md#extraction-model), [EX-01](extraction.md#agentic-or-single-pass-extraction), [DG-04](digitization.md#page-resolution); 0.6.15.dev1 |
+| Long lists: invoices with more than about 100 line items, or statements with hundreds of rows | Agentic extraction (`extraction.mode: advanced`) with Claude Haiku 5.5. Leave table parsing off for real invoices; on clean, regular tables, try it on | Above about 100 line items, single-pass got almost no line items right on RealKIE invoices, and agentic extraction got 44% to 79%. On synthetic statements, single-pass dropped rows from 400 rows (64% of rows at 400, 2% at 1,600), and agentic extraction returned every row with table parsing on. On 18 long real invoices, table parsing scored no better (line-item score 52% against 56%) and cost more. | [EX-01](extraction.md#agentic-or-single-pass-extraction), [EX-07](extraction.md#deterministic-table-parsing): 0.6.15.dev1; [EX-08](extraction.md#long-lists): `0.6.15-develop-d1be93f+fixes-2034-2035-2036` |
+| Files that hold several documents (packets of 5 to 20 pages) | Holistic classification with Claude Haiku 5.5, reading the OCR text only | 88% of sections exactly right from the text alone, against 75% with page images as well, for $2.58 against $26 of classification per 1,000 packets. Claude Sonnet 5.5, holistic, got 91% on 20 packets for $201. | [SC-02](splitting-and-classification.md#page-images-in-the-classification-prompt): `0.6.15-develop-d1be93f+fixes-2034-2035-2036`; [SC-11](splitting-and-classification.md#holistic-or-page-by-page-classification): 0.6.15.dev1 |
+| Long packets of 30 to 60 pages | Holistic classification with Claude Haiku 5.5 and a 10-page window (`window_pages`) | 67% of sections exactly right, against 62% with the default 20 pages, for $39 against $103 of classification per 1,000 packets. | [SC-04](splitting-and-classification.md#holistic-window-size-on-long-packets), [SC-14](splitting-and-classification.md#long-or-short-packets); `0.6.15-develop-d1be93f+fixes-2034-2035-2036` |
+| Values that people review when confidence is low | Confidence scored in a separate pass, with Claude Haiku 5.5 | Reviewing the 30% of values it was least sure of found 2.4 times as many wrong values as a random 30%, as many as Claude Sonnet 5.5, for a fifth of the cost. Amazon Nova Lite did worse than a random review (0.6 times). | [CF-02](confidence-assessment.md#scoring-model), [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.6.15.dev1 |
+| Values nobody reviews by confidence | Confidence assessment off | Accuracy stayed the same and cost fell 13% to 28%. | [CF-03](confidence-assessment.md#separate-or-integrated-scoring); 0.6.15.dev1 |
+| The lowest cost for the accuracy | Claude Haiku 5.5 extraction, Textract with Layout only, confidence off | $21 per 1,000 invoices, against $135 for the default, at the same weighted accuracy. Scoring confidence with Claude Haiku 5.5 raised it to $28. | [TU-04](token-use.md#lowest-cost-configuration); 0.6.15.dev1 |
+
+The rows are starting points, not guarantees. Most extraction rows rest on one kind of
+document, RealKIE-FCC-Verified invoices, and Blueprint mode, handwritten forms and
+packets with field ground truth are not covered (see [Limits](#limits)). A result holds
+for the release and models it names, and the costs are on-demand us-east-1 prices from
+the date each page states.
+
 ## Benchmark process
 
 1. **A test set with ground truth.** A test set is a group of documents with their correct
