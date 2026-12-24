@@ -186,9 +186,10 @@ def outside_the_catalog(layout: Layout) -> str | None:
         return None
     findings = sum(n for n in files.values() if isinstance(n, int))
     return (
-        f"Not counted above: {findings} hardcoded user-facing strings in {len(files)} "
-        f"files are not messages yet, so they show in English in every locale "
-        f"({layout.relative(layout.string_debt)}; make check-ui-string-debt)."
+        f"Not counted above: up to {findings} hardcoded user-facing strings in "
+        f"{len(files)} files are not messages yet, so they show in English in every "
+        f"locale (a ceiling from {layout.relative(layout.string_debt)}; "
+        f"python3 scripts/check_ui_string_debt.py --summary measures the tree)."
     )
 
 

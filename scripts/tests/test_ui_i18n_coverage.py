@@ -357,7 +357,7 @@ def test_the_report_states_the_hardcoded_text_its_figures_cannot_see(
     assert MODULE.main([]) == 0
     out = capsys.readouterr().out
     assert out.startswith(FINDINGS_TEXT)
-    assert "Not counted above: 7 hardcoded user-facing strings in 2 files" in out
+    assert "Not counted above: up to 7 hardcoded user-facing strings in 2 files" in out
 
     _fake_run(monkeypatch, stdout="{}\n")
     assert MODULE.main(["--json"]) == 0
