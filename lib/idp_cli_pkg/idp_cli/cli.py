@@ -4892,15 +4892,21 @@ def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bo
     computed from the search's own rows, of which there are none.
     """
     from idp_sdk import IDPClient as _IDPClient
+    from idp_sdk.exceptions import IDPResourceNotFoundError
 
     try:
         _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
             batch_id
         )
+    except IDPResourceNotFoundError:
+        return False
     except Exception as e:
-        # Deliberately broad: this only decides whether to look further, and any
-        # failure keeps the search's "No documents found" answer.
-        logger.debug(f"Batch {batch_id} is not known to the SDK: {e}")
+        # Any other failure also keeps the search's answer, but is said, so that a
+        # table the caller cannot read does not look like a mistyped id.
+        err_console.print(
+            f"[yellow]Could not check whether '{escape(batch_id)}' is a batch or "
+            f"a test run: {escape(str(e))}[/yellow]"
+        )
         return False
     return True
 

@@ -957,8 +957,11 @@ class TestGetStatus:
         }
 
         assert _batch_started_at(record) >= before
-        record["test_run_status"] = "COMPLETE"
-        assert _batch_started_at(record) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+        for ended in ("COMPLETE", "complete", " Failed "):
+            record["test_run_status"] = ended
+            assert _batch_started_at(record) == datetime(
+                2026, 1, 1, tzinfo=timezone.utc
+            )
 
     @pytest.mark.parametrize(
         "record",

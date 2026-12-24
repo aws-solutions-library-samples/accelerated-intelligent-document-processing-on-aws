@@ -44,7 +44,9 @@ def _test_run_has_ended(batch_info: Dict) -> bool:
     The sweeper and the queue sender decide it with the same set, so a status it
     does not hold reads as a run still in progress rather than as one that ended.
     """
-    return (batch_info.get("test_run_status") or "") in RUN_STATUS_TERMINAL
+    return (batch_info.get("test_run_status") or "").strip().upper() in (
+        RUN_STATUS_TERMINAL
+    )
 
 
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:

@@ -905,7 +905,14 @@ class BatchProcessor:
             batch_id: Batch identifier
 
         Returns:
-            Batch metadata dictionary or None if not found
+            Batch metadata dictionary, a test run's (see
+            ``get_test_run_batch_info``) when no batch has the id, or None if
+            neither is found
+
+        Raises:
+            IDPProcessingError: No batch has the id and the tracking table could not
+                be read for a reason other than a missing table (access denied,
+                throttling)
         """
         output_bucket = self.resources["OutputBucket"]
         metadata_key = f"cli-batches/{batch_id}/metadata.json"

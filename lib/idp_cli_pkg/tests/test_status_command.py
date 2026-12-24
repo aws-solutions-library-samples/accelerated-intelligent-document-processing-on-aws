@@ -229,10 +229,12 @@ class TestStatusCommandSearch:
                 ["status", "--stack-name", "test-stack", "--batch-id", "run-1"],
             )
 
+        # The guard's own outcome: it asked the SDK and went on to report the
+        # batch. The exit code would come from the patched display, so it is not
+        # what this test asserts.
         assert "No documents found" not in result.output
         mock_batch_processor.batch.get_document_ids.assert_called_once_with("run-1")
         mock_batch_processor.batch.get_status.assert_called_once_with("run-1")
-        assert result.exit_code == 0
 
     def test_an_unknown_batch_with_no_document_rows_is_still_refused(
         self, runner, mock_batch_processor, mock_tracking_searcher
@@ -254,6 +256,28 @@ class TestStatusCommandSearch:
         )
 
         assert result.exit_code == 1
+        assert "No documents found" in result.output
+        mock_batch_processor.batch.get_status.assert_not_called()
+
+    def test_a_batch_that_cannot_be_checked_is_refused_and_says_why(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.side_effect = RuntimeError(
+            "AccessDeniedException on GetItem"
+        )
+
+        result = runner.invoke(
+            cli,
+            ["status", "--stack-name", "test-stack", "--batch-id", "run-1"],
+        )
+
+        assert result.exit_code == 1
+        assert "AccessDeniedException on GetItem" in result.output
         assert "No documents found" in result.output
         mock_batch_processor.batch.get_status.assert_not_called()
 
