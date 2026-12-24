@@ -1442,10 +1442,11 @@ def _deploy_terraform(
             console.print(f"  kept (the template retains it): {address}")
         return
 
-    # 1. The host: its Parameter Store contract version, and nothing else.
+    # 1. The host: its Parameter Store contract version, and its logging bucket.
+    ssm = boto3.client("ssm", region_name=region)
     try:
         contract_version = host_values.published_contract_version(
-            boto3.client("ssm", region_name=region),
+            ssm,
             host_stack_name,
             sts=_identity_client(region),
             installer=host_values.INSTALLER_TERRAFORM,
@@ -1464,6 +1465,22 @@ def _deploy_terraform(
         f"  Host {host_stack_name}: host-value contract v{contract_version} "
         "(Parameter Store)"
     )
+    # Where the module's custom-resource bridge bucket logs its access: the host
+    # value LoggingBucketName, from contract revision 4. A host that does not
+    # publish it leaves that bucket unlogged, and the install goes on.
+    try:
+        access_log_bucket = host_values.published_logging_bucket(ssm, host_stack_name)
+    except host_values.HostValueSourceError as exc:
+        fail(str(exc))
+    if access_log_bucket:
+        console.print(f"  Bridge bucket access logs: s3://{access_log_bucket}")
+    else:
+        console.print(
+            "  [yellow]Bridge bucket access logs: none. The host publishes no "
+            f"{host_values.LOGGING_BUCKET_NAME} (contract revision "
+            f"{host_values.LOGGING_BUCKET_REVISION} or later, from 0.7.1), so the "
+            "module's custom-resource bridge bucket keeps no access log.[/yellow]"
+        )
 
     # 2. The module and the bucket the extension's artifacts live in.
     if from_code:
@@ -1533,6 +1550,7 @@ def _deploy_terraform(
             terraform_use_lockfile=terraform_use_lockfile,
             terraform_bin=terraform_bin,
             allow_replace_stateful=allow_replace_stateful,
+            access_log_bucket=access_log_bucket,
         )
     except IDPError as exc:
         fail(str(exc))

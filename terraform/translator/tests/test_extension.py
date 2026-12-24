@@ -596,3 +596,80 @@ def test_every_extension_http_api_stage_writes_an_access_log(template, tmp_path)
         assert group, m.group(1)
         assert "kms_key_id" in group.group(1)
         assert "retention_in_days" in group.group(1)
+
+
+def _bridge_logging(out: Path) -> str | None:
+    """The bridge's aws_s3_bucket_logging block in the module at ``out``."""
+    m = re.search(
+        r'resource "aws_s3_bucket_logging" "cfn_bridge" \{\n(.*?)\n\}\n',
+        (out / "bridge.tf").read_text(),
+        re.S,
+    )
+    return m.group(1) if m else None
+
+
+@pytest.mark.parametrize("template", EXTENSIONS)
+def test_every_extension_bridge_bucket_logs_somewhere(template, tmp_path):
+    """The bridge bucket logs where the template's buckets do, and in a template
+    whose buckets log nowhere (or that has none) to the host's logging bucket:
+    a root variable, null by default, that the installer sets from the host value
+    LoggingBucketName, named in the manifest. The logging then has a count, so a
+    host that does not publish the value (null) leaves the bucket unlogged."""
+    out = tmp_path / "m"
+    assert (
+        main([str(REPO / template), "--offline", "--extension", "--out", str(out)]) == 0
+    )
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    logging = _bridge_logging(out)
+    assert logging is not None, f"{template}: the bridge bucket logs nowhere"
+    variables = (out / "variables.tf").read_text()
+    own = any(
+        "LoggingConfiguration" in (r.get("Properties") or {})
+        for r in load_template(REPO / template)["Resources"].values()
+        if isinstance(r, dict) and r.get("Type") == "AWS::S3::Bucket"
+    )
+    if own:
+        assert manifest["bridgeAccessLogBucketVariable"] is None
+        assert "count" not in logging
+        assert 'variable "cfn_bridge_access_log_bucket"' not in variables
+    else:
+        assert manifest["bridgeAccessLogBucketVariable"] == (
+            "cfn_bridge_access_log_bucket"
+        )
+        assert "target_bucket = var.cfn_bridge_access_log_bucket" in logging
+        assert re.search(
+            r"count\s*=\s*var\.cfn_bridge_access_log_bucket == null \? 0 : "
+            r'\(var\.cfn_bridge_access_log_bucket == "" \? 0 : 1\)',
+            logging,
+        ), logging
+        block = re.search(
+            r'variable "cfn_bridge_access_log_bucket" \{\n(.*?)\n\}\n', variables, re.S
+        )
+        assert block and re.search(r"default\s*=\s*null", block.group(1))
+
+
+def test_most_extensions_read_the_hosts_logging_bucket():
+    """Only pii-anonymizer has buckets of its own that log; every other in-tree
+    extension's bridge depends on the host value."""
+    own = [
+        t
+        for t in EXTENSIONS
+        if any(
+            "LoggingConfiguration" in (r.get("Properties") or {})
+            for r in load_template(REPO / t)["Resources"].values()
+            if isinstance(r, dict) and r.get("Type") == "AWS::S3::Bucket"
+        )
+    ]
+    assert own == ["feature-platform/pii-anonymizer/template.yaml"]
+
+
+def test_the_main_module_declares_no_host_logging_variable(tmp_path):
+    """The main template's bridge logs to its own logging bucket; the root
+    variable is an extension module's only."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    tr = Translator(expand(json.loads(t.read_text())), AwsccSchema(VENDORED_SCHEMA))
+    tr.render()
+    assert tr.bridge_access_log_bucket() is None
+    assert not tr.bridge_access_log_optional()
+    assert tr.bridge_access_log_variable() is None

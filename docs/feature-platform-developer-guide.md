@@ -186,6 +186,7 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | --- | --- |
 | `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
 | `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
+| `LoggingBucketName` (the host's access-log bucket) | On every host with the Feature Platform that has a logging bucket, from 0.7.1 (contract revision 4) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
@@ -345,6 +346,7 @@ a host that does not publish it is revision 1.
 | 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
 | 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
 | 3 | 0.7.1 | the client values the config, Test Studio, chat, attributes and tenancy commands read: `TestRunnerFunctionName`, `TestSetResolverFunctionName`, `TestResultsResolverFunctionArn`, `AbortTestRunsResolverFunctionArn`, `ReprocessDocumentResolverFunctionArn`, `ReviewQueuesResolverFunctionArn`, `HttpApiEndpoint`, `IdHelperChatMemoryTableName`, `ReportingDatabaseName`, `TenantIsolationMode`, `TenantGrantSource` and `AllowedSignUpEmailDomain`, published by the API resolver nested stack |
+| 4 | 0.7.1 | the host value `LoggingBucketName` (with its `<MainStackName>-LoggingBucketName` export), where an extension's custom-resource bridge bucket logs its access on a Terraform install (see [The bridge bucket's access log](#the-bridge-buckets-access-log)) |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
 the SDK need, together with some of the host values, to address a host by its name
@@ -367,6 +369,25 @@ and a later host with an earlier client, which ignores names it does not know. A
 extension that reads `EvaluationBaselineBucketName` needs a 0.7.1 or later host: an
 earlier one has neither the parameter nor the export, so the extension's stack
 fails to create there.
+
+#### The bridge bucket's access log
+
+An extension's Terraform module holds a bucket its CloudFormation stack does not:
+the custom-resource bridge's (`aws_s3_bucket.cfn_bridge`), which the translator adds
+to run the template's custom resources. It logs its access where the template's own
+buckets log, and in a template whose buckets log nowhere, which is every in-tree
+extension but `pii-anonymizer`, to the host's logging bucket, under
+`cfn-bridge-logs/<stack name>/`. The module takes that bucket as the variable
+`cfn_bridge_access_log_bucket` (named in its manifest as
+`bridgeAccessLogBucketVariable`, default null). `idp-feature-cli deploy --terraform`
+reads `ContractRevision` and, from a host of revision 4 or later, the host value
+`LoggingBucketName`, with the same `ssm:GetParameter` it reads the contract version
+with, and passes it; a host's extension Terraform runner and the configuration its
+web UI shows pass the host's own bucket. **A host of an earlier revision (0.7.0, or a
+0.7.1 build before revision 4) publishes no logging bucket, so the extension still
+installs there, and its bridge bucket keeps no access log;** the command says so. A
+read that fails for any other reason stops the install, because an unreadable value
+is not an absent one. A configuration run by hand sets the variable itself.
 
 ### When a host update changes a host value
 

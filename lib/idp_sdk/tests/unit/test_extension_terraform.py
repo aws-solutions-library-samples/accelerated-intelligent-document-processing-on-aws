@@ -366,6 +366,31 @@ def test_deploy_extension_drops_overrides_the_module_does_not_declare(
     assert out["outputs"] == {"FeatureApiEndpoint": "https://api"}
 
 
+@pytest.mark.parametrize("bucket", ["host-logs", None])
+def test_deploy_extension_sets_the_bridge_access_log_bucket(
+    tmp_path, runner, monkeypatch, bucket
+):
+    """The host's logging bucket goes to the variable the manifest names, so the
+    module's bridge bucket logs there; None leaves the variable at its default."""
+    manifest = {**MANIFEST, tf.BRIDGE_ACCESS_LOG_KEY: "cfn_bridge_access_log_bucket"}
+    monkeypatch.setattr(tf, "load_module_zip", lambda url, sha: _zip(manifest))
+    IDPClient(region="us-west-2").terraform.deploy_extension(
+        stack_name="h-feature-x",
+        parameters={"MainStackName": "h", "FeatureBucket": "b"},
+        terraform_dir=str(tmp_path / "d"),
+        module_url="https://s3.us-west-2.amazonaws.com/b/m.zip",
+        module_sha256="abc",
+        access_log_bucket=bucket,
+    )
+    tfvars = (tmp_path / "d" / "terraform.tfvars").read_text()
+    main_tf = (tmp_path / "d" / "main.tf").read_text()
+    if bucket:
+        assert '"host-logs"' in tfvars
+        assert 'variable "cfn_bridge_access_log_bucket"' in main_tf
+    else:
+        assert "cfn_bridge_access_log_bucket" not in tfvars + main_tf
+
+
 def test_deploy_extension_needs_a_template_or_a_module(tmp_path):
     with pytest.raises(IDPConfigurationError):
         IDPClient(region="us-west-2").terraform.deploy_extension(
@@ -828,9 +853,9 @@ def test_an_extension_the_runner_installed_is_updated_from_a_new_directory(
     seen = {}
     real = ext.ExtensionDeployment.write
 
-    def write(self, data, url, values):
+    def write(self, data, url, values, **kwargs):
         seen["previous"] = self._installed_manifest()
-        return real(self, data, url, values)
+        return real(self, data, url, values, **kwargs)
 
     monkeypatch.setattr(ext.ExtensionDeployment, "write", write)
     _deploy_runner(tmp_path / "d", monkeypatch)

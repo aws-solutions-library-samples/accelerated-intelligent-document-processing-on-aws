@@ -1008,3 +1008,27 @@ def test_an_extension_installed_from_the_cli_names_the_command(env, action):
     assert ("moves its state" in message) == (action != "uninstall")
     assert "<" not in message
     assert env["mod"]._ecs.started == []
+
+
+@pytest.mark.parametrize("bucket, passed", [("host-logs", "host-logs"), ("", None)])
+def test_the_configuration_is_given_the_hosts_logging_bucket(
+    env, monkeypatch, bucket, passed
+):
+    """LOGGING_BUCKET_NAME (the host value LoggingBucketName) is the bucket the
+    module's bridge bucket logs to in the configuration the web UI shows."""
+    monkeypatch.setattr(env["mod"], "_LOGGING_BUCKET_NAME", bucket)
+    seen = {}
+    real = env["mod"]._terraform.host_extension_configuration
+
+    def spy(module, **kwargs):
+        seen.update(kwargs)
+        return real(module, **kwargs)
+
+    monkeypatch.setattr(env["mod"]._terraform, "host_extension_configuration", spy)
+    _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert seen["access_log_bucket"] == passed

@@ -393,7 +393,8 @@ Parameters:
     Default: ''
     Description: >-
       The host's access-log bucket. The extension Terraform runner's state bucket
-      logs its access there.
+      logs its access there, and the stack publishes it as the host value
+      LoggingBucketName for an extension's custom-resource bridge bucket.
 
   ArtifactPrefix:
     Type: String
@@ -1363,6 +1364,9 @@ Resources:
           # Not gated on the runner: the key is read only together with
           # STATE_BUCKET, which is empty when the runner is off.
           STATE_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
+          # The host value LoggingBucketName: where a module's custom-resource
+          # bridge bucket logs its access, as idp-feature-cli and the runner set it.
+          LOGGING_BUCKET_NAME: !Ref LoggingBucketName
           RUNNER_CLUSTER: !If [IsExtensionTerraformRunner, !GetAtt ExtensionTerraformRunnerCluster.Arn, '']
           RUNNER_TASK_DEFINITION: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerTaskDefinition, '']
           RUNNER_LOG_GROUP: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerLogGroup, '']
@@ -2370,6 +2374,9 @@ Resources:
               Value: !Ref CustomerManagedEncryptionKeyArn
             - Name: RUNS_TABLE
               Value: !Ref ExtensionTerraformRunsTable
+            # The host value LoggingBucketName, for a module's bridge bucket.
+            - Name: LOGGING_BUCKET_NAME
+              Value: !Ref LoggingBucketName
             # Every role the module creates carries it (the task role's policy
             # refuses a role without it).
             - Name: PERMISSIONS_BOUNDARY_ARN
@@ -2423,7 +2430,8 @@ Resources:
   # /idp/<host>/ContractRevision says the set is published; a reader treats its
   # absence as revision 1 (the 0.7.0 set) and resolves the host through
   # CloudFormation. Revision 3 adds the client values the API resolver stack
-  # publishes (nested/api-resolvers/template.yaml). Revisions add names within
+  # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
+  # value LoggingBucketName (below). Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2432,7 +2440,7 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ContractRevision'
       Type: String
       Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
-      Value: '3'
+      Value: '4'
 
   HostClientStateMachineArnParameter:
     Type: AWS::SSM::Parameter
@@ -2475,6 +2483,19 @@ Resources:
       Type: String
       Description: Host value EvaluationBaselineBucketName for extensions (same value as the export).
       Value: !Ref EvaluationBaselineBucketName
+
+  # A host value (with its export below) from contract revision 4: the host's
+  # access-log bucket. An extension's custom-resource bridge bucket on a Terraform
+  # install logs its access there; the installer reads it only from a host of
+  # revision 4 or later.
+  HostValueLoggingBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasLoggingBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/LoggingBucketName'
+      Type: String
+      Description: Host value LoggingBucketName for extensions (same value as the export).
+      Value: !Ref LoggingBucketName
 
   # Where the extension Terraform runner keeps each extension's state
   # (idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME), so `idp-feature-cli
@@ -2945,6 +2966,14 @@ Outputs:
     Value: !Ref EvaluationBaselineBucketName
     Export:
       Name: !Sub '${MainStackName}-EvaluationBaselineBucketName'
+  LoggingBucketName:
+    Condition: HasLoggingBucket
+    Description: >-
+      Re-export of the main stack's access-log bucket name, where an
+      extension's buckets may log their access.
+    Value: !Ref LoggingBucketName
+    Export:
+      Name: !Sub '${MainStackName}-LoggingBucketName'
   TestSetBucketName:
     Condition: HasTestSetBucket
     Description: >-
