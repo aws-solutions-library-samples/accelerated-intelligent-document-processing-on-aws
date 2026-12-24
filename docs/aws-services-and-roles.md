@@ -227,7 +227,7 @@ Key role scopes include:
   * CloudWatch Logs delivery for the state machine's log group (`CloudWatchLogsFullAccess`)
 
 * **Step Function Execution Resolver Role** (`GetStepFunctionExecutionResolverFunction` in `nested/api-resolvers/template.yaml`, the processing-flow view of a document):
-  * `states:DescribeExecution` and `states:GetExecutionHistory` on `execution:<stack name>-*:*`, which also covers a Distributed Map's child executions (`execution:<state machine>/<Map Run label>:<id>`)
+  * `states:DescribeExecution` and `states:GetExecutionHistory` on `execution:<stack name>-*:*`, which also covers a Distributed Map's child executions at both levels: a section's child execution (`execution:<state machine>/<Map Run label>:<id>`) and a shard's child execution started inside one, whose ARN may carry the section Map's label ahead of the shard Map's (`execution:<state machine>/<section label>/<shard label>:<id>`); the grant's `*` matches either shape
   * `states:ListExecutions` on the document processing state machine and its Map Runs (`mapRun:<state machine>/*`), to list the child executions of a Map Run named in the history; both resource types are granted for the reason given under the Agent Roles
 
 * **OCR Processing Role**:

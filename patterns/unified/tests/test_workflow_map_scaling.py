@@ -460,8 +460,8 @@ def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
     """The derivation of the threshold, from the two limits an INLINE Map spends.
 
     **History.** One INLINE iteration writes its start and end plus its longest path,
-    and every retrier on that path is taken to be exhausted: about 180 events for an
-    extraction section and about 50 for a rule-validation section, against about 31
+    and every retrier on that path is taken to be exhausted: about 290 events for an
+    extraction section and about 50 for a rule-validation section, against about 48
     and 9 when nothing retries. Both Maps run in one execution, beside every other
     state of it, which is also counted with every retrier exhausted and every
     exclusive branch included.
@@ -473,7 +473,9 @@ def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
     earlier step leaves there, each carrying the section-id list, and the hook
     dispatchers' invoke envelopes.
 
-    The threshold is a round count both bounds admit.
+    The threshold is a round count both bounds admit. The history bound comes out at
+    about 69 sections and the payload bound at about 31; ``docs/configuration.md``
+    states the same figures and assumptions.
     """
     for name in sorted(set(PAIRS) | set(TWINS.values())):
         test_every_path_out_of_a_section_returns_only_its_id_and_document(name)
@@ -496,6 +498,31 @@ def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
         f"half the payload limit admits {payload_bound}"
     )
     assert threshold >= 25, "a threshold this low sends ordinary documents to a Map Run"
+
+
+#: How the definition's Comment and the configuration guide state the two bounds.
+STATED_BOUNDS = re.compile(
+    r"about (\d+) sections for the history and (\d+) for the payload"
+)
+
+
+@pytest.mark.parametrize("where", ["comment", "docs"])
+def test_the_stated_bounds_are_the_derived_ones(where):
+    """The figures that justify the threshold in prose are the ones derived above,
+    so moving the definition or the sizing cannot leave them describing another
+    version of it."""
+    if where == "comment":
+        text = MAPS["ProcessSections"]["Comment"]
+    else:
+        text = (PATTERN_ROOT.parents[1] / "docs" / "configuration.md").read_text(
+            encoding="utf-8"
+        )
+    stated = STATED_BOUNDS.findall(text)
+    per_section_events = _per_iteration("ProcessSections") + _per_iteration(
+        "ValidatePolicyRulesBySection"
+    )
+    history_bound = (HISTORY_LIMIT - _rest_of_the_execution()) // per_section_events
+    assert stated == [(str(history_bound), str(_payload_bound()))], where
 
 
 def test_one_sections_child_history_stays_far_below_the_limit():

@@ -4,6 +4,7 @@
 import json
 import logging
 import os
+from collections.abc import Hashable
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
@@ -202,7 +203,9 @@ def read_map_results(
 
     ``order`` restores an item order the result files do not promise: outputs whose
     ``key`` value appears in ``order`` come first, in that order, and the rest follow
-    in the order they were read. It applies only to results read from S3.
+    in the order they were read. A value that is not hashable (a dict or list where
+    an id was expected) is treated as absent from ``order``. It applies only to
+    results read from S3.
 
     Only succeeded children are returned. A ``FAILED`` or ``PENDING`` file that
     holds any entry raises ``ValueError``, because a Map that tolerates no failures
@@ -257,12 +260,20 @@ def read_map_results(
     )
 
     if order is not None:
-        position = {value: index for index, value in enumerate(order)}
-        outputs.sort(
-            key=lambda output: position.get(
-                output.get(key) if isinstance(output, dict) else None, len(position)
-            )
-        )
+        # A value that cannot be a dict key (a dict or list where an id was
+        # expected) has no position: it sorts to the tail instead of raising.
+        position: Dict[Any, int] = {}
+        for index, value in enumerate(order):
+            if isinstance(value, Hashable):
+                position[value] = index
+
+        def rank(output: Any) -> int:
+            value = output.get(key) if isinstance(output, dict) else None
+            if not isinstance(value, Hashable):
+                return len(order)
+            return position.get(value, len(order))
+
+        outputs.sort(key=rank)
     return outputs
 
 
