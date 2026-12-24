@@ -256,6 +256,12 @@ def test_a_blueprint_sync_that_does_not_report_success_stops_the_run(monkeypatch
             calls.append(a[1:]) or "✓ Blueprint sync completed successfully"
         ),
     )
+    # A sync that reports success and links nothing is refused before any run.
+    monkeypatch.setattr(runner, "linked_project", lambda args, profile: None)
+    with pytest.raises(SystemExit, match="has no BdaProjectArn"):
+        runner.sync_blueprints(args, "bench-x")
+    calls.clear()
+    monkeypatch.setattr(runner, "linked_project", lambda args, profile: "arn:p")
     runner.sync_blueprints(args, "bench-x")
     assert calls == [
         (

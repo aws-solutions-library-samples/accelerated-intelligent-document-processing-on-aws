@@ -261,6 +261,9 @@ def estimate(
     total, missing = 0.0, []
     for ds_key in ab.get("datasets") or []:
         docs = int((reg["datasets"].get(ds_key) or {}).get("docs") or 0)
+        if not docs:
+            missing.append(f"{ds_key} (no document count)")
+            continue
         for value in ab.get("values") or []:
             cell = costs.get(f"{ds_key}|{value}")
             if cell is None:
@@ -288,7 +291,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     # A benchmark that times documents (`concurrency: 1`, TU-06) must have the stack to
     # itself, so it runs alone after the others, whatever `--parallel` says.
     alone = [ab for ab in picked if ab.get("concurrency") == 1]
-    shared = [ab for ab in picked if ab not in alone]
+    alone_ids = {ab["id"] for ab in alone}
+    shared = [ab for ab in picked if ab["id"] not in alone_ids]
     with cf.ThreadPoolExecutor(max_workers=args.parallel) as pool:
         for line in pool.map(lambda ab: run_one(args, ab, reg), shared):
             print(line, flush=True)

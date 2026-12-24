@@ -2777,7 +2777,7 @@ endif
 		--release "$(RELEASE)" --measured "$(MEASURED)" --checkout "$(CURDIR)" \
 		$(if $(GUIDANCE_ONLY),--only "$(GUIDANCE_ONLY)") \
 		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL)) \
-		$(if $(GUIDANCE_CONFIRM),--confirm-spend)
+		$(if $(filter 1 yes true,$(GUIDANCE_CONFIRM)),--confirm-spend)
 
 .PHONY: benchmark-release
 # The release-cycle benchmark is skill-driven (it needs judgment: cross-version config

@@ -251,6 +251,35 @@ def sync_blueprints(args: argparse.Namespace, profile: str) -> None:
     )
     if "Blueprint sync completed successfully" not in out:
         raise SystemExit(f"blueprint sync of {profile} failed:\n{out[-2000:]}")
+    # A sync can report success and link nothing, and the product then runs the
+    # profile in Pipeline mode with no error; read the link back from the profile row
+    # before any run is started (as run_matrix.link_bda_project does).
+    if not linked_project(args, profile):
+        raise SystemExit(
+            f"blueprint sync of {profile} reported success, but Config#{profile} has "
+            "no BdaProjectArn, so its runs would take Pipeline mode"
+        )
+
+
+def linked_project(args: argparse.Namespace, profile: str) -> str | None:
+    """The Blueprint mode project linked to a profile, from its configuration row."""
+    import boto3  # noqa: PLC0415
+
+    cfn = boto3.client("cloudformation", region_name=args.region)
+    table = cfn.describe_stack_resource(
+        StackName=args.stack, LogicalResourceId="ConfigurationTable"
+    )["StackResourceDetail"]["PhysicalResourceId"]
+    item = (
+        boto3.client("dynamodb", region_name=args.region)
+        .get_item(
+            TableName=table,
+            Key={"Configuration": {"S": f"Config#{profile}"}},
+            ProjectionExpression="BdaProjectArn",
+        )
+        .get("Item")
+        or {}
+    )
+    return (item.get("BdaProjectArn") or {}).get("S")
 
 
 def one_run(
