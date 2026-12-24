@@ -1016,6 +1016,38 @@ edges:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/test_submission_provenance.py
 
+  review-queues-hide-test-studio-runs:
+    between: [review-queues, test-studio]
+    summary: >-
+      Review routing never places a document a Test Studio run submitted in a
+      review queue, and for a caller without Test Studio the review-queue
+      listings, Claim next and every operation that names a document leave such a
+      document out. Both recognise it by the shared test-run rule: TestSetId,
+      SubmissionSource, or a first key folder that names a run with a testrun#
+      record the test runner writes before it copies the run's documents.
+    contract:
+      - kind: shared-rule
+        detail: which documents a Test Studio run submitted (testrun_documents, document_scope)
+      - kind: shared-record
+        detail: the testrun# records in the tracking table
+    sides:
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/routing.py
+        - lib/idp_common_pkg/idp_common/review_queues/routing_step.py
+        - lib/idp_common_pkg/idp_common/review_queues/service.py
+        - nested/api-resolvers/src/lambda/review_queues_resolver/index.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+        - lib/idp_common_pkg/idp_common/document_scope.py
+        - nested/api-resolvers/src/lambda/test_runner/index.py
+    docs:
+      - docs/rbac.md#test-studio-run-documents
+      - docs/review-routing.md#when-a-document-is-held
+    tests:
+      - lib/idp_common_pkg/tests/unit/review_queues/test_test_run_documents_in_review.py
+      - lib/idp_common_pkg/tests/unit/review_queues/test_routing_step.py
+      - patterns/unified/tests/test_routing_reads_run_records.py
+
   sdk-batch-status-reads-test-runs:
     between: [sdk-batch-status, test-studio]
     summary: >-
