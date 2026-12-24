@@ -205,8 +205,10 @@ written before the pointer; no object ACL is set, because buckets with S3's defa
 Object Ownership (`BucketOwnerEnforced`) refuse one. Block Public Access is never
 changed: a bucket whose `BlockPublicPolicy` or `RestrictPublicBuckets` is on is
 refused before anything is written. This needs `s3:GetBucketPublicAccessBlock`,
-`s3:GetBucketPolicy`, `s3:PutBucketPolicy` and `s3:PutObject`. `--private` writes
-the pointer with no grant, and does not remove a statement an earlier run added.
+`s3:GetBucketPolicy`, `s3:PutBucketPolicy` and `s3:PutObject`. `--private` adds no
+statement and removes the one an earlier public run added for that pointer (and
+deletes the bucket policy if nothing else is left in it), so the pointer is private
+again; a wider grant on the extension prefix from `publish --public` still covers it.
 
 Re-run it after any change that replaces the API. Run it **before first publish**
 — indirection added later cannot help bundles already shipped.

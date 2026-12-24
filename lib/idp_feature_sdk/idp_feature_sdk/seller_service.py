@@ -521,7 +521,11 @@ def publish_activation_pointer(
     object, and never by an object ACL: S3's default Object Ownership
     (``BucketOwnerEnforced``) refuses every request that sets one (#3059). A
     bucket whose Block Public Access blocks public policies is refused before
-    anything is written.
+    anything is written. With ``make_public=False`` the statement an earlier
+    public publish added for each pointer is removed before the pointer is
+    written, so the pointer is private again as it was when the grant was an ACL;
+    a wider statement covering it (an extension's ``--public`` prefix grant) is
+    not touched.
     """
     if "publicKey" in document or "publicKeyPem" in document or "key" in document:
         raise SellerServiceError(
@@ -537,6 +541,13 @@ def publish_activation_pointer(
         try:
             grant_public_read_on_objects(s3_client, bucket, keys)
         except (RuntimeError, ValueError) as exc:
+            raise SellerServiceError(str(exc)) from exc
+    else:
+        from .pack import revoke_public_read_on_objects
+
+        try:
+            revoke_public_read_on_objects(s3_client, bucket, keys)
+        except RuntimeError as exc:
             raise SellerServiceError(str(exc)) from exc
 
     written = []

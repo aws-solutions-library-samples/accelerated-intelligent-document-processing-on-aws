@@ -1087,7 +1087,8 @@ def _put_new_bucket_public_access_block(
 
 
 def public_read_sid(prefix: str) -> str:
-    """The Sid of the public-read statement for ``prefix``: one per prefix, so a
+    """The Sid of the public-read statement for ``prefix``, a published prefix or
+    one object key (the two share this namespace): one per prefix or key, so a
     re-publish replaces its own statement and leaves every other one alone."""
     import hashlib
 
@@ -1135,10 +1136,6 @@ def grant_public_read_on_prefix(
             f"refusing a public-read grant on prefix {prefix!r}: it must name one "
             "published prefix, with no wildcard"
         )
-    # A caller that uploads first (the host accelerator, through `idp-cli
-    # publish`) cannot be helped by a new --bucket-basename: that command creates
-    # the bucket with Block Public Access on. The default artifacts bucket, which
-    # --public sets up, is the alternative there.
     _put_public_read_statements(
         s3,
         bucket,
@@ -1150,6 +1147,10 @@ def grant_public_read_on_prefix(
             if already_uploaded
             else "Nothing was uploaded."
         ),
+        # A caller that uploads first (the host accelerator, through `idp-cli
+        # publish`) cannot be helped by a new --bucket-basename: that command
+        # creates the bucket with Block Public Access on. The default artifacts
+        # bucket, which --public sets up, is the alternative there.
         elsewhere=(
             "omit --bucket-basename to use this account's default artifacts "
             "bucket, which --public sets up"
@@ -1211,6 +1212,60 @@ def grant_public_read_on_objects(
         requested_by=requested_by,
         opt_out=opt_out,
     )
+
+
+def revoke_public_read_on_objects(s3: Any, bucket: str, keys: List[str]) -> List[str]:
+    """Remove the statements :func:`grant_public_read_on_objects` added for
+    ``keys``, and nothing else; returns the Sids removed.
+
+    An object ACL used to carry the grant, so rewriting the object without one
+    made it private again. The grant now lives in the bucket policy, which a
+    rewrite does not touch, so a caller that wants the object private removes its
+    statement explicitly. A policy left with no statement is deleted. A wider
+    statement that also covers a key (an extension's ``--public`` prefix grant)
+    is left as it is. Raises ``RuntimeError`` when the policy cannot be read or
+    written.
+    """
+    sids = {public_read_sid(key.lstrip("/")) for key in keys}
+    try:
+        try:
+            existing = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+        except Exception as exc:
+            if "NoSuchBucketPolicy" not in str(exc):
+                raise
+            return []
+        statements = _statement_list(existing)
+        kept = [
+            st
+            for st in statements
+            if not (isinstance(st, dict) and st.get("Sid") in sids)
+        ]
+        removed = [
+            st["Sid"]
+            for st in statements
+            if isinstance(st, dict) and st.get("Sid") in sids
+        ]
+        if not removed:
+            return []
+        if kept:
+            s3.put_bucket_policy(
+                Bucket=bucket,
+                Policy=json.dumps(
+                    {
+                        "Version": existing.get("Version", "2012-10-17"),
+                        "Statement": kept,
+                    }
+                ),
+            )
+        else:
+            s3.delete_bucket_policy(Bucket=bucket)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not remove the public-read statement for "
+            f"{', '.join(k.lstrip('/') for k in keys)} from the policy of "
+            f"{bucket!r}: {exc}. Nothing was written."
+        ) from exc
+    return removed
 
 
 def _put_public_read_statements(

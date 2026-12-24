@@ -590,6 +590,10 @@ class _FakeS3:
         self.calls.append("put_bucket_policy")
         self.policy = Policy
 
+    def delete_bucket_policy(self, Bucket):  # noqa: N803
+        self.calls.append("delete_bucket_policy")
+        self.policy = None
+
     def put_object(self, **kwargs):
         self.calls.append("put_object")
         if "ACL" in kwargs:
@@ -731,6 +735,30 @@ def test_pointer_can_be_published_private():
     assert "ACL" not in s3.puts[0]
     assert s3.policy is None
     assert "get_public_access_block" not in s3.calls
+
+
+def test_a_private_republish_makes_a_public_pointer_private_again():
+    """With an ACL, rewriting the pointer without one made it private. The grant
+    is now a policy statement a rewrite does not touch, so ``--private`` removes
+    the pointer's own statement, and only that one, before writing."""
+    import json as _json
+
+    s3 = _FakeS3()
+    doc = build_activation_pointer(activation_endpoint=_ENDPOINT)
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["f", "g"], document=doc
+    )
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["f"], document=doc, make_public=False
+    )
+    resources = [st["Resource"] for st in _json.loads(s3.policy)["Statement"]]
+    assert resources == ["arn:aws:s3:::b/extensions/g/activation.json"]
+    revoke = max(i for i, c in enumerate(s3.calls) if c == "put_bucket_policy")
+    assert s3.calls[revoke + 1] == "put_object"
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["g"], document=doc, make_public=False
+    )
+    assert s3.policy is None
 
 
 def test_pointer_publish_failure_is_actionable():
