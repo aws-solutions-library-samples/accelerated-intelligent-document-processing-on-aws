@@ -324,7 +324,8 @@ When an item is finished with **Process Changes** › **Complete review**:
   | Pipeline mode, and the reviewer added a section or changed a section's pages, or a section has no extracted values | **Extraction**, for those sections only | Assessment of those sections, Apply Review Changes, policy rule validation, Review Routing, summarization, evaluation |
 
 - A section that is extracted again gets its saved corrections set on the new values,
-  field by field. Its new values are not confirmed by a reviewer, so its remaining
+  field by field, with the rows of a list matched by their content. Its new values
+  are not confirmed by a reviewer, so its remaining
   confidence alerts count again when the routing rules are evaluated, and the
   document can be placed in a queue again. See
   [Regrouping pages in a review](review-queues.md#regrouping-pages-in-a-review)

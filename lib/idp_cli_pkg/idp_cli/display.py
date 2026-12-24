@@ -107,16 +107,27 @@ def create_status_table(status_data: Dict) -> Table:
         return table
 
     table.add_row(
-        "✓ Completed", str(completed), f"{completed / total * 100:.1f}%", style="green"
+        "✓ Completed",
+        escape(str(completed)),
+        f"{completed / total * 100:.1f}%",
+        style="green",
     )
     table.add_row(
-        "⟳ Running", str(running), f"{running / total * 100:.1f}%", style="yellow"
+        "⟳ Running",
+        escape(str(running)),
+        f"{running / total * 100:.1f}%",
+        style="yellow",
     )
-    table.add_row("⏸ Queued", str(queued), f"{queued / total * 100:.1f}%")
-    table.add_row("✗ Failed", str(failed), f"{failed / total * 100:.1f}%", style="red")
+    table.add_row("⏸ Queued", escape(str(queued)), f"{queued / total * 100:.1f}%")
+    table.add_row(
+        "✗ Failed",
+        escape(str(failed)),
+        f"{failed / total * 100:.1f}%",
+        style="red",
+    )
     table.add_row(
         "◐ Awaiting Review",
-        str(awaiting_review),
+        escape(str(awaiting_review)),
         f"{awaiting_review / total * 100:.1f}%",
         style="magenta",
     )
@@ -364,14 +375,14 @@ def show_final_summary(status_data: Dict, stats: Dict, elapsed_time: float):
     summary_table.add_column("Metric", style="cyan bold")
     summary_table.add_column("Value", justify="right")
 
-    summary_table.add_row("Total Documents", str(stats["total"]))
+    summary_table.add_row("Total Documents", escape(str(stats["total"])))
     summary_table.add_row(
-        "Completed Successfully", str(stats["completed"]), style="green"
+        "Completed Successfully", escape(str(stats["completed"])), style="green"
     )
-    summary_table.add_row("Failed", str(stats["failed"]), style="red")
+    summary_table.add_row("Failed", escape(str(stats["failed"])), style="red")
     summary_table.add_row(
         "Awaiting Review",
-        str(stats.get("awaiting_review", len(awaiting))),
+        escape(str(stats.get("awaiting_review", len(awaiting)))),
         style="magenta",
     )
     summary_table.add_row("Success Rate", f"{stats['success_rate']:.1f}%")
@@ -452,16 +463,21 @@ def show_batch_submission_summary(results: Dict):
 
     if results["uploaded"] > 0:
         console.print(
-            f"✓ Uploaded {results['uploaded']} documents to InputBucket", style="green"
+            f"✓ Uploaded {escape(str(results['uploaded']))} documents to InputBucket",
+            style="green",
         )
 
     if results["queued"] > 0:
         console.print(
-            f"✓ Sent {results['queued']} messages to processing queue", style="green"
+            f"✓ Sent {escape(str(results['queued']))} messages to processing queue",
+            style="green",
         )
 
     if results["failed"] > 0:
-        console.print(f"✗ Failed to process {results['failed']} documents", style="red")
+        console.print(
+            f"✗ Failed to process {escape(str(results['failed']))} documents",
+            style="red",
+        )
 
     console.print()
     console.print(
@@ -518,7 +534,7 @@ def show_document_monitoring_instructions(stack_name: str, document_ids: List[st
         )
     hidden = len(document_ids) - len(shown)
     if hidden > 0:
-        console.print(f"  [dim]... and {hidden} more, the same way[/dim]")
+        console.print(f"  [dim]... and {escape(str(hidden))} more, the same way[/dim]")
     console.print()
     console.print("Add [cyan]--wait[/cyan] to wait for a document to finish.")
     console.print()
@@ -533,7 +549,9 @@ def show_monitoring_header(batch_id: str, kind: str = "Batch"):
         kind: What is watched, ``Batch`` or ``Documents``
     """
     console.print()
-    console.rule(f"[bold blue]Monitoring {kind}: {escape(batch_id)}", style="blue")
+    console.rule(
+        f"[bold blue]Monitoring {escape(kind)}: {escape(batch_id)}", style="blue"
+    )
     console.print()
     console.print(
         "[dim]Press Ctrl+C to stop monitoring (processing will continue)[/dim]"
@@ -837,11 +855,14 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
         if doc and doc.get("routing_reason"):
             console.print(f"Reason: {doc['routing_reason']}", markup=False)
         if doc and doc.get("policy_failure_count"):
-            console.print(f"Failed policy rules: {doc['policy_failure_count']}")
+            console.print(
+                f"Failed policy rules: {escape(str(doc['policy_failure_count']))}"
+            )
         if doc and doc.get("review_result"):
             _print_review_result(doc)
         console.print(
-            f"FINAL STATUS: {status} | Duration: {duration:.1f}s | Exit Code: {exit_code}"
+            f"FINAL STATUS: {escape(status)} | Duration: {duration:.1f}s | "
+            f"Exit Code: {escape(str(exit_code))}"
         )
         return exit_code
 
@@ -862,6 +883,8 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
 
     console.print()
     console.print(
-        f"FINAL STATUS: {status} | Total: {stats['total']} | Success Rate: {stats['success_rate']:.1f}% | Exit Code: {exit_code}"
+        f"FINAL STATUS: {escape(status)} | Total: {escape(str(stats['total']))} | "
+        f"Success Rate: {stats['success_rate']:.1f}% | "
+        f"Exit Code: {escape(str(exit_code))}"
     )
     return exit_code

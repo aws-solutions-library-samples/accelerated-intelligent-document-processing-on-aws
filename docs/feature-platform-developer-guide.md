@@ -1660,9 +1660,36 @@ idp-feature-cli publish ./my-feature \                 # images + sam package + 
 ```
 
 The bucket is created before anything is written to it if it does not exist yet,
-with S3 Block Public Access on and the `EnforceSSLOnly` policy (`--public` relaxes
-the two public-policy flags, as on the default bucket). A bucket that already
-exists is used as it is.
+with S3 Block Public Access on and the `EnforceSSLOnly` policy. A bucket that
+already exists is used as it is.
+
+`--public` makes the extension readable without credentials through one bucket
+policy statement, `Principal: "*"` and `s3:GetObject` on
+`[<prefix>/]extensions/<featureId>/*` and nothing wider, so publishing one
+extension never makes another in the same bucket public. No object ACL is written:
+buckets created with S3's default Object Ownership (`BucketOwnerEnforced`) refuse
+them. On a bucket the publish creates, `--public` turns off only the two Block
+Public Access settings a public policy needs (`BlockPublicPolicy` and
+`RestrictPublicBuckets`), and object ACLs stay blocked. This account's default
+artifacts bucket (no `--bucket-basename`) gets the same two settings turned off even
+when it already exists, plus a `host/*` read statement for the host accelerator that
+`deploy-pack --from-code` publishes there. On a `--bucket-basename` bucket that already
+exists, Block Public Access is never changed, because that would also give effect to
+any other public statement in its policy: if either of those two settings is on, the
+publish stops before uploading anything and names them, and you turn them off on that
+bucket yourself or publish to a new bucket. The grant persists: a later publish
+of the same extension without `--public` leaves its `IdpPublicRead<hash>` statement
+in place, so that version is readable too. To make the prefix private again, remove
+that statement from the bucket policy, and, on this account's default artifacts
+bucket, also the `PackPublicArtifactsRead` statement if an earlier release wrote it
+with `extensions/*` among its resources: that statement grants read on every
+extension in the bucket and is kept as it is, so that artifacts already published
+under it stay readable. After uploading, the publish requests the
+template with no credentials and stops before moving `latest.json` if that request is
+refused, which is how account-level Block Public Access shows up. The grant needs
+`s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` and `s3:PutBucketPolicy` on the
+bucket, and on a bucket the publish creates or this account's default bucket also
+`s3:PutBucketPublicAccessBlock`; `s3:PutObjectAcl` is no longer used.
 
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on
@@ -1705,8 +1732,9 @@ The extension stack's `ImageBootstrap` then copies its images from there into it
 own `ImageRepository`, exactly as for a bundled extension. Its role's read grant
 is written as `<bucket>/<extension base>/*/images/*`, so it covers this version's
 layout and every earlier version's, which an update reads to keep the previous
-images for a rollback. With `--public` the layout is made public-read along with
-the other artifacts, so a stack in another account can copy it.
+images for a rollback. With `--public` the layout is readable without credentials
+along with the other artifacts, since it sits under the extension's prefix, so a stack
+in another account can copy it.
 
 What this needs:
 

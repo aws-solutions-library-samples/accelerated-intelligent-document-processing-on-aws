@@ -162,6 +162,9 @@ class TestFeaturePublisher:
         monkeypatch.setattr(
             _FP, "_sam_build_and_package", _fake_sam(sam_calls, demo_feature_project)
         )
+        # The anonymous read check sends no credentials and so no owner; moto
+        # does not evaluate bucket policies for it anyway.
+        monkeypatch.setattr(_FP, "_verify_anonymous_read", lambda self, *a: None)
         with mock_aws():
             boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET)
             recorded.clear()
@@ -173,7 +176,9 @@ class TestFeaturePublisher:
         # Owner confirmed before sam package, which cannot take the parameter.
         assert ops[0] == "HeadBucket", ops
         assert sam_calls == [BUCKET]
-        assert {"PutObject", "ListObjectsV2", "PutObjectAcl"} <= set(ops), ops
+        # --public is a bucket-policy grant on the prefix, never an object ACL.
+        assert {"PutObject", "PutBucketPolicy"} <= set(ops), ops
+        assert "PutObjectAcl" not in ops, ops
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
 

@@ -14,6 +14,7 @@ import logging
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 
 logger = logging.getLogger(__name__)
 console = Console()
@@ -43,7 +44,7 @@ def run_chat(
         enable_external_mcp_agents: Include the External MCP agents
     """
     console.print("[bold blue]IDP Agent Chat[/bold blue]")
-    console.print(f"[dim]Stack: {stack_name}[/dim]")
+    console.print(f"[dim]Stack: {escape(stack_name)}[/dim]")
     console.print()
 
     from idp_sdk import IDPClient
@@ -70,7 +71,7 @@ def run_chat(
         # Show the agents this session was started with
         console.print(
             f"[green]✓ Ready[/green]  "
-            f"[dim]Agents: {' · '.join(session.agent_names)}[/dim]"
+            f"[dim]Agents: {escape(' · '.join(session.agent_names))}[/dim]"
         )
         console.print("[dim]Type /quit to exit[/dim]\n")
 
@@ -141,14 +142,14 @@ def _handle_prompt(orchestrator, prompt: str, loop=None):
         try:
             loop.run_until_complete(_stream_response(orchestrator, prompt))
         except Exception as e:
-            console.print(f"[red]Error: {e}[/red]")
+            console.print(f"[red]Error: {escape(str(e))}[/red]")
     else:
         # One-shot mode — create and tear down a loop
         one_shot = asyncio.new_event_loop()
         try:
             one_shot.run_until_complete(_stream_response(orchestrator, prompt))
         except Exception as e:
-            console.print(f"[red]Error: {e}[/red]")
+            console.print(f"[red]Error: {escape(str(e))}[/red]")
         finally:
             one_shot.close()
 
@@ -280,7 +281,9 @@ async def _stream_response(orchestrator, prompt: str) -> str:
     def show(text: str) -> None:
         nonlocal displayed
         if text:
-            console.print(text, end="", highlight=False)
+            # The answer is the model's text, never markup: a `[/INST]` in it would
+            # otherwise end the stream with a markup error.
+            console.print(text, end="", highlight=False, markup=False)
             displayed += text
 
     # The release of held text is in a `finally` because a stream can raise
@@ -303,7 +306,9 @@ async def _stream_response(orchestrator, prompt: str) -> str:
                     display_name = (
                         tool_name.replace("_agent", "").replace("_", " ").title()
                     )
-                    console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
+                    console.print(
+                        f"\n[dim]⟶ {escape(display_name)}[/dim]", highlight=False
+                    )
     finally:
         show(thinking.close())
 

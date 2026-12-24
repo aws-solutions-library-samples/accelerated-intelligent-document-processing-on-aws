@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT-0
 """The live RBAC harness's profile-create suite reaches the right verdicts (#2366).
 
-`run_profile_create_suite` asks an unscoped Author and a scoped Author to create
-profiles through the real API. These tests drive it offline against a fake API:
+`run_profile_create_suite` asks an Author (unscoped, or scoped to every profile on a
+stack under Strict isolation) and a scoped Author to create profiles through the
+real API. These tests drive it offline against a fake API:
 one that applies the rule (every cell passes and the created profile is removed)
 and ones that break it in each direction (the cell fails, and anything wrongly
 created is removed).
