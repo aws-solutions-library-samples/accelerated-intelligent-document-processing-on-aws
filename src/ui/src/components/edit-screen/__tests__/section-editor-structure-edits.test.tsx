@@ -325,4 +325,35 @@ describe('SectionEditor structure edits', () => {
     // B's '1' is compared with its own loaded value and kept as the labels held it.
     expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: 'B', Amount: '1' });
   });
+
+  it('types a value typed into a nested row after items above it, in both lists, were removed', async () => {
+    const GROUPS = {
+      $id: 'Invoice',
+      type: 'object',
+      properties: {
+        Groups: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { Items: { type: 'array', items: { type: 'object', properties: { Amount: { type: 'number' } } } } },
+          },
+        },
+      },
+    };
+    const loaded = {
+      document_class: { type: 'Invoice' },
+      inference_result: { Groups: [{ Items: [{ Amount: 1 }] }, { Items: [{ Amount: 2 }, { Amount: null }] }] },
+    };
+    const { onSave, save } = await setup({ mergedConfig: { classes: [GROUPS] } }, loaded);
+    const removeButtons = (label: string) =>
+      createWrapper(document.body)
+        .findAllButtons()
+        .filter((b) => b.getElement().getAttribute('aria-label') === label);
+    act(() => removeButtons('Remove item 1 of Items')[1].click());
+    act(() => removeButtons('Remove item 1 of Groups')[0].click());
+    const amount = createWrapper(document.querySelector('[data-field-path="Groups[0].Items[0].Amount"]') as HTMLElement).findInput()!;
+    act(() => amount.setInputValue('12.50'));
+    expect(await save()).toBe(true);
+    expect(onSave.mock.calls[0][1].inference_result).toEqual({ Groups: [{ Items: [{ Amount: 12.5 }] }] });
+  });
 });

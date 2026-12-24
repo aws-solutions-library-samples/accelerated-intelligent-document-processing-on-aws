@@ -25,6 +25,7 @@ import {
   removeListItem,
   schemaAt,
   shiftCreated,
+  shiftRemovals,
   structureViolations,
 } from '../structure-edits';
 
@@ -260,5 +261,38 @@ describe('structure edits', () => {
       explainability_info: [{ LineItems: [{ Description: { confidence: 0.1 } }] }],
     };
     expect(addListItem(data, INVOICE, ['LineItems']).explainability_info).toEqual(data.explainability_info);
+  });
+
+  it('keeps removals inside a list in step as items of an outer list are removed', () => {
+    const groups = {
+      type: 'object',
+      properties: {
+        Groups: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { Items: { type: 'array', items: { type: 'object', properties: { Amount: { type: 'number' } } } } },
+          },
+        },
+      },
+    };
+    const before = { Groups: [{ Items: [{ Amount: 1 }] }, { Items: [{ Amount: 2 }, { Amount: null }] }] };
+    // Remove Groups[1].Items[0], then Groups[0]; then type into the row that was Groups[1].Items[1].
+    let removals = shiftRemovals([], ['Groups', 1, 'Items'], 0).concat([{ path: ['Groups', 1, 'Items'], index: 0 }]);
+    removals = [...shiftRemovals(removals, ['Groups'], 0), { path: ['Groups'], index: 0 }];
+    expect(removals).toEqual([
+      { path: ['Groups', 0, 'Items'], index: 0 },
+      { path: ['Groups'], index: 0 },
+    ]);
+    const after = { Groups: [{ Items: [{ Amount: '12.50' }] }] };
+    expect(coerceFilledValues(groups, before, after, [], removals)).toEqual({ Groups: [{ Items: [{ Amount: 12.5 }] }] });
+    // A removal inside the removed item goes with it.
+    expect(shiftRemovals([{ path: ['Groups', 0, 'Items'], index: 3 }], ['Groups'], 0)).toEqual([]);
+  });
+
+  it('offers no Add item for a list of objects that declare no fields', () => {
+    const schema = { type: 'object', properties: { Rows: { type: 'array', items: { type: 'object' } } } };
+    expect(listEditing(schema, ['Rows'], 0)).toBeNull();
+    expect(listEditing({ type: 'object', properties: { Tags: { type: 'array', items: { type: 'string' } } } }, ['Tags'], 0)).not.toBeNull();
   });
 });

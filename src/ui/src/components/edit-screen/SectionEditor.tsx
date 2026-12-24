@@ -57,6 +57,7 @@ import {
   introducedViolations,
   removeListItem,
   shiftCreated,
+  shiftRemovals,
   type ListRemoval,
   type StructureEditing,
   type ValuePath,
@@ -713,7 +714,7 @@ const SectionEditor = ({
       addItem: (path) => apply((d) => addListItem(d, classSchema, path), [...path, listAt(path).length]),
       removeItem: (path, index) => {
         createdPaths.current = shiftCreated(createdPaths.current, path, index);
-        removals.current = [...removals.current, { path, index }];
+        removals.current = [...shiftRemovals(removals.current, path, index), { path, index }];
         apply((d) => removeListItem(d, path, index));
       },
       addField: (path, field) => apply((d) => addField(d, classSchema, path, field), [...path, field]),

@@ -129,8 +129,12 @@ export const listLimits = (node: Json | null): { min: number; max: number } => {
   return { min: num(node?.minItems, 0), max: num(node?.maxItems, Number.POSITIVE_INFINITY) };
 };
 
-/** Whether an item schema says what an item is: a type, fields or items (an unresolved `$ref` does not). */
-const describesValue = (node: Json): boolean => !!node.properties || !!node.items || typesOf(node).length > 0;
+/**
+ * Whether an item schema says what an item is: fields, items or a scalar type. An
+ * unresolved `$ref`, or an object with no fields, does not.
+ */
+const describesValue = (node: Json): boolean =>
+  !!node.properties || !!node.items || typesOf(node).some((t) => t !== 'object' && t !== 'null');
 
 /** The resolved item schema of the list schema `node`, or null where it does not describe its items. */
 const itemSchemaOf = (node: Json | null, root: Json): Json | null => {
@@ -463,3 +467,11 @@ export const shiftCreated = (created: ValuePath[], listPath: ValuePath, index: n
     return [[...listPath, at - 1, ...p.slice(listPath.length + 1)]];
   });
 };
+
+/**
+ * The recorded removals after item `index` of the list at `listPath` is removed, so
+ * each stays in the coordinates the tree has now: a removal inside the removed item
+ * goes, and one inside a later item moves up with it.
+ */
+export const shiftRemovals = (removals: ListRemoval[], listPath: ValuePath, index: number): ListRemoval[] =>
+  removals.flatMap((r) => shiftCreated([r.path], listPath, index).map((path) => ({ path, index: r.index })));
