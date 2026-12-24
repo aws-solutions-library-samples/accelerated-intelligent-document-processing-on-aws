@@ -12,8 +12,8 @@ saved) but metered nowhere.
 These tests drive the real ``OcrService.process_document`` twice over a real
 four-page PDF: a first attempt in which page 3 is throttled, then a retry handed
 the pages the first attempt wrote, built the way the OCR Lambda's
-``discover_existing_ocr_pages`` builds them. S3 is an in-memory store shared by
-both attempts. The expected usage is derived from the stubbed backend's own call
+``discover_existing_ocr_pages`` builds them through ``idp_common.ocr.recovery``. S3
+is an in-memory store shared by both attempts. The expected usage is derived from the stubbed backend's own call
 log, the record of what was billed, rather than written by hand.
 """
 
@@ -32,6 +32,7 @@ from botocore.exceptions import ClientError
 
 import idp_common.ocr.service as service_module
 from idp_common.models import Document, Page, Status
+from idp_common.ocr.recovery import REQUIRED_PAGE_FILES
 from idp_common.ocr.service import OcrService
 from idp_common.utils import merge_metering_data
 
@@ -106,21 +107,29 @@ RECOVERABLE_TEXT_FILES = {"rawText.json", "result.json", "textConfidence.json"}
 def test_the_simulated_discovery_requires_what_the_ocr_lambda_requires():
     """The retry scenario above is only realistic if it recovers the same pages.
 
-    Read from the handler's source rather than imported, because importing the
-    Lambda module pulls in X-Ray and its environment.
+    The OCR Lambda's ``discover_existing_ocr_pages`` hands its work to
+    ``idp_common.ocr.recovery.completed_pages``; its source is read rather than
+    imported, because importing the Lambda module pulls in X-Ray and its
+    environment.
     """
+    assert RECOVERABLE_TEXT_FILES == REQUIRED_PAGE_FILES
     handler = (
         Path(__file__).resolve().parents[5]
         / "patterns/unified/src/ocr_function/index.py"
     )
     tree = ast.parse(handler.read_text())
-    found = [
-        ast.literal_eval(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and any(getattr(t, "id", None) == "required_files" for t in node.targets)
-    ]
-    assert found == [RECOVERABLE_TEXT_FILES]
+    discover = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "discover_existing_ocr_pages"
+    )
+    called = {
+        getattr(node.func, "id", None)
+        for node in ast.walk(discover)
+        if isinstance(node, ast.Call)
+    }
+    assert "completed_pages" in called
 
 
 def throttle() -> ClientError:

@@ -32,7 +32,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from idp_sdk._core import extension_terraform as ext
 from idp_sdk._core import terraform_deploy as tf
@@ -43,14 +43,66 @@ ACTIONS = ("install", "update", "uninstall")
 FEATURE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 #: The state key of an extension in the runner's state bucket.
 STATE_PREFIX = "extensions"
-#: The placeholder the generated backend names, for the customer's own bucket.
-STATE_BUCKET_PLACEHOLDER = "<your-terraform-state-bucket>"
+#: ``/idp/<host>/<this>``: the runner's state bucket, published by a Terraform host
+#: whose runner is on (``idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME``).
+RUNNER_STATE_BUCKET_PARAMETER = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/<this>``: the permissions boundary the runner puts on every role an
+#: extension creates (the host's ``PermissionsBoundaryArn``, else the boundary policy
+#: the host creates for the runner), published beside the state bucket
+#: (``idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME``). Whatever
+#: shares the runner's state applies it too, or its plan strips it from the roles.
+RUNNER_PERMISSIONS_BOUNDARY_PARAMETER = "ExtensionTerraformPermissionsBoundaryArn"
+#: The extension parameter that takes it.
+PERMISSIONS_BOUNDARY_PARAMETER = "PermissionsBoundaryArn"
+#: The tag every resource the runner creates carries (value: the host's name);
+#: its role writes only what carries it, so anything that shares the runner's
+#: state puts it on every resource too.
+RUNNER_TAG = "idp:extension-runner"
+#: The ``--terraform-state`` value that names the runner's state location.
+RUNNER_STATE = "runner"
+#: The directory ``idp-feature-cli deploy --terraform`` writes by default.
+CLI_DIRECTORY = "./idp-feature-terraform"
+#: The catalog field and value that say an extension's release reads host values
+#: from Parameter Store, which is all a Terraform host publishes.
+HOST_VALUE_SOURCES = "hostValueSources"
+SSM_SOURCE = "ssm"
 
 ReadObject = Callable[[str, str], bytes]
 
 
 class ExtensionModuleError(ext.ExtensionTerraformError):
     """The catalog entry or its published module cannot be used (says why)."""
+
+
+class TerraformUnavailable(ExtensionModuleError):
+    """The extension's release cannot be installed on a Terraform host at all: it
+    reads the host's exports, or it publishes no Terraform module."""
+
+
+def terraform_unavailable_reason(entry: Dict[str, Any]) -> Optional[str]:
+    """Why the catalog entry's release is not available for Terraform deployments,
+    or None. A Terraform host publishes its values in Parameter Store only, so a
+    release whose entry does not list ``ssm`` in ``hostValueSources`` (the
+    publisher writes it from the template's ``HostValueSource`` parameter, and a
+    marketplace entry states it) reads exports this host does not have, and no
+    Terraform module of it exists."""
+    sources = entry.get(HOST_VALUE_SOURCES) or []
+    if isinstance(sources, list) and SSM_SOURCE in sources:
+        return None
+    feature_id = entry.get("featureId")
+    return (
+        f"{feature_id} is not yet available for Terraform deployments: its current "
+        "release reads the host's CloudFormation exports, and publishes no "
+        "Terraform module (its catalog entry does not list ssm in "
+        "hostValueSources). It can be installed on this host once a release of it "
+        "reads host values from Parameter Store."
+    )
+
+
+def check_terraform_available(entry: Dict[str, Any]) -> None:
+    reason = terraform_unavailable_reason(entry)
+    if reason:
+        raise TerraformUnavailable(reason)
 
 
 def feature_stack_name(host: str, feature_id: str) -> str:
@@ -114,8 +166,11 @@ def module_location(
     artifact_prefix: str,
 ) -> ModuleLocation:
     """The location of the extension a catalog entry describes, checked against
-    where this host's catalog publishes extensions."""
+    where this host's catalog publishes extensions. An entry whose release is not
+    available for Terraform (:func:`terraform_unavailable_reason`) is refused
+    before anything is read."""
     feature_id = check_feature_id(entry.get("featureId"))
+    check_terraform_available(entry)
     source = entry.get("source") or "oss"
     if source == "marketplace":
         regions = entry.get("regions")
@@ -150,10 +205,35 @@ class VerifiedModule:
     manifest: Dict[str, Any] = field(default_factory=dict)
 
 
-def _json(read: ReadObject, bucket: str, key: str, what: str) -> Dict[str, Any]:
+#: What S3 answers for a key that does not exist in a bucket the caller may list.
+_MISSING_CODES = ("NoSuchKey", "404", "NotFound")
+#: What S3 answers instead for a missing key when the caller may not list the
+#: bucket: a seller bucket, read unsigned (``ModuleLocation.public``). Only for
+#: such a location is it read as "absent"; in the host's own artifacts bucket it
+#: means this deployment's role cannot read the object, and is reported as that.
+_UNLISTABLE_MISSING_CODES = ("AccessDenied", "403")
+
+
+def _error_code(exc: Exception) -> str:
+    return str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+
+
+def _json(
+    read: ReadObject,
+    bucket: str,
+    key: str,
+    what: str,
+    missing: Optional[str] = None,
+    missing_codes: Tuple[str, ...] = _MISSING_CODES,
+) -> Dict[str, Any]:
+    """The JSON object at ``s3://bucket/key``. ``missing``, when given, is the
+    message for an object S3 reports as absent (one of ``missing_codes``) in
+    place of the raw S3 error."""
     try:
         value = json.loads(read(bucket, key))
     except Exception as exc:  # noqa: BLE001 - surfaced with the object
+        if missing and _error_code(exc) in missing_codes:
+            raise TerraformUnavailable(missing) from None
         raise ExtensionModuleError(
             f"cannot read the {what} s3://{bucket}/{key}: {exc}"
         ) from None
@@ -165,7 +245,27 @@ def _json(read: ReadObject, bucket: str, key: str, what: str) -> Dict[str, Any]:
 def load_verified_module(location: ModuleLocation, read: ReadObject) -> VerifiedModule:
     """The extension's current module, read through ``read(bucket, key)`` and
     checked (module docstring). Nothing outside ``location`` is read."""
-    pointer = _json(read, location.bucket, location.pointer_key, "module pointer")
+    where = f"s3://{location.bucket}/{location.pointer_key}"
+    answered = (
+        f"S3 answered that {where} does not exist or cannot be read, which is what "
+        "it answers for a missing object in a bucket the reader cannot list"
+        if location.public
+        else f"S3 answered that {where} does not exist"
+    )
+    pointer = _json(
+        read,
+        location.bucket,
+        location.pointer_key,
+        "module pointer",
+        missing=(
+            f"{location.feature_id} is not yet available for Terraform deployments: "
+            f"its current release publishes no Terraform module ({answered}). It "
+            "can be installed here once a release of it is published with "
+            "idp-feature-cli publish --terraform."
+        ),
+        missing_codes=_MISSING_CODES
+        + (_UNLISTABLE_MISSING_CODES if location.public else ()),
+    )
     latest = _json(
         read, location.bucket, f"{location.base}/latest.json", "release pointer"
     )
@@ -236,16 +336,105 @@ def _retained_commands(manifest: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def state_holds_resources(data: bytes, where: str) -> bool:
+    """Whether the Terraform state ``data`` (read from ``where``) holds a managed
+    resource. A state an uninstall emptied (``"resources": []``, or data sources
+    only) holds none, and counts as no state: the extension is not installed from
+    it. One that cannot be read as a state raises, so a decision about which
+    side holds the extension is never made on a guess."""
+    try:
+        state = json.loads(data)
+    except ValueError:
+        state = None
+    resources = state.get("resources") if isinstance(state, dict) else None
+    if not isinstance(resources, list):
+        raise ExtensionModuleError(
+            f"{where} is not a Terraform state this can read, so whether it holds "
+            "the extension cannot be told; nothing was changed. Inspect it, and "
+            "remove it only if it holds nothing"
+        )
+    return any(
+        isinstance(r, dict) and r.get("mode", "managed") == "managed" for r in resources
+    )
+
+
+def runner_state_objects(stack_name: str) -> List[str]:
+    """The objects an extension's runner state is kept in: the state and the
+    lock file S3-native locking writes beside it."""
+    key = state_key(stack_name)
+    return [key, f"{key}.tflock"]
+
+
+@dataclass(frozen=True)
+class RunnerState:
+    """Where the host's extension Terraform runner keeps an extension's state: the
+    runner's bucket, :func:`state_key`, S3-native locking, and the host's key when
+    it has one. ``idp-feature-cli deploy --terraform --terraform-state runner``
+    and the generated configuration use the same location, so each can manage what
+    the other installed."""
+
+    bucket: str
+    kms_key_id: Optional[str] = None
+    #: The boundary the runner puts on every role an extension creates
+    #: (:data:`RUNNER_PERMISSIONS_BOUNDARY_PARAMETER`).
+    permissions_boundary_arn: Optional[str] = None
+
+    def location(self, stack_name: str, region: str) -> ext.StateLocation:
+        return ext.StateLocation(
+            bucket=self.bucket,
+            key=state_key(stack_name),
+            region=region,
+            use_lockfile=True,
+            kms_key_id=self.kms_key_id or None,
+        )
+
+
+def _cli_command(
+    location: ModuleLocation,
+    host: str,
+    stack_name: str,
+    action: str,
+    use_runner: bool,
+    permissions_boundary_arn: Optional[str] = None,
+) -> List[str]:
+    """``idp-feature-cli deploy --terraform`` for ``action``, every value given:
+    the permissions boundary too, when the module takes one, so the command
+    applies the values the runner and the configuration apply."""
+    cli = [
+        "idp-feature-cli deploy --terraform",
+        f"--template-url {location.template_url}",
+        f"--host-stack-name {host}",
+        f"--region {location.region}",
+        f"--terraform-dir {CLI_DIRECTORY}/{stack_name}",
+    ]
+    if permissions_boundary_arn:
+        cli.append(f"--permissions-boundary-arn {permissions_boundary_arn}")
+    if use_runner:
+        cli.append(f"--terraform-state {RUNNER_STATE}")
+    if action == "uninstall":
+        cli.append("--destroy")
+    return cli
+
+
 def generate_configuration(
     module: VerifiedModule,
     *,
     action: str,
     host: str,
     permissions_boundary_arn: Optional[str] = None,
+    runner: Optional[RunnerState] = None,
 ) -> Dict[str, Any]:
     """The root configuration and commands for one action, for a pipeline of the
     customer's own: ``{"stackName", "files": [{"name", "content"}], "commands",
-    "backendNote", "cliCommand"}``. Nothing is applied."""
+    "backendNote", "cliCommand"}``. Nothing is applied.
+
+    With ``runner`` (the host's runner is on) the backend is the runner's own state
+    location and the provider tags every resource as the runner does, so the
+    runner, this configuration and ``idp-feature-cli deploy --terraform
+    --terraform-state runner`` share one state. Without it the host knows no
+    state location: ``backend.tf`` is a commented example, the CLI command keeps
+    its state in its default directory, and ``backendNote`` says so. No command
+    holds a placeholder."""
     check_action(action)
     location = module.location
     region = location.region
@@ -273,19 +462,69 @@ def generate_configuration(
         sorted(values),
         module_source=ext.remote_module_source(zip_url, module.sha256),
         header=header,
+        default_tags={RUNNER_TAG: host} if runner is not None else None,
     )
-    state = ext.StateLocation(
-        bucket=STATE_BUCKET_PLACEHOLDER,
-        key=f"idp-{state_key(stack_name)}",
-        region=region,
-        use_lockfile=True,
-    )
-    backend = state.backend_tf(
-        header=[
-            "# The extension's state, apart from the host's. Name a bucket you own;",
-            "# use_lockfile needs Terraform or OpenTofu 1.10 or later.",
-        ]
-    )
+    if runner is not None:
+        state = runner.location(stack_name, region)
+        backend = state.backend_tf(
+            header=[
+                "# The extension's state where this host's extension Terraform runner",
+                "# keeps it, so the runner and idp-feature-cli --terraform-state runner",
+                "# can update or uninstall what this configuration installs.",
+                "# use_lockfile needs Terraform or OpenTofu 1.10 or later.",
+            ]
+        )
+        note = (
+            "The extension's state is kept where this host's extension Terraform "
+            f"runner keeps it: s3://{state.bucket}/{state.key}, with S3-native "
+            "locking (use_lockfile, Terraform or OpenTofu 1.10 or later)"
+            + (
+                f" and the host's KMS key {state.kms_key_id}"
+                if state.kms_key_id
+                else ""
+            )
+            + ". So an extension installed this way, from the command line or with "
+            "Run in this account can be updated or uninstalled by either of the "
+            f"others. main.tf tags every resource {RUNNER_TAG}={host}, as the "
+            "runner does, because the runner may change only resources that carry "
+            "that tag. Your identity needs read and write access to that object "
+            "and its lock file. An extension installed with CloudFormation is "
+            "updated and uninstalled through its stack instead."
+        )
+    else:
+        backend = "\n".join(
+            [
+                "# This host's extension Terraform runner is off, so the host keeps no",
+                "# state location for extensions. As written, Terraform keeps the state",
+                "# in terraform.tfstate in this directory. To keep it in S3, in a bucket",
+                "# you own (encrypted and versioned), remove the leading # from the",
+                "# block below and fill in the bucket; for an update or an uninstall,",
+                "# use the bucket and key the install used.",
+                "#",
+                "# terraform {",
+                '#   backend "s3" {',
+                "#     bucket       = (the name of your bucket)",
+                f'#     key          = "idp-{state_key(stack_name)}"',
+                f'#     region       = "{region}"',
+                "#     encrypt      = true",
+                "#     use_lockfile = true",
+                "#   }",
+                "# }",
+                "",
+            ]
+        )
+        note = (
+            "This host's extension Terraform runner is off, so the host keeps no "
+            "state location for its extensions and cannot know where an install "
+            "made outside it keeps its state. As generated, the state is "
+            "terraform.tfstate in the directory you apply from (backend.tf holds "
+            "a commented S3 backend to use instead, with a bucket you own). The "
+            f"command-line equivalent keeps it in {CLI_DIRECTORY}/{stack_name}. "
+            "For an update or an uninstall, run from the directory, or with the "
+            "--terraform-state, the install used. An extension installed with this "
+            "configuration registers with the host during terraform apply and "
+            "unregisters during terraform destroy; no CloudFormation call is made."
+        )
     files = [
         {"name": "main.tf", "content": main_tf},
         {"name": "terraform.tfvars", "content": tf.render_tfvars(values)},
@@ -307,24 +546,15 @@ def generate_configuration(
             "terraform plan -out=extension.tfplan",
             "terraform apply extension.tfplan",
         ]
-    state_url = f"s3://{state.bucket}/{state.key}"
-    cli = [
-        "idp-feature-cli deploy --terraform",
-        f"--template-url {location.template_url}",
-        f"--host-stack-name {host}",
-        f"--region {region}",
-        f"--terraform-state {state_url}",
-        "--terraform-use-lockfile",
-    ]
-    if action == "uninstall":
-        cli.append("--destroy")
-    note = (
-        "Keep the extension's state apart from the host's, in an S3 bucket you own, "
-        "encrypted and versioned, with S3-native locking (use_lockfile). Replace "
-        f"{STATE_BUCKET_PLACEHOLDER} in backend.tf. For an update or uninstall use "
-        "the state of the install: the same bucket and key. An extension installed "
-        "with this configuration registers with the host during terraform apply and "
-        "unregisters during terraform destroy; no CloudFormation call is made."
+    cli = _cli_command(
+        location,
+        host,
+        stack_name,
+        action,
+        runner is not None,
+        module_parameters(module, host, permissions_boundary_arn).get(
+            PERMISSIONS_BOUNDARY_PARAMETER
+        ),
     )
     return {
         "stackName": stack_name,
@@ -333,3 +563,29 @@ def generate_configuration(
         "backendNote": note,
         "cliCommand": " \\\n    ".join(cli) + "\n",
     }
+
+
+def runner_refusal_command(
+    entry: Dict[str, Any],
+    *,
+    host: str,
+    region: str,
+    action: str,
+    artifact_bucket: str,
+    artifact_prefix: str,
+) -> Optional[str]:
+    """The ``idp-feature-cli`` command, every value given, that does ``action``
+    on an extension installed from the command line into its default directory,
+    keeping its state where the runner does from then on: what the runner's
+    refusal names. None when the entry's location cannot be read."""
+    try:
+        location = module_location(
+            entry,
+            region=region,
+            artifact_bucket=artifact_bucket,
+            artifact_prefix=artifact_prefix,
+        )
+    except Exception:  # noqa: BLE001 - the refusal is still given, without it
+        return None
+    stack_name = feature_stack_name(host, location.feature_id)
+    return " ".join(_cli_command(location, host, stack_name, action, True))
