@@ -48,9 +48,9 @@ export const profileCreateMessages = defineMessages<{
   noTenantReason: {
     id: 'configuration.profileCreate.noTenantReason',
     defaultMessage:
-      'This stack keeps tenants apart, and your account has no tenant or configuration scope, so you cannot create a profile. Ask an Admin to grant you one.',
+      'You cannot create a profile: this stack keeps tenants apart, and your account resolves to no profile, either because it has no tenant or configuration scope or because the scope could not be checked. Reload the page to check again, or ask an Admin to grant you a scope.',
     description:
-      'Why the Create profile and Save as Profile actions are disabled for an Author with no configuration scope on a stack that isolates tenants, where such an account may use no profile. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items.',
+      'Why the Create profile and Save as Profile actions are disabled for an Author the server resolves to no profile: on a stack that isolates tenants, an account with no configuration scope, or one whose scope could not be read. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items.',
   },
 });
 

@@ -6140,8 +6140,8 @@ def _refuse_labels_that_break_schema(
     (``idp_common.review_queues.label_structure``): a save whose labels break the class
     schema's list sizes or required fields where the stored label did not is refused,
     naming the problems, and one carrying only problems the stored label already had
-    is accepted. For a draft save the section's current draft counts as well, since the
-    editor compares with what it loaded. Not checked, as in the editor, when the class
+    is accepted. With ``draft`` the section's current draft counts as well, since the
+    editor compares with what it loaded and Process Changes sends the draft. Not checked, as in the editor, when the class
     schema cannot be read, when the stored label cannot be read, or when the profile is
     not one the writer may read (``_label_schema_loader``).
     """
@@ -6167,7 +6167,9 @@ def _refuse_labels_that_break_schema(
         if earlier is None:
             return
     meta = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"}) or {}
-    declared = meta.get("configVersion")
+    # The set's own profile, whichever tier records it (a declared configVersion, a
+    # bound one, or the drafting run's), as _assert_named_profile_in_scope resolves it.
+    declared = _resolve_set_config_version(test_set_id, meta)[0] if meta else None
     refusal = check_labels(
         label,
         stored,
@@ -6228,8 +6230,10 @@ def save_test_set_document_section(args, event=None):
         label = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(label, dict):
             raise ValueError("data must be a JSON object")
+        # Process Changes sends a section's draft here, which is what the editor
+        # compared against, so the draft is a baseline on this path too.
         _refuse_labels_that_break_schema(
-            test_set_id, object_key, section_id, label, event=event
+            test_set_id, object_key, section_id, label, event=event, draft=True
         )
     caller = (caller_email(event) or "").lower()
     # The one reviewed-label writer: provenance, field diffs, the curve observations,

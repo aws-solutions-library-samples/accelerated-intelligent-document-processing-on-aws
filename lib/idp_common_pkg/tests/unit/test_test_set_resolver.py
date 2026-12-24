@@ -16012,6 +16012,61 @@ class TestLabelSchemaCheck:
                 )
             assert saved.called
 
+    def test_process_changes_accepts_what_the_draft_already_had(self, schema_env):
+        """Process Changes sends the draft, which is what the editor compared with."""
+        s3, _loads = schema_env
+        key = "ts1/drafts/a.pdf/sections/1/000001-seed.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(_invoice({"total": "1", "lines": []})).encode(),
+        )
+        draft = test_set_index.SectionDraft(
+            section_id="1", revision=1, s3_key=key, updated_at="t"
+        )
+        data = json.dumps(_invoice({"total": "2", "lines": []}))
+        with patch.object(test_set_index._labels(), "drafts", return_value=[draft]):
+            result = test_set_index.save_test_set_document_section(
+                {
+                    "testSetId": "ts1",
+                    "objectKey": "a.pdf",
+                    "sectionId": "1",
+                    "data": data,
+                },
+                _caller("ann@example.com", "Annotator"),
+            )
+        assert result["reviewed"] is True
+
+    def test_a_draft_labeled_sets_own_profile_is_checked_for_a_scoped_writer(
+        self, schema_env
+    ):
+        """The set's profile is recognised whichever tier records it, here the drafting run."""
+        s3, loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]},
+                    metadata={"config_version": "drafted"},
+                )
+            ).encode(),
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with (
+            patch.object(
+                test_set_index,
+                "_resolve_set_config_version",
+                return_value=("drafted", "drafting-run"),
+            ),
+            patch.object(
+                test_set_index, "_caller_config_scope", return_value=["mine-*"]
+            ),
+            pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"),
+        ):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["drafted"]
+
     def test_nothing_is_checked_without_the_configuration_table(
         self, schema_env, monkeypatch
     ):

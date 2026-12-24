@@ -2652,8 +2652,8 @@
     "sourceHash": "9ae72cd8a04ce784"
   },
   "configuration.profileCreate.noTenantReason": {
-    "message": "이 스택은 테넌트를 서로 분리하며, 내 계정에는 테넌트나 구성 범위가 없어 프로필을 만들 수 없습니다. 관리자에게 부여해 달라고 요청하세요.",
-    "sourceHash": "904f13933250fb78"
+    "message": "프로필을 만들 수 없습니다. 이 스택은 테넌트를 서로 분리하며, 내 계정에 테넌트나 구성 범위가 없거나 범위를 확인할 수 없어 사용할 수 있는 프로필이 없습니다. 페이지를 다시 로드하여 다시 확인하거나, 관리자에게 범위를 부여해 달라고 요청하세요.",
+    "sourceHash": "c9ec2a8d4f7e4d13"
   },
   "configuration.profileCreate.patternsHint": {
     "message": "{patterns} 이름의 프로필을 만들 수 있습니다.",

@@ -2652,8 +2652,8 @@
     "sourceHash": "9ae72cd8a04ce784"
   },
   "configuration.profileCreate.noTenantReason": {
-    "message": "Cette pile garde les locataires séparés, et votre compte n’a ni locataire ni périmètre de configuration; vous ne pouvez donc pas créer de profil. Demandez à un administrateur de vous en accorder un.",
-    "sourceHash": "904f13933250fb78"
+    "message": "Vous ne pouvez pas créer de profil : cette pile garde les locataires séparés, et votre compte ne correspond à aucun profil, soit parce qu’il n’a ni locataire ni périmètre de configuration, soit parce que son périmètre n’a pas pu être vérifié. Rechargez la page pour vérifier de nouveau, ou demandez à un administrateur de vous accorder un périmètre.",
+    "sourceHash": "c9ec2a8d4f7e4d13"
   },
   "configuration.profileCreate.patternsHint": {
     "message": "Vous pouvez créer des profils nommés {patterns}.",
