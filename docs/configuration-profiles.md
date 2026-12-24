@@ -591,7 +591,7 @@ profile** and the API (`updateConfiguration` naming a new profile):
 | Who | May create | Example |
 |-----|-----------|---------|
 | Admin | Any profile | `lending-auto` |
-| Author with no scope | Any new name | `lending-auto` |
+| Author with no scope | Any new name; none when the stack runs with `TenantIsolationMode=Strict` or grants tenants externally, where an unscoped user's scope matches no profile | `lending-auto` |
 | Author scoped by a pattern | A name one of their patterns matches | Scoped to `claims-*`: `claims-auto`, not `lending-auto` |
 | Author scoped to exact names only | No new profile | Scoped to `claims-auto`: none, not even `claims-auto` |
 
@@ -599,8 +599,9 @@ Whoever creates it:
 
 - `default` and the names of stack-managed profiles are created by an Admin only,
   even when the deployment does not hold that profile yet.
-- A new profile is not active and receives no uploads from a prefix until an Admin
-  maps one to it. Prefix mappings and deleting a profile stay Admin-only.
+- A new profile is not active until someone activates it, and receives no uploads
+  from a prefix until an Admin maps one to it. Prefix mappings and deleting a profile
+  stay Admin-only.
 - A copy (**Create profile**, or **Save current edits as new profile**, whose source
   is the open profile) needs its source profile to be within your scope too, and
   keeps the source's routing rules, which only an Admin may change.

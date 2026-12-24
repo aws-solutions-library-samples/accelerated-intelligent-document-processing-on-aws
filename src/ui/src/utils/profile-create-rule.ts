@@ -17,6 +17,13 @@
  * - an Author scoped to exact names only, and every other role, creates nothing.
  *
  * `default` and the stack-managed profile names are Admin-only whatever the scope.
+ *
+ * Strict tenant isolation is not modelled. The server resolves an unscoped Author to
+ * a scope that matches nothing when the stack runs with `TenantIsolationMode=Strict`
+ * (`unscoped_is_denied` in `config_scope.py`), but the caller's profile reports the
+ * stored scope, which is empty, so this offers such an Author any name and the
+ * server refuses it. Under an external tenant grant the stored scope is the grant,
+ * so that case is modelled.
  * An existing profile's name is refused by each dialog's own uniqueness check, and
  * a stack-managed name no profile holds yet is refused by the server, whose message
  * the dialog shows.
