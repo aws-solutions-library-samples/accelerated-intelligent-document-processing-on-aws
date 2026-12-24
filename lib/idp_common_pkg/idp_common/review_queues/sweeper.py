@@ -27,7 +27,11 @@ CLAIMED rows; a FINALIZING one, whose result could not be written, has it writte
 again and ends (``finish_case_item``), or is looked at again in 10 minutes.
 
 Once per run it also refreshes each registry queue's member snapshot (read by the
-Document List filter) and emits ``ReviewQueueDepth``. Every write is conditional
+Document List filter) and emits ``ReviewQueueDepth``. Until it has finished, it also
+gives the items written before ``QueueProfileIndex`` existed their ``QueueProfilePK``
+(:meth:`ReviewSweeper._backfill_profile_index`), a bounded number of pages per run,
+resuming where the last run stopped; scoped reads use that index once a whole pass
+over every queue has found no item left without it. Every write is conditional
 on the item Version; a condition failure means another writer won, so the item
 is skipped.
 """
@@ -56,6 +60,9 @@ FINALIZE_RECHECK_MS = 10 * 60_000
 MAX_FINALIZE_ATTEMPTS = 3
 DEADLINE_MARGIN_MS = 30_000
 PAGE = 50
+#: Items read per page, and pages per run, by the profile-index pass.
+BACKFILL_PAGE = 100
+BACKFILL_MAX_PAGES = 50
 
 OPEN = QueueItemState.OPEN.value
 CLAIMED = QueueItemState.CLAIMED.value
@@ -199,6 +206,8 @@ class ReviewSweeper:
             self._remind_test_set_assignments(now_ms, report)
         if self._now_ms() < stop_at:
             self._refresh_registry(report)
+        if self._now_ms() < stop_at:
+            self._backfill_profile_index(report, stop_at)
         self.metric("ReviewSweepBacklog", report.backlog)
         logger.info("event=review_sweep_done %s", json.dumps(report.model_dump()))
         return report
@@ -477,3 +486,65 @@ class ReviewSweeper:
                 )
             except Exception:  # noqa: BLE001
                 logger.debug("depth metric skipped", exc_info=True)
+
+    def _backfill_profile_index(self, report: SweepReport, stop_at: int) -> None:
+        """Give OPEN and CLAIMED items their ``QueueProfilePK``, until none lacks it.
+
+        Items written by this release derive the attribute themselves; only those
+        written before ``QueueProfileIndex`` existed lack it. The pass walks every
+        queue (the registry's and the defined ones) in id order, a bounded number of
+        pages per run, and records where it stopped. A pass that reaches the end
+        having updated items starts again; one that updated none marks the index
+        ready (``ReadyAt``), after which scoped reads go through it. A failure leaves
+        the recorded position, so the next run carries on from it.
+        """
+        try:
+            state = dict(self.store.profile_index_state())
+            if state.get("ReadyAt"):
+                return
+            queues = sorted(
+                {
+                    QueueRef.from_partition(str(row.get("SK", ""))).queue
+                    for row in self.store.list_registry()
+                    if str(row.get("SK", "")).startswith("Q#")
+                }
+                | {d.id for d in self.store.queue_defs.list(fresh=True)}
+            )
+            current = state.get("Queue")
+            start = json.loads(state["StartKey"]) if state.get("StartKey") else None
+            updated = int(state.get("Updated") or 0)
+            index = 0
+            if current is not None:
+                index = next(
+                    (i for i, q in enumerate(queues) if q >= current), len(queues)
+                )
+                if index < len(queues) and queues[index] != current:
+                    start = None
+            pages = 0
+            while index < len(queues):
+                if pages >= BACKFILL_MAX_PAGES or self._now_ms() >= stop_at:
+                    self.store.put_profile_index_state(
+                        {
+                            "Queue": queues[index],
+                            "Updated": updated,
+                            **({"StartKey": json.dumps(start)} if start else {}),
+                        }
+                    )
+                    return
+                count, start = self.store.backfill_queue_profile_page(
+                    queues[index], start_key=start, limit=BACKFILL_PAGE
+                )
+                pages += 1
+                updated += count
+                report.profile_index_backfilled += count
+                if not start:
+                    index += 1
+            if updated:
+                # Items were updated in this pass: another pass confirms that none
+                # was written meanwhile without the attribute.
+                self.store.put_profile_index_state({"Updated": 0})
+                return
+            self.store.put_profile_index_state({"ReadyAt": _iso(self.clock())})
+            logger.info("event=review_profile_index_ready")
+        except Exception:  # noqa: BLE001 — the pass never stops the sweep
+            logger.warning("event=review_profile_index_backfill_failed", exc_info=True)

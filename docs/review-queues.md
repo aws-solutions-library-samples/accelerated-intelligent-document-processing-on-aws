@@ -300,6 +300,13 @@ list's next page names nothing outside your scope, and works only for you, for t
 list, for an hour: after that (or after an upgrade) the page says the rest of the list
 can no longer be loaded and offers **Load from the start**.
 
+A queue's items of the profiles your scope admits are read directly, so **Next item**
+and a queue's list find them however many items of other profiles are ahead of them.
+After an upgrade from 0.7.0 or earlier that holds only once the review-queue sweeper
+has indexed the items already waiting (it runs every five minutes, a few thousand
+items per run); until then a list for a scoped user reads a bounded number of other
+profiles' items, as before, and can come back short with more to load.
+
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item
   read-only, and **Claim** one that nobody holds: it's assigned to you and appears

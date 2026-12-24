@@ -489,6 +489,8 @@ class ReviewQueueService:
         self.document_service = document_service
         self.configuration_of = configuration_of
         self.retention_days = retention_days
+        #: Once true, stays true: items written since carry their ``QueueProfilePK``.
+        self._profile_index_ready = False
 
     # --------------------------------------------------------------- helpers
 
@@ -744,6 +746,93 @@ class ReviewQueueService:
 
     # ------------------------------------------------------------- listing
 
+    def _profile_index_usable(self) -> bool:
+        """Whether ``QueueProfileIndex`` holds every OPEN and CLAIMED item: the
+        sweeper has finished giving items written before it existed their key."""
+        if not self._profile_index_ready:
+            try:
+                self._profile_index_ready = self.store.profile_index_ready()
+            except Exception:  # noqa: BLE001 — the bounded read still answers
+                logger.warning("event=review_profile_index_state_failed", exc_info=True)
+        return self._profile_index_ready
+
+    def _scoped_profiles(
+        self, caller: CallerContext, ref: QueueRef, client: Any = None
+    ) -> Optional[list[str]]:
+        """The profiles of ``ref``'s items the caller's scope admits, when the read
+        can go through ``QueueProfileIndex``; ``None`` to read the whole queue.
+
+        ``None`` for an Admin or an unscoped caller, whose reads admit every item,
+        and until the index holds every item.
+        """
+        if caller.is_admin or not normalize_scope(caller.allowed_versions):
+            return None
+        if not self._profile_index_usable():
+            return None
+        return [
+            p
+            for p in self.store.queue_profiles(ref.queue, client=client)
+            if self._admits(caller, p)
+        ]
+
+    def _queue_page(
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str],
+        max_pages: int,
+    ) -> tuple[list[ReviewItemRecord], Optional[str]]:
+        """Up to ``limit`` of a queue's items the caller's scope admits, oldest first,
+        strictly after the ``QueueSK`` ``after``; and the ``QueueSK`` every item up to
+        which has been read (returned or left out), or ``None`` when none is left.
+
+        A scoped caller's read goes through ``QueueProfileIndex``, one partition per
+        admitted profile, merged by ``QueueSK``: it starts at the caller's own items
+        however many items of other profiles are ahead of them. Otherwise the queue is
+        read in order, and items outside the scope (only while the index is not yet
+        usable) are read and left out, at most ``max_pages`` reads.
+        """
+        profiles = self._scoped_profiles(caller, ref)
+        if profiles is not None:
+            merged: list[ReviewItemRecord] = []
+            more = False
+            for profile in profiles:
+                read, has_more = self.store.query_queue_profile(
+                    ref.queue, profile, open_only=open_only, limit=limit, after=after
+                )
+                merged.extend(read)
+                more = more or has_more
+            merged.sort(key=lambda r: keys.queue_sk(r.enqueued_at_ms, r.doc_key))
+            more = more or len(merged) > limit
+            taken = merged[:limit]
+            resume = (
+                keys.queue_sk(taken[-1].enqueued_at_ms, taken[-1].doc_key)
+                if more and taken
+                else None
+            )
+            return taken, resume
+        items: list[ReviewItemRecord] = []
+        lek: Optional[dict[str, Any]] = None
+        for _ in range(max(1, max_pages)):
+            # Reading no more than the page still lacks keeps every item read
+            # either returned or outside the scope, so the token can resume
+            # after the last one read.
+            read, lek = self.store.query_queue(
+                ref,
+                open_only=open_only,
+                limit=limit - len(items),
+                after=after,
+                start_key=lek,
+            )
+            after = None
+            items.extend(i for i in read if self._sees(caller, i))
+            if len(items) >= limit or not lek:
+                break
+        return items, (str(lek["QueueSK"]) if lek else None)
+
     def get_my_queues(
         self, caller: CallerContext, item_limit: int = 25
     ) -> MyReviewQueues:
@@ -764,7 +853,28 @@ class ReviewQueueService:
         def summarise(entry) -> ReviewQueueSummary:
             ref, definition, rq = entry
             client = self.store.thread_client()
-            if scoped:
+            profiles = self._scoped_profiles(caller, ref, client) if scoped else None
+            if profiles is not None:
+                # Counted per admitted profile (``QueueProfileIndex``), so the
+                # count costs the caller's items, not the whole queue's.
+                depth = unclaimed = 0
+                oldest_at = None
+                for profile in profiles:
+                    depth += self.store.count_queue_profile(
+                        ref.queue, profile, open_only=False, client=client
+                    )
+                    unclaimed += self.store.count_queue_profile(
+                        ref.queue, profile, open_only=True, client=client
+                    )
+                    first, _ = self.store.query_queue_profile(
+                        ref.queue, profile, open_only=False, limit=1, client=client
+                    )
+                    if first and (
+                        oldest_at is None or first[0].enqueued_at < oldest_at
+                    ):
+                        oldest_at = first[0].enqueued_at
+                claimed = max(0, depth - unclaimed)
+            elif scoped:
                 depth = unclaimed = claimed = 0
                 oldest_at: Optional[str] = None
                 for row in self.store.queue_scope_rows(ref, client=client):
@@ -891,32 +1001,24 @@ class ReviewQueueService:
                 after = keys.position_value(
                     position, "a", keys.SORT_KEY_RE, operation=OP_LIST_QUEUE_ITEMS
                 )
-            # The items outside the caller's scope are read and left out, so the
-            # queue is read on, a bounded number of pages, until the page is full.
-            # A page can still be short, or empty with a token, behind a long run
-            # of such items. The token carries the sort key of the last item read,
-            # sealed, so it reveals neither.
-            items: list[ReviewItemRecord] = []
-            lek: Optional[dict[str, Any]] = None
-            for _ in range(LIST_MAX_PAGES):
-                # Reading no more than the page still lacks keeps every item read
-                # either returned or outside the scope, so the token can resume
-                # after the last one read.
-                read, lek = self.store.query_queue(
-                    ref,
-                    open_only=claimable,
-                    limit=limit - len(items),
-                    after=after,
-                    start_key=lek,
-                )
-                after = None
-                items.extend(i for i in read if self._sees(caller, i))
-                if len(items) >= limit or not lek:
-                    break
+            # A scoped caller reads only the profiles its scope admits
+            # (``QueueProfileIndex``). Until that index holds every item, the items
+            # outside the scope are read and left out, a bounded number of pages, so
+            # a page can be short, or empty with a token, behind a long run of them.
+            # The token carries the sort key of the last item read, sealed, so it
+            # reveals neither.
+            items, resume = self._queue_page(
+                caller,
+                ref,
+                open_only=claimable,
+                limit=limit,
+                after=after,
+                max_pages=LIST_MAX_PAGES,
+            )
             token = None
-            if lek and with_token:
+            if resume and with_token:
                 token = keys.encode_cursor(
-                    {"a": lek["QueueSK"]},
+                    {"a": resume},
                     operation=OP_LIST_QUEUE_ITEMS,
                     principal=caller.reviewer_key,
                     listing=listing,
@@ -946,16 +1048,18 @@ class ReviewQueueService:
             after = _resume_after(neg_p, part, frontier)
             if after is _SKIP:
                 continue
-            items, lek = self.store.query_queue(
-                r, open_only=claimable, limit=limit, after=after
+            items, resume = self._queue_page(
+                caller, r, open_only=claimable, limit=limit, after=after, max_pages=1
             )
             for item in items:
                 candidates.append(
                     ((neg_p, item.enqueued_at_ms, part, keys.h16(item.doc_key)), item)
                 )
-            if lek and items:
-                last = items[-1]
-                k_last = (neg_p, last.enqueued_at_ms, part, keys.h16(last.doc_key))
+            if resume:
+                # Every item of this queue up to ``resume`` has been read (returned
+                # or left out); one after it may sort before the others' items.
+                ms, _, h = resume.partition("#")
+                k_last = (neg_p, int(ms), part, h)
                 cut = k_last if cut is None or k_last < cut else cut
         # Only candidates up to the cut are settled: beyond it, a queue that stopped
         # at its read limit may hold items that sort earlier.
@@ -1323,6 +1427,34 @@ class ReviewQueueService:
         """
         found: list[ReviewItemRecord] = []
         released: list[ReviewItemRecord] = []
+        profiles = self._scoped_profiles(caller, ref)
+        if profiles is not None:
+            # A scoped caller reads only its admitted profiles' open items
+            # (``QueueProfileIndex``), so a backlog of other profiles' items does not
+            # hide its own. Each profile is read past the caller's recent releases.
+            for profile in profiles:
+                after: Optional[str] = None
+                kept = 0
+                while True:
+                    items, more = self.store.query_queue_profile(
+                        ref.queue,
+                        profile,
+                        open_only=True,
+                        limit=CLAIM_NEXT_SCAN_PAGE,
+                        after=after,
+                    )
+                    for item in items:
+                        if self._recently_released_by(caller, item, now_ms):
+                            released.append(item)
+                        else:
+                            found.append(item)
+                            kept += 1
+                    if kept >= CLAIM_NEXT_TIER_PEEK or not more or not items:
+                        break
+                    after = keys.queue_sk(items[-1].enqueued_at_ms, items[-1].doc_key)
+            found.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+            released.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+            return (found[:CLAIM_NEXT_TIER_PEEK] + released)[:CLAIM_NEXT_TIER_PEEK]
         start: Optional[dict] = None
         for page in range(CLAIM_NEXT_MAX_PAGES):
             # The first read is the peek itself, so a queue whose oldest items are

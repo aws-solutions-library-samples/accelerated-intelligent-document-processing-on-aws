@@ -819,7 +819,22 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `idp_common.config_scope.scope_allows` and so admits no item without a profile to a
   scoped caller. It applies to the per-item operations and to every listing
   (`list_queue_items` for one queue or all of the caller's, `get_my_queues`,
-  `list_my_work`, `claim_next`). A listing that leaves items out still pages
+  `list_my_work`, `claim_next`). For a scoped caller, `list_queue_items`,
+  `claim_next` and the `get_my_queues` counts read `QueueProfileIndex`
+  (`QueueProfilePK = QP#<queueId>#<profile>`, `QueueSK`) once it is usable
+  (`ReviewQueueService._queue_page`, `_scoped_profiles`): the profiles a queue has
+  held are listed from its `QPROF#<queueId>` rows, the ones the caller's scope
+  admits (`scope_allows`, patterns included) are read, one partition each, and
+  merged by `QueueSK`, so the read starts at the caller's own items whatever the
+  backlog of other profiles' items, and the page token keeps its form (the last
+  `QueueSK` read). The store writes an item's `QPROF#` row before the item
+  (`ReviewStore._ensure_queue_profile`, once per pair per store), so no indexed item
+  sits in a partition the read does not know. The index is usable once the sweeper
+  has given every item written before it existed its key
+  (`ReviewSweeper._backfill_profile_index`, recorded in `QPINDEX`/`BACKFILL`, ready
+  after a whole pass updates nothing). Until then, and always for Admins and
+  unscoped callers, the queue is read in order as follows. A listing that leaves
+  items out still pages
   forward, so a page can be short. `list_queue_items` for one queue reads on until
   the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than
   the page still lacks, so the token resumes after the last item read and a page is
@@ -1306,7 +1321,9 @@ tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
 phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
 item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
-metrics. Every write is conditional on the item `Version`, so a concurrent writer
+metrics. Until `QueueProfileIndex` is ready it also gives older items their
+`QueueProfilePK`, `BACKFILL_MAX_PAGES` pages of `BACKFILL_PAGE` items per run,
+resuming from `QPINDEX`/`BACKFILL` (`profileIndexBackfilled` in the sweep report). Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
 
 ## Notifications
