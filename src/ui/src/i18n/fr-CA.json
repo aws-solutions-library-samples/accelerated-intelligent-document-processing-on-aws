@@ -8775,6 +8775,10 @@
     "message": "Afficher l’évaluation",
     "sourceHash": "8d44747ec2f460f3"
   },
+  "editScreen.sectionEditor.structureFiltered": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ s’affichent lorsque Afficher les champs est réglé sur Tous les champs.",
+    "sourceHash": "378ff837bb370350"
+  },
   "editScreen.sectionEditor.structureInvalid": {
     "message": "Non enregistré : ces étiquettes ne respectent plus le schéma {documentClass} : {problems}. Annulez ces modifications, puis enregistrez de nouveau.",
     "sourceHash": "6b67ebcbdc7b8ef4"

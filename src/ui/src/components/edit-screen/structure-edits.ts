@@ -100,7 +100,13 @@ export const schemaAt = (root: Json | null, path: ValuePath): Json | null => {
 export const emptyValueFor = (node: Json | null, root: Json, depth = 0): unknown => {
   if (!node || depth > 8) return null;
   const n = resolve(node, root);
-  if (isArraySchema(n) && !isObjectSchema(n)) return [];
+  if (isArraySchema(n) && !isObjectSchema(n)) {
+    // As many empty items as the list's minItems asks for, so a new value passes the save check.
+    const { min, max } = listLimits(n);
+    const count = Math.min(min, max);
+    const items = n.items && typeof n.items === 'object' && !Array.isArray(n.items) ? (n.items as Json) : null;
+    return Array.from({ length: count }, () => emptyValueFor(items, root, depth + 1));
+  }
   if (isObjectSchema(n) && n.properties && typeof n.properties === 'object') {
     const out: Json = {};
     Object.entries(n.properties as Json).forEach(([key, child]) => {
@@ -263,7 +269,7 @@ export const fillNull = (data: Json, root: Json, path: ValuePath): Json => {
   return withoutExplainedPath(
     {
       ...data,
-      [key]: updateAt(data[key] ?? {}, path, (current) => (current === null || current === undefined ? filled : current)),
+      [key]: updateAt(data[key], path, (current) => (current === null || current === undefined ? filled : current)),
     },
     path,
   );

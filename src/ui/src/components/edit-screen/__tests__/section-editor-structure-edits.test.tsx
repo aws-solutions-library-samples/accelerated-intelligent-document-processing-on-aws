@@ -80,7 +80,7 @@ const setup = async (props: Partial<React.ComponentProps<typeof SectionEditor>> 
     { wrapper: English },
   );
   await waitFor(() => expect(ctx?.data).not.toBeNull());
-  await waitFor(() => expect(screen.getByText('Document Data')).toBeInTheDocument());
+  await waitFor(() => expect(screen.queryAllByText(/^Document Data/).length).toBeGreaterThan(0));
   const save = async () => {
     let ok = false;
     await act(async () => {
@@ -88,7 +88,7 @@ const setup = async (props: Partial<React.ComponentProps<typeof SectionEditor>> 
     });
     return ok;
   };
-  return { onSave, save, ctx: () => ctx! };
+  return { onSave, save, ctx: () => ctx!, controller };
 };
 
 const button = (label: string) =>
@@ -191,5 +191,43 @@ describe('SectionEditor structure edits', () => {
     act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [{ Description: 'y' }] } }));
     expect(await save()).toBe(true);
     expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Add field on a section whose extraction returned no fields', async () => {
+    const { ctx } = await setup({}, { document_class: { type: 'Invoice' }, inference_result: {} });
+    const menu = createWrapper(document.body)
+      .findAllButtonDropdowns()
+      .find((d) => d.findNativeButton().getElement().getAttribute('aria-label') === 'Add a field to Document Data')!;
+    act(() => menu.openDropdown());
+    expect(menu.findItems().map((i) => i.getElement().textContent)).toEqual(['InvoiceNumber', 'DueDate', 'LineItems']);
+    act(() => menu.findItemById('LineItems')!.click());
+    expect(lineItems(ctx().data)).toEqual([{ Description: null, Amount: null }]);
+  });
+
+  it('fills in a section that has no inference_result at all', async () => {
+    const { ctx } = await setup({}, { document_class: { type: 'Invoice' } });
+    act(() => button('Add the fields of Document Data')!.click());
+    expect(ctx().data!.inference_result).toEqual({
+      InvoiceNumber: null,
+      DueDate: null,
+      LineItems: [{ Description: null, Amount: null }],
+    });
+  });
+
+  it('says where the controls went while a Show Fields filter hides them', async () => {
+    await setup({ defaultFilter: 'confidence-alerts' });
+    expect(button('Add an item to LineItems')).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      'Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.',
+    );
+  });
+
+  it('clears a refused save once the edits are discarded', async () => {
+    const { save, ctx, controller } = await setup();
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [] } }));
+    expect(await save()).toBe(false);
+    expect(document.body.textContent).toContain('Not saved:');
+    act(() => controller.current!.discard());
+    expect(document.body.textContent).not.toContain('Not saved:');
   });
 });

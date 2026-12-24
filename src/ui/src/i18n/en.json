@@ -8775,6 +8775,10 @@
     "defaultMessage": "Show Evaluation",
     "description": "Toggle in the header of the edit page's section editor that compares every field with the document's evaluation baseline."
   },
+  "editScreen.sectionEditor.structureFiltered": {
+    "defaultMessage": "Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document while the Show Fields menu hides some fields. Add item, Add field and All fields name controls of the editor, and Show Fields the menu."
+  },
   "editScreen.sectionEditor.structureInvalid": {
     "defaultMessage": "Not saved: these labels no longer fit the {documentClass} schema: {problems}. Undo those changes, then save again.",
     "description": "Error in the ground-truth editor of a Test Studio document when Save or Process Changes is refused because the edits (usually made in the JSON Editor tab) break the class schema's list sizes or required fields. {documentClass} is the section's document class; {problems} is a list of the problems, each one of the problem messages, already joined."

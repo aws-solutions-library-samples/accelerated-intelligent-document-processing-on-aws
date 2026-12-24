@@ -502,7 +502,7 @@ Page Grouping is disabled with the reason.
 - Color-coded confidence indicators (green=meets threshold, red=below threshold, black=no threshold)
 - Inline editing with visual change tracking (✏️ Edited badges)
 - Values only: a review edits the values a run extracted. Adding or removing list items
-  and adding fields the extraction left out is offered in Test Studio annotation, where
+  and adding fields the extraction left out are offered in Test Studio annotation, where
   ground truth is built (see [Adding and removing list items and fields](test-studio.md#adding-and-removing-list-items-and-fields));
   the JSON Editor tab still edits the whole result
 

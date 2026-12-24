@@ -5104,7 +5104,7 @@
     "sourceHash": "cb08332d333819a7"
   },
   "documents.formField.fillFields": {
-    "message": "필드 추가",
+    "message": "필드 모두 추가",
     "sourceHash": "1f187f6d2a3c44fa"
   },
   "documents.formField.fillFieldsAriaLabel": {
@@ -8774,6 +8774,10 @@
   "editScreen.sectionEditor.showEvaluation": {
     "message": "평가 표시",
     "sourceHash": "8d44747ec2f460f3"
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "message": "항목 추가, 제거 버튼, 필드 추가는 필드 표시를 모든 필드로 설정하면 표시됩니다.",
+    "sourceHash": "378ff837bb370350"
   },
   "editScreen.sectionEditor.structureInvalid": {
     "message": "저장되지 않았습니다. 이 레이블이 더 이상 {documentClass} 스키마에 맞지 않습니다: {problems}. 해당 변경 사항을 실행 취소한 다음 다시 저장하세요.",

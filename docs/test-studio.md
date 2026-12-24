@@ -1221,8 +1221,8 @@ reports or their ground truth, in the Document List or anywhere else in the API 
 ### Adding and removing list items and fields
 
 Ground truth often needs more than corrected values: a line item or transaction the
-extraction missed, a row it invented, or a field it did not return at all. While you
-may edit a document, the **Visual Editor** tab offers three controls for these, each
+extraction missed, a row it invented, or a field it did not return at all. While a
+document is yours to edit, the **Visual Editor** tab offers three controls for these, each
 driven by the section's class schema in the configuration the labels were written
 under:
 
@@ -1247,8 +1247,11 @@ The schema's bounds apply: **Add item** is unavailable once a list holds its
 and **Process Changes** also refuse labels that break the schema's list sizes or
 required fields, which the **JSON Editor** tab can still do, and name each problem;
 problems the labels already had when you opened them do not block a save. The controls
-are hidden while a **Show Fields** filter is on, because an item added there would be
-hidden as it is added, and while real values of a tokenized document are shown.
+are hidden while a **Show Fields** filter is on (a note under the filter says so),
+because an item added there would be hidden as it is added, and while real values of a
+tokenized document are shown. A section whose extraction returned no fields still
+offers **Add field** (or **Add its fields**), so its labels can be written from the
+schema.
 
 The changes are saved like any other edit: **Save** keeps them in the draft and
 **Process Changes** writes them as reviewed ground truth, with each changed value in the

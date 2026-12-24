@@ -193,4 +193,19 @@ describe('structure edits', () => {
     expect(coerceFilledValues(INVOICE, odd, odd)).toEqual(odd);
     expect(coerceFilledValues(INVOICE, {}, { LineItems: [{ Amount: 'n/a' }] })).toEqual({ LineItems: [{ Amount: 'n/a' }] });
   });
+
+  it('starts a nested list with as many empty items as its minItems asks for', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        Rows: {
+          type: 'array',
+          items: { type: 'object', properties: { Tags: { type: 'array', minItems: 2, items: { type: 'string' } } } },
+        },
+      },
+    };
+    const next = addListItem({ inference_result: { Rows: [] } }, schema, ['Rows']);
+    expect(next.inference_result).toEqual({ Rows: [{ Tags: [null, null] }] });
+    expect(introducedViolations(schema, { Rows: [] }, next.inference_result)).toEqual([]);
+  });
 });

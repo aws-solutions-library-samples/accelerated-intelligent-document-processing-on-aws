@@ -107,6 +107,7 @@ const messages = defineMessages<{
   problemMaxItems: { readonly path: string; readonly limit: number };
   problemRequired: { readonly path: string; readonly field: string };
   problemRequiredRoot: { readonly field: string };
+  structureFiltered: NoMessageValues;
 }>({
   sectionTab: {
     id: 'editScreen.sectionEditor.sectionTab',
@@ -315,6 +316,12 @@ const messages = defineMessages<{
     defaultMessage: 'the section is missing the required field {field}',
     description:
       "One problem in the list of the structureInvalid error of the ground-truth editor: the section's own fields lack one the schema requires. {field} is the missing field's name, shown as is. Starts lower-case because it follows other problems in a list.",
+  },
+  structureFiltered: {
+    id: 'editScreen.sectionEditor.structureFiltered',
+    defaultMessage: 'Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.',
+    description:
+      'Note in the Visual Editor tab of the ground-truth editor of a Test Studio document while the Show Fields menu hides some fields. Add item, Add field and All fields name controls of the editor, and Show Fields the menu.',
   },
 });
 
@@ -528,6 +535,7 @@ const SectionEditor = ({
     const load = async () => {
       setIsLoading(true);
       setError(null);
+      setStructureError(null);
       setActiveFieldGeometry(null);
       try {
         const loaded = await loadRef.current(selectedSection.sectionId);
@@ -769,6 +777,7 @@ const SectionEditor = ({
   }, [autosaveMs, autosavePending, isReadOnly, isSaving, localData, protectedValues.data]);
 
   const handleDiscard = () => {
+    setStructureError(null);
     protectedValues.reset();
     if (originalJson !== null) {
       setLocalData(JSON.parse(originalJson));
@@ -986,6 +995,42 @@ const SectionEditor = ({
   );
   const noGeometry = !explainabilityInfo && localData ? intl.formatMessage(messages.noGeometry) : null;
 
+  /** The Visual Editor's fields, through the field renderer. */
+  const renderFields = () => (
+    <FormFieldRenderer
+      fieldKey="Document Data"
+      value={shownInference}
+      onChange={updateShownInference}
+      isReadOnly={isReadOnly}
+      onFieldFocus={handleFieldFocus}
+      onFieldDoubleClick={handleFieldFocus}
+      onFieldPathSelect={setSelectedFieldPath}
+      editedFieldPaths={predictionChanges}
+      path={[]}
+      explainabilityInfo={explainabilityInfo}
+      mergedConfig={mergedConfig ?? null}
+      baselineValue={comparing ? baselineInference : null}
+      showComparison={comparing}
+      evaluationResults={comparing ? evaluation?.evaluationResults : null}
+      sectionId={selectedSection?.sectionId ?? null}
+      onBaselineChange={canEditBaseline ? updateBaselineInference : undefined}
+      baselineChanges={baselineChanges}
+      collapsedPaths={collapsedPaths}
+      onToggleCollapse={handleToggleCollapse}
+      filterMode={filterMode}
+      displayPath={[]}
+      valueLabel={valueLabels}
+      structureEditing={structureEditing}
+    />
+  );
+  // Why the structure controls are not shown, while a Show Fields filter hides them.
+  const structureFilteredNote =
+    structureEditing && filterMode !== 'none' ? (
+      <Box variant="small" color="text-body-secondary">
+        <FormattedMessage {...messages.structureFiltered} />
+      </Box>
+    ) : null;
+
   // The page image stays in view while the fields scroll, and the fields pane is sized
   // to the viewport rather than a fixed height.
   const panes = (
@@ -1068,42 +1113,25 @@ const SectionEditor = ({
                             />
                           </FormField>
                         )}
-                        <FormFieldRenderer
-                          fieldKey="Document Data"
-                          value={shownInference}
-                          onChange={updateShownInference}
-                          isReadOnly={isReadOnly}
-                          onFieldFocus={handleFieldFocus}
-                          onFieldDoubleClick={handleFieldFocus}
-                          onFieldPathSelect={setSelectedFieldPath}
-                          editedFieldPaths={predictionChanges}
-                          path={[]}
-                          explainabilityInfo={explainabilityInfo}
-                          mergedConfig={mergedConfig ?? null}
-                          baselineValue={comparing ? baselineInference : null}
-                          showComparison={comparing}
-                          evaluationResults={comparing ? evaluation?.evaluationResults : null}
-                          sectionId={selectedSection?.sectionId ?? null}
-                          onBaselineChange={canEditBaseline ? updateBaselineInference : undefined}
-                          baselineChanges={baselineChanges}
-                          collapsedPaths={collapsedPaths}
-                          onToggleCollapse={handleToggleCollapse}
-                          filterMode={filterMode}
-                          displayPath={[]}
-                          valueLabel={valueLabels}
-                          structureEditing={structureEditing}
-                        />
+                        {structureFilteredNote}
+                        {renderFields()}
                       </>
-                    ) : emptyFieldsSlot ? (
-                      emptyFieldsSlot(ctx)
                     ) : (
-                      <Alert type="info" header={intl.formatMessage(messages.noValuesHeader)}>
-                        {inferenceResult ? (
-                          <FormattedMessage {...messages.noValuesEmpty} />
+                      <>
+                        {emptyFieldsSlot ? (
+                          emptyFieldsSlot(ctx)
                         ) : (
-                          <FormattedMessage {...messages.noValuesMissing} />
+                          <Alert type="info" header={intl.formatMessage(messages.noValuesHeader)}>
+                            {inferenceResult ? (
+                              <FormattedMessage {...messages.noValuesEmpty} />
+                            ) : (
+                              <FormattedMessage {...messages.noValuesMissing} />
+                            )}
+                          </Alert>
                         )}
-                      </Alert>
+                        {/* An empty or missing result can still be filled in from the schema. */}
+                        {structureEditing && renderFields()}
+                      </>
                     )}
                   </SpaceBetween>
                 ),
