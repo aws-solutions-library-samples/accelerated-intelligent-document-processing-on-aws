@@ -48,8 +48,8 @@ from .constants import (
     DEFAULT_VERSION,
     PRE_HISTORY_NOTES,
 )
-from .revisions import ConfigRevisionStore, RevisionNotRecordedError
 from .flags import blueprint_mode_value, flag_is_true
+from .revisions import ConfigRevisionStore, RevisionNotRecordedError
 
 logger = logging.getLogger(__name__)
 
