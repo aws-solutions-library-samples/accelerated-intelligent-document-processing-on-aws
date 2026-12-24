@@ -834,7 +834,8 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   the type's settable ones.
 - **A hand mapper's `ignore_changes`** (`SpecMapper.ignore_changes` in
   `aws_mappers.py`, which the pool user's mapper in `aws_mappers_storage.py` also
-  subclasses), for a property the service cannot change after creation.
+  subclasses), for a property the service cannot change after creation, or one the
+  template leaves unset that is written at run time and the provider cannot set back.
   `tests/test_upgrade_safety.py` pins the set and scans the generated HCL of the
   standard template, so an `ignore_changes` that no declaration accounts for fails. Today: a Cognito user pool's
   `username_configuration`, which Cognito fixes at creation and CloudFormation never

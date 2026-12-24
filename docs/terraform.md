@@ -1114,8 +1114,10 @@ The label stack has:
 - The tags `ManagedBy=Terraform`, `ReadOnly=true`, and a `Purpose` tag saying to update
   it only with `terraform apply`.
 - One resource, an `AWS::CloudFormation::WaitConditionHandle`, which creates nothing
-  and costs nothing. Its metadata records the version and that the deployment is
-  managed by Terraform.
+  and costs nothing. Its metadata records the version, that the deployment is
+  managed by Terraform, and a hash of the parameters and outputs, so every apply that
+  changes a setting or an output also updates the stack (CloudFormation performs no
+  update when only parameter values or outputs change).
 - The deployment's settings as parameters, under their CloudFormation names
   (`AdminEmail`, `LogLevel`, and so on), with the values Terraform applied, so the
   console's Parameters tab shows them as it would for a CloudFormation stack. Each

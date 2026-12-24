@@ -416,8 +416,9 @@ limitations:
     title: Terraform deployment is experimental and differs from CloudFormation
     description: >-
       The Terraform and OpenTofu module is experimental: the full stack has been
-      applied, re-planned and destroyed in a development account, while the
-      headless and GovCloud modules have been validated offline but not applied. A
+      applied, re-planned and destroyed in a development account, and the headless
+      and GovCloud modules have each been applied once, the GovCloud module in a
+      commercial Region rather than in GovCloud. A
       failed apply is not rolled back, AWS tools that read CloudFormation see only a
       label stack (or nothing, with the label turned off), and an extension that
       registers Workflow API service principals can be installed as a Terraform
