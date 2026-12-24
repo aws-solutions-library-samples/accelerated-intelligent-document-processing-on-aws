@@ -254,7 +254,9 @@ policy, including why a group check is not a per-document check.
   OCR artifact and page image it rewrites, so that no untokenized original survives
   as a noncurrent version. When such a document is reprocessed in a run that repeats
   OCR, that also deletes the versions earlier runs' manifests pin, so the version view of an earlier run can
-  no longer show its page images or OCR text. The current version is unaffected. See
+  no longer show its page images or OCR text. In place of such a page image the page
+  viewer says that the previous version's image is no longer available and was
+  removed when the document was tokenized again. The current version is unaffected. See
   [Page images](extensions/pii-anonymizer.md#page-images) in the anonymizer's guide
   and [issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869).
 

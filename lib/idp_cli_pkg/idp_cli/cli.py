@@ -5218,28 +5218,23 @@ def _invoke_test_set_resolver(
     """Invoke test set resolver lambda for auto-detection"""
     import json
 
-    lambda_client = boto3.client("lambda", region_name=region)
+    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
 
-    # Handle pagination to get all functions - EXACT same logic as test runner
-    all_functions = []
-    paginator = lambda_client.get_paginator("list_functions")
-    for page in paginator.paginate():
-        all_functions.extend(page["Functions"])
+    lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
+    cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
 
-    # Match by the stack-name prefix + the unique function fragment. We do NOT
-    # match the full "-APIRESOLVERSTACK-" nested-stack segment because
-    # CloudFormation truncates long logical ids in physical names (e.g.
-    # "<stack>-APIRESOLVE-TestSetResolverFunction-xxxx"), which a fixed prefix
-    # would miss.
-    test_set_resolver_function = next(
-        (
-            f["FunctionName"]
-            for f in all_functions
-            if f["FunctionName"].startswith(f"{stack_name}-APIRESOLVE")
-            and "TestSetResolverFunction" in f["FunctionName"]
-        ),
-        None,
-    )
+    # Read from the stack's own resources, never by scanning every function in the
+    # account, which throttles in a busy one (#2894).
+    try:
+        test_set_resolver_function = api_resolver_function(
+            cfn, stack_name, "TestSetResolverFunction"
+        )
+    except Exception as e:
+        console.print(
+            f"[yellow]Warning: Could not look up TestSetResolverFunction ({e}), "
+            "skipping auto-detection[/yellow]"
+        )
+        return
 
     if not test_set_resolver_function:
         console.print(
@@ -5293,27 +5288,13 @@ def _invoke_test_runner(
     """Invoke test runner lambda to start test set processing"""
     import json
 
-    # Find test runner function by name pattern
-    # Match: <stack_name>-APIRESOLVE*-TestRunnerFunction-* (logical id is truncated)
-    lambda_client = boto3.client("lambda", region_name=region)
+    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
 
-    # Handle pagination to get all functions
-    all_functions = []
-    paginator = lambda_client.get_paginator("list_functions")
-    for page in paginator.paginate():
-        all_functions.extend(page["Functions"])
-
-    # Stack prefix + function fragment (not the full "-APIRESOLVERSTACK-" segment,
-    # which CloudFormation truncates in physical names).
-    test_runner_function = next(
-        (
-            f["FunctionName"]
-            for f in all_functions
-            if f["FunctionName"].startswith(f"{stack_name}-APIRESOLVE")
-            and "TestRunnerFunction" in f["FunctionName"]
-        ),
-        None,
-    )
+    # Read from the stack's own resources, never by scanning every function in the
+    # account, which throttles in a busy one (#2894).
+    lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
+    cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
+    test_runner_function = api_resolver_function(cfn, stack_name, "TestRunnerFunction")
 
     if not test_runner_function:
         raise ValueError(f"TestRunnerFunction not found for stack {stack_name}")

@@ -11,10 +11,10 @@
  * hook-only base still reports itself as hook-only while each document's detection
  * calls Bedrock.
  *
- * Tokenize mode gets no warning. The profile the wizard writes there selects no
- * model: Comprehend and regex call none, and the tokenizer's `llm` method needs an
- * `llm_model_id` argument the wizard does not write, so that method is refused before
- * any model is called.
+ * In tokenize mode the warning applies only when the LLM detection method is
+ * chosen: Comprehend and regex call no model, while the tokenizer's `llm` method
+ * calls `bedrock-runtime` directly with the `llm_model_id` the wizard writes, and
+ * every tokenizer hook runs with `onError: fail`.
  *
  * No imports, so `ui-deployer/tests/test_hook_only_warning.py` runs it under node.
  */
@@ -29,9 +29,18 @@ export interface HookOnlyFlag {
 /** The warning for this base and these wizard choices, or null when none applies. */
 export function hookOnlyBaseWarning(
   base: HookOnlyFlag | null | undefined,
-  choices: { tokenize: boolean },
+  choices: { tokenize: boolean; methods?: string[] },
 ): string | null {
-  if (base?.requireLambdaHook !== true || choices.tokenize) return null;
+  if (base?.requireLambdaHook !== true) return null;
+  if (choices.tokenize) {
+    if (!(choices.methods ?? []).includes('llm')) return null;
+    return (
+      "This base profile is hook-only. The tokenizer's LLM detection method calls Amazon Bedrock directly " +
+      "with the model chosen here, not through the profile's LambdaHook, and the saved profile still " +
+      'reports itself as hook-only. Where IAM denies Bedrock to the extension, detection fails, and because ' +
+      "the tokenizer's hooks stop the run on an error, every document processed under the profile then fails."
+    );
+  }
   return (
     "This base profile is hook-only. The anonymizer's detection pass calls Amazon Bedrock directly with " +
     "the PII detection model chosen here, not through the profile's LambdaHook, and the saved profile " +

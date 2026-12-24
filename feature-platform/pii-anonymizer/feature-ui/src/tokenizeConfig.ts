@@ -30,6 +30,8 @@ export interface TokenizeOptions {
   methods: string[];
   imageMode: 'text_only' | 'masked';
   customPatterns: string;
+  /** Bedrock model for the `llm` method; the tokenizer refuses `llm` without one. */
+  llmModelId?: string;
 }
 
 type Json = Record<string, unknown>;
@@ -104,6 +106,9 @@ export function usesAwsBlueprints(config: Json): boolean {
 
 /** The profile, and what the wizard changed in the base that the admin should know. */
 export function tokenizeProfile(base: Json, tokenizerArn: string, opts: TokenizeOptions): { config: Json; warnings: string[] } {
+  if (opts.methods.includes('llm') && !String(opts.llmModelId ?? '').trim()) {
+    throw new Error('The LLM detection method needs a model.');
+  }
   const warnings: string[] = [];
   const hook = { arn: tokenizerArn, featureId: TOKENIZE_FEATURE_ID, onError: 'fail' };
   const ocr = { ...((base.ocr as Json | undefined) ?? {}) };
@@ -126,6 +131,9 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
     ...(opts.methods.includes('regex') && opts.customPatterns.trim()
       ? [{ key: 'custom_patterns', value: opts.customPatterns.trim() }]
       : []),
+    // The tokenizer refuses the llm method without a model, and every hook here is
+    // onError: fail, so a profile without one would fail every document.
+    ...(opts.methods.includes('llm') ? [{ key: 'llm_model_id', value: String(opts.llmModelId ?? '').trim() }] : []),
   ];
   // The dispatcher runs post-OCR hooks by (order, featureId), not list position, with
   // a missing order counting as 100, so the tokenizer takes an order below every

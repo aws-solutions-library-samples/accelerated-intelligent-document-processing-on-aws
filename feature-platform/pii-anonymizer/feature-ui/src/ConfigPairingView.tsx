@@ -157,9 +157,10 @@ const ConfigPairingView: React.FC<{
   const regexSelected = methods.some((m) => m.value === 'regex');
   const patternProblems = tokenize && regexSelected ? customPatternProblems(customPatterns) : [];
   const patternWarnings = tokenize && regexSelected ? customPatternWarnings(customPatterns) : [];
+  const llmSelected = methods.some((m) => m.value === 'llm');
   const hookOnlyWarning = hookOnlyBaseWarning(
     base ? versions.find((v) => v.versionName === base.value) : null,
-    { tokenize },
+    { tokenize, methods: methods.map((m) => m.value) },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -207,6 +208,7 @@ const ConfigPairingView: React.FC<{
         methods: methods.map((m) => m.value),
         imageMode: imageMode.value as 'text_only' | 'masked',
         customPatterns,
+        llmModelId: model.value,
       });
       const saveWarnings = await saveConfigVersion(
         initiatingName,
@@ -216,7 +218,7 @@ const ConfigPairingView: React.FC<{
       setResult({
         initiating: initiatingName,
         companion: '',
-        warnings: [...new Set([...built.warnings, ...saveWarnings])],
+        warnings: [...new Set([...(hookOnlyWarning ? [hookOnlyWarning] : []), ...built.warnings, ...saveWarnings])],
       });
       refresh();
     } catch (e) {
@@ -399,6 +401,18 @@ const ConfigPairingView: React.FC<{
                     options={METHOD_OPTIONS}
                   />
                 </FormField>
+                {llmSelected && (
+                  <FormField
+                    label="LLM detection model"
+                    description="The model the LLM method sends each page's text to. Claude Haiku is the default."
+                  >
+                    <Select
+                      selectedOption={model}
+                      onChange={({ detail }) => setModel(detail.selectedOption as Opt)}
+                      options={modelOptions}
+                    />
+                  </FormField>
+                )}
                 <FormField label="Page images models receive">
                   <Select
                     selectedOption={imageMode}

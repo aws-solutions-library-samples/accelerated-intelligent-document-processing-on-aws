@@ -421,6 +421,23 @@ Store first, which replaces nothing while the values are equal:
 `idp-cli upgrade reapply-extensions --stack-name <host> --extension <feature id>
 --host-value-source ssm`.
 
+**Extensions still on `exports` are switched to Parameter Store.** When the host
+publishes `/idp/<host>/ContractVersion`, the re-apply after `idp-cli deploy --wait`
+and `idp-cli upgrade reapply-extensions` without
+`--extension` also apply every CloudFormation-installed extension that runs with
+`HostValueSource=exports` again with `ssm`, its template and other parameters
+unchanged, so it stops importing the host's exports. With equal values that replaces
+nothing. A switch that fails, for example because the service role the extension was
+installed with lacks `ssm:GetParameters`, is reported as skipped rather than failed:
+the extension keeps reading the exports, and the message names the command to switch it
+once the cause is fixed. An extension whose template declares no `HostValueSource` (a
+release before 0.7.0) is left alone. `reapply-extensions --keep-exports` (SDK:
+`reapply_extensions(switch_to_ssm=False)`) leaves them all on `exports`, and
+`--extension <feature id>` re-applies only what it names, switching it only with
+`--host-value-source ssm`. The switch happens after the update, so it does not lift the
+refusal above for an update that changes an export an extension imports; switch that
+extension first.
+
 **After an update `idp-cli` did not make** (the CloudFormation console, which the
 web UI's **Update** link opens), nothing is predicted or re-applied. The link warns
 an Admin which extensions read host values (or that they could not be read) and is
