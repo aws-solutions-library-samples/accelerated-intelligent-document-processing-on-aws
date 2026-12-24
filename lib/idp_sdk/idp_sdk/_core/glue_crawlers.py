@@ -123,8 +123,10 @@ def stop_crawlers(
         for name in waiting:
             try:
                 state = _state(glue, name)
-            except Exception as exc:  # noqa: BLE001 - reported per crawler
-                findings.append(f"Glue crawler {name} state unreadable: {exc}")
+            except Exception as exc:  # noqa: BLE001 - polled again until the deadline
+                # A read that fails (a throttle, most likely) says nothing about
+                # the crawler, so it stays waited for; only the deadline reports it.
+                pending.append((name, f"state unreadable: {exc}"))
                 continue
             if state not in (None, "READY"):
                 pending.append((name, state))

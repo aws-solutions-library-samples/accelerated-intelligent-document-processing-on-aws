@@ -161,6 +161,25 @@ def test_a_crawler_reported_without_a_state_is_not_waited_for():
     assert slept == []
 
 
+def test_a_failed_state_read_keeps_the_crawler_waited_for():
+    """A throttled read during the wait says nothing about the crawler: it is read
+    again on the next poll rather than dropped, and the wait still ends READY."""
+
+    class Throttled(FakeGlue):
+        reads = 0
+
+        def get_crawler(self, Name: str):  # noqa: N803
+            Throttled.reads += 1
+            if Throttled.reads == 2:  # the first poll of the wait
+                raise _ClientError("ThrottlingException")
+            return super().get_crawler(Name)
+
+    glue = Throttled({"c": "RUNNING"}, polls_to_stop=1)
+    assert stop_crawlers(glue, ["c"], sleep=_no_sleep) == []
+    assert glue.states["c"] == "READY"
+    assert Throttled.reads >= 4
+
+
 def test_delete_stack_stops_crawlers_before_the_delete_call(monkeypatch):
     """Ordering through the real ``delete_stack``: the stop happens, and finishes,
     before ``DeleteStack`` is sent, and a failure to stop does not prevent it."""
