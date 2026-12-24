@@ -565,6 +565,18 @@ describe('Load more', () => {
     expect(document.body.textContent).toContain('k2.pdf');
   });
 
+  it('shows only the first page when a poll finds no next page', async () => {
+    await loadTwoPages();
+    // The queue shrank to one page: the server returns no token.
+    fetchQueueItems.mockResolvedValue(firstPage(null));
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(false);
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

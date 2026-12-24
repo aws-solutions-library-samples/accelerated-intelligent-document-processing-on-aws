@@ -541,15 +541,22 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         const firstItems = first.items.map(toWork);
         const previousFirst = firstPageIds.current;
         firstPageIds.current = new Set(firstItems.map((i) => i.id));
-        if (mode === 'poll' && pages > 1) {
+        if (mode === 'poll' && pages > 1 && first.nextToken == null) {
+          // No token: the first page is the whole queue in the caller's scope now, so
+          // the later pages shown are gone and the list is just this page.
+          pagesShown.current = { queue: queueId, pages: 1 };
+        }
+        if (mode === 'poll' && pages > 1 && first.nextToken != null) {
           // Replace the first page and keep the later pages, and their token, as shown.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
-          // there, or if it now sorts after the last item of a full first page: an item
+          // there, or if it now sorts at or after the last item of a full first page: an item
           // that sorts earlier (a moved or released item keeps its enqueue time) can push
           // it onto page 2, which the poll does not read. An old first-page item that
           // would still sort within the first page and is missing from it has left the
-          // queue, so it is dropped.
+          // queue, so it is dropped. The comparison is at-or-after on purpose: on an equal
+          // enqueue time the server orders by a hash of the key, which the client cannot
+          // compute, so keeping the item until the next Refresh is the recoverable choice.
           // The server's token, not the page's length, says whether there is a page 2:
           // a scoped caller's page can be short, or empty, and still have one.
           const firstFull = first.nextToken != null;
