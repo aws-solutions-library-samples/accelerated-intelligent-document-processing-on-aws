@@ -3,14 +3,17 @@
 """Both template transforms leave section vector search out (#2176).
 
 Headless removes the agents that search the index, and GovCloud offers no
-multimodal embedding model to write it, so ``ShouldCreateSectionVectors`` is made
-false whatever ``SectionVectorSearch`` says. The resources stay under that
-condition, so the ``Fn::If`` expressions naming them still resolve.
+multimodal embedding model to write it and no ``AWS::S3Vectors::*`` resource
+types, so the resources and outputs under ``ShouldCreateSectionVectors`` are
+removed, every ``Fn::If`` on it takes its else branch, and the condition stays,
+made false.
 """
 
 from __future__ import annotations
 
 import copy
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -65,15 +68,22 @@ def test_the_root_template_declares_the_condition(template):
         assert template["Resources"][lid]["Condition"] == SECTION_VECTORS_CONDITION
 
 
-def test_headless_forces_it_false(template):
-    out = HeadlessTemplateTransformer().apply_transforms(copy.deepcopy(template))
-    assert out["Conditions"][SECTION_VECTORS_CONDITION] == FALSE
-
-
-def test_govcloud_forces_it_false(template):
-    out = GovCloudTemplateTransformer().apply_transforms(copy.deepcopy(template))
-    assert out["Conditions"][SECTION_VECTORS_CONDITION] == FALSE
-    # The resources stay, under the false condition.
-    assert (
-        out["Resources"]["SectionVectorIndex"]["Condition"] == SECTION_VECTORS_CONDITION
+def _names_section_vectors(node):
+    """Logical ids of the removed resources still named (as a whole JSON string)."""
+    text = json.dumps(node, default=str)
+    return sorted(
+        set(re.findall(r'"(SectionVector(?:Bucket|Index|Sweep[A-Za-z]*))"', text))
     )
+
+
+@pytest.mark.parametrize(
+    "transformer", [HeadlessTemplateTransformer, GovCloudTemplateTransformer]
+)
+def test_the_transforms_leave_nothing_of_it(template, transformer):
+    out = transformer().apply_transforms(copy.deepcopy(template))
+    assert out["Conditions"][SECTION_VECTORS_CONDITION] == FALSE
+    assert not [n for n in out["Resources"] if n.startswith("SectionVector")]
+    assert "SectionVectorIndexArn" not in out.get("Outputs", {})
+    # No reference to a removed resource survives, in an Fn::If or anywhere else.
+    assert _names_section_vectors(out["Resources"]) == []
+    assert _names_section_vectors(out.get("Outputs", {})) == []

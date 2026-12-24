@@ -97,18 +97,53 @@ def check_transform_format(template: Dict[str, Any], variant: str) -> None:
 SECTION_VECTORS_CONDITION = "ShouldCreateSectionVectors"
 
 
-def force_section_vectors_off(template: Dict[str, Any]) -> None:
-    """Make ``ShouldCreateSectionVectors`` false, whatever ``SectionVectorSearch`` is.
+def _collapse_section_vector_ifs(node: Any) -> Any:
+    """Each ``Fn::If [ShouldCreateSectionVectors, a, b]`` replaced by ``b``."""
+    if isinstance(node, dict):
+        branch = node.get("Fn::If")
+        if (
+            len(node) == 1
+            and isinstance(branch, list)
+            and len(branch) == 3
+            and branch[0] == SECTION_VECTORS_CONDITION
+        ):
+            return _collapse_section_vector_ifs(branch[2])
+        return {k: _collapse_section_vector_ifs(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_collapse_section_vector_ifs(v) for v in node]
+    return node
 
-    Both transforms leave section vector search out: headless removes the agents
-    that search it, and GovCloud has no multimodal embedding model to write it.
-    The resources stay in the template under their (now false) condition, so every
-    ``Fn::If`` naming them still resolves.
+
+def force_section_vectors_off(template: Dict[str, Any]) -> None:
+    """Leave section vector search (#2176) out of a transformed template.
+
+    Both transforms leave it out: headless removes the agents that search it, and
+    GovCloud has no multimodal embedding model to write it and no
+    ``AWS::S3Vectors::*`` resource types (cfn-lint's us-gov-west-1 registry), so
+    a resource left under a false condition still fails E3006 there. The
+    resources and outputs under ``ShouldCreateSectionVectors`` are removed, every
+    ``Fn::If`` on it takes its else branch, and the condition itself stays, made
+    false, for the conditions built on it. Call it before
+    ``prune_upgrade_neutraliser_ordering``, which drops the removed names from
+    the neutraliser's ordering.
     """
     conditions = template.get("Conditions", {})
-    if SECTION_VECTORS_CONDITION in conditions:
-        conditions[SECTION_VECTORS_CONDITION] = {"Fn::Equals": ["false", "true"]}
-        logger.info(f"Forced {SECTION_VECTORS_CONDITION} to always False")
+    if SECTION_VECTORS_CONDITION not in conditions:
+        return
+    for section in ("Resources", "Outputs"):
+        entries = template.get(section) or {}
+        for name in [
+            n
+            for n, body in entries.items()
+            if isinstance(body, dict)
+            and body.get("Condition") == SECTION_VECTORS_CONDITION
+        ]:
+            del entries[name]
+    for section in ("Resources", "Outputs"):
+        if section in template:
+            template[section] = _collapse_section_vector_ifs(template[section])
+    conditions[SECTION_VECTORS_CONDITION] = {"Fn::Equals": ["false", "true"]}
+    logger.info(f"Removed section vector search ({SECTION_VECTORS_CONDITION})")
 
 
 def _named_in(node: Any) -> Set[str]:
@@ -1795,6 +1830,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
         #     the UI REST API — the streaming function is not in that path.
         template = self._remove_lwa_dependent_functions(template)
+        # 3c. Section vector search (#2176): GovCloud has no AWS::S3Vectors::*
+        #     resource types and no multimodal embedding model to write it.
+        force_section_vectors_off(template)
         prune_upgrade_neutraliser_ordering(template)
         # 4. Force WebUIHosting=APIGateway.
         template = self._force_apigateway_hosting(template)
@@ -1818,10 +1856,6 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #    (ValidationException: "The provided model identifier is
         #    invalid."), which would fail every Knowledge Base query.
         template = self._force_govcloud_kb_model(template)
-        # 7b. Section vector search (#2176) embeds page images with Cohere Embed
-        #     v4, and GovCloud offered no multimodal embedding model when the
-        #     GovCloud preset was last checked, so its resources are never created.
-        force_section_vectors_off(template)
         # 8. Partition + description.
         template = self._update_arn_partitions(template)
         template = self._update_description(template)
