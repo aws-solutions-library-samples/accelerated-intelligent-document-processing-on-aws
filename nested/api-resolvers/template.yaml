@@ -4596,6 +4596,9 @@ Resources:
           # Each test set is a queue: its documents' summaries and assignments live
           # in HITLTable (TSDOC#<testSetId>), the labels stay in S3.
           HITL_TABLE_NAME: !Ref HITLTableName
+          # saveTestSetDocumentSection and saveTestSetDocumentSectionDraft hold labels to
+          # their class schema, read from the profile the labels were written under.
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
@@ -4606,6 +4609,9 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
+        # Read only: the class schema a saved label is checked against.
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
         - S3ReadPolicy:
             BucketName: !Ref InputBucketName
         - S3CrudPolicy:

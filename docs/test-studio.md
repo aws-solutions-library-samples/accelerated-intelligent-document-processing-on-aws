@@ -1254,7 +1254,14 @@ The schema's bounds apply: **Add item** is unavailable once a list holds its
 and **Process Changes** also refuse labels that break the schema's list sizes or
 required fields, which the **JSON Editor** tab can still do, and name the first five
 problems with a count of the rest; problems the labels already had when you opened them
-do not block a save.
+do not block a save. The server applies the same rule when a section's labels are saved
+as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
+`saveTestSetDocumentSection`), against the stored labels and the class schema of the
+profile stamped on them, else the set's profile, else the active one, so labels sent by
+another client or through the API are refused with the problems named
+(`LABELS_BREAK_SCHEMA`). Labels whose class schema cannot be read are not checked.
+Labels uploaded in a zip and the completion of a review copy (`completeSectionReview`)
+are not checked on the server.
 
 The controls are hidden in three cases, and in the first and last a note says why. While
 a **Show Fields** filter is on, because an item added there would be hidden as it is
