@@ -506,6 +506,38 @@ describe('Load more', () => {
     expect(pages()).toBe(5);
   });
 
+  it('drops an item that left a full first page and would still sort within it', async () => {
+    const at = (n: number) => `2026-10-22T${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}:00.000Z`;
+    const item = (n: number) => ({
+      ...firstPage().items[0],
+      objectKey: `in/s${String(n).padStart(3, '0')}.pdf`,
+      cycleId: `s${n}`,
+      enqueuedAt: at(n),
+    });
+    const full = Array.from({ length: 100 }, (_, n) => item(n));
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1' ? { items: [], nextToken: null } : { items: full, nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 25);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const pages = () => itemsTable().findPagination()!.findPageNumbers().length;
+    expect(pages()).toBe(4);
+
+    // s000 is finished (it leaves the queue); s100 moves up into the first page.
+    fetchQueueItems.mockResolvedValue({ items: [...full.slice(1), item(100)], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // 100 items, not 101: s000 sorted within the first page, so it is gone, not pushed off.
+    expect(pages()).toBe(4);
+    expect(document.body.textContent).not.toContain('s000.pdf');
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

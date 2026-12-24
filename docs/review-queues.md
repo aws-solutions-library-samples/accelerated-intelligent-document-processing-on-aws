@@ -646,6 +646,7 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   item's profile. When nobody qualifies, the list says so; add an Annotator under
   **Eligible Annotators** in the queue's **Settings**, or widen a scope in User
   Management.
+
   ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
   an item whose profile the new scope leaves out stays assigned to them, but they
   can no longer see or open it. Unassign those items (or assign them to someone
