@@ -253,12 +253,12 @@ class TestBuildResolvesRegionAndBucket:
 
 
 class TestBuildArgumentVector:
-    def _build(self, client, source_tree, **kwargs):
+    def _build(self, client, source_tree, region=REGION, **kwargs):
         client.publish.build(
             source_dir=str(source_tree),
             bucket=BUCKET_BASENAME,
             prefix=PREFIX,
-            region=REGION,
+            region=region,
             **kwargs,
         )
         return RecordingPublisher.instances[-1]
@@ -323,23 +323,48 @@ class TestBuildArgumentVector:
         assert "--max-workers" in instance.args
         assert instance.args[instance.args.index("--max-workers") + 1] == "0"
 
-    @pytest.mark.parametrize("variant", ["headless", "govcloud"])
-    def test_a_variant_build_skips_main_template_validation(
-        self, source_tree, publisher, aws_credentials, monkeypatch, no_cfn_lint, variant
+    @pytest.mark.parametrize(
+        ("variant", "region", "skipped"),
+        [
+            ("govcloud", REGION, True),
+            ("headless", "us-gov-west-1", True),
+            # Every release Region builds with --headless (issue #2296), and the
+            # standard main template it publishes must still be validated.
+            ("headless", REGION, False),
+        ],
+    )
+    def test_a_variant_build_skips_main_template_validation_only_where_it_cannot_validate(
+        self,
+        source_tree,
+        publisher,
+        aws_credentials,
+        monkeypatch,
+        no_cfn_lint,
+        variant,
+        region,
+        skipped,
     ):
-        """``--no-validate`` is forced for either variant even when the caller did
-        not ask for it: the base template still declares resources that do not
-        validate in the target region, and the transformed template is validated
-        instead."""
+        """``--no-validate`` is forced for the GovCloud variant, and for a headless
+        build into a GovCloud Region, even when the caller did not ask for it: the
+        base template still declares resources that do not validate there, and the
+        transformed template is validated instead. A headless build for a
+        commercial Region validates the main template as a standard build does."""
         _fake_transformer(monkeypatch, "HeadlessTemplateTransformer")
         _fake_transformer(monkeypatch, "GovCloudTemplateTransformer")
         with mock_aws():
-            boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET_FULL)
+            if region == REGION:
+                boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET_FULL)
+            else:
+                _create_bucket(f"{BUCKET_BASENAME}-{region}", region)
             instance = self._build(
-                IDPClient(), source_tree, no_validate=False, **{variant: True}
+                IDPClient(),
+                source_tree,
+                region=region,
+                no_validate=False,
+                **{variant: True},
             )
 
-        assert "--no-validate" in instance.args
+        assert ("--no-validate" in instance.args) is skipped
 
     def test_the_variant_flags_are_set_on_the_publisher_not_in_the_vector(
         self, source_tree, publisher, aws_credentials, monkeypatch, no_cfn_lint

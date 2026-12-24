@@ -1311,6 +1311,11 @@ class Run(tut.Run):
                 f"the {variant} variant is not covered by this test; it deploys the "
                 "standard or the headless module"
             )
+        if "variant" in self.ctx and self.ctx["variant"] != variant:
+            problems.append(
+                f"the module is the {variant or 'standard'} variant here but "
+                f"{self.ctx['variant'] or 'standard'} in this work directory's run"
+            )
         if problems:
             raise PhaseFailed("; ".join(problems))
         self.ctx["account"] = self._account

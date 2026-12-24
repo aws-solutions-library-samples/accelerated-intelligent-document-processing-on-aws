@@ -1326,6 +1326,18 @@ def test_the_real_preflight_takes_the_headless_variant(tmp_path):
     assert run.preflight_passed and run.ctx["variant"] == "headless"
 
 
+def test_a_resumed_run_refuses_another_variant(tmp_path):
+    """A work directory's run of one variant cannot be resumed with the other's
+    module: the deployment is the one the first run made."""
+    settings = _parse(tmp_path, "--stack-name", STACK)
+    run = _Preflight(settings, _clients(SESSION_ARN))
+    run.phase_preflight()
+    assert run.ctx["variant"] is None
+    settings.module_url = HEADLESS_MODULE
+    with pytest.raises(nocfn.PhaseFailed, match="headless variant here but standard"):
+        run.phase_preflight()
+
+
 # -- the extension and the runner: pure judgements -----------------------------------
 
 EXT = f"{STACK}-feature-docs-by-status"

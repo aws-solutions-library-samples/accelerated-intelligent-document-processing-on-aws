@@ -412,11 +412,15 @@ class PublishOperation:
             publish_args.extend(["--max-workers", str(max_workers)])
         if verbose:
             publish_args.append("--verbose")
-        if no_validate or headless or govcloud:
-            # Skip main-template validation when headless/govcloud — the base
-            # template still contains resources (UI/CloudFront) that don't
-            # validate in the target region; we validate the transformed
-            # template instead after generating it.
+        gov_region = str(region or "").startswith("us-gov-")
+        if no_validate or govcloud or (headless and gov_region):
+            # Skip main-template validation for the GovCloud variant, and for a
+            # headless build into a GovCloud Region: the base template still
+            # contains resources (UI/CloudFront) that don't validate there; the
+            # transformed template is validated instead after generating it. A
+            # headless build for a commercial Region (every release Region builds
+            # with --headless) validates the standard main template as a standard
+            # build does, because that template is published too.
             publish_args.append("--no-validate")
         if clean_build:
             publish_args.append("--clean-build")
