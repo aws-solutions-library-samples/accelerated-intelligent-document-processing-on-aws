@@ -685,3 +685,55 @@ class TestRouteGroups:
         assert found, f"{_HOST_TEST_STUDIO} no longer defines TEST_STUDIO_GROUPS"
         host = sorted(re.findall(r'"([^"]+)"', found.group(1)))
         assert sorted(mod._TEST_STUDIO_GROUPS) == host
+
+
+# The forms the cognito:groups claim can arrive in, malformed ones included. The
+# handler must read each exactly as the host's parser does, or it admits a caller
+# the host refuses (a hand-written ``strip("[]")`` read ``"[Admin"`` as Admin).
+_CLAIM_FORMS = [
+    None,
+    [],
+    ["Admin"],
+    ["Admin", "Reviewer"],
+    "Admin",
+    "Admin,Reviewer",
+    "[]",
+    "[Admin]",
+    "[Admin Reviewer]",
+    '["Admin","Reviewer"]',
+    "[Admin",
+    "Admin]",
+    "[Admin][Reviewer]",
+    "[[Admin]]",
+    42,
+]
+
+
+def _host_group_parser():
+    """The host's ``idp_common/cognito_groups.py``, loaded by path from this checkout."""
+    import importlib.util
+
+    for parent in Path(__file__).resolve().parents:
+        canonical = (
+            parent / "lib" / "idp_common_pkg" / "idp_common" / "cognito_groups.py"
+        )
+        if canonical.is_file():
+            spec = importlib.util.spec_from_file_location(
+                "_host_cognito_groups", canonical
+            )
+            assert spec and spec.loader
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("lib/idp_common_pkg/idp_common/cognito_groups.py not found")
+
+
+@pytest.mark.parametrize("claim", _CLAIM_FORMS, ids=repr)
+def test_caller_groups_reads_every_claim_form_as_the_host_does(mod, claim):
+    handler_module = mod
+    event = {
+        "requestContext": {"authorizer": {"jwt": {"claims": {"cognito:groups": claim}}}}
+    }
+    assert handler_module._caller_groups(event) == (
+        _host_group_parser().groups_from_claim(claim)
+    )

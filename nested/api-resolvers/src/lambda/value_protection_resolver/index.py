@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 
 from idp_common import document_scope
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config import get_config
 
 logger = logging.getLogger()
@@ -65,8 +66,7 @@ def _unauthorized(message: str) -> PermissionError:
 
 def _groups(event: Dict[str, Any]) -> List[str]:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller(event: Dict[str, Any]) -> Dict[str, str]:

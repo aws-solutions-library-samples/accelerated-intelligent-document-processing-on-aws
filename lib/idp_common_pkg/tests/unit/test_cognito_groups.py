@@ -148,3 +148,21 @@ def test_an_empty_or_readable_claim_is_not_flagged(raw):
 def test_an_absent_claim_has_no_groups():
     assert document_scope.caller_groups({}) == []
     assert not document_scope.is_unscoped_caller({})
+
+
+@pytest.mark.parametrize("raw,expected", WELL_FORMED + ADVERSARIAL)
+def test_every_library_reader_reads_the_claim_as_the_parser_does(raw, expected):
+    """The library's other readers of the claim agree with the parser on every form.
+
+    Each of these used to parse the claim itself: a string was read as one group, or
+    unwrapped with ``strip("[]")``, which reads the malformed ``"[Admin"`` as Admin.
+    """
+    from idp_common import testrun_documents, testset_scope
+    from idp_common.review_queues import caller_scope
+    from idp_common.workflows import api as workflows_api
+
+    claims = {"cognito:groups": raw, "sub": "user-1"}
+    assert testset_scope.caller_groups({"identity": {"claims": claims}}) == expected
+    assert testrun_documents.groups_from_claims(claims) == expected
+    assert caller_scope._groups(claims) == frozenset(expected)
+    assert workflows_api.principal_from_claims(claims).groups == frozenset(expected)
