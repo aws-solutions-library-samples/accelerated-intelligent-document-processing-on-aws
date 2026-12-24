@@ -1327,7 +1327,9 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names extensions are listed under.
+- extensions that do not translate their own text, and the names and descriptions extensions are
+  listed under in the extension catalog and the side navigation, which come from each extension's
+  catalog entry.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;

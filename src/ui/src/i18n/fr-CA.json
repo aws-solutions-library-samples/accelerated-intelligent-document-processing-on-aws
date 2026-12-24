@@ -6647,6 +6647,50 @@
     "message": "Modification non enregistrée",
     "sourceHash": "327561c86fa450ee"
   },
+  "configuration.comparison.columnField": {
+    "message": "Champ",
+    "sourceHash": "f45fc1dfdc96db27"
+  },
+  "configuration.comparison.export": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "configuration.comparison.exportCsv": {
+    "message": "Exporter en CSV",
+    "sourceHash": "868da4093e746112"
+  },
+  "configuration.comparison.exportJson": {
+    "message": "Exporter en JSON",
+    "sourceHash": "b72e86288cdf889e"
+  },
+  "configuration.comparison.header": {
+    "message": "Différences de configuration entre les versions : [{versions}]",
+    "sourceHash": "aef3f3dc719eee23"
+  },
+  "configuration.comparison.identical": {
+    "message": "Les profils de configuration sélectionnés sont identiques.",
+    "sourceHash": "6b300d66bff13590"
+  },
+  "configuration.comparison.invalidBody": {
+    "message": "Impossible de comparer les configurations en raison de données manquantes.",
+    "sourceHash": "c63e9a8eb3d57875"
+  },
+  "configuration.comparison.invalidTitle": {
+    "message": "Données de comparaison non valides",
+    "sourceHash": "14db8cb120d0f52c"
+  },
+  "configuration.comparison.missing": {
+    "message": "Absent",
+    "sourceHash": "6be36ca49ee85210"
+  },
+  "configuration.comparison.noDifferences": {
+    "message": "Aucune différence trouvée",
+    "sourceHash": "149b9005ca48a78d"
+  },
+  "configuration.comparison.notSet": {
+    "message": "Non défini",
+    "sourceHash": "4895f73177ab5d67"
+  },
   "configuration.layout.actions": {
     "message": "Actions",
     "sourceHash": "ff8059dc6752afdd"
@@ -7615,13 +7659,293 @@
     "message": "Envoyé comme <code>toolConfig</code> Converse avec les invites ci-dessus, accompagné de <code>{toolChoice}</code>, pour que le modèle soit tenu de l’appeler. Ses jetons sont facturés comme entrée, comme toute autre partie de la requête; c’est pourquoi ils figurent dans le total ci-dessus, comptés à partir de la forme compacte réellement sérialisée dans la requête, et non de l’indentation ajoutée ici pour la lisibilité. Les noms de propriétés sont affichés <strong>tels que vous les avez rédigés</strong> : les noms qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis dans le résultat stocké{count, plural, =0 {, et cette classe n’en a aucun} one {; cette classe en a # ({names})} other {; cette classe en a # ({names})}}. Les extensions <code>x-aws-idp-*</code> et les mots clés du document de schéma (<code>$id</code>, <code>$schema</code>) sont retirés, comme ils le sont dans la requête.",
     "sourceHash": "772411ce95798652"
   },
+  "configuration.revisionHistory.actionsAriaLabel": {
+    "message": "Actions de la révision r{revision}",
+    "sourceHash": "a43f4b04774ecbd8"
+  },
+  "configuration.revisionHistory.addLabel": {
+    "message": "Ajouter un libellé",
+    "sourceHash": "e3488b9096633f44"
+  },
+  "configuration.revisionHistory.alreadyCurrent": {
+    "message": "Il s’agit déjà de la configuration actuelle",
+    "sourceHash": "3de7b564276d31af"
+  },
+  "configuration.revisionHistory.badgeCurrent": {
+    "message": "Actuelle",
+    "sourceHash": "e0d1b68224bf0b31"
+  },
+  "configuration.revisionHistory.badgeDiffers": {
+    "message": "Diffère du profil",
+    "sourceHash": "ef92249a7e81d5f3"
+  },
+  "configuration.revisionHistory.badgePinned": {
+    "message": "Épinglée",
+    "sourceHash": "f20c879465551f0d"
+  },
+  "configuration.revisionHistory.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.revisionHistory.cannotDeleteCurrent": {
+    "message": "Impossible de supprimer la configuration actuelle",
+    "sourceHash": "a01bb0a084a30ee0"
+  },
+  "configuration.revisionHistory.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "configuration.revisionHistory.columnActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "configuration.revisionHistory.columnBy": {
+    "message": "Par",
+    "sourceHash": "125466b821c6448a"
+  },
+  "configuration.revisionHistory.columnNotes": {
+    "message": "Notes",
+    "sourceHash": "8a7525b1492fb848"
+  },
+  "configuration.revisionHistory.columnRevision": {
+    "message": "Révision",
+    "sourceHash": "2e516d68f42f3e35"
+  },
+  "configuration.revisionHistory.columnSaved": {
+    "message": "Enregistrée",
+    "sourceHash": "b5c120b316c237a0"
+  },
+  "configuration.revisionHistory.columnSize": {
+    "message": "Taille",
+    "sourceHash": "1af851907331c0ed"
+  },
+  "configuration.revisionHistory.compare": {
+    "message": "Comparer les révisions ({count})",
+    "sourceHash": "ab5e5127c7843b83"
+  },
+  "configuration.revisionHistory.compareHeader": {
+    "message": "Comparer {from} → {to} — {profile}",
+    "sourceHash": "62346a84feab5f25"
+  },
+  "configuration.revisionHistory.compareHeaderFallback": {
+    "message": "Comparer les révisions",
+    "sourceHash": "7b2bd7f97f3af231"
+  },
+  "configuration.revisionHistory.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configuration.revisionHistory.deleteAdminOnly": {
+    "message": "Seul un Admin peut supprimer une révision",
+    "sourceHash": "fb18cd23b46aa731"
+  },
+  "configuration.revisionHistory.deleteHeader": {
+    "message": "Supprimer la révision",
+    "sourceHash": "e5adf5d185178d41"
+  },
+  "configuration.revisionHistory.deleteItem": {
+    "message": "Supprimer la révision",
+    "sourceHash": "e5adf5d185178d41"
+  },
+  "configuration.revisionHistory.deleteQuestion": {
+    "message": "Supprimer <strong>r{revision}</strong> de <strong>{profile}</strong>?",
+    "sourceHash": "95cd0f394d66a53c"
+  },
+  "configuration.revisionHistory.deleteWarning": {
+    "message": "Cette action supprime définitivement la configuration enregistrée pour cette révision. Elle est irréversible, et toute exécution de test évaluée par rapport à cette révision ne pourra plus être reproduite.",
+    "sourceHash": "bf61dd82204e6633"
+  },
+  "configuration.revisionHistory.editLabel": {
+    "message": "Modifier le libellé",
+    "sourceHash": "6756cc16dcfbe296"
+  },
+  "configuration.revisionHistory.emptyBody": {
+    "message": "Une révision est enregistrée chaque fois que la configuration de ce profil est enregistrée.",
+    "sourceHash": "a2e2b032b9920c65"
+  },
+  "configuration.revisionHistory.emptyTitle": {
+    "message": "Aucune révision pour l’instant",
+    "sourceHash": "c02f268b0b8894ba"
+  },
+  "configuration.revisionHistory.header": {
+    "message": "Révisions de la configuration — {profile}",
+    "sourceHash": "e772c163259383c1"
+  },
+  "configuration.revisionHistory.labelDescription": {
+    "message": "Court repère affiché dans l’historique, p. ex. « éprouvée ».",
+    "sourceHash": "4d71b90f30f1cc68"
+  },
+  "configuration.revisionHistory.labelField": {
+    "message": "Libellé",
+    "sourceHash": "0e66373f45dcf3dd"
+  },
+  "configuration.revisionHistory.labelHeader": {
+    "message": "Libellé de r{revision}",
+    "sourceHash": "18d8373858be35a2"
+  },
+  "configuration.revisionHistory.labelInfo": {
+    "message": "Une révision dotée d’un libellé est exemptée de la limite de révisions, mais sa configuration enregistrée expire quand même après DataRetentionInDays.",
+    "sourceHash": "767b04997813aa92"
+  },
+  "configuration.revisionHistory.labelPlaceholder": {
+    "message": "éprouvée",
+    "sourceHash": "be8e11ccfae3bb07"
+  },
+  "configuration.revisionHistory.loading": {
+    "message": "Chargement des révisions de la configuration…",
+    "sourceHash": "9ab41651bedb94e9"
+  },
+  "configuration.revisionHistory.loadingBoth": {
+    "message": "Chargement des deux révisions…",
+    "sourceHash": "e144f0dcc85b710a"
+  },
+  "configuration.revisionHistory.noPermission": {
+    "message": "Vous n’avez pas l’autorisation de modifier cette configuration",
+    "sourceHash": "dfec7018dadefdc4"
+  },
+  "configuration.revisionHistory.notesDescription": {
+    "message": "Précisions facultatives sur ce qui a changé dans cette révision.",
+    "sourceHash": "b1521b85aa350505"
+  },
+  "configuration.revisionHistory.notesField": {
+    "message": "Notes",
+    "sourceHash": "8a7525b1492fb848"
+  },
+  "configuration.revisionHistory.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "configuration.revisionHistory.restore": {
+    "message": "Restaurer",
+    "sourceHash": "a76e13b9839270eb"
+  },
+  "configuration.revisionHistory.restoreHeader": {
+    "message": "Restaurer la révision",
+    "sourceHash": "e276237699c97bfc"
+  },
+  "configuration.revisionHistory.restoreInfo": {
+    "message": "La restauration enregistre r{revision} comme nouvelle révision — la configuration remplacée reste dans cet historique et peut être restaurée de nouveau.",
+    "sourceHash": "b2e8d596598f2d82"
+  },
+  "configuration.revisionHistory.restoreItem": {
+    "message": "Restaurer cette révision",
+    "sourceHash": "e0a9d24c3b5e5fb6"
+  },
+  "configuration.revisionHistory.restoreQuestion": {
+    "message": "Restaurer <strong>r{revision}</strong> comme configuration actuelle de <strong>{profile}</strong>?",
+    "sourceHash": "5b3c2b4098fcc63d"
+  },
+  "configuration.revisionHistory.save": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "configuration.revisionHistory.sizeBytes": {
+    "message": "{size} o",
+    "sourceHash": "7b315b762548b35b"
+  },
+  "configuration.revisionHistory.sizeKilobytes": {
+    "message": "{size} Ko",
+    "sourceHash": "9d5d72c6a1cccb0c"
+  },
+  "configuration.revisionHistory.sizeMegabytes": {
+    "message": "{size} Mo",
+    "sourceHash": "55aa0a3318ad1002"
+  },
+  "configuration.revisionHistory.tableDescription": {
+    "message": "Chaque enregistrement crée une révision immuable. Comparez-en deux, restaurez une révision antérieure ou ajoutez un libellé à une révision pour la conserver au-delà de la limite de révisions (un libellé n’empêche pas son expiration après DataRetentionInDays).",
+    "sourceHash": "cbf0370d799ca809"
+  },
+  "configuration.revisionHistory.tableHeader": {
+    "message": "Révisions de la configuration",
+    "sourceHash": "1a453ada85a94f9c"
+  },
+  "configuration.revisionHistory.tooltipCurrent": {
+    "message": "Actuelle : la révision qu’exécutent les nouveaux documents traités avec ce profil.",
+    "sourceHash": "d2f615333c8fe535"
+  },
+  "configuration.revisionHistory.tooltipDiffers": {
+    "message": "Le profil a été modifié après l’enregistrement de cette révision, sans qu’une nouvelle révision soit enregistrée. Les nouveaux documents exécutent toujours cette révision, et non la configuration affichée dans l’éditeur.",
+    "sourceHash": "36a6329dcec421f4"
+  },
+  "configuration.revisionHistory.tooltipLabeled": {
+    "message": "Avec libellé — exemptée de la limite de révisions, mais sa configuration enregistrée expire quand même après DataRetentionInDays.",
+    "sourceHash": "3a6328a0270d4af7"
+  },
+  "configuration.revisionHistory.tooltipPinned": {
+    "message": "Épinglée par une exécution de test — exemptée de la limite de révisions, mais sa configuration enregistrée expire quand même après DataRetentionInDays.",
+    "sourceHash": "9f867c32a013ad2b"
+  },
+  "configuration.toolsPanel.classificationBody": {
+    "message": "Les paramètres de classification sont regroupés selon l’appel de modèle qui les utilise. <strong>Stratégie</strong> choisit <strong>Séparer et classifier ensemble (un seul appel)</strong> (un seul appel trouve les limites des sections et les classes) ou <strong>Séparer d’abord, puis classifier chaque section</strong> (un appel de séparation trouve les limites, puis la classification des sections classifie chaque section), et seuls les appels que fait cette stratégie sont affichés. Ces deux libellés sont enregistrés sous <code>strategy: combined</code> et <code>strategy: split_then_classify</code>, ce que montrent les vues JSON et YAML et ce qu’un fichier téléversé doit utiliser. Un profil enregistré avant la version 0.6.13 est converti à sa lecture; son modèle et ses paramètres sont copiés dans chaque appel, de sorte que chacun peut ensuite être modifié séparément.",
+    "sourceHash": "f89e1a3337bbd5bd"
+  },
+  "configuration.toolsPanel.classificationHeading": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "configuration.toolsPanel.editingDefaults": {
+    "message": "Les champs modifiés affichent un point orange; le bouton <strong>Restaurer la valeur par défaut</strong> de chaque champ réinitialise une seule valeur. Une bannière de modifications non enregistrées propose <strong>Abandonner les modifications</strong>, et l’application vous avertit avant que vous quittiez la page avec des modifications non enregistrées.",
+    "sourceHash": "af2ab4fe9074cd9d"
+  },
+  "configuration.toolsPanel.editingHeading": {
+    "message": "Modification",
+    "sourceHash": "fab4539d26e078ca"
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",
     "sourceHash": "45526c37ae89f806"
   },
+  "configuration.toolsPanel.editingViews": {
+    "message": "Passez de la <strong>Vue formulaire</strong> (champs guidés avec aide intégrée) à la <strong>Vue JSON</strong> ou à la <strong>Vue YAML</strong> (modification brute) à l’aide du sélecteur de vue.",
+    "sourceHash": "eced5f750023f2c1"
+  },
+  "configuration.toolsPanel.header": {
+    "message": "Configuration",
+    "sourceHash": "b332c3492d5eb10a"
+  },
+  "configuration.toolsPanel.intro": {
+    "message": "Consultez et modifiez la configuration qui pilote le traitement des documents — modèles, invites, classes de document et chaque étape du pipeline (OCR, classification, extraction et étapes facultatives comme la synthèse et l’évaluation).",
+    "sourceHash": "a1953539863a8503"
+  },
+  "configuration.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "configuration.toolsPanel.linkBestPractices": {
+    "message": "Pratiques exemplaires de configuration",
+    "sourceHash": "0d707e5669082761"
+  },
+  "configuration.toolsPanel.linkClassification": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "configuration.toolsPanel.linkClassificationMigration": {
+    "message": "Paramètres de classification dans la version 0.6.13",
+    "sourceHash": "a317747a8332d9af"
+  },
+  "configuration.toolsPanel.linkConfiguration": {
+    "message": "Configuration",
+    "sourceHash": "b332c3492d5eb10a"
+  },
+  "configuration.toolsPanel.linkProfiles": {
+    "message": "Profils de configuration",
+    "sourceHash": "92173241fa8518b2"
+  },
+  "configuration.toolsPanel.linkSchemaMigration": {
+    "message": "Migration vers JSON Schema",
+    "sourceHash": "66737ea16ecd5466"
+  },
   "configuration.toolsPanel.savingAndActions": {
     "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
+  },
+  "configuration.toolsPanel.versionsBody": {
+    "message": "Chaque configuration est un <strong>profil</strong> autonome. Le profil <strong>default</strong> est géré par la pile et est en lecture seule — il est écrasé lors des mises à niveau de la pile. Pour le personnaliser, cliquez sur <strong>Créer un profil</strong> dans le tableau <strong>Profils de configuration</strong> et copiez <strong>default</strong> (ou tout autre profil) dans un nouveau profil modifiable. Ce même tableau permet d’ouvrir, d’activer, de comparer, d’importer ou de supprimer des profils.",
+    "sourceHash": "cde4fe287713c170"
+  },
+  "configuration.toolsPanel.versionsHeading": {
+    "message": "Versions",
+    "sourceHash": "f89ea27036ac1d31"
   },
   "configuration.validation.atLeast": {
     "message": "Le champ « {field} » doit être d’au moins {minimum}",
@@ -7750,6 +8074,202 @@
   "configuration.validation.yamlConversionError": {
     "message": "# Erreur lors de la conversion en YAML",
     "sourceHash": "e54300dd566fe097"
+  },
+  "configuration.versionsTable.activate": {
+    "message": "Activer",
+    "sourceHash": "24433c70eba5b153"
+  },
+  "configuration.versionsTable.badgeActive": {
+    "message": "Actif",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "configuration.versionsTable.badgeCustom": {
+    "message": "Personnalisé",
+    "sourceHash": "494ca78f7374e46f"
+  },
+  "configuration.versionsTable.badgeManaged": {
+    "message": "Géré",
+    "sourceHash": "8f2de600bf940a26"
+  },
+  "configuration.versionsTable.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.versionsTable.cannotDeleteActive": {
+    "message": "Impossible de supprimer les profils actifs ou par défaut : {profiles}",
+    "sourceHash": "1bf2428463355644"
+  },
+  "configuration.versionsTable.cannotDeleteManaged": {
+    "message": "Impossible de supprimer les profils gérés par la pile : {profiles}",
+    "sourceHash": "47acb97351440739"
+  },
+  "configuration.versionsTable.columnCreated": {
+    "message": "Créé",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "configuration.versionsTable.columnDescription": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "configuration.versionsTable.columnHistory": {
+    "message": "Historique",
+    "sourceHash": "0e76960093379060"
+  },
+  "configuration.versionsTable.columnName": {
+    "message": "Nom du profil",
+    "sourceHash": "a423b47777783386"
+  },
+  "configuration.versionsTable.columnType": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "configuration.versionsTable.columnUpdated": {
+    "message": "Mis à jour",
+    "sourceHash": "3a5ecca188c0579c"
+  },
+  "configuration.versionsTable.compare": {
+    "message": "Comparer les profils ({count})",
+    "sourceHash": "abdb57ecbe1c0b79"
+  },
+  "configuration.versionsTable.createProfile": {
+    "message": "Créer un profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "configuration.versionsTable.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configuration.versionsTable.deleteErrorHeader": {
+    "message": "Impossible de supprimer le profil",
+    "sourceHash": "bbf52d8b5a601b01"
+  },
+  "configuration.versionsTable.deleteHeader": {
+    "message": "Supprimer des profils de configuration",
+    "sourceHash": "860f809116b5625f"
+  },
+  "configuration.versionsTable.deleteMany": {
+    "message": "Supprimer définitivement ces {count} profils de configuration et leurs historiques des révisions? Cette action est irréversible.",
+    "sourceHash": "6c2cbef008106ec1"
+  },
+  "configuration.versionsTable.deleteOne": {
+    "message": "Supprimer définitivement le profil de configuration « {profile} » et son historique des révisions? Cette action est irréversible.",
+    "sourceHash": "04deb756c690e809"
+  },
+  "configuration.versionsTable.deleteSelected": {
+    "message": "Supprimer la sélection ({count})",
+    "sourceHash": "1c773f1ad4067849"
+  },
+  "configuration.versionsTable.emptyBody": {
+    "message": "Aucun profil de configuration trouvé.",
+    "sourceHash": "8da66581a0a77f20"
+  },
+  "configuration.versionsTable.emptyTitle": {
+    "message": "Aucun profil",
+    "sourceHash": "c5b4331f0e9baa61"
+  },
+  "configuration.versionsTable.filterAll": {
+    "message": "Tous ({count})",
+    "sourceHash": "a58a77340ecb2e91"
+  },
+  "configuration.versionsTable.filterCustom": {
+    "message": "Personnalisés ({count})",
+    "sourceHash": "564428fba9bdc2bd"
+  },
+  "configuration.versionsTable.filterManaged": {
+    "message": "Gérés ({count})",
+    "sourceHash": "b0caa717cb213fe7"
+  },
+  "configuration.versionsTable.header": {
+    "message": "Profils de configuration ({count})",
+    "sourceHash": "86310fb1ef7b746f"
+  },
+  "configuration.versionsTable.historyAriaLabel": {
+    "message": "Historique des révisions de {profile}",
+    "sourceHash": "268ad4a0ba626366"
+  },
+  "configuration.versionsTable.historyButton": {
+    "message": "Historique",
+    "sourceHash": "0e76960093379060"
+  },
+  "configuration.versionsTable.import": {
+    "message": "Importer",
+    "sourceHash": "2cff9baabf56ca00"
+  },
+  "configuration.versionsTable.loading": {
+    "message": "Chargement des profils…",
+    "sourceHash": "12a7541833720199"
+  },
+  "configuration.versionsTable.noMatchBody": {
+    "message": "Nous ne pouvons pas trouver de correspondance.",
+    "sourceHash": "d8b2b3aa457ed077"
+  },
+  "configuration.versionsTable.noMatchTitle": {
+    "message": "Aucun résultat",
+    "sourceHash": "2df01a03ff43400b"
+  },
+  "configuration.versionsTable.pageSize": {
+    "message": "Taille de page",
+    "sourceHash": "bd69e66e00ef1b4c"
+  },
+  "configuration.versionsTable.pageSizeOption": {
+    "message": "{count, plural, one {# profil} other {# profils}}",
+    "sourceHash": "a3f35493b45d7f90"
+  },
+  "configuration.versionsTable.preferencesConfirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "configuration.versionsTable.preferencesTitle": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "configuration.versionsTable.profileProperties": {
+    "message": "Propriétés du profil",
+    "sourceHash": "f02ceca699faf486"
+  },
+  "configuration.versionsTable.revisionCount": {
+    "message": "{count, plural, one {# révision} other {# révisions}}",
+    "sourceHash": "fefc8f66440df445"
+  },
+  "configuration.versionsTable.searchPlaceholder": {
+    "message": "Rechercher des profils…",
+    "sourceHash": "708f87e595cdceb7"
+  },
+  "configuration.versionsTable.selectAll": {
+    "message": "Sélectionner tous les profils",
+    "sourceHash": "ab604925bf34157f"
+  },
+  "configuration.versionsTable.selectProfile": {
+    "message": "Sélectionner le profil {profile}",
+    "sourceHash": "cd12c347ba7ecd4c"
+  },
+  "configuration.versionsTable.selectionGroupLabel": {
+    "message": "Sélection des profils",
+    "sourceHash": "b9a2dce7bc06d00f"
+  },
+  "configuration.versionsTable.tooltipActive": {
+    "message": "Actif : le profil utilisé pour traiter les documents nouvellement téléversés.",
+    "sourceHash": "830b3ac181cbd193"
+  },
+  "configuration.versionsTable.tooltipCustom": {
+    "message": "Personnalisé : un profil créé par un utilisateur, que vous pouvez librement modifier, enregistrer et supprimer.",
+    "sourceHash": "4c4cc296a0f7d285"
+  },
+  "configuration.versionsTable.tooltipManaged": {
+    "message": "Géré par la pile : fourni avec la solution. Une mise à jour de la pile en enregistre une nouvelle révision au lieu de l’écraser sans avertissement; non modifiable directement.",
+    "sourceHash": "6f79d6a95e34475c"
+  },
+  "configuration.versionsTable.visibleColumns": {
+    "message": "Colonnes visibles",
+    "sourceHash": "1da58ee7c6822f0c"
+  },
+  "configuration.versionsTable.wrapLines": {
+    "message": "Renvoi automatique à la ligne",
+    "sourceHash": "6727132ac799a256"
+  },
+  "configuration.versionsTable.wrapLinesDescription": {
+    "message": "Sélectionnez cette option pour renvoyer à la ligne le texte long des cellules du tableau",
+    "sourceHash": "33ba7751d0297a41"
   },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "message": "Dans le compartiment de découverte, seuls vos propres téléversements peuvent être lus : utilisez un dossier sous {folder}.",
@@ -21275,6 +21795,86 @@
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
   },
+  "testStudio.classificationErrors.column.document": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "testStudio.classificationErrors.column.expected": {
+    "message": "Classe attendue",
+    "sourceHash": "bb6180c06b9cc897"
+  },
+  "testStudio.classificationErrors.column.issue": {
+    "message": "Problème",
+    "sourceHash": "48dc76dfa23ae03f"
+  },
+  "testStudio.classificationErrors.column.pages": {
+    "message": "Pages (attendues / prédites)",
+    "sourceHash": "319e1fe2bd35cde8"
+  },
+  "testStudio.classificationErrors.column.predicted": {
+    "message": "Classe prédite",
+    "sourceHash": "4d5a21a966bd3b03"
+  },
+  "testStudio.classificationErrors.description": {
+    "message": "Sections de la vérité terrain que la prédiction a mal traitées. Mauvaise classe signifie que l’extraction a utilisé le mauvais schéma; les champs de cette section ne sont donc pas fiables, même lorsqu’ils semblent plausibles. Aucune section correspondante signifie que l’évaluation n’a associé aucune section prédite à ces pages : la prédiction les a fractionnées autrement ou, lorsque la ligne indique non enregistré, l’évaluation ne garde aucune trace de ce que la prédiction y a placé.",
+    "sourceHash": "cf015801f0333554"
+  },
+  "testStudio.classificationErrors.empty": {
+    "message": "Aucune erreur de classification",
+    "sourceHash": "b5e8c5ea42527ef4"
+  },
+  "testStudio.classificationErrors.firstSections": {
+    "message": "les {shown, number} premières des {count, number} sections prédites",
+    "sourceHash": "7472300b6a4a2b39"
+  },
+  "testStudio.classificationErrors.footer": {
+    "message": "{count, plural, one {# section extraite} other {# sections extraites}} avec le mauvais schéma. Corrigez la classe dans la file d’attente d’annotations et relancez l’extraction, puis relancez le test pour voir l’effet sur l’exactitude.",
+    "sourceHash": "7707cd3a9705c18f"
+  },
+  "testStudio.classificationErrors.footerAtLeast": {
+    "message": "Au moins {count, plural, one {# section extraite} other {# sections extraites}} avec le mauvais schéma. Corrigez la classe dans la file d’attente d’annotations et relancez l’extraction, puis relancez le test pour voir l’effet sur l’exactitude.",
+    "sourceHash": "8cb41ff5cf09ce2f"
+  },
+  "testStudio.classificationErrors.kind.class": {
+    "message": "Mauvaise classe",
+    "sourceHash": "c4558f09086b6150"
+  },
+  "testStudio.classificationErrors.kind.order": {
+    "message": "Ordre des pages",
+    "sourceHash": "9a3faea57df5b5b3"
+  },
+  "testStudio.classificationErrors.kind.unmatched": {
+    "message": "Aucune section correspondante",
+    "sourceHash": "1f71372e32390391"
+  },
+  "testStudio.classificationErrors.noMatchingSection": {
+    "message": "aucune section correspondante",
+    "sourceHash": "af384365e80f5a83"
+  },
+  "testStudio.classificationErrors.noPredictedSection": {
+    "message": "aucune section prédite sur ces pages",
+    "sourceHash": "142c42a1ce985ed8"
+  },
+  "testStudio.classificationErrors.notRecorded": {
+    "message": "non enregistré",
+    "sourceHash": "ea80f83bbd64e8ff"
+  },
+  "testStudio.classificationErrors.somePagesNotRecorded": {
+    "message": "certaines pages non enregistrées",
+    "sourceHash": "b40f1b262891314d"
+  },
+  "testStudio.classificationErrors.title": {
+    "message": "Erreurs de classification",
+    "sourceHash": "35046381d4bb898f"
+  },
+  "testStudio.classificationErrors.truncated": {
+    "message": "Affichage des {shown, number} premières erreurs sur {total, number} — les erreurs de mauvaise classe en premier. Le détail complet figure dans le rapport d’évaluation de chaque document.",
+    "sourceHash": "705faee1df3f527d"
+  },
+  "testStudio.classificationErrors.unknown": {
+    "message": "Inconnu",
+    "sourceHash": "b764cdc0eab71374"
+  },
   "testStudio.comparison.omittedDetail.header": {
     "message": "Certaines mesures détaillées ne figurent pas dans cette comparaison",
     "sourceHash": "7c2d5f9b7158c6fd"
@@ -21302,6 +21902,14 @@
   "testStudio.createTestSetWizard.noConfigurationWithQuickStart": {
     "message": "Pas encore de configuration? <link>Découverte</link> déduit des classes et des champs à partir d’exemples de documents, ou ouvrez Démarrage rapide à partir de la navigation latérale pour les décrire dans vos propres mots.",
     "sourceHash": "f063058d18153d86"
+  },
+  "testStudio.header.back": {
+    "message": "Retour aux résultats des tests",
+    "sourceHash": "61bd61fc08b3e179"
+  },
+  "testStudio.header.print": {
+    "message": "Imprimer",
+    "sourceHash": "df0fe79898ef413e"
   },
   "testStudio.itemEdit.action.baseline": {
     "message": "utiliser ce document comme référence d’évaluation",
@@ -21506,6 +22114,14 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "message": "Lecture seule. Il ne vous est pas attribué.",
     "sourceHash": "a05d7c38951d9c25"
+  },
+  "testStudio.layout.description": {
+    "message": "Exécutez des tests, consultez les résultats et comparez-les",
+    "sourceHash": "6285e277fd0646f6"
+  },
+  "testStudio.layout.title": {
+    "message": "Studio de test",
+    "sourceHash": "7c2597048e6154c8"
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "message": "La date et l’heure sont en UTC.",
@@ -22000,7 +22616,7 @@
     "sourceHash": "16edaa34b325fc8e"
   },
   "testStudio.results.omittedDetail.classificationErrors": {
-    "message": "« Classification errors »",
+    "message": "« Erreurs de classification »",
     "sourceHash": "35046381d4bb898f"
   },
   "testStudio.results.omittedDetail.confidenceMetrics": {
@@ -22147,9 +22763,21 @@
     "message": "Erreur inconnue",
     "sourceHash": "27c2ccd962c2b8dc"
   },
+  "testStudio.resultsList.abortError": {
+    "message": "Erreur lors de l’interruption des exécutions de test",
+    "sourceHash": "1a409aa16b5266ab"
+  },
+  "testStudio.resultsList.abortFailed": {
+    "message": "Échec de l’interruption : {message}",
+    "sourceHash": "fb2963c9c67f27ed"
+  },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
     "sourceHash": "e62c00198c1f7a80"
+  },
+  "testStudio.resultsList.clearSelection": {
+    "message": "Effacer la sélection",
+    "sourceHash": "cea4d2e010b8fd52"
   },
   "testStudio.resultsList.column.completedAt": {
     "message": "Date de fin",
@@ -22183,6 +22811,10 @@
     "message": "Nom du jeu de tests",
     "sourceHash": "465d6e56e0e45367"
   },
+  "testStudio.resultsList.compare": {
+    "message": "Comparaison des tests ({count, number})",
+    "sourceHash": "a76dc98de41fefde"
+  },
   "testStudio.resultsList.counter": {
     "message": "({count, number})",
     "sourceHash": "129bbf4d20671ba7"
@@ -22191,9 +22823,17 @@
     "message": "Supprimer les exécutions de test sélectionnées",
     "sourceHash": "65f84bde7c4b99c0"
   },
+  "testStudio.resultsList.deleted": {
+    "message": "{count, plural, one {# exécution de test supprimée} other {# exécutions de test supprimées}}",
+    "sourceHash": "399bee914ee3c62a"
+  },
   "testStudio.resultsList.download": {
     "message": "Télécharger les exécutions de test au format CSV",
     "sourceHash": "344f2461f19cc4d1"
+  },
+  "testStudio.resultsList.draftVersion": {
+    "message": "actuelles → v{version}",
+    "sourceHash": "0d7e459d50404555"
   },
   "testStudio.resultsList.emptyBody": {
     "message": "Aucune exécution de test pour la période sélectionnée.",
@@ -22219,9 +22859,89 @@
     "message": "Certaines exécutions de test de cette plage de dates n’ont pas pu être lues et ne figurent donc pas dans cette liste. Actualisez la liste ou réduisez la plage de dates.",
     "sourceHash": "6cbfedc7d5b92466"
   },
+  "testStudio.resultsList.load.button": {
+    "message": "Charger : {period}",
+    "sourceHash": "039e864fcc773e7c"
+  },
+  "testStudio.resultsList.load.customRange": {
+    "message": "Plage personnalisée…",
+    "sourceHash": "3d37b501daf3f856"
+  },
+  "testStudio.resultsList.load.day1": {
+    "message": "1 jour",
+    "sourceHash": "fa665d95d29e83bc"
+  },
+  "testStudio.resultsList.load.days2": {
+    "message": "2 jours",
+    "sourceHash": "ec13178b98722aec"
+  },
+  "testStudio.resultsList.load.days30": {
+    "message": "30 jours",
+    "sourceHash": "ffd7280513ce285e"
+  },
+  "testStudio.resultsList.load.hours2": {
+    "message": "2 h",
+    "sourceHash": "292ae3572e342371"
+  },
+  "testStudio.resultsList.load.hours4": {
+    "message": "4 h",
+    "sourceHash": "98f360a6e7922cbe"
+  },
+  "testStudio.resultsList.load.hours8": {
+    "message": "8 h",
+    "sourceHash": "f9f8e7e90d5af420"
+  },
+  "testStudio.resultsList.load.range": {
+    "message": "Charger : {start} → {end}",
+    "sourceHash": "7b47b65b5aab52d9"
+  },
+  "testStudio.resultsList.load.week1": {
+    "message": "1 semaine",
+    "sourceHash": "c8cc522340b984b5"
+  },
+  "testStudio.resultsList.load.weeks2": {
+    "message": "2 semaines",
+    "sourceHash": "fc52302764758e98"
+  },
+  "testStudio.resultsList.loadError": {
+    "message": "Erreur lors du chargement des exécutions de test : {error}",
+    "sourceHash": "0d4649273e7b5c76"
+  },
+  "testStudio.resultsList.loadFailed": {
+    "message": "Échec du chargement des exécutions de test",
+    "sourceHash": "6927e880e57014d4"
+  },
+  "testStudio.resultsList.loading": {
+    "message": "Chargement des exécutions de test…",
+    "sourceHash": "3b43a2736873ee42"
+  },
   "testStudio.resultsList.matchCount": {
     "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
     "sourceHash": "e8bb68f2c05c06ab"
+  },
+  "testStudio.resultsList.notAvailable": {
+    "message": "S. O.",
+    "sourceHash": "e2f79e5b60330bba"
+  },
+  "testStudio.resultsList.preferences.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "testStudio.resultsList.preferences.confirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "testStudio.resultsList.preferences.pageSize": {
+    "message": "Lignes par page",
+    "sourceHash": "141b69f959166949"
+  },
+  "testStudio.resultsList.preferences.pageSizeOption": {
+    "message": "{count, plural, one {# ligne} other {# lignes}}",
+    "sourceHash": "c1a8854d520b2647"
+  },
+  "testStudio.resultsList.preferences.title": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
   },
   "testStudio.resultsList.refresh": {
     "message": "Actualiser les exécutions de test",
@@ -22230,6 +22950,226 @@
   "testStudio.resultsList.title": {
     "message": "Résultats des tests",
     "sourceHash": "b07e5da9b64b9449"
+  },
+  "testStudio.runStatus.aborted": {
+    "message": "INTERROMPUE",
+    "sourceHash": "3f448c7a81a3a16e"
+  },
+  "testStudio.runStatus.complete": {
+    "message": "TERMINÉE",
+    "sourceHash": "894981ff0205d540"
+  },
+  "testStudio.runStatus.evaluating": {
+    "message": "ÉVALUATION",
+    "sourceHash": "5907a6ea1390881c"
+  },
+  "testStudio.runStatus.failed": {
+    "message": "ÉCHEC",
+    "sourceHash": "02bd349299173f7f"
+  },
+  "testStudio.runStatus.partialComplete": {
+    "message": "PARTIELLEMENT TERMINÉE",
+    "sourceHash": "5095250d4b724df8"
+  },
+  "testStudio.runStatus.queued": {
+    "message": "EN FILE D’ATTENTE",
+    "sourceHash": "53e52ae5119bbf48"
+  },
+  "testStudio.runStatus.running": {
+    "message": "EN COURS D’EXÉCUTION",
+    "sourceHash": "d80ffc8dc0795348"
+  },
+  "testStudio.runner.context.description": {
+    "message": "Renseignements contextuels facultatifs pour cette exécution de test",
+    "sourceHash": "050450de896d69fb"
+  },
+  "testStudio.runner.context.label": {
+    "message": "Contexte",
+    "sourceHash": "a6e600a10fede40f"
+  },
+  "testStudio.runner.context.placeholder": {
+    "message": "Entrez les renseignements contextuels…",
+    "sourceHash": "30d17208fbb4eea6"
+  },
+  "testStudio.runner.context.tooLong": {
+    "message": "Le contexte ne peut pas dépasser 500 caractères",
+    "sourceHash": "09904b54b866427f"
+  },
+  "testStudio.runner.description": {
+    "message": "Sélectionnez un jeu de tests et lancez des exécutions de test pour le traitement de documents",
+    "sourceHash": "bc2298aa04b6a3e5"
+  },
+  "testStudio.runner.files.hint": {
+    "message": "Facultatif : limitez le nombre de fichiers à traiter.",
+    "sourceHash": "eb052db8aeae2a72"
+  },
+  "testStudio.runner.files.hintMax": {
+    "message": "Facultatif : limitez le nombre de fichiers à traiter (max. : {max})",
+    "sourceHash": "cb6ccfd14cae7cd9"
+  },
+  "testStudio.runner.files.hintNoSet": {
+    "message": "Facultatif : limitez le nombre de fichiers à traiter. Choisissez un jeu de tests pour voir son maximum.",
+    "sourceHash": "96fae7377322c8e7"
+  },
+  "testStudio.runner.files.label": {
+    "message": "Nombre de fichiers",
+    "sourceHash": "64de366d8380a756"
+  },
+  "testStudio.runner.files.placeholder": {
+    "message": "Entrez un nombre de 1 à {max}",
+    "sourceHash": "13fcefec2ca69086"
+  },
+  "testStudio.runner.files.placeholderNoSet": {
+    "message": "Sélectionnez d’abord un jeu de tests",
+    "sourceHash": "f3aab9d655fed2fa"
+  },
+  "testStudio.runner.filesNotPositive": {
+    "message": "Le nombre de fichiers doit être un nombre entier positif",
+    "sourceHash": "42dd2c01cce9c75d"
+  },
+  "testStudio.runner.filesTooMany": {
+    "message": "Le nombre de fichiers ne peut pas dépasser {max} (nombre total de fichiers du jeu de tests)",
+    "sourceHash": "f68f14892cf6fb3a"
+  },
+  "testStudio.runner.loadFailed": {
+    "message": "Échec du chargement des jeux de tests : {error}",
+    "sourceHash": "8d06960aba4fcdf2"
+  },
+  "testStudio.runner.noDocuments": {
+    "message": "Ce jeu de tests ne contient aucun document",
+    "sourceHash": "b5ebde694d122c78"
+  },
+  "testStudio.runner.pattern": {
+    "message": "Motif : {pattern}",
+    "sourceHash": "4805f70c181571ff"
+  },
+  "testStudio.runner.print": {
+    "message": "Imprimer",
+    "sourceHash": "df0fe79898ef413e"
+  },
+  "testStudio.runner.profile.description": {
+    "message": "Sélectionnez le profil de configuration à utiliser pour traiter ces documents de test",
+    "sourceHash": "ce47266659f3c655"
+  },
+  "testStudio.runner.profile.label": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "testStudio.runner.profile.loading": {
+    "message": "Chargement des profils…",
+    "sourceHash": "12a7541833720199"
+  },
+  "testStudio.runner.profile.placeholder": {
+    "message": "Sélectionnez le profil de configuration",
+    "sourceHash": "b4a0fa0d3b8073ee"
+  },
+  "testStudio.runner.revision.description": {
+    "message": "Par défaut, la configuration actuelle du profil est utilisée. Choisissez une révision antérieure pour noter exactement ce qu’elle a enregistré — c’est ainsi que deux exécutions du même profil restent comparables.",
+    "sourceHash": "6130a5b228097969"
+  },
+  "testStudio.runner.runTest": {
+    "message": "Lancer le test",
+    "sourceHash": "f3c5e08fb592ef7b"
+  },
+  "testStudio.runner.selectTestSetError": {
+    "message": "Veuillez sélectionner un jeu de tests",
+    "sourceHash": "873ba07512d0513c"
+  },
+  "testStudio.runner.selectTestSetReason": {
+    "message": "Sélectionnez un jeu de tests",
+    "sourceHash": "432f093a5d81e9a4"
+  },
+  "testStudio.runner.testSet.description": {
+    "message": "Choisissez un jeu de tests existant à exécuter",
+    "sourceHash": "f01728596d6f1ea8"
+  },
+  "testStudio.runner.testSet.empty": {
+    "message": "Aucun jeu de tests disponible",
+    "sourceHash": "a00198c3da129fa9"
+  },
+  "testStudio.runner.testSet.label": {
+    "message": "Sélectionner un jeu de tests",
+    "sourceHash": "211a0ca043d250c6"
+  },
+  "testStudio.runner.testSet.loading": {
+    "message": "Chargement des jeux de tests…",
+    "sourceHash": "9fbdb53388e49b7f"
+  },
+  "testStudio.runner.testSet.placeholder": {
+    "message": "Choisissez un jeu de tests…",
+    "sourceHash": "9aa34888fa0bdd83"
+  },
+  "testStudio.runner.testSetOption": {
+    "message": "{name} - {count, plural, one {# fichier} other {# fichiers}}",
+    "sourceHash": "7a1bae4cb0e12694"
+  },
+  "testStudio.runner.testSetOptionWithPattern": {
+    "message": "{name} ({pattern}) - {count, plural, one {# fichier} other {# fichiers}}",
+    "sourceHash": "9375447e44c39846"
+  },
+  "testStudio.runner.title": {
+    "message": "Exécuter un jeu de tests",
+    "sourceHash": "0d80ba8b72c626cf"
+  },
+  "testStudio.runner.uploadedTestSet": {
+    "message": "Jeu de tests téléversé",
+    "sourceHash": "84c21f926f8ebcc7"
+  },
+  "testStudio.runner.version.currentLabels": {
+    "message": "Étiquettes actuelles",
+    "sourceHash": "df24f8c4b3e6de61"
+  },
+  "testStudio.runner.version.currentLabelsDescription": {
+    "message": "Y compris toute annotation en cours",
+    "sourceHash": "c42c2f19d9dd1e7f"
+  },
+  "testStudio.runner.version.description": {
+    "message": "Par défaut, les étiquettes actuelles du jeu sont utilisées, y compris toute annotation en cours. Épinglez une version publiée pour noter exactement les étiquettes qu’elle a conservées — c’est ainsi que deux exécutions du même jeu restent comparables une fois que sa vérité terrain a changé.",
+    "sourceHash": "33bf7ef35a40dfca"
+  },
+  "testStudio.runner.version.label": {
+    "message": "Version du jeu de tests",
+    "sourceHash": "6f7388dfe707557b"
+  },
+  "testStudio.runner.version.noStoredLabels": {
+    "message": "Aucune étiquette stockée — une exécution épinglée ici note les étiquettes actuelles",
+    "sourceHash": "6414436e67609fe1"
+  },
+  "testStudio.runnerStatus.abort": {
+    "message": "Interrompre",
+    "sourceHash": "7a3a94a8ca2299ff"
+  },
+  "testStudio.runnerStatus.completedFiles": {
+    "message": "{completed}/{total} terminés",
+    "sourceHash": "aa7e9cda537656d9"
+  },
+  "testStudio.runnerStatus.evaluatingFiles": {
+    "message": "{count} en évaluation",
+    "sourceHash": "9a177646cb189b46"
+  },
+  "testStudio.runnerStatus.failedFiles": {
+    "message": "{count} en échec",
+    "sourceHash": "cd8f5051cba3686a"
+  },
+  "testStudio.runnerStatus.files": {
+    "message": "{completed}/{total} fichiers",
+    "sourceHash": "79bda74d58744e83"
+  },
+  "testStudio.runnerStatus.loading": {
+    "message": "Chargement…",
+    "sourceHash": "47d2a515ef2f05b8"
+  },
+  "testStudio.runnerStatus.processedFiles": {
+    "message": "{completed}/{total} traités",
+    "sourceHash": "22da5c80fdc06076"
+  },
+  "testStudio.runnerStatus.processingFiles": {
+    "message": "{count} en traitement",
+    "sourceHash": "9b3bae1e1eecf202"
+  },
+  "testStudio.runnerStatus.queuedFiles": {
+    "message": "{completed}/{total} fichiers (en file d’attente)",
+    "sourceHash": "b4a8ef6326343b1e"
   },
   "testStudio.selectedRuns.count": {
     "message": "{count, plural, one {# sélectionnée} other {# sélectionnées}}",

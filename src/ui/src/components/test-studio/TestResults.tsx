@@ -35,6 +35,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import TestStudioHeader from './TestStudioHeader';
+import TestRunStatusLabel from './TestRunStatusLabel';
 import useAppContext from '../../contexts/app';
 import { formatConfigVersionLink } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
@@ -2389,7 +2390,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
 
         {/* Overall Status */}
         <Box>
-          <Badge color={getStatusColor(results.status as string) as 'blue' | 'green' | 'grey' | 'red'}>{String(results.status)}</Badge>
+          <Badge color={getStatusColor(results.status as string) as 'blue' | 'green' | 'grey' | 'red'}>
+            <TestRunStatusLabel status={String(results.status)} />
+          </Badge>
           <Box margin={{ left: 's' }} display="inline">
             {intl.formatMessage(messages.filesProcessed, {
               completed: String(results.completedFiles),

@@ -6647,6 +6647,50 @@
     "defaultMessage": "Unsaved change",
     "description": "Tooltip of the dot beside a setting of the configuration editor that was changed and not yet saved."
   },
+  "configuration.comparison.columnField": {
+    "defaultMessage": "Field",
+    "description": "Configuration comparison table: column header for the path of the setting that differs. The other columns are profile or revision names."
+  },
+  "configuration.comparison.export": {
+    "defaultMessage": "Export",
+    "description": "Configuration comparison: menu button that downloads the differences."
+  },
+  "configuration.comparison.exportCsv": {
+    "defaultMessage": "Export as CSV",
+    "description": "Configuration comparison: item of the Export menu that downloads the differences as a CSV file."
+  },
+  "configuration.comparison.exportJson": {
+    "defaultMessage": "Export as JSON",
+    "description": "Configuration comparison: item of the Export menu that downloads the differences as a JSON file."
+  },
+  "configuration.comparison.header": {
+    "defaultMessage": "Config differences between versions: [{versions}]",
+    "description": "Configuration comparison: heading of the table of differences. {versions} is the comma-separated list of the profile or revision names compared."
+  },
+  "configuration.comparison.identical": {
+    "defaultMessage": "The selected configuration profiles are identical.",
+    "description": "Configuration comparison: text under \"No differences found\"."
+  },
+  "configuration.comparison.invalidBody": {
+    "defaultMessage": "Unable to compare configurations due to missing data.",
+    "description": "Configuration comparison: text under \"Invalid comparison data\"."
+  },
+  "configuration.comparison.invalidTitle": {
+    "defaultMessage": "Invalid comparison data",
+    "description": "Configuration comparison: title shown when the configurations to compare are missing."
+  },
+  "configuration.comparison.missing": {
+    "defaultMessage": "Missing",
+    "description": "Configuration comparison: badge in a cell when the setting is absent from that profile or revision (le paramètre, masculine)."
+  },
+  "configuration.comparison.noDifferences": {
+    "defaultMessage": "No differences found",
+    "description": "Configuration comparison: shown when the compared configurations are identical."
+  },
+  "configuration.comparison.notSet": {
+    "defaultMessage": "Not set",
+    "description": "Configuration comparison: badge in a cell when the setting has no value in that profile (le paramètre, masculine)."
+  },
   "configuration.layout.actions": {
     "defaultMessage": "Actions",
     "description": "Configuration page: label of the menu holding the less frequent actions (Export, revisions, blueprint syncs, save as profile or default)."
@@ -7615,13 +7659,293 @@
     "defaultMessage": "Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.",
     "description": "Note on the Tool Schema tab of the Preview prompts dialog. Converse is an Amazon Bedrock API name. {toolChoice} and the other code terms are request fields and {pattern} a regular expression; none is translated. {count} is how many property names of the class are rewritten and {names} lists the first of them."
   },
+  "configuration.revisionHistory.actionsAriaLabel": {
+    "defaultMessage": "Actions for revision r{revision}",
+    "description": "Configuration revisions dialog: screen-reader label of one revision's actions menu. {revision} is the revision number."
+  },
+  "configuration.revisionHistory.addLabel": {
+    "defaultMessage": "Add label",
+    "description": "Configuration revisions dialog: item of a revision's actions menu when the revision has no label."
+  },
+  "configuration.revisionHistory.alreadyCurrent": {
+    "defaultMessage": "This is already the current configuration",
+    "description": "Configuration revisions dialog: why \"Restore this revision\" is disabled on the current revision."
+  },
+  "configuration.revisionHistory.badgeCurrent": {
+    "defaultMessage": "Current",
+    "description": "Configuration revisions dialog: badge on the revision new documents run (la révision, feminine)."
+  },
+  "configuration.revisionHistory.badgeDiffers": {
+    "defaultMessage": "Differs from profile",
+    "description": "Configuration revisions dialog: badge on the current revision when the profile was changed afterwards without recording a new revision."
+  },
+  "configuration.revisionHistory.badgePinned": {
+    "defaultMessage": "Pinned",
+    "description": "Configuration revisions dialog: badge on a revision a test run uses (la révision, feminine)."
+  },
+  "configuration.revisionHistory.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes a restore, delete or label dialog of the configuration revisions without changes."
+  },
+  "configuration.revisionHistory.cannotDeleteCurrent": {
+    "defaultMessage": "Cannot delete the current configuration",
+    "description": "Configuration revisions dialog: why \"Delete revision\" is disabled on the current revision."
+  },
+  "configuration.revisionHistory.close": {
+    "defaultMessage": "Close",
+    "description": "Button that closes the configuration revisions dialog, or the revision comparison over it."
+  },
+  "configuration.revisionHistory.columnActions": {
+    "defaultMessage": "Actions",
+    "description": "Configuration revisions dialog: column header for each revision's actions menu."
+  },
+  "configuration.revisionHistory.columnBy": {
+    "defaultMessage": "By",
+    "description": "Configuration revisions dialog: column header for the user who saved the revision."
+  },
+  "configuration.revisionHistory.columnNotes": {
+    "defaultMessage": "Notes",
+    "description": "Configuration revisions dialog: column header for the revision's notes."
+  },
+  "configuration.revisionHistory.columnRevision": {
+    "defaultMessage": "Revision",
+    "description": "Configuration revisions dialog: column header for the revision number (r1, r2...) and its badges."
+  },
+  "configuration.revisionHistory.columnSaved": {
+    "defaultMessage": "Saved",
+    "description": "Configuration revisions dialog: column header for the date and time the revision was saved."
+  },
+  "configuration.revisionHistory.columnSize": {
+    "defaultMessage": "Size",
+    "description": "Configuration revisions dialog: column header for the revision's stored size."
+  },
+  "configuration.revisionHistory.compare": {
+    "defaultMessage": "Compare revisions ({count})",
+    "description": "Configuration revisions dialog: button that compares the two selected revisions of this profile. {count} is the number of revisions selected (0 to 2)."
+  },
+  "configuration.revisionHistory.compareHeader": {
+    "defaultMessage": "Compare {from} → {to} — {profile}",
+    "description": "Header of the dialog comparing two revisions of a profile. {from} and {to} are the revisions (r3, r5), older first; {profile} is the profile name."
+  },
+  "configuration.revisionHistory.compareHeaderFallback": {
+    "defaultMessage": "Compare revisions",
+    "description": "Header of the dialog comparing two revisions of a profile, while they load."
+  },
+  "configuration.revisionHistory.delete": {
+    "defaultMessage": "Delete",
+    "description": "Button of the delete confirmation dialog that deletes the revision."
+  },
+  "configuration.revisionHistory.deleteAdminOnly": {
+    "defaultMessage": "Deleting a revision is an Admin-only operation",
+    "description": "Configuration revisions dialog: why \"Delete revision\" is disabled for a user who is not an Admin. Admin is a role name."
+  },
+  "configuration.revisionHistory.deleteHeader": {
+    "defaultMessage": "Delete revision",
+    "description": "Header of the dialog that confirms deleting a revision of a configuration profile."
+  },
+  "configuration.revisionHistory.deleteItem": {
+    "defaultMessage": "Delete revision",
+    "description": "Configuration revisions dialog: item of a revision's actions menu."
+  },
+  "configuration.revisionHistory.deleteQuestion": {
+    "defaultMessage": "Delete <strong>r{revision}</strong> of <strong>{profile}</strong>?",
+    "description": "Delete confirmation dialog of a configuration revision: the question. {revision} is the revision number and {profile} the profile name, each shown in bold."
+  },
+  "configuration.revisionHistory.deleteWarning": {
+    "defaultMessage": "This permanently deletes the stored configuration for this revision. It cannot be undone, and any test run that scored against it will no longer be reproducible.",
+    "description": "Delete confirmation dialog of a configuration revision: warning."
+  },
+  "configuration.revisionHistory.editLabel": {
+    "defaultMessage": "Edit label",
+    "description": "Configuration revisions dialog: item of a revision's actions menu when the revision has a label."
+  },
+  "configuration.revisionHistory.emptyBody": {
+    "defaultMessage": "A revision is recorded each time this profile's configuration is saved.",
+    "description": "Configuration revisions dialog: text under \"No revisions yet\"."
+  },
+  "configuration.revisionHistory.emptyTitle": {
+    "defaultMessage": "No revisions yet",
+    "description": "Configuration revisions dialog: title shown when the profile has no revisions recorded."
+  },
+  "configuration.revisionHistory.header": {
+    "defaultMessage": "Configuration revisions — {profile}",
+    "description": "Header of the revision history dialog of a configuration profile. {profile} is the profile name."
+  },
+  "configuration.revisionHistory.labelDescription": {
+    "defaultMessage": "Short marker shown in the history, e.g. “known good”.",
+    "description": "Label dialog of a configuration revision: hint under the Label field. “known good” is an example label."
+  },
+  "configuration.revisionHistory.labelField": {
+    "defaultMessage": "Label",
+    "description": "Label dialog of a configuration revision: label of the label field (a noun)."
+  },
+  "configuration.revisionHistory.labelHeader": {
+    "defaultMessage": "Label r{revision}",
+    "description": "Header of the dialog that sets the label and notes of a revision. {revision} is the revision number. \"Label\" is a verb here."
+  },
+  "configuration.revisionHistory.labelInfo": {
+    "defaultMessage": "A labeled revision is exempt from the revision limit, but its stored configuration still expires after DataRetentionInDays.",
+    "description": "Label dialog of a configuration revision: information note. DataRetentionInDays is a stack parameter name; keep it as is."
+  },
+  "configuration.revisionHistory.labelPlaceholder": {
+    "defaultMessage": "known good",
+    "description": "Label dialog of a configuration revision: placeholder of the Label field, an example label meaning a configuration that worked."
+  },
+  "configuration.revisionHistory.loading": {
+    "defaultMessage": "Loading configuration revisions...",
+    "description": "Configuration revisions dialog: shown while a profile's revisions load."
+  },
+  "configuration.revisionHistory.loadingBoth": {
+    "defaultMessage": "Loading both revisions...",
+    "description": "Revision comparison dialog: shown while the two revisions load."
+  },
+  "configuration.revisionHistory.noPermission": {
+    "defaultMessage": "You do not have permission to change this configuration",
+    "description": "Configuration revisions dialog: why a revision's restore or label action is disabled for the user's role."
+  },
+  "configuration.revisionHistory.notesDescription": {
+    "defaultMessage": "Optional detail about what changed in this revision.",
+    "description": "Label dialog of a configuration revision: hint under the Notes field."
+  },
+  "configuration.revisionHistory.notesField": {
+    "defaultMessage": "Notes",
+    "description": "Label dialog of a configuration revision: label of the notes field."
+  },
+  "configuration.revisionHistory.refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Configuration revisions dialog: button that reloads the profile's revisions."
+  },
+  "configuration.revisionHistory.restore": {
+    "defaultMessage": "Restore",
+    "description": "Button of the restore confirmation dialog that restores the revision."
+  },
+  "configuration.revisionHistory.restoreHeader": {
+    "defaultMessage": "Restore revision",
+    "description": "Header of the dialog that confirms restoring a revision of a configuration profile."
+  },
+  "configuration.revisionHistory.restoreInfo": {
+    "defaultMessage": "Restoring saves r{revision} as a new revision — the configuration being replaced stays in this history and can be restored again.",
+    "description": "Restore confirmation dialog: information note. {revision} is the number of the revision being restored."
+  },
+  "configuration.revisionHistory.restoreItem": {
+    "defaultMessage": "Restore this revision",
+    "description": "Configuration revisions dialog: item of a revision's actions menu."
+  },
+  "configuration.revisionHistory.restoreQuestion": {
+    "defaultMessage": "Restore <strong>r{revision}</strong> as the current configuration of <strong>{profile}</strong>?",
+    "description": "Restore confirmation dialog: the question. {revision} is the revision number and {profile} the profile name, each shown in bold."
+  },
+  "configuration.revisionHistory.save": {
+    "defaultMessage": "Save",
+    "description": "Button of the label dialog that saves the revision's label and notes."
+  },
+  "configuration.revisionHistory.sizeBytes": {
+    "defaultMessage": "{size} B",
+    "description": "Configuration revisions dialog, Size column: a revision's stored size in bytes. {size} is the number."
+  },
+  "configuration.revisionHistory.sizeKilobytes": {
+    "defaultMessage": "{size} KB",
+    "description": "Configuration revisions dialog, Size column: a revision's stored size in kilobytes. {size} is the formatted number."
+  },
+  "configuration.revisionHistory.sizeMegabytes": {
+    "defaultMessage": "{size} MB",
+    "description": "Configuration revisions dialog, Size column: a revision's stored size in megabytes. {size} is the formatted number."
+  },
+  "configuration.revisionHistory.tableDescription": {
+    "defaultMessage": "Every save records an immutable revision. Compare any two, restore an earlier one, or label a revision to keep it beyond the revision limit (a label does not stop it expiring after DataRetentionInDays).",
+    "description": "Configuration revisions dialog: description under the table heading. DataRetentionInDays is a stack parameter name; keep it as is."
+  },
+  "configuration.revisionHistory.tableHeader": {
+    "defaultMessage": "Configuration revisions",
+    "description": "Configuration revisions dialog: heading of the table of revisions."
+  },
+  "configuration.revisionHistory.tooltipCurrent": {
+    "defaultMessage": "Current: the revision new documents processed with this profile run.",
+    "description": "Configuration revisions dialog: hover text of the Current badge on a revision."
+  },
+  "configuration.revisionHistory.tooltipDiffers": {
+    "defaultMessage": "The profile was changed after this revision was recorded, without recording a new one. New documents still run this revision, not the configuration shown in the editor.",
+    "description": "Configuration revisions dialog: hover text of the \"Differs from profile\" badge on the current revision."
+  },
+  "configuration.revisionHistory.tooltipLabeled": {
+    "defaultMessage": "Labeled — exempt from the revision limit, but its stored configuration still expires after DataRetentionInDays.",
+    "description": "Configuration revisions dialog: hover text of a revision's label badge. DataRetentionInDays is a stack parameter name; keep it as is."
+  },
+  "configuration.revisionHistory.tooltipPinned": {
+    "defaultMessage": "Pinned by a test run — exempt from the revision limit, but its stored configuration still expires after DataRetentionInDays.",
+    "description": "Configuration revisions dialog: hover text of the Pinned badge on a revision a test run uses. DataRetentionInDays is a stack parameter name; keep it as is."
+  },
+  "configuration.toolsPanel.classificationBody": {
+    "defaultMessage": "Classification settings are grouped by the model call that uses them. <strong>Strategy</strong> picks <strong>Split and classify together (one call)</strong> (one call finds the section boundaries and the classes) or <strong>Split first, then classify each section</strong> (a splitting call finds the boundaries, then section classification classifies each section), and only the calls that strategy makes are shown. Those two labels are stored as <code>strategy: combined</code> and <code>strategy: split_then_classify</code>, which is what the JSON and YAML views show and what an uploaded file must use. A profile saved before v0.6.13 is converted when it is read; its model and parameters are copied into every call, so each can then be changed on its own.",
+    "description": "Configuration info panel, \"Classification\" section. Each <strong> phrase is a field or choice label of the classification settings, shown in bold; each <code> phrase is a stored value and stays as it is."
+  },
+  "configuration.toolsPanel.classificationHeading": {
+    "defaultMessage": "Classification",
+    "description": "Configuration info panel: heading of the section about classification settings."
+  },
+  "configuration.toolsPanel.editingDefaults": {
+    "defaultMessage": "Edited fields show an orange dot; a per-field <strong>Restore default</strong> resets a single value. An unsaved-changes banner offers <strong>Discard changes</strong>, and the app warns you before navigating away with unsaved edits.",
+    "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is a button label, shown in bold."
+  },
+  "configuration.toolsPanel.editingHeading": {
+    "defaultMessage": "Editing",
+    "description": "Configuration info panel: heading of the section about editing a configuration."
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."
   },
+  "configuration.toolsPanel.editingViews": {
+    "defaultMessage": "Switch between <strong>Form View</strong> (guided fields with inline help), <strong>JSON View</strong>, and <strong>YAML View</strong> (raw editing) using the view toggle.",
+    "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is a choice of the view toggle, shown in bold."
+  },
+  "configuration.toolsPanel.header": {
+    "defaultMessage": "Configuration",
+    "description": "Heading of the Configuration info panel."
+  },
+  "configuration.toolsPanel.intro": {
+    "defaultMessage": "View and edit the configuration that drives document processing — models, prompts, document classes, and each pipeline stage (OCR, Classification, Extraction, and optional steps like Summarization and Evaluation).",
+    "description": "Configuration info panel: first paragraph."
+  },
+  "configuration.toolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Configuration info panel: heading of the list of documentation links."
+  },
+  "configuration.toolsPanel.linkBestPractices": {
+    "defaultMessage": "Configuration Best Practices",
+    "description": "Configuration info panel: link to the documentation page of configuration best practices."
+  },
+  "configuration.toolsPanel.linkClassification": {
+    "defaultMessage": "Classification",
+    "description": "Configuration info panel: link to the documentation page about classification."
+  },
+  "configuration.toolsPanel.linkClassificationMigration": {
+    "defaultMessage": "Classification settings in v0.6.13",
+    "description": "Configuration info panel: link to the migration guide for the classification settings that changed in release v0.6.13."
+  },
+  "configuration.toolsPanel.linkConfiguration": {
+    "defaultMessage": "Configuration",
+    "description": "Configuration info panel: link to the documentation page about configuration."
+  },
+  "configuration.toolsPanel.linkProfiles": {
+    "defaultMessage": "Configuration Profiles",
+    "description": "Configuration info panel: link to the documentation page about configuration profiles."
+  },
+  "configuration.toolsPanel.linkSchemaMigration": {
+    "defaultMessage": "JSON Schema Migration",
+    "description": "Configuration info panel: link to the documentation page about migrating configurations to JSON Schema."
+  },
   "configuration.toolsPanel.savingAndActions": {
     "defaultMessage": "<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu."
+  },
+  "configuration.toolsPanel.versionsBody": {
+    "defaultMessage": "Each configuration is a self-contained <strong>profile</strong>. The <strong>default</strong> profile is managed by the stack and is read-only — it is overwritten on stack upgrades. To customize it, click <strong>Create profile</strong> in the <strong>Configuration Profiles</strong> table and copy <strong>default</strong> (or any other profile) into a new, editable one. Use that same table to open, activate, compare, import, or delete profiles.",
+    "description": "Configuration info panel, \"Versions\" section. \"default\" is the name of a profile; keep it as is. <strong>Create profile</strong> is a button label and <strong>Configuration Profiles</strong> the table heading, shown in bold."
+  },
+  "configuration.toolsPanel.versionsHeading": {
+    "defaultMessage": "Versions",
+    "description": "Configuration info panel: heading of the section about configuration profiles."
   },
   "configuration.validation.atLeast": {
     "defaultMessage": "Field ''{field}'' must be at least {minimum}",
@@ -7750,6 +8074,202 @@
   "configuration.validation.yamlConversionError": {
     "defaultMessage": "# Error converting to YAML",
     "description": "Shown as the whole content of the YAML view of the Configuration page when the configuration could not be converted to YAML. It starts with \"# \" so that it is a YAML comment; keep the \"# \"."
+  },
+  "configuration.versionsTable.activate": {
+    "defaultMessage": "Activate",
+    "description": "Configuration Profiles table: button that makes the selected profile the active one, used for newly uploaded documents."
+  },
+  "configuration.versionsTable.badgeActive": {
+    "defaultMessage": "Active",
+    "description": "Configuration Profiles table, Type column: badge on the active configuration profile (masculine: le profil)."
+  },
+  "configuration.versionsTable.badgeCustom": {
+    "defaultMessage": "Custom",
+    "description": "Configuration Profiles table, Type column: badge on a user-created configuration profile."
+  },
+  "configuration.versionsTable.badgeManaged": {
+    "defaultMessage": "Managed",
+    "description": "Configuration Profiles table, Type column: badge on a stack-managed configuration profile."
+  },
+  "configuration.versionsTable.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Configuration Profiles table: button that closes the preferences dialog or the delete confirmation without changes."
+  },
+  "configuration.versionsTable.cannotDeleteActive": {
+    "defaultMessage": "Cannot delete active or default profiles: {profiles}",
+    "description": "Configuration Profiles page: delete error. {profiles} is a comma-separated list of the selected profile names refused."
+  },
+  "configuration.versionsTable.cannotDeleteManaged": {
+    "defaultMessage": "Cannot delete stack-managed profiles: {profiles}",
+    "description": "Configuration Profiles page: delete error. {profiles} is a comma-separated list of the selected stack-managed profile names."
+  },
+  "configuration.versionsTable.columnCreated": {
+    "defaultMessage": "Created",
+    "description": "Configuration Profiles table: column header for the date and time the profile was created."
+  },
+  "configuration.versionsTable.columnDescription": {
+    "defaultMessage": "Description",
+    "description": "Configuration Profiles table: column header for the profile's description."
+  },
+  "configuration.versionsTable.columnHistory": {
+    "defaultMessage": "History",
+    "description": "Configuration Profiles table: column header for the link that opens a profile's revision history."
+  },
+  "configuration.versionsTable.columnName": {
+    "defaultMessage": "Profile Name",
+    "description": "Configuration Profiles table: column header, and its entry in the visible-columns preference, for the profile name."
+  },
+  "configuration.versionsTable.columnType": {
+    "defaultMessage": "Type",
+    "description": "Configuration Profiles table: column header showing whether a profile is Managed or Custom, and whether it is Active."
+  },
+  "configuration.versionsTable.columnUpdated": {
+    "defaultMessage": "Updated",
+    "description": "Configuration Profiles table: column header for the date and time the profile was last updated."
+  },
+  "configuration.versionsTable.compare": {
+    "defaultMessage": "Compare profiles ({count})",
+    "description": "Configuration Profiles table: button that compares the selected profiles with each other (not the revisions of one profile). {count} is the number of profiles selected."
+  },
+  "configuration.versionsTable.createProfile": {
+    "defaultMessage": "Create profile",
+    "description": "Configuration Profiles table: button that opens the dialog creating a new profile as a copy of an existing one."
+  },
+  "configuration.versionsTable.delete": {
+    "defaultMessage": "Delete",
+    "description": "Button of the delete confirmation dialog that deletes the selected configuration profiles."
+  },
+  "configuration.versionsTable.deleteErrorHeader": {
+    "defaultMessage": "Cannot Delete Profile",
+    "description": "Configuration Profiles page: header of the error shown when the selected profiles cannot be deleted."
+  },
+  "configuration.versionsTable.deleteHeader": {
+    "defaultMessage": "Delete configuration profiles",
+    "description": "Header of the dialog that confirms deleting the selected configuration profiles."
+  },
+  "configuration.versionsTable.deleteMany": {
+    "defaultMessage": "Permanently delete these {count} configuration profiles and their revision histories? This action cannot be undone.",
+    "description": "Delete confirmation dialog, when two or more configuration profiles are selected; their names are listed below it. {count} is how many."
+  },
+  "configuration.versionsTable.deleteOne": {
+    "defaultMessage": "Permanently delete the configuration profile \"{profile}\" and its revision history? This action cannot be undone.",
+    "description": "Delete confirmation dialog, when one configuration profile is selected. {profile} is its name."
+  },
+  "configuration.versionsTable.deleteSelected": {
+    "defaultMessage": "Delete Selected ({count})",
+    "description": "Configuration Profiles table: button that deletes the selected profiles. {count} is the number of profiles selected."
+  },
+  "configuration.versionsTable.emptyBody": {
+    "defaultMessage": "No configuration profiles found.",
+    "description": "Configuration Profiles table: text under \"No profiles\" when there are no configuration profiles."
+  },
+  "configuration.versionsTable.emptyTitle": {
+    "defaultMessage": "No profiles",
+    "description": "Configuration Profiles table: title shown when there are no configuration profiles."
+  },
+  "configuration.versionsTable.filterAll": {
+    "defaultMessage": "All ({count})",
+    "description": "Configuration Profiles table: filter choice showing every profile (les profils). {count} is the number of profiles."
+  },
+  "configuration.versionsTable.filterCustom": {
+    "defaultMessage": "Custom ({count})",
+    "description": "Configuration Profiles table: filter choice showing only user-created profiles (plural). {count} is how many there are."
+  },
+  "configuration.versionsTable.filterManaged": {
+    "defaultMessage": "Managed ({count})",
+    "description": "Configuration Profiles table: filter choice showing only stack-managed profiles (plural). {count} is how many there are."
+  },
+  "configuration.versionsTable.header": {
+    "defaultMessage": "Configuration Profiles ({count})",
+    "description": "Heading of the Configuration Profiles table. {count} is the number of profiles the current filter shows."
+  },
+  "configuration.versionsTable.historyAriaLabel": {
+    "defaultMessage": "Revision history for {profile}",
+    "description": "Configuration Profiles table: screen-reader label of the History link of one row. {profile} is the profile name."
+  },
+  "configuration.versionsTable.historyButton": {
+    "defaultMessage": "History",
+    "description": "Configuration Profiles table, History column: link text for a profile with no revisions recorded yet; opens its revision history."
+  },
+  "configuration.versionsTable.import": {
+    "defaultMessage": "Import",
+    "description": "Configuration Profiles table: button that imports a configuration file or library configuration as a new profile."
+  },
+  "configuration.versionsTable.loading": {
+    "defaultMessage": "Loading profiles...",
+    "description": "Configuration Profiles table: shown while the list of configuration profiles loads."
+  },
+  "configuration.versionsTable.noMatchBody": {
+    "defaultMessage": "We can't find a match.",
+    "description": "Configuration Profiles table: text under \"No matches\" when the search matches no profile."
+  },
+  "configuration.versionsTable.noMatchTitle": {
+    "defaultMessage": "No matches",
+    "description": "Configuration Profiles table: title shown when the search matches no profile."
+  },
+  "configuration.versionsTable.pageSize": {
+    "defaultMessage": "Page size",
+    "description": "Configuration Profiles table preferences dialog: title of the page-size choice."
+  },
+  "configuration.versionsTable.pageSizeOption": {
+    "defaultMessage": "{count, plural, one {# profile} other {# profiles}}",
+    "description": "Configuration Profiles table preferences: one page-size choice. {count} is the number of configuration profiles per page."
+  },
+  "configuration.versionsTable.preferencesConfirm": {
+    "defaultMessage": "Confirm",
+    "description": "Configuration Profiles table preferences dialog: button that applies the preferences."
+  },
+  "configuration.versionsTable.preferencesTitle": {
+    "defaultMessage": "Preferences",
+    "description": "Title of the Configuration Profiles table preferences dialog."
+  },
+  "configuration.versionsTable.profileProperties": {
+    "defaultMessage": "Profile properties",
+    "description": "Configuration Profiles table preferences dialog: heading of the group of columns that can be shown."
+  },
+  "configuration.versionsTable.revisionCount": {
+    "defaultMessage": "{count, plural, one {# revision} other {# revisions}}",
+    "description": "Configuration Profiles table, History column: link text opening a profile's revision history. {count} is the number of revisions recorded (1 or more)."
+  },
+  "configuration.versionsTable.searchPlaceholder": {
+    "defaultMessage": "Search profiles...",
+    "description": "Configuration Profiles table: placeholder of the search box."
+  },
+  "configuration.versionsTable.selectAll": {
+    "defaultMessage": "Select all profiles",
+    "description": "Configuration Profiles table: screen-reader label of the checkbox that selects every profile."
+  },
+  "configuration.versionsTable.selectProfile": {
+    "defaultMessage": "Select profile {profile}",
+    "description": "Configuration Profiles table: screen-reader label of one row's selection checkbox. {profile} is the profile name."
+  },
+  "configuration.versionsTable.selectionGroupLabel": {
+    "defaultMessage": "Profile selection",
+    "description": "Configuration Profiles table: screen-reader label of the group of row selection checkboxes."
+  },
+  "configuration.versionsTable.tooltipActive": {
+    "defaultMessage": "Active: the profile used to process newly uploaded documents.",
+    "description": "Configuration Profiles table: hover text of the Active badge in the Type column."
+  },
+  "configuration.versionsTable.tooltipCustom": {
+    "defaultMessage": "Custom: a user-created profile you can freely edit, save, and delete.",
+    "description": "Configuration Profiles table: hover text of the Custom badge in the Type column."
+  },
+  "configuration.versionsTable.tooltipManaged": {
+    "defaultMessage": "Stack-managed: shipped with the solution. A stack update records a new revision of it rather than overwriting silently; not directly editable.",
+    "description": "Configuration Profiles table: hover text of the Managed badge in the Type column."
+  },
+  "configuration.versionsTable.visibleColumns": {
+    "defaultMessage": "Visible columns",
+    "description": "Configuration Profiles table preferences dialog: title of the column choice."
+  },
+  "configuration.versionsTable.wrapLines": {
+    "defaultMessage": "Wrap lines",
+    "description": "Configuration Profiles table preferences dialog: label of the option that wraps long text in cells."
+  },
+  "configuration.versionsTable.wrapLinesDescription": {
+    "defaultMessage": "Select to wrap long text in table cells",
+    "description": "Configuration Profiles table preferences dialog: explanation under \"Wrap lines\"."
   },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "defaultMessage": "In the Discovery bucket, only your own uploads can be read: use a folder under {folder}.",
@@ -21275,6 +21795,86 @@
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
   },
+  "testStudio.classificationErrors.column.document": {
+    "defaultMessage": "Document",
+    "description": "Column header of the Classification errors panel of a test run: the document the error is in."
+  },
+  "testStudio.classificationErrors.column.expected": {
+    "defaultMessage": "Expected class",
+    "description": "Column header of the Classification errors panel of a test run: the document class the ground truth gives the section."
+  },
+  "testStudio.classificationErrors.column.issue": {
+    "defaultMessage": "Issue",
+    "description": "Column header of the Classification errors panel of a test run: the kind of error (wrong class, no matching section, page order)."
+  },
+  "testStudio.classificationErrors.column.pages": {
+    "defaultMessage": "Pages (expected / predicted)",
+    "description": "Column header of the Classification errors panel of a test run: the section’s pages in the ground truth, then in the prediction, separated by a slash."
+  },
+  "testStudio.classificationErrors.column.predicted": {
+    "defaultMessage": "Predicted class",
+    "description": "Column header of the Classification errors panel of a test run: the document class the prediction gave the section."
+  },
+  "testStudio.classificationErrors.description": {
+    "defaultMessage": "Ground-truth sections the prediction got wrong. A wrong class means extraction ran the wrong schema, so that section's fields are unreliable even where they look plausible. No matching section means the evaluation paired no predicted section with those pages: the prediction split them differently or, where the row says not recorded, the evaluation has no record of what the prediction put there.",
+    "description": "Description under the heading of the Classification errors panel of a test run. \"Wrong class\", \"No matching section\" and \"not recorded\" are the texts the table shows; use the same translations."
+  },
+  "testStudio.classificationErrors.empty": {
+    "defaultMessage": "No classification errors",
+    "description": "Shown in the table of the Classification errors panel of a test run when it has no rows."
+  },
+  "testStudio.classificationErrors.firstSections": {
+    "defaultMessage": "first {shown, number} of {count, number} predicted sections",
+    "description": "Small note under the predicted classes of a row of the Classification errors panel when the row lists only some of the predicted sections. {shown} is how many it lists; {count} how many there are (always more than one)."
+  },
+  "testStudio.classificationErrors.footer": {
+    "defaultMessage": "{count, plural, one {# section} other {# sections}} extracted under the wrong schema. Correct the class in the annotation queue and re-extract, then re-run to see the effect on accuracy.",
+    "description": "Footer of the Classification errors panel of a test run. {count} is the number of ground-truth sections the prediction gave the wrong class."
+  },
+  "testStudio.classificationErrors.footerAtLeast": {
+    "defaultMessage": "At least {count, plural, one {# section} other {# sections}} extracted under the wrong schema. Correct the class in the annotation queue and re-extract, then re-run to see the effect on accuracy.",
+    "description": "Footer of the Classification errors panel of a test run when the panel lists only part of the errors, so the count is a minimum. {count} is the number of listed sections the prediction gave the wrong class."
+  },
+  "testStudio.classificationErrors.kind.class": {
+    "defaultMessage": "Wrong class",
+    "description": "Badge in the Issue column of the Classification errors panel of a test run: the prediction gave a ground-truth section the wrong document class."
+  },
+  "testStudio.classificationErrors.kind.order": {
+    "defaultMessage": "Page order",
+    "description": "Badge in the Issue column of the Classification errors panel of a test run: the prediction put the pages in another order."
+  },
+  "testStudio.classificationErrors.kind.unmatched": {
+    "defaultMessage": "No matching section",
+    "description": "Badge in the Issue column of the Classification errors panel of a test run: the evaluation paired no predicted section with a ground-truth section."
+  },
+  "testStudio.classificationErrors.noMatchingSection": {
+    "defaultMessage": "no matching section",
+    "description": "Predicted class cell of the Classification errors panel when the evaluation paired no predicted section with the ground-truth section. Lowercase, in italics."
+  },
+  "testStudio.classificationErrors.noPredictedSection": {
+    "defaultMessage": "no predicted section on these pages",
+    "description": "Predicted class cell of the Classification errors panel when no predicted section covers the ground-truth section’s pages. Lowercase, in italics."
+  },
+  "testStudio.classificationErrors.notRecorded": {
+    "defaultMessage": "not recorded",
+    "description": "Predicted class cell of the Classification errors panel when the evaluation kept no record of what the prediction put on the section’s pages. Lowercase, in italics."
+  },
+  "testStudio.classificationErrors.somePagesNotRecorded": {
+    "defaultMessage": "some pages not recorded",
+    "description": "Small note under the predicted classes of a row of the Classification errors panel when the evaluation kept no record of the prediction for some of the pages."
+  },
+  "testStudio.classificationErrors.title": {
+    "defaultMessage": "Classification errors",
+    "description": "Heading of the panel on a test run’s results page that lists the ground-truth sections the prediction classified wrongly."
+  },
+  "testStudio.classificationErrors.truncated": {
+    "defaultMessage": "Showing the first {shown, number} of {total, number} — wrong-class errors first. The full detail is in each document's evaluation report.",
+    "description": "Notice in the Classification errors panel of a test run when the run reported more errors than the panel lists. {shown} is how many it lists; {total} how many the run reported."
+  },
+  "testStudio.classificationErrors.unknown": {
+    "defaultMessage": "Unknown",
+    "description": "Shown in the Classification errors panel of a test run in place of an issue kind or a predicted document class the result does not name."
+  },
   "testStudio.comparison.omittedDetail.header": {
     "defaultMessage": "Some detailed metrics are not in this comparison",
     "description": "Header of a notice on the page comparing test runs, shown when parts of one or more runs’ metrics are not in the comparison because of their size."
@@ -21302,6 +21902,14 @@
   "testStudio.createTestSetWizard.noConfigurationWithQuickStart": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents, or open Quick Start from the side navigation to describe them in your own words.",
     "description": "Hint under the configuration prerequisite of the create-test-set wizard, shown to a user who is offered Quick Start. <link> wraps a link to the Discovery page."
+  },
+  "testStudio.header.back": {
+    "defaultMessage": "Back to Test Results",
+    "description": "Button in the header of a Test Studio page that returns to the list of test runs."
+  },
+  "testStudio.header.print": {
+    "defaultMessage": "Print",
+    "description": "Button in the header of a Test Studio page that prints the page."
   },
   "testStudio.itemEdit.action.baseline": {
     "defaultMessage": "use this document as the evaluation baseline",
@@ -21506,6 +22114,14 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "defaultMessage": "View only. It is not assigned to you.",
     "description": "Read-only notice at the top of an unassigned test-set item's edit page when the user may not claim the document."
+  },
+  "testStudio.layout.description": {
+    "defaultMessage": "Run tests, view results, and compare test outcomes",
+    "description": "Description under the Test Studio page heading."
+  },
+  "testStudio.layout.title": {
+    "defaultMessage": "Test Studio",
+    "description": "Heading of the Test Studio page, above its test sets, test runs and results."
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "defaultMessage": "Date and time are in UTC.",
@@ -22147,9 +22763,21 @@
     "defaultMessage": "Unknown error",
     "description": "Shown on a test run results page when loading the results failed without a message."
   },
+  "testStudio.resultsList.abortError": {
+    "defaultMessage": "Error aborting test runs",
+    "description": "Notification when the request to abort the selected test runs failed."
+  },
+  "testStudio.resultsList.abortFailed": {
+    "defaultMessage": "Abort failed: {message}",
+    "description": "Notification when the service refused to abort the selected test runs. {message} is its reason, often in English."
+  },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
     "description": "Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000."
+  },
+  "testStudio.resultsList.clearSelection": {
+    "defaultMessage": "Clear selection",
+    "description": "Button above the Test Studio list of test runs that deselects every selected run."
   },
   "testStudio.resultsList.column.completedAt": {
     "defaultMessage": "Completed At",
@@ -22183,6 +22811,10 @@
     "defaultMessage": "Test Set Name",
     "description": "Column header of the Test Studio list of test runs, and the name of that field in its filter."
   },
+  "testStudio.resultsList.compare": {
+    "defaultMessage": "Test Comparison ({count, number})",
+    "description": "Button above the Test Studio list of test runs that compares the selected runs. {count} is how many are selected (two or more)."
+  },
   "testStudio.resultsList.counter": {
     "defaultMessage": "({count, number})",
     "description": "Count beside the heading of the Test Studio list of test runs: how many runs the list loaded."
@@ -22191,9 +22823,17 @@
     "defaultMessage": "Delete selected test runs",
     "description": "Screen-reader label of the icon button that deletes the selected test runs, after a confirmation."
   },
+  "testStudio.resultsList.deleted": {
+    "defaultMessage": "Successfully deleted {count, plural, one {# test run} other {# test runs}}",
+    "description": "Notification after test runs were deleted from the Test Studio list. {count} is how many."
+  },
   "testStudio.resultsList.download": {
     "defaultMessage": "Download test runs as CSV",
     "description": "Screen-reader label of the icon button that downloads the test runs the Test Studio list shows, filtered as shown, as a CSV file."
+  },
+  "testStudio.resultsList.draftVersion": {
+    "defaultMessage": "current → v{version}",
+    "description": "Badge beside the test set name of a run that scored the set’s current labels while an annotation pass was heading toward a new version. {version} is that version number (shown after a v, as v3). \"current\" means the current labels."
   },
   "testStudio.resultsList.emptyBody": {
     "defaultMessage": "No test runs available for the selected time period.",
@@ -22219,9 +22859,89 @@
     "defaultMessage": "Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.",
     "description": "Warning above the Test Studio list of test runs when the server ran out of time, or failed to read part of the range, and returned only some of the runs in the selected date range."
   },
+  "testStudio.resultsList.load.button": {
+    "defaultMessage": "Load: {period}",
+    "description": "Menu button of the Test Studio list of test runs that picks how far back to load. {period} is the chosen period, such as 2 weeks."
+  },
+  "testStudio.resultsList.load.customRange": {
+    "defaultMessage": "Custom range...",
+    "description": "Load menu option of the Test Studio list of test runs that opens the date range dialog."
+  },
+  "testStudio.resultsList.load.day1": {
+    "defaultMessage": "1 day",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last day."
+  },
+  "testStudio.resultsList.load.days2": {
+    "defaultMessage": "2 days",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 2 days."
+  },
+  "testStudio.resultsList.load.days30": {
+    "defaultMessage": "30 days",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 30 days."
+  },
+  "testStudio.resultsList.load.hours2": {
+    "defaultMessage": "2 hrs",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 2 hours."
+  },
+  "testStudio.resultsList.load.hours4": {
+    "defaultMessage": "4 hrs",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 4 hours."
+  },
+  "testStudio.resultsList.load.hours8": {
+    "defaultMessage": "8 hrs",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 8 hours."
+  },
+  "testStudio.resultsList.load.range": {
+    "defaultMessage": "Load: {start} → {end}",
+    "description": "Menu button of the Test Studio list of test runs after a custom date range was chosen. {start} and {end} are the first and last dates, as YYYY-MM-DD."
+  },
+  "testStudio.resultsList.load.week1": {
+    "defaultMessage": "1 week",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last week."
+  },
+  "testStudio.resultsList.load.weeks2": {
+    "defaultMessage": "2 weeks",
+    "description": "Load menu option of the Test Studio list of test runs: the runs of the last 2 weeks."
+  },
+  "testStudio.resultsList.loadError": {
+    "defaultMessage": "Error loading test runs: {error}",
+    "description": "Shown in place of the Test Studio list of test runs when it could not load. {error} is the error message, often in English."
+  },
+  "testStudio.resultsList.loadFailed": {
+    "defaultMessage": "Failed to load test runs",
+    "description": "Error shown in place of the Test Studio list of test runs when the request failed without a message of its own."
+  },
+  "testStudio.resultsList.loading": {
+    "defaultMessage": "Loading test runs...",
+    "description": "Shown in place of the Test Studio list of test runs while it loads."
+  },
   "testStudio.resultsList.matchCount": {
     "defaultMessage": "{shown, number} of {total, plural, one {# run} other {# runs}}",
     "description": "Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded."
+  },
+  "testStudio.resultsList.notAvailable": {
+    "defaultMessage": "N/A",
+    "description": "Context or Completed At cell of the Test Studio list of test runs when the run has no context or has not finished."
+  },
+  "testStudio.resultsList.preferences.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the Preferences dialog of the Test Studio list of test runs without saving."
+  },
+  "testStudio.resultsList.preferences.confirm": {
+    "defaultMessage": "Confirm",
+    "description": "Button that saves the Preferences dialog of the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.preferences.pageSize": {
+    "defaultMessage": "Rows per page",
+    "description": "Heading of the page-size choices in the Preferences dialog of the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.preferences.pageSizeOption": {
+    "defaultMessage": "{count, plural, one {# row} other {# rows}}",
+    "description": "A page-size choice in the Preferences dialog of the Test Studio list of test runs. {count} is the number of rows per page."
+  },
+  "testStudio.resultsList.preferences.title": {
+    "defaultMessage": "Preferences",
+    "description": "Title of the Preferences dialog of the Test Studio list of test runs."
   },
   "testStudio.resultsList.refresh": {
     "defaultMessage": "Refresh test runs",
@@ -22230,6 +22950,226 @@
   "testStudio.resultsList.title": {
     "defaultMessage": "Test Results",
     "description": "Heading of the Test Studio list of test runs."
+  },
+  "testStudio.runStatus.aborted": {
+    "defaultMessage": "ABORTED",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: a user stopped the run."
+  },
+  "testStudio.runStatus.complete": {
+    "defaultMessage": "COMPLETE",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: every document was processed and scored."
+  },
+  "testStudio.runStatus.evaluating": {
+    "defaultMessage": "EVALUATING",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: its documents are processed and being scored against the labels."
+  },
+  "testStudio.runStatus.failed": {
+    "defaultMessage": "FAILED",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: the run failed."
+  },
+  "testStudio.runStatus.partialComplete": {
+    "defaultMessage": "PARTIAL_COMPLETE",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: the run finished, but some of its documents failed. Shown in capitals in English; translate as a short status."
+  },
+  "testStudio.runStatus.queued": {
+    "defaultMessage": "QUEUED",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: the run waits for its documents to start."
+  },
+  "testStudio.runStatus.running": {
+    "defaultMessage": "RUNNING",
+    "description": "Status of a Test Studio test run, in a badge or the Status column: its documents are being processed."
+  },
+  "testStudio.runner.context.description": {
+    "defaultMessage": "Optional context information for this test run",
+    "description": "Help text under the Context label of the Run Test Set form."
+  },
+  "testStudio.runner.context.label": {
+    "defaultMessage": "Context",
+    "description": "Label of the free-text note of the Run Test Set form, saved with the run and shown in the list of test runs."
+  },
+  "testStudio.runner.context.placeholder": {
+    "defaultMessage": "Enter context information...",
+    "description": "Placeholder of the Context field of the Run Test Set form."
+  },
+  "testStudio.runner.context.tooLong": {
+    "defaultMessage": "Context cannot exceed 500 characters",
+    "description": "Error under the Context field of the Run Test Set form when the note is longer than 500 characters."
+  },
+  "testStudio.runner.description": {
+    "defaultMessage": "Select a test set and execute test runs for document processing",
+    "description": "Description under the Run Test Set heading of the Test Executions tab."
+  },
+  "testStudio.runner.files.hint": {
+    "defaultMessage": "Optional: Limit the number of files to process.",
+    "description": "Help text under the Number of Files label of the Run Test Set form when the chosen test set has no files."
+  },
+  "testStudio.runner.files.hintMax": {
+    "defaultMessage": "Optional: Limit the number of files to process (max: {max})",
+    "description": "Help text under the Number of Files label of the Run Test Set form. {max} is the number of files in the chosen test set."
+  },
+  "testStudio.runner.files.hintNoSet": {
+    "defaultMessage": "Optional: Limit the number of files to process. Choose a test set to see its maximum.",
+    "description": "Help text under the Number of Files label of the Run Test Set form before a test set is chosen."
+  },
+  "testStudio.runner.files.label": {
+    "defaultMessage": "Number of Files",
+    "description": "Label of the field of the Run Test Set form that limits how many files of the test set the run processes."
+  },
+  "testStudio.runner.files.placeholder": {
+    "defaultMessage": "Enter 1-{max}",
+    "description": "Placeholder of the Number of Files field of the Run Test Set form. {max} is the number of files in the chosen test set."
+  },
+  "testStudio.runner.files.placeholderNoSet": {
+    "defaultMessage": "Select a test set first",
+    "description": "Placeholder of the Number of Files field of the Run Test Set form before a test set is chosen."
+  },
+  "testStudio.runner.filesNotPositive": {
+    "defaultMessage": "Number of files must be a positive integer",
+    "description": "Error in the Run Test Set form when the Number of Files field does not hold a whole number above zero."
+  },
+  "testStudio.runner.filesTooMany": {
+    "defaultMessage": "Number of files cannot exceed {max} (total files in test set)",
+    "description": "Error in the Run Test Set form when the Number of Files is larger than the test set. {max} is the number of files in the set."
+  },
+  "testStudio.runner.loadFailed": {
+    "defaultMessage": "Failed to load test sets: {error}",
+    "description": "Error in the Run Test Set form when the list of test sets could not load. {error} is the error message, often in English."
+  },
+  "testStudio.runner.noDocuments": {
+    "defaultMessage": "This test set has no documents",
+    "description": "Tooltip of the disabled Run Test button, and placeholder of the Number of Files field, when the chosen test set holds no documents."
+  },
+  "testStudio.runner.pattern": {
+    "defaultMessage": "Pattern: {pattern}",
+    "description": "Second line of an option of the Select Test Set list for a set built from a file pattern. {pattern} is the file pattern, such as invoices/*.pdf."
+  },
+  "testStudio.runner.print": {
+    "defaultMessage": "Print",
+    "description": "Button of the Run Test Set form that prints the page."
+  },
+  "testStudio.runner.profile.description": {
+    "defaultMessage": "Select which configuration profile to use for processing these test documents",
+    "description": "Help text under the Configuration Profile label of the Run Test Set form."
+  },
+  "testStudio.runner.profile.label": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Label of the configuration profile field of the Run Test Set form."
+  },
+  "testStudio.runner.profile.loading": {
+    "defaultMessage": "Loading profiles...",
+    "description": "Placeholder and loading text of the configuration profile field of the Run Test Set form while the profiles load."
+  },
+  "testStudio.runner.profile.placeholder": {
+    "defaultMessage": "Select configuration profile",
+    "description": "Placeholder of the configuration profile field of the Run Test Set form."
+  },
+  "testStudio.runner.revision.description": {
+    "defaultMessage": "Defaults to the profile’s current configuration. Pick an earlier revision to score exactly what it recorded — that is how two runs of the same profile stay comparable.",
+    "description": "Help text under the Configuration revision label of the Run Test Set form."
+  },
+  "testStudio.runner.runTest": {
+    "defaultMessage": "Run Test",
+    "description": "Primary button of the Run Test Set form that starts a test run of the chosen test set."
+  },
+  "testStudio.runner.selectTestSetError": {
+    "defaultMessage": "Please select a test set",
+    "description": "Error in the Run Test Set form when Run Test is pressed with no test set chosen."
+  },
+  "testStudio.runner.selectTestSetReason": {
+    "defaultMessage": "Select a test set",
+    "description": "Tooltip of the disabled Run Test button when no test set is chosen."
+  },
+  "testStudio.runner.testSet.description": {
+    "defaultMessage": "Choose an existing test set to run",
+    "description": "Help text under the Select Test Set label of the Run Test Set form."
+  },
+  "testStudio.runner.testSet.empty": {
+    "defaultMessage": "No test sets available",
+    "description": "Shown in the test set list of the Run Test Set form when there is no test set to run."
+  },
+  "testStudio.runner.testSet.label": {
+    "defaultMessage": "Select Test Set",
+    "description": "Label of the test set field of the Run Test Set form."
+  },
+  "testStudio.runner.testSet.loading": {
+    "defaultMessage": "Loading test sets...",
+    "description": "Shown in the test set list of the Run Test Set form while it loads."
+  },
+  "testStudio.runner.testSet.placeholder": {
+    "defaultMessage": "Choose a test set...",
+    "description": "Placeholder of the test set field of the Run Test Set form."
+  },
+  "testStudio.runner.testSetOption": {
+    "defaultMessage": "{name} - {count, plural, one {# file} other {# files}}",
+    "description": "An option of the Select Test Set list. {name} is the test set name; {count} the number of files in it."
+  },
+  "testStudio.runner.testSetOptionWithPattern": {
+    "defaultMessage": "{name} ({pattern}) - {count, plural, one {# file} other {# files}}",
+    "description": "An option of the Select Test Set list for a set built from a file pattern. {name} is the test set name; {pattern} the file pattern, such as invoices/*.pdf; {count} the number of files in it."
+  },
+  "testStudio.runner.title": {
+    "defaultMessage": "Run Test Set",
+    "description": "Heading of the form on the Test Executions tab of Test Studio that starts a test run."
+  },
+  "testStudio.runner.uploadedTestSet": {
+    "defaultMessage": "Uploaded test set",
+    "description": "Second line of an option of the Select Test Set list for a set whose files were uploaded."
+  },
+  "testStudio.runner.version.currentLabels": {
+    "defaultMessage": "Current labels",
+    "description": "First option of the Test set version field of the Run Test Set form, the default: score the set’s current labels."
+  },
+  "testStudio.runner.version.currentLabelsDescription": {
+    "defaultMessage": "Including any annotation in progress",
+    "description": "Second line of the Current labels option of the Test set version field."
+  },
+  "testStudio.runner.version.description": {
+    "defaultMessage": "Defaults to the set’s current labels, including any annotation in progress. Pin a published version to score exactly the labels it preserved — that is how two runs of the same set stay comparable once its ground truth has moved.",
+    "description": "Help text under the Test set version label of the Run Test Set form."
+  },
+  "testStudio.runner.version.label": {
+    "defaultMessage": "Test set version",
+    "description": "Label of the field of the Run Test Set form that picks which labels of the test set the run scores against."
+  },
+  "testStudio.runner.version.noStoredLabels": {
+    "defaultMessage": "No stored labels — a run pinned here scores the current labels",
+    "description": "Warning on an option of the Test set version field for a published version that has no labels stored, so a run pinned to it scores the set’s current labels instead."
+  },
+  "testStudio.runnerStatus.abort": {
+    "defaultMessage": "Abort",
+    "description": "Link button beside the status of a queued or running test run that stops it, after a confirmation."
+  },
+  "testStudio.runnerStatus.completedFiles": {
+    "defaultMessage": "{completed}/{total} completed",
+    "description": "Progress line under the status of a test run. {completed} is the number of files done; {total} the number of files in the run."
+  },
+  "testStudio.runnerStatus.evaluatingFiles": {
+    "defaultMessage": "{count} evaluating",
+    "description": "Progress line under the status of a test run being evaluated. {count} is the number of files being scored against the labels."
+  },
+  "testStudio.runnerStatus.failedFiles": {
+    "defaultMessage": "{count} failed",
+    "description": "Progress line under the status of a finished test run. {count} is the number of files that failed."
+  },
+  "testStudio.runnerStatus.files": {
+    "defaultMessage": "{completed}/{total} files",
+    "description": "Progress line under the status of a finished test run with no failures. {completed} is the number of files done; {total} the number of files in the run."
+  },
+  "testStudio.runnerStatus.loading": {
+    "defaultMessage": "Loading...",
+    "description": "Shown in the Status column of the Test Studio list of test runs while the status of a running test run loads."
+  },
+  "testStudio.runnerStatus.processedFiles": {
+    "defaultMessage": "{completed}/{total} processed",
+    "description": "Progress line under the status of a test run being evaluated. {completed} is the number of files processed; {total} the number of files in the run."
+  },
+  "testStudio.runnerStatus.processingFiles": {
+    "defaultMessage": "{count} processing",
+    "description": "Progress line under the status of a running test run. {count} is the number of files still being processed."
+  },
+  "testStudio.runnerStatus.queuedFiles": {
+    "defaultMessage": "{completed}/{total} files (queued)",
+    "description": "Progress line under the status of a queued test run. {completed} is the number of files done; {total} the number of files in the run."
   },
   "testStudio.selectedRuns.count": {
     "defaultMessage": "{count, plural, one {# selected} other {# selected}}",
