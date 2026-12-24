@@ -1173,3 +1173,38 @@ class TestPlanOnly:
         assert "Nothing refuses" not in result.output
         client.upgrade.host_values.assert_not_called()
         client.upgrade.stale_extensions.assert_not_called()
+
+
+class TestUpgradeCheckTerraformOptions:
+    def test_terraform_options_without_a_terraform_dir_are_refused(self, runner):
+        result = runner.invoke(
+            cli_module.cli,
+            [
+                "upgrade",
+                "check",
+                "--stack-name",
+                "tfidp",
+                "--terraform-module-version",
+                "0.7.1",
+            ],
+        )
+        assert result.exit_code == 1
+        assert "used with --terraform-dir" in result.output
+
+    def test_an_unconfigured_module_says_so(self, runner, tmp_path, monkeypatch):
+        from idp_cli import upgrade as upgrade_module
+
+        monkeypatch.setattr(upgrade_module, "_TERRAFORM_DEPLOY", None)
+        result = runner.invoke(
+            cli_module.cli,
+            [
+                "upgrade",
+                "check",
+                "--stack-name",
+                "tfidp",
+                "--terraform-dir",
+                str(tmp_path),
+            ],
+        )
+        assert result.exit_code != 0
+        assert "configured" in str(result.exception)
