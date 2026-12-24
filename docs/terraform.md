@@ -903,7 +903,7 @@ The options are:
 | `--terraform-assume-role-arn ARN` | an IAM role both providers assume, written into the provider blocks of `main.tf` in each provider's own `assume_role` syntax (a block for `aws`, and an attribute for `awscc` where `main.tf` still has that provider), so the resources are created as that role instead of as you. You need `sts:AssumeRole` on it. The role needs permission to create, change and delete every resource the deployment creates, including `iam:CreateRole`/`iam:PassRole` on the roles the module creates; a module published before the module stopped using `awscc` also needs the Cloud Control actions. A new deployment names every role starting with the deployment name (`stack_name`); a deployment first applied with an earlier module keeps the names its roles were created with (Terraform's generated `terraform-<timestamp>` names among them), because an upgrade does not rename a role, so a role scoped to a name prefix must also cover those. If its role creation is conditioned on a permissions boundary, as the [CloudFormation service role](../iam-roles/cloudformation-management/README.md)'s is, pass that boundary as `PermissionsBoundaryArn` in `--parameters` so the module attaches it to every role it creates |
 | `--terraform-allow-replace-stateful` | apply even if the plan deletes or replaces a resource that holds data or that CloudFormation would retain, losing its data; without it such a plan is refused and nothing is applied. `--terraform-allow-replace-retained` is the earlier name and still works |
 | `--terraform-state local\|s3` | where Terraform keeps the state. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table, and moves a local state already in the directory into it first; `local` keeps it in `terraform.tfstate` in the directory. Without the option, a new directory gets `s3` and a directory a deploy has already used keeps the backend it has; see [Keeping the state in S3](#keeping-the-state-in-s3) |
-| `--terraform-plan-only` | make and check the plan, write it as text to `idp-cli-plan.txt` in the directory (readable by you only), print what it would change, and stop. Nothing is applied, the state is put back as it was, and a local state is not moved into S3; see [Checking an upgrade before it runs](#checking-an-upgrade-before-it-runs) |
+| `--terraform-plan-only` | make and check the plan, write it as text to `idp-cli-plan.txt` in the directory (readable by you only, kept until you delete it, and naming resources and their attribute values), print what it would change, and stop. Nothing is applied, the state is put back as it was, a local state is not moved into S3, and no state bucket or lock table is created: a directory whose S3 backend does not exist yet is refused; see [Checking an upgrade before it runs](#checking-an-upgrade-before-it-runs) |
 | `--wait` | accepted as on the CloudFormation path |
 
 `--parameters` takes CloudFormation names, not Terraform variable names. The CLI maps
@@ -1516,6 +1516,22 @@ plans again from the start, so the plan file is for reading, not for `terraform
 apply`. Read it before you upgrade: replacements of the resources the check guards
 are refused anyway, but every other replacement, and each in-place update, is listed
 there.
+
+`idp-cli-plan.txt` stays in the directory until you delete it; a later plan-only run
+overwrites it, and a deploy leaves it alone. It names every resource the plan touches
+and the attribute values the plan shows for them (bucket and role names, ARNs,
+configuration values; Terraform prints a sensitive value only as `(sensitive value)`),
+so delete it once you have read it and do not commit or share it.
+
+A plan-only run creates no AWS resources. When the directory's state is in S3, it
+plans against the state bucket and lock table where they are, with read calls only,
+and leaves any protective setting the bucket lacks for the next deploy to add. When
+either does not exist yet, as for a new directory or a mistyped `--terraform-dir`, it
+refuses before writing anything to the directory, because there is no state in S3 to
+plan against. To plan a new deployment without creating its state backend, run
+`idp-cli deploy --terraform --terraform-plan-only --terraform-state local` in a
+directory you will not deploy from: a directory planned that way keeps a local state on
+its next deploy, as any directory a deploy has used keeps its backend.
 
 ### What an upgrade does to the module's secret values
 

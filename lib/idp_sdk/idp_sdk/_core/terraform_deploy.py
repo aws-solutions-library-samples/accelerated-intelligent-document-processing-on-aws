@@ -3346,6 +3346,7 @@ def ensure_state_backend(
     s3: Any = None,
     sts: Any = None,
     dynamodb: Any = None,
+    create: bool = True,
 ) -> StateBackend:
     """Create the state bucket and lock table if missing; reuse them if present.
 
@@ -3356,6 +3357,11 @@ def ensure_state_backend(
     four settings only the ones it lacks entirely are applied, which finishes a
     creation an earlier deploy was interrupted in. A setting someone changed
     (versioning suspended, a different policy) is left alone with a warning.
+
+    With ``create=False`` (a plan-only run) nothing is created or changed: a
+    missing bucket or lock table is refused with :class:`IDPConfigurationError`,
+    and an existing bucket's missing settings are left for the next deploy. The
+    calls made are then reads only, so the plan reads the state where it is.
     """
     import boto3
 
@@ -3372,8 +3378,11 @@ def ensure_state_backend(
 
     created_bucket = False
     if not _state_bucket_is_owned(s3, bucket, account):
+        if not create:
+            raise _no_state_backend(stack_name, region, f"state bucket {bucket}")
         created_bucket = _create_state_bucket(s3, bucket, region)
-    _complete_state_bucket(s3, bucket, partition, account)
+    if create:
+        _complete_state_bucket(s3, bucket, partition, account)
     logger.info(
         "%s Terraform state bucket %s",
         "Created" if created_bucket else "Reusing",
@@ -3386,6 +3395,10 @@ def ensure_state_backend(
     except Exception as e:
         if _error_code(e) != "ResourceNotFoundException":
             raise
+        if not create:
+            raise _no_state_backend(
+                stack_name, region, f"state lock table {table}"
+            ) from e
         dynamodb.create_table(
             TableName=table,
             AttributeDefinitions=[{"AttributeName": "LockID", "AttributeType": "S"}],
@@ -3414,6 +3427,20 @@ def ensure_state_backend(
         created_bucket=created_bucket,
         created_table=created_table,
         state_exists=state_exists,
+    )
+
+
+def _no_state_backend(
+    stack_name: str, region: str, missing: str
+) -> IDPConfigurationError:
+    """The refusal of a plan-only run whose S3 backend does not exist yet."""
+    return IDPConfigurationError(
+        f"{missing} does not exist in {region}, so there is no Terraform state in "
+        f"S3 for {stack_name} to plan against, and a plan-only run creates no AWS "
+        "resources. Check that the directory is the one the deployment was "
+        "deployed from; to plan a new deployment without creating its state "
+        "backend, pass --terraform-state local (terraform_state='local'). Nothing "
+        "was written."
     )
 
 
@@ -3679,7 +3706,7 @@ def migrate_local_state(
         f"{_state_resource_address(r)}{_instance_suffix(i)}"
         for r in local_state.get("resources") or []
         if r.get("mode") != "data"
-        for i in r.get("instances") or [{}]
+        for i in r.get("instances") or []
     }
     folder = state_backup_directory(directory)
     private_directory(folder)
