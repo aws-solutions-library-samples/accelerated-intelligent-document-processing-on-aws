@@ -901,6 +901,10 @@ operations:
     kind: mutation
     document_scope_checked: true
     scope_checked: true
+    # A Discovery-bucket prefix job reads only a folder under one of the
+    # caller's own upload areas, and a zip job only the caller's own zip key,
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { configVersion: "__nope__" }
   uploadMultiDocDiscoveryZip:
