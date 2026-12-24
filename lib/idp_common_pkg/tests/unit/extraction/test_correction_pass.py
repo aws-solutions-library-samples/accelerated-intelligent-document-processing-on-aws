@@ -128,6 +128,8 @@ class TestApplyingCorrections:
         merged = {"rows": [{"a": "1", "b": "2"}]}
         assert resolve_path(merged, "rows[a=1,b=2].b") == ["rows", 0, "b"]
         assert resolve_path(merged, "rows[a = 1, b = 2].b") == ["rows", 0, "b"]
+        with pytest.raises(KeyError):  # a missing key field is not the text None
+            resolve_path({"rows": [{"a": None}]}, "rows[a=None].a")
         merged = {"rows": [{"customer": "Acme, Inc.", "sku": "A1", "n": None}]}
         assert resolve_path(merged, "rows[customer=Acme, Inc.,sku=A1].n") == [
             "rows",

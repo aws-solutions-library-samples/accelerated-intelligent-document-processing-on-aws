@@ -203,7 +203,10 @@ def resolve_path(root: Any, path: str) -> list[str | int]:
                     i
                     for i, row in enumerate(node)
                     if isinstance(row, dict)
-                    and all(str(row.get(k)).strip() == v for k, v in wanted.items())
+                    and all(
+                        row.get(k) is not None and str(row.get(k)).strip() == v
+                        for k, v in wanted.items()
+                    )
                 ),
                 None,
             )
