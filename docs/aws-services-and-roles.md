@@ -224,10 +224,16 @@ Key role scopes include:
   * `cloudwatch:PutMetricData` (restricted to the stack's own metric namespace)
   * the Tracking, Concurrency, review-queue and Inbox table, Working, Output and Input bucket, and reporting-function grants its other work needs
 
-* **Step Functions Execution Role**:
-  * `lambda:InvokeFunction`
-  * `states:*`
-  * `events:PutEvents`
+* **Step Functions Execution Role** (the document processing state machine, `DocumentProcessingStateMachine` in `patterns/unified/template.yaml`):
+  * `lambda:InvokeFunction` on each function a task state invokes
+  * `states:StartExecution`, `states:DescribeExecution`, `states:StopExecution` on this state machine (its bare and labelled ARNs) and its child executions: the shard Maps and the section Maps of a large document are Distributed Maps whose iterations are child executions of the same state machine, started and stopped by their Map Runs as this role
+  * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` on the working bucket, and `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload` on its `map_results/*` prefix, where the Distributed section Maps' `ResultWriter` exports their results with a multipart upload
+  * `kms:GenerateDataKey`, `kms:Encrypt`, `kms:Decrypt` on the customer-managed key, conditioned on `kms:ViaService` being S3, because the working bucket's default encryption is that key and S3 calls KMS as the uploader of that export
+  * CloudWatch Logs delivery for the state machine's log group (`CloudWatchLogsFullAccess`)
+
+* **Step Function Execution Resolver Role** (`GetStepFunctionExecutionResolverFunction` in `nested/api-resolvers/template.yaml`, the processing-flow view of a document):
+  * `states:DescribeExecution` and `states:GetExecutionHistory` on `execution:<stack name>-*:*`, which also covers a Distributed Map's child executions at both levels: a section's child execution (`execution:<state machine>/<Map Run label>:<id>`) and a shard's child execution started inside one, whose ARN may carry the section Map's label ahead of the shard Map's (`execution:<state machine>/<section label>/<shard label>:<id>`); the grant's `*` matches either shape
+  * `states:ListExecutions` on the document processing state machine and its Map Runs (`mapRun:<state machine>/*`), to list the child executions of a Map Run named in the history; both resource types are granted for the reason given under the Agent Roles
 
 * **OCR Processing Role**:
   * `textract:AnalyzeDocument`, `textract:DetectDocumentText`
@@ -481,6 +487,7 @@ Key role scopes include:
   * `dynamodb:Query` on the Tracking table's `TypeDateIndex` for all four: the Analytics agent's Athena tool lists the Test Studio runs and their documents (`ItemType` `testrun` and `test-document`) to leave their rows out of a query for a role without Test Studio (`ChatStreamProcessorFunction` already reads the table and its indexes), and `states:ListExecutions` on the `GSIBackfill` state machine, to read that list only once the index backfill has finished
   * `dynamodb:GetItem` and `dynamodb:Query` on `UsersTable` and its `EmailIndex` for `AgentChatProcessorFunction` and `AgentProcessorFunction` (`ChatStreamProcessorFunction` already reads it for Chat with Document): the Error Analyzer's tools resolve the signed-in user's `allowedConfigVersions` from it and apply it to every document, log and trace they read
   * Asserted, with the S3 object access each function declares and the Tracking index and backfill grants above, by `scripts/tests/test_analytics_role_grants.py`
+  * `states:ListExecutions` for `AgentChatProcessorFunction`, `ChatStreamProcessorFunction` and `AgentProcessorFunction` on the document processing state machine and its Map Runs (`mapRun:<state machine>/*`): the Error Analyzer follows a failure inside a Distributed Map (the section loop of a large document, or a section's shard Map) to the child execution it happened in. Both resource types are granted because the service authorization reference lists both for `ListExecutions` without saying which a `mapRunArn` request is checked against. The child's history is read under the existing `states:DescribeExecution`/`states:GetExecutionHistory` grant on `execution:<stack name>*`
 
 * **Save Reporting Data Role** (`SaveReportingDataFunctionV2`, writes each document's reporting Parquet):
   * Read and write on the reporting bucket (SAM `S3CrudPolicy`), read on the output bucket (`S3ReadPolicy`)

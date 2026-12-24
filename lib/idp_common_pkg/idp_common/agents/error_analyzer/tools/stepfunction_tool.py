@@ -11,8 +11,13 @@ from typing import Any, Dict, List, Optional
 import boto3
 from strands import tool
 
+from idp_common.monitoring.stepfunctions_service import (
+    failed_child_execution,
+    terminal_map_run_arn,
+)
 from idp_common.stepfunctions_history import (
     EXECUTION_LEVEL_FAILURE_EVENTS,
+    FAILED_CHILD_STATUSES,
     FAILURE_EVENTS,
     TASK_LEVEL_FAILURE_EVENTS,
     failing_state,
@@ -23,6 +28,7 @@ from idp_common.stepfunctions_history import (
 
 from ...common.caller_context import authorize_document
 from ..config import get_ea_param
+from .lambda_tool import last_failed_attempt
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +75,17 @@ def analyze_workflow_execution(document_id: str = "") -> Dict[str, Any]:
         - timeline_analysis (dict): Detailed timeline with state transitions and failure point
         - analysis_summary (str): Human-readable summary of execution and failure
         - recommendations (list): Actionable next steps for investigation
+
+        When a failed execution ended in a Distributed Map — the section loop of a
+        document of more sections than `CheckSectionCount` admits inline, or a section's
+        shard Map — the step that
+        failed ran in a child execution, and ``timeline_analysis["failure_point"]`` is
+        that child's: its ``state``, ``details`` (``error``, ``cause``), and also
+        ``execution_arn`` (the child's), ``map_run_arn``, ``lambda_function`` and
+        ``request_id``, the function and request id to search the logs for.
+        ``timeline_analysis["failed_child_execution"]`` then holds the child's
+        ``timeline`` and the document's own ``document_failure_point``, or, when no
+        child could be read, the ``map_run_arn`` and a ``read_error`` saying why.
     """
     try:
         if not document_id:
@@ -112,6 +129,9 @@ def analyze_workflow_execution(document_id: str = "") -> Dict[str, Any]:
         )
         if state_unresolved_due_to_truncation:
             timeline_analysis["state_unresolved_due_to_truncation"] = True
+
+        if execution_metadata["status"] in FAILED_CHILD_STATUSES:
+            _attach_failed_child(timeline_analysis, execution_data["events"])
 
         # Build analysis summary
         analysis_summary = _build_analysis_summary(
@@ -166,9 +186,12 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     Pages are followed **backwards from the failure** rather than to the beginning of
     the history. One page is enough to contain the failure event, but the failing
     state's ``StateEntered`` is the earlier of the two and can sit outside it: the
-    unified workflow has many dozens of states and three inline ``Map`` states whose
-    iterations share one history, so at five to seven events per task invocation a document with
-    more than a couple of sections exceeds 100 events comfortably. Fetching the
+    unified workflow has many dozens of states, and at five to seven events per task
+    invocation one run's history passes 100 events comfortably. For a document of more
+    sections than `CheckSectionCount` admits inline a section's own steps are not in it:
+    the section loop then runs
+    as a DISTRIBUTED ``Map``, each section a child execution with a history of its own,
+    which :func:`_attach_failed_child` reads. Fetching the
     *whole* history instead would be thousands of events on a large document, most of
     them irrelevant, so the walk stops as soon as the state can be resolved and is
     capped besides.
@@ -247,6 +270,79 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     }
 
 
+def _attach_failed_child(
+    timeline_analysis: Dict[str, Any], events: List[Dict[str, Any]]
+) -> None:
+    """Report the step a Distributed Map failure happened in, from the child's history.
+
+    A DISTRIBUTED ``Map`` runs each iteration as a child execution, so when one fails
+    the document's own history ends on the Map state's ``MapRunFailed``, then the
+    ``Fail`` state the Map's ``Catch`` routes to (``ProcessSectionsFailed``,
+    ``ValidatePolicyRulesBySectionFailed``, ``ExtractionShardMapFailed`` and their
+    copies). The task that failed, its Lambda function and its request id are only in
+    the child's history. This replaces ``failure_point`` with the child's, read by the
+    same rule as the document's, adds the child's ``execution_arn`` and
+    ``map_run_arn``, and the Lambda function and request id of the child's last failed
+    attempt (:func:`~.lambda_tool.last_failed_attempt`).
+
+    Asked only of a history whose terminal failure is a Map Run's
+    (:func:`~idp_common.monitoring.stepfunctions_service.terminal_map_run_arn`), so an
+    execution that failed in a task of its own is analysed exactly as before and makes
+    no further call. Each child history read takes at most
+    ``max_stepfunction_history_pages`` pages and the child's timeline is capped at
+    ``max_stepfunction_timeline_events``, the same caps as the document's. A child that
+    cannot be read leaves the document's reading in place, with the Map Run and the
+    reason in ``failed_child_execution``.
+    """
+    map_run_arn = terminal_map_run_arn(events)
+    if map_run_arn is None:
+        return
+
+    max_pages = max(1, int(get_ea_param("max_stepfunction_history_pages", 10)))
+    try:
+        child = failed_child_execution(
+            boto3.client("stepfunctions"), events, max_pages=max_pages
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Could not read the child executions of Map Run %s: %s", map_run_arn, exc
+        )
+        timeline_analysis["failed_child_execution"] = {
+            "map_run_arn": map_run_arn,
+            "read_error": str(exc),
+        }
+        return
+    if child is None:
+        timeline_analysis["failed_child_execution"] = {
+            "map_run_arn": map_run_arn,
+            "read_error": "no failed child execution of this Map Run could be read",
+        }
+        return
+
+    child_timeline = _analyze_execution_timeline(child["events"])
+    attempt = last_failed_attempt(child["events"])
+    failure_point = dict(child_timeline.get("failure_point") or {})
+    failure_point.update(
+        {
+            "execution_arn": child["executionArn"],
+            "map_run_arn": child["mapRunArn"],
+            "lambda_function": attempt["function"],
+            "request_id": attempt["request_id"],
+        }
+    )
+    timeline_analysis["failed_child_execution"] = {
+        "execution_arn": child["executionArn"],
+        "map_run_arn": child["mapRunArn"],
+        "name": child["name"],
+        "status": child["status"],
+        "depth": child["depth"],
+        "document_failure_point": timeline_analysis.get("failure_point"),
+        "timeline": child_timeline.get("timeline", []),
+        "last_successful_state": child_timeline.get("last_successful_state"),
+    }
+    timeline_analysis["failure_point"] = failure_point
+
+
 def _extract_execution_metadata(execution_response: Dict[str, Any]) -> Dict[str, Any]:
     """
     Extract execution metadata including status and duration.
@@ -280,13 +376,27 @@ def _build_analysis_summary(
         failure_point = timeline_analysis["failure_point"]
         state = failure_point.get("state", "Unknown")
         analysis_summary += f" at state '{state}'"
+        if failure_point.get("execution_arn"):
+            analysis_summary += f" in child execution {failure_point['execution_arn']}"
         if failure_point.get("details", {}).get("error"):
             analysis_summary += f": {failure_point['details']['error']}"
+        if failure_point.get("lambda_function"):
+            analysis_summary += f" (Lambda function {failure_point['lambda_function']}"
+            if failure_point.get("request_id"):
+                analysis_summary += f", request id {failure_point['request_id']}"
+            analysis_summary += ")"
         if state is None and state_unresolved_due_to_truncation:
             analysis_summary += (
                 " (the failing state could not be identified: the history walk "
                 "reached its page limit before finding the transition into it)"
             )
+
+    unread = timeline_analysis.get("failed_child_execution") or {}
+    if unread.get("read_error"):
+        analysis_summary += (
+            f"; the failing step ran in a child execution of Map Run "
+            f"{unread['map_run_arn']}, which could not be read ({unread['read_error']})"
+        )
 
     return analysis_summary
 
@@ -311,6 +421,30 @@ def _generate_recommendations(
             "unidentified state means the walk did not reach the transition into it "
             "rather than that no state failed -- inspect the full execution history "
             "in the console",
+        )
+
+    child = timeline_analysis.get("failed_child_execution") or {}
+    if child.get("read_error"):
+        recommendations.insert(
+            0,
+            f"The failing step ran in a child execution of Map Run "
+            f"{child['map_run_arn']}: list that Map Run's failed executions in the "
+            "Step Functions console and read the failed one's history",
+        )
+    elif child.get("execution_arn"):
+        failure_point = timeline_analysis.get("failure_point") or {}
+        function = failure_point.get("lambda_function")
+        if function:
+            request_id = failure_point.get("request_id")
+            recommendations.insert(
+                0,
+                f"Search the CloudWatch logs of Lambda function {function}"
+                + (f" for request id {request_id}" if request_id else ""),
+            )
+        recommendations.insert(
+            0,
+            f"The failing step ran in child execution {child['execution_arn']} of a "
+            "Distributed Map; its full history is in the Step Functions console",
         )
 
     return recommendations

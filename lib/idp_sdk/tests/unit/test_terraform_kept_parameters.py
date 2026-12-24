@@ -111,6 +111,8 @@ def _legacy_directory(directory: Path, passed: dict) -> None:
         tfvars[NEW_MODULE["parameters"][name]["variable"]] = value
     (directory / "terraform.tfvars").write_text(tf.render_tfvars(tfvars))
     (directory / tf.PARAMETERS_FILE).write_text(json.dumps(passed))
+    # It was applied: the state is local in the directory.
+    (directory / tf.LOCAL_STATE_FILE).write_text("{}")
 
 
 def _report(values, new=NEW_DEFAULTS, old=OLD_DEFAULTS):
@@ -372,6 +374,15 @@ def _zip(manifest) -> bytes:
     return buf.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _local_state_by_default(monkeypatch):
+    """These tests are about everything but where the state is kept: a directory
+    without ``terraform_state`` keeps a local state here, as it did before S3
+    became the default for a new directory. test_terraform_state_backend.py tests
+    that default (``tf.default_terraform_state``)."""
+    monkeypatch.setattr(tf, "default_terraform_state", lambda directory: tf.STATE_LOCAL)
+
+
 def _deploy(monkeypatch, directory, label_parameters, parameters=None, email=None):
     from idp_sdk.operations.stack import StackOperation
 
@@ -438,7 +449,21 @@ class TestDeployOperation:
     def test_a_second_operator_from_a_fresh_directory_inherits(
         self, monkeypatch, tmp_path
     ):
+        # The state is shared through S3, so a deploy from a new directory finds
+        # it (a new directory with no state is refused while the label exists).
         fresh = tmp_path / "b"
+        monkeypatch.setattr(tf, "default_terraform_state", lambda d: tf.STATE_S3)
+        monkeypatch.setattr(
+            tf,
+            "ensure_state_backend",
+            lambda region, name: tf.StateBackend(
+                bucket="idp-tf-tfidp-111122223333-us-west-2",
+                key="tfidp/terraform.tfstate",
+                region=region,
+                dynamodb_table="idp-tf-lock-tfidp",
+                state_exists=True,
+            ),
+        )
         _deploy(monkeypatch, fresh, LABEL_PARAMETERS, email="b@example.com")
         tfvars = tf.parse_tfvars((fresh / "terraform.tfvars").read_text())
         assert tfvars["log_level"] == "DEBUG"

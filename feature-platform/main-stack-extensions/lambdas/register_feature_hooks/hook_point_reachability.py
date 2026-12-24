@@ -57,6 +57,7 @@ HOOK_STATES_BY_MODE = {
         "PostprocessingHook",
         "PreprocessingHook",
         "ProcessSections.PostExtractionHook",
+        "ProcessSectionsDistributed.PostChildExtractionHook",
     ),
 }
 

@@ -62,17 +62,39 @@ dispatcher's log group (`/<StackName>/lambda/PipelineHooksDispatcherFunction`). 
 documents failing this way at once points at the dispatcher itself, not at the
 documents. See [Pipeline hook failures](./monitoring.md#pipeline-hook-failures--every-stack-hooks-or-not).
 
+**The execution fails with `ProcessSectionsFailed` or
+`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 30
+sections failed. A document that large runs its section loops as Distributed Maps,
+each section a child execution, so the section's own error is recorded on that child
+rather than on the document's execution. The web UI's flow view and the Error Analyzer
+read the failed child and show its failing step and error. In the Step Functions
+console:
+
+1. Open the **Map Run** from the `ProcessSectionsDistributed` (or
+   `ValidatePolicyRulesBySectionDistributed`) entry in the document's execution
+   history.
+2. Open the failed child execution from the Map Run's execution list. Its history
+   holds the failing step and its error; the step names there carry the word `Child`
+   (`ChildExtractionStep`, `PostChildExtractionHook`). A `HookFatalError` is a
+   `postExtraction` hook with `onError: fail`; `ExtractionShardMapFailed` (raised at
+   the `ChildExtractionShardMapFailed` state) is the shard case below.
+
 **The execution fails with `ExtractionShardMapFailed` (or, before 0.6.10, a bare
 `States.ExceedToleratedFailureThreshold`) and the document has zero rows extracted.**
+For a document of more than 30 sections it is the section's child execution that fails,
+with the same `ExtractionShardMapFailed` error at its `ChildExtractionShardMapFailed`
+state, and the document fails with
+`ProcessSectionsFailed` (above).
 That comes from `ExtractionShardMap`, the Distributed Map that runs advanced (agentic)
 extraction one shard per Lambda invocation. It tolerates no shard failures by design,
 so it fails whenever any shard fails — including when its siblings succeeded. The
 `ExtractionShardMapFailed` cause names the section and carries the Map's error output;
 two further steps identify the shard and the reason:
 
-1. Open the **Map Run** from the `ExtractionShardMap` entry in the Step Functions
-   execution history. A Distributed Map records each iteration's failure there, not on
-   the parent execution, so this is where the failing shard's own error is.
+1. Open the **Map Run** from the `ExtractionShardMap` entry in the execution history,
+   or from `ChildExtractionShardMap` in the section's child execution history for a
+   large document. A Distributed Map records each iteration's failure there, not on
+   the execution that holds it, so this is where the failing shard's own error is.
 2. If that shard reports `Sandbox.Timedout`, the invocation was killed at its
    900-second ceiling. Check its log for a `ReadTimeoutError` /
    `EventLoopException` followed by silence up to the timeout: that pattern is a
