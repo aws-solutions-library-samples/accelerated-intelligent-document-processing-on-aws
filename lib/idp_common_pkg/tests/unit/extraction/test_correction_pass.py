@@ -127,6 +127,13 @@ class TestApplyingCorrections:
         ]
         merged = {"rows": [{"a": "1", "b": "2"}]}
         assert resolve_path(merged, "rows[a=1,b=2].b") == ["rows", 0, "b"]
+        assert resolve_path(merged, "rows[a = 1, b = 2].b") == ["rows", 0, "b"]
+        merged = {"rows": [{"customer": "Acme, Inc.", "sku": "A1", "n": None}]}
+        assert resolve_path(merged, "rows[customer=Acme, Inc.,sku=A1].n") == [
+            "rows",
+            0,
+            "n",
+        ]
 
     def test_an_empty_list_may_be_filled_but_a_full_one_never_replaced(self):
         merged = {"total": None, "well": None, "rows": []}
