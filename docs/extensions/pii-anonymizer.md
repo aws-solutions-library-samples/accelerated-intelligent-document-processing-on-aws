@@ -134,13 +134,30 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 | Hook point | What the tokenizer does |
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
-| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). If tokenizing fails, every version of the document's page artifacts is deleted from the Output bucket (see **When tokenizing fails** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
 document instead of letting it continue. If the hook dispatcher itself times out or
 fails at one of these points, the document fails as well (see
 [pipeline hooks](../feature-platform.md#pipeline-hooks)).
+
+**When tokenizing fails.** The OCR step writes each page's artifacts (the four
+files above and the page image) to the host's Output bucket before the tokenizer
+runs. When `postOcr` fails
+for any reason it can catch (a residual value, a detector or S3 error, a refused
+setting), the tokenizer deletes every version of every artifact under the
+document's `pages/` path in the Output bucket, tokenized pages included, and then
+fails the document, so no untokenized page artifact stays there. It also stops 90 seconds before the Lambda timeout, so a
+document too large to finish is cleaned up instead of left behind by the timeout.
+Nothing is kept for a retry because none is needed: reprocessing the document runs
+OCR and the tokenizer again from the uploaded file. The original page images of
+pages already protected stay in the extension's restricted bucket until
+`TokenizeRetentionDays`, as they do for a document that succeeds. Two failures happen
+outside the tokenizer and leave the artifacts in place: the hook dispatcher failing
+to invoke it at all, and the tokenizer's process ending before it can run its
+cleanup (out of memory, for instance). The document fails in both cases, and the
+page viewer shows no pages for it.
 
 ### Tokens
 

@@ -27,6 +27,9 @@ def handler(monkeypatch):
 class _Context:
     invoked_function_arn = "arn:aws:lambda:us-east-1:111122223333:function:tok"
 
+    def get_remaining_time_in_millis(self) -> int:
+        return 600_000
+
 
 @pytest.mark.parametrize(
     "point, target",
@@ -41,8 +44,8 @@ def test_each_hook_point_reaches_its_service_function(
 ):
     seen = {}
 
-    def _record(event, clients, third):
-        seen.update(event=event, clients=clients, third=third)
+    def _record(event, clients, third, **kwargs):
+        seen.update(event=event, clients=clients, third=third, kwargs=kwargs)
         return {"ran": target}
 
     monkeypatch.setattr(handler, target, _record)
@@ -53,6 +56,10 @@ def test_each_hook_point_reaches_its_service_function(
     else:
         assert seen["third"].restricted == "restricted"
         assert seen["third"].retention_days == 7
+    if point == "postOcr":
+        # The tokenizer reads the time left, so it can stop and clean up before
+        # the Lambda timeout.
+        assert seen["kwargs"]["remaining_ms"]() == 600_000
 
 
 def test_an_unknown_hook_point_raises(handler):

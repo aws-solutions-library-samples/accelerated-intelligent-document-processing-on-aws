@@ -501,14 +501,177 @@ def _protect_image(
     return f"s3://{bucket}/{review_key}"
 
 
+#: Time kept back from the Lambda timeout for removing a failed document's page
+#: artifacts: the tokenizer stops this long before the deadline.
+CLEANUP_RESERVE_MS = 90_000
+
+
+class TokenizerOutOfTime(RuntimeError):
+    """The tokenizer stopped before the Lambda timeout to clean up."""
+
+
+#: The page fields that name an artifact the OCR step wrote to the Output bucket.
+_PAGE_ARTIFACT_FIELDS = (
+    "raw_text_uri",
+    "text_confidence_uri",
+    "ocr_page_data_uri",
+    "parsed_text_uri",
+    "image_uri",
+    "review_image_uri",
+)
+
+
+def _delete_every_version(s3: Any, bucket: str, key: str) -> int:
+    """Delete every version and delete marker of ``key``; return how many."""
+    deleted = 0
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": key}
+    while True:
+        page = s3.list_object_versions(**kwargs)
+        for entry in [
+            *(page.get("Versions") or []),
+            *(page.get("DeleteMarkers") or []),
+        ]:
+            if entry.get("Key") != key:
+                continue
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=entry["VersionId"])
+            deleted += 1
+        if not page.get("IsTruncated"):
+            return deleted
+        kwargs["KeyMarker"] = page.get("NextKeyMarker")
+        kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+
+def _version_keys(s3: Any, bucket: str, prefix: str) -> List[str]:
+    """Every key under ``prefix`` with a version or delete marker."""
+    keys: List[str] = []
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
+    while True:
+        page = s3.list_object_versions(**kwargs)
+        for entry in [
+            *(page.get("Versions") or []),
+            *(page.get("DeleteMarkers") or []),
+        ]:
+            if entry["Key"] not in keys:
+                keys.append(entry["Key"])
+        if not page.get("IsTruncated"):
+            return keys
+        kwargs["KeyMarker"] = page.get("NextKeyMarker")
+        kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+
+def page_artifact_keys(document: Dict[str, Any], output_bucket: str) -> List[str]:
+    """The Output-bucket keys of every page artifact the document names.
+
+    Each page's rawText, textConfidence, pageData, result and image, and the
+    review image written beside the image. Only keys in the Output bucket under a
+    ``pages/`` path are returned, which is where the OCR step writes them.
+    """
+    keys: List[str] = []
+    for page in (document.get("pages") or {}).values():
+        if not isinstance(page, dict):
+            continue
+        uris = [str(page.get(f) or "") for f in _PAGE_ARTIFACT_FIELDS]
+        image = str(page.get("image_uri") or "")
+        if image:
+            uris.append(image.rsplit("/", 1)[0] + "/" + REVIEW_IMAGE_NAME)
+        for uri in uris:
+            if not uri:
+                continue
+            bucket, key = _split(uri)
+            if bucket == output_bucket and "/pages/" in f"/{key}" and key not in keys:
+                keys.append(key)
+    return keys
+
+
+def remove_page_artifacts(
+    s3: Any, buckets: Buckets, document: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Delete every version of a failed document's page artifacts in Output.
+
+    The keys are the page artifacts the document names (``page_artifact_keys``)
+    and every key under ``<input key>/pages/``. Called when tokenizing fails, so no untokenized page text or image of the
+    document stays readable in the shared Output bucket. Nothing is kept, because
+    nothing is needed to retry: reprocessing the document runs OCR again from its
+    input file, and the tokenizer then runs on fresh artifacts. Never raises: a
+    key that cannot be deleted is logged and counted, and the caller re-raises
+    the failure that stopped the tokenizer.
+    """
+    removed = 0
+    failed: List[str] = []
+    keys = page_artifact_keys(document, buckets.output)
+    # And anything else under the document's pages in Output (the OCR step writes
+    # every page artifact under <input key>/pages/), named by the document or not.
+    input_key = str(document.get("input_key") or document.get("id") or "")
+    if input_key:
+        try:
+            keys += [
+                k
+                for k in _version_keys(s3, buckets.output, f"{input_key}/pages/")
+                if k not in keys
+            ]
+        except Exception as exc:  # noqa: BLE001 - the named keys still go
+            logger.error("Could not list the page artifacts of %s: %s", input_key, exc)
+            failed.append(f"{input_key}/pages/")
+    for key in keys:
+        try:
+            removed += _delete_every_version(s3, buckets.output, key)
+        except Exception as exc:  # noqa: BLE001 - every key is attempted
+            logger.error("Could not remove page artifact %s: %s", key, exc)
+            failed.append(key)
+    return {"removedVersions": removed, "failedKeys": failed}
+
+
 def run_post_ocr(
     event: Dict[str, Any],
     clients: Clients,
     buckets: Buckets,
     now: Optional[float] = None,
+    remaining_ms: Optional[Callable[[], int]] = None,
 ) -> Dict[str, Any]:
-    settings = parse_settings(event.get("argsMap") or {})
+    """Tokenize the document; on any failure remove its page artifacts and raise.
+
+    ``remaining_ms`` is the Lambda context's ``get_remaining_time_in_millis``: the
+    tokenizer stops ``CLEANUP_RESERVE_MS`` before the timeout, so a document too
+    slow to tokenize is cleaned up rather than left untokenized by a timeout.
+    """
     document = load_document(clients.s3, event.get("document"))
+    try:
+        return _tokenize_document(event, document, clients, buckets, now, remaining_ms)
+    except Exception as exc:
+        outcome = remove_page_artifacts(clients.s3, buckets, document)
+        logger.error(
+            "Tokenizing %s failed (%s: %s); removed %d version(s) of its page "
+            "artifacts from the Output bucket%s. Reprocess the document to run OCR "
+            "and the tokenizer again.",
+            document.get("id") or document.get("input_key"),
+            type(exc).__name__,
+            exc,
+            outcome["removedVersions"],
+            (
+                f"; could not remove {', '.join(outcome['failedKeys'])}"
+                if outcome["failedKeys"]
+                else ""
+            ),
+        )
+        raise
+
+
+def _tokenize_document(
+    event: Dict[str, Any],
+    document: Dict[str, Any],
+    clients: Clients,
+    buckets: Buckets,
+    now: Optional[float],
+    remaining_ms: Optional[Callable[[], int]],
+) -> Dict[str, Any]:
+    def check_time(stage: str) -> None:
+        if remaining_ms is not None and remaining_ms() < CLEANUP_RESERVE_MS:
+            raise TokenizerOutOfTime(
+                f"stopped {stage} with under {CLEANUP_RESERVE_MS // 1000}s left "
+                "before the Lambda timeout"
+            )
+
+    settings = parse_settings(event.get("argsMap") or {})
     document_id = str(document.get("id") or document.get("input_key") or "")
     if not document_id:
         raise ValueError("the document carries no id")
@@ -519,6 +682,7 @@ def run_post_ocr(
 
     loaded: Dict[str, Dict[str, Any]] = {}
     for page_id, page in sorted(pages.items(), key=lambda kv: _page_order(kv[0])):
+        check_time(f"loading page {page_id}")
         raw = _get_json(clients.s3, page.get("raw_text_uri") or "")
         if raw is None:
             raise ValueError(
@@ -534,9 +698,10 @@ def run_post_ocr(
             "parsed_text": _get_json(clients.s3, page.get("parsed_text_uri") or "")
             or {},
         }
-    spans = {
-        pid: detect_page(art["raw_text"], detectors) for pid, art in loaded.items()
-    }
+    spans: Dict[str, List[Span]] = {}
+    for pid, art in loaded.items():
+        check_time(f"detecting on page {pid}")
+        spans[pid] = detect_page(art["raw_text"], detectors)
     for pid, art in loaded.items():
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
     if settings.detect_on_parsed_text:
@@ -550,6 +715,7 @@ def run_post_ocr(
         # and a value the vault's values already make up is skipped
         # (covered_by_vault), so a line found whole does not undo their split.
         for pid, art in loaded.items():
+            check_time(f"detecting on the parsed text of page {pid}")
             for value, entity_type in parsed_text_values(art["parsed_text"], detectors):
                 if covered_by_vault(value, vault):
                     continue
@@ -561,6 +727,7 @@ def run_post_ocr(
         # The same, for the confidence file's one-row-per-line table, where some names
         # are only detected whole.
         for pid, art in loaded.items():
+            check_time(f"detecting on the confidence text of page {pid}")
             for value, entity_type in text_confidence_values(
                 art["text_confidence"], detectors
             ):
@@ -588,6 +755,7 @@ def run_post_ocr(
     skipped_review_images: List[str] = []
     document_changed = False
     for pid, art in loaded.items():
+        check_time(f"rewriting page {pid}")
         page = pages[pid]
         result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
         if vault.dirty:

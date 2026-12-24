@@ -192,6 +192,156 @@ def test_a_second_run_keeps_tokens_and_the_original_image(aws):
     )
 
 
+PAGE_FILES = (
+    "rawText.json",
+    "textConfidence.json",
+    "pageData.json",
+    "result.json",
+    "image.jpg",
+)
+
+
+def _page_versions(s3, prefix=f"{DOC}/pages/"):
+    listed = s3.list_object_versions(Bucket=OUTPUT, Prefix=prefix)
+    return [
+        v["Key"]
+        for v in [*listed.get("Versions", []), *listed.get("DeleteMarkers", [])]
+    ]
+
+
+def test_a_tokenizer_failure_leaves_no_page_artifact_in_the_output_bucket(
+    aws, monkeypatch
+):
+    """Page 1 is rewritten, page 2 fails its residual check: every version of every
+    page artifact goes, the untokenized ones and the tokenized ones alike."""
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"], "2": ["SSN 123-45-6789"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    import pii_tokenize.service as service
+    from pii_tokenize.ocr_artifacts import ResidualPII
+
+    real = service.tokenize_page
+
+    def fail_on_page_two(**kwargs):
+        if kwargs["page_id"] == "2":
+            raise ResidualPII("the value tokenized as [PII_SSN_0001] is still present")
+        return real(**kwargs)
+
+    monkeypatch.setattr(service, "tokenize_page", fail_on_page_two)
+    # A stale noncurrent version of an artifact, as a rerun would leave.
+    s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/pages/2/rawText.json", Body=b"{}")
+    with pytest.raises(ResidualPII):
+        run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    assert _page_versions(s3) == []
+    # The original image of page 1 is the extension's, in its restricted bucket.
+    assert s3.get_object(Bucket=RESTRICTED, Key=f"originals/{DOC}/pages/1/image.jpg")
+
+
+def test_a_failure_before_any_rewrite_removes_the_untokenized_artifacts(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    with pytest.raises(SettingsError):
+        run_post_ocr(
+            {"document": ref, "argsMap": {"image_mode": "sideways"}},
+            _clients(s3, vault),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+
+
+def test_the_tokenizer_stops_before_the_lambda_timeout_and_cleans_up(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"], "2": ["Hi Alex Jones"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    import pii_tokenize.service as service
+
+    # Time runs out once page 1 is rewritten.
+    left = iter([600_000] * 5 + [service.CLEANUP_RESERVE_MS - 1] * 50)
+    with pytest.raises(service.TokenizerOutOfTime, match="rewriting page 2"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            clients,
+            BUCKETS,
+            remaining_ms=lambda: next(left),
+        )
+    assert _page_versions(s3) == []
+
+
+def test_enough_time_left_does_not_stop_the_tokenizer(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr(
+        {"document": ref, "argsMap": {}}, clients, BUCKETS, remaining_ms=lambda: 600_000
+    )
+    assert out["pages"] == 1
+    assert sorted(_page_versions(s3)) == sorted(
+        [f"{DOC}/pages/1/{name}" for name in PAGE_FILES]
+        + [f"{DOC}/pages/1/review-image.jpg"]
+    )
+
+
+def test_cleanup_touches_only_page_artifacts_in_the_output_bucket(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    document = json.loads(
+        s3.get_object(Bucket=WORKING, Key="compressed/doc.json")["Body"].read()
+    )
+    # A page image somewhere else, and a section result beside the pages. The
+    # image the document no longer names is still under its pages, so it goes.
+    s3.put_object(Bucket=WORKING, Key="elsewhere/pages/1/image.jpg", Body=b"x")
+    document["pages"]["1"]["image_uri"] = f"s3://{WORKING}/elsewhere/pages/1/image.jpg"
+    s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/sections/1/result.json", Body=b"{}")
+    s3.put_object(
+        Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
+    )
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+    assert s3.get_object(Bucket=WORKING, Key="elsewhere/pages/1/image.jpg")
+    assert s3.get_object(Bucket=OUTPUT, Key=f"{DOC}/sections/1/result.json")
+
+
+def test_a_cleanup_failure_does_not_hide_the_tokenizer_failure(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    real_delete = s3.delete_object
+    attempted = []
+
+    def deny_raw_text(**kwargs):
+        attempted.append(kwargs["Key"])
+        if kwargs["Key"].endswith("rawText.json"):
+            raise RuntimeError("AccessDenied")
+        return real_delete(**kwargs)
+
+    monkeypatch.setattr(s3, "delete_object", deny_raw_text)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    # Every other artifact was still removed.
+    assert _page_versions(s3) == [f"{DOC}/pages/1/rawText.json"]
+    assert len(set(attempted)) == len(PAGE_FILES)
+
+
 def test_the_vault_is_saved_before_any_page_is_rewritten(aws, monkeypatch):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
