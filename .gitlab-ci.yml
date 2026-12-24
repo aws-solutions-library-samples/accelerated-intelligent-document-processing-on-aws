@@ -2485,9 +2485,9 @@ integration_marked_tests:
 # the map can grow without a new number here; the dollar cap is 500 USD, well above
 # the 2.47 USD per edge a night measured, so a full sweep is not stopped by it. That
 # leaves the script's per-review timeout and its run deadline, which fires before
-# this job's timeout, as what bounds a full sweep. The deadline is 165 minutes:
-# the 3-hour timeout less about 15 minutes of setup, which at 15 minutes a review
-# and three at a time admits 11 waves, 33 reviews;
+# this job's timeout, as what bounds a full sweep. The deadline is 225 minutes:
+# the 4-hour timeout less about 15 minutes of setup, which at 15 minutes a review
+# and three at a time admits 15 waves, 45 reviews;
 # test_the_deadline_fits_a_full_sweep_of_the_map fails when the map outgrows the
 # deadline, and test_the_sweeps_deadline_fires_before_the_jobs_timeout when the
 # deadline outgrows the timeout. A day that touches no edge runs no model. Reviews run three at a time (--concurrency 3): a renewal of the review
@@ -2497,7 +2497,7 @@ integration_marked_tests:
 edge_sweep:
   stage: ux_nightly
   interruptible: false
-  timeout: 3h
+  timeout: 4h
   allow_failure: true
   environment:
     name: edge-sweep
@@ -2553,7 +2553,7 @@ edge_sweep:
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
       --max-edges all
       --max-usd 500
-      --deadline-minutes 165
+      --deadline-minutes 225
       --concurrency 3
       --artifact-dir edge-sweep
   artifacts:

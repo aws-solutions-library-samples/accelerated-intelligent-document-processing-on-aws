@@ -359,6 +359,41 @@ brought to `v<VERSION>`:
 - Figures: `aggregate.py --figures` / `--figures-compare`; copy what you cite to
   `images/benchmark-v<VERSION>-<name>.png`.
 
+**F5 — re-measure Benchmarks by Problem Set.** `docs/benchmark-guidance/` recommends
+configurations too, so it is re-measured on the same release, or it drifts away from
+`config-guidance.md` and then contradicts it. On the reference stack:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<VERSION> MEASURED="<Month YYYY>"
+```
+
+prints the estimated spend per benchmark and runs nothing; repeat it with
+`GUIDANCE_CONFIRM=1` to run. It re-runs every measured benchmark of `benchmarks/matrices/guidance_ablations.yaml`
+(`GUIDANCE_ONLY=<IDs or page slugs>` for a subset), collects each results file, renders
+the pages, and prints a report of each **Finding** against its re-measured results
+(`benchmarks/harness/guidance_release.py`; procedure in `run-benchmarks.md`). Estimate
+its spend first (the command prints it): at 0.7.1 a full pass was estimated at about
+$2,500 at on-demand prices, most of it
+SC-13, SC-14, SC-12 and EX-01, so a budget below that runs the benchmarks whose pins are
+oldest first and the record says which were not re-run.
+
+Each Finding carries a pin (`finding_pin.py`): the release and month it was written for
+and a fingerprint of the results it rests on, shown on the page. A re-run keeps the old
+pin, so the page reads "not yet re-confirmed on the results measured on <VERSION>" until
+someone re-reads the Finding against its new numbers and runs
+`guidance_release.py confirm <ID>` (with `--verdict "<new text>"` when it no longer
+holds). Nothing fails on a moved Finding; the comparison belongs in the report:
+
+- Put the `compare` report's summary in `docs/release-validation/v<VERSION>.md`: per
+  benchmark, re-run or not, whether its Finding moved, the "measurable difference"
+  verdicts that changed (the report lists them), and whether the Finding was confirmed
+  or rewritten. Write each rewritten Finding's old and new sentence out in full.
+- Re-check the decision table under "Choosing a configuration" in
+  `docs/benchmark-guidance/index.md` against the rewritten Findings, since each row
+  repeats one and names its release.
+- Run `python3 benchmarks/harness/guidance_release.py compare` again after the
+  confirmations; no benchmark the release re-ran should still read MOVED.
+
 Skill: `run-benchmarks.md` (procedure, cross-version config compatibility, retention,
 honesty rules). Read `benchmarks/matrices/METHODOLOGY.md` before writing a number.
 
@@ -781,7 +816,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 | Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–N) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
-| Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
+| Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images; the re-measured `benchmarks/results/guidance/<ID>.json` files and `docs/benchmark-guidance/` pages with every re-run Finding confirmed or rewritten, and the `compare` summary in the release validation record (F5) | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
 
 **A tier with no deliverable row is a tier nobody will notice was skipped.** Coverage was
 absent from this list until v0.6.11 and so was never measured for any release, despite the

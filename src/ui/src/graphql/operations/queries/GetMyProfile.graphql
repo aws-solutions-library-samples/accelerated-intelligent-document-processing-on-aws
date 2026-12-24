@@ -9,5 +9,6 @@ query GetMyProfile {
     allowedTestSets
     scopeTenant
     eligibleTenants
+    configScopeDenied
   }
 }

@@ -1,79 +1,84 @@
 {
   "ablation": "EX-10",
-  "verdict": "Keep both on; they're a free safety net. Validation checks each value against the schema and records what fails; coercion converts values to the schema's types (for example \"$6.00\" to 6.0). On RealKIE invoices coercion changed no value for any model, and validation flagged only Amazon Nova 2 Lite (5 of 60 sections, each missing a required field), which it records but doesn't fix. Accuracy and cost were the same on and off for Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Amazon Nova 2 Lite.",
+  "verdict": "Keep both on; they're a cheap safety net. Validation checks each value against the schema and records what fails. Coercion converts values to the schema's types, for example \"$6.00\" to 6.0. On RealKIE invoices, accuracy was the same with them on or off for every model, and they added at most 9% to the cost (Claude Haiku 5.5: $26 against $24 per 1,000 invoices). Validation records a missing required field but doesn't fix it.",
   "runs": {
     "realkie": {
-      "Validation and coercion on \u00b7 Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261116-210412",
-        "RealKIE-FCC-Verified-20261116-210348",
-        "RealKIE-FCC-Verified-20261116-210401"
-      ],
       "Validation and coercion on \u00b7 Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261116-210325",
-        "RealKIE-FCC-Verified-20261116-210312",
-        "RealKIE-FCC-Verified-20261116-210336"
+        "RealKIE-FCC-Verified-20261224-091403",
+        "RealKIE-FCC-Verified-20261224-091357",
+        "RealKIE-FCC-Verified-20261224-091409"
+      ],
+      "Validation and coercion on \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261224-091416",
+        "RealKIE-FCC-Verified-20261224-091617",
+        "RealKIE-FCC-Verified-20261224-091623"
       ],
       "Validation and coercion on \u00b7 Claude Opus 5.5": [
-        "RealKIE-FCC-Verified-20261116-211231",
-        "RealKIE-FCC-Verified-20261116-211428",
-        "RealKIE-FCC-Verified-20261116-211453"
+        "RealKIE-FCC-Verified-20261224-091654",
+        "RealKIE-FCC-Verified-20261224-091637",
+        "RealKIE-FCC-Verified-20261224-091943"
       ],
       "Validation and coercion off \u00b7 Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261116-211742",
-        "RealKIE-FCC-Verified-20261116-212058",
-        "RealKIE-FCC-Verified-20261116-212135"
+        "RealKIE-FCC-Verified-20261224-092348",
+        "RealKIE-FCC-Verified-20261224-092603",
+        "RealKIE-FCC-Verified-20261224-092838"
       ],
       "Validation and coercion on \u00b7 Amazon Nova 2 Lite": [
-        "RealKIE-FCC-Verified-20261116-211556",
-        "RealKIE-FCC-Verified-20261116-211631",
-        "RealKIE-FCC-Verified-20261116-211617"
+        "RealKIE-FCC-Verified-20261224-092043",
+        "RealKIE-FCC-Verified-20261224-092103",
+        "RealKIE-FCC-Verified-20261224-092118"
       ],
       "Validation and coercion off \u00b7 Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261116-212145",
-        "RealKIE-FCC-Verified-20261116-212209",
-        "RealKIE-FCC-Verified-20261116-212223"
+        "RealKIE-FCC-Verified-20261224-093102",
+        "RealKIE-FCC-Verified-20261224-093201",
+        "RealKIE-FCC-Verified-20261224-093334"
       ],
       "Validation and coercion off \u00b7 Claude Opus 5.5": [
-        "RealKIE-FCC-Verified-20261116-212359",
-        "RealKIE-FCC-Verified-20261116-212503",
-        "RealKIE-FCC-Verified-20261116-212608"
+        "RealKIE-FCC-Verified-20261224-093358",
+        "RealKIE-FCC-Verified-20261224-093340",
+        "RealKIE-FCC-Verified-20261224-093516"
       ],
       "Validation and coercion off \u00b7 Amazon Nova 2 Lite": [
-        "RealKIE-FCC-Verified-20261116-212629",
-        "RealKIE-FCC-Verified-20261116-212647",
-        "RealKIE-FCC-Verified-20261116-212713"
+        "RealKIE-FCC-Verified-20261224-093558",
+        "RealKIE-FCC-Verified-20261224-093815",
+        "RealKIE-FCC-Verified-20261224-093802"
       ]
     }
   },
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:0b0d1189556e"
+  },
   "max_failed": {},
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
   "cache_isolated": [
-    "RealKIE-FCC-Verified-20261116-210312",
-    "RealKIE-FCC-Verified-20261116-210325",
-    "RealKIE-FCC-Verified-20261116-210336",
-    "RealKIE-FCC-Verified-20261116-210348",
-    "RealKIE-FCC-Verified-20261116-210401",
-    "RealKIE-FCC-Verified-20261116-210412",
-    "RealKIE-FCC-Verified-20261116-211231",
-    "RealKIE-FCC-Verified-20261116-211428",
-    "RealKIE-FCC-Verified-20261116-211453",
-    "RealKIE-FCC-Verified-20261116-211556",
-    "RealKIE-FCC-Verified-20261116-211617",
-    "RealKIE-FCC-Verified-20261116-211631",
-    "RealKIE-FCC-Verified-20261116-211742",
-    "RealKIE-FCC-Verified-20261116-212058",
-    "RealKIE-FCC-Verified-20261116-212135",
-    "RealKIE-FCC-Verified-20261116-212145",
-    "RealKIE-FCC-Verified-20261116-212209",
-    "RealKIE-FCC-Verified-20261116-212223",
-    "RealKIE-FCC-Verified-20261116-212359",
-    "RealKIE-FCC-Verified-20261116-212503",
-    "RealKIE-FCC-Verified-20261116-212608",
-    "RealKIE-FCC-Verified-20261116-212629",
-    "RealKIE-FCC-Verified-20261116-212647",
-    "RealKIE-FCC-Verified-20261116-212713"
+    "RealKIE-FCC-Verified-20261224-091357",
+    "RealKIE-FCC-Verified-20261224-091403",
+    "RealKIE-FCC-Verified-20261224-091409",
+    "RealKIE-FCC-Verified-20261224-091416",
+    "RealKIE-FCC-Verified-20261224-091617",
+    "RealKIE-FCC-Verified-20261224-091623",
+    "RealKIE-FCC-Verified-20261224-091637",
+    "RealKIE-FCC-Verified-20261224-091654",
+    "RealKIE-FCC-Verified-20261224-091943",
+    "RealKIE-FCC-Verified-20261224-092043",
+    "RealKIE-FCC-Verified-20261224-092103",
+    "RealKIE-FCC-Verified-20261224-092118",
+    "RealKIE-FCC-Verified-20261224-092348",
+    "RealKIE-FCC-Verified-20261224-092603",
+    "RealKIE-FCC-Verified-20261224-092838",
+    "RealKIE-FCC-Verified-20261224-093102",
+    "RealKIE-FCC-Verified-20261224-093201",
+    "RealKIE-FCC-Verified-20261224-093334",
+    "RealKIE-FCC-Verified-20261224-093340",
+    "RealKIE-FCC-Verified-20261224-093358",
+    "RealKIE-FCC-Verified-20261224-093516",
+    "RealKIE-FCC-Verified-20261224-093558",
+    "RealKIE-FCC-Verified-20261224-093802",
+    "RealKIE-FCC-Verified-20261224-093815"
   ]
 }

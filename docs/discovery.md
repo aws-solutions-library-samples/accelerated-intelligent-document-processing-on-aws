@@ -533,6 +533,10 @@ A noise document is a sample no discovered class covers. Add another document of
 
 A cluster's agent keeps every document image it views in its conversation, including a second view of the same document, and sends all of them again with each request. Each request is held under the image-size budget that applies to every Amazon Bedrock request the solution sends (25,000,000 bytes of base64-encoded images): when a request is over it, the images sent with that request are re-encoded at lower JPEG quality, then at a smaller size, in a fixed number of steps. If the last step still does not fit, the request is not sent and that cluster fails with an error naming the byte budget. A model with a larger context window does not help, because Bedrock limits a request's size separately from its token count. `max_sample_size` limits how many different documents the agent views, not how often it views one again: lowering it helps when the documents' images are large, and when the error reports many more images than `max_sample_size`, the agent was viewing the same documents repeatedly and running discovery again may succeed.
 
+#### Measured output quality
+
+[Discovery output quality](benchmarking/index.md#discovery-output-quality) on the Benchmarking Guide runs multi-document discovery on a collection of 11 known classes and scores the clusters, class names and schemas it proposes. Review every proposed class and schema before you use it.
+
 #### Web UI
 
 The Web UI includes a **Multi-Doc Discovery** tab in the Discovery panel. This tab allows you to:

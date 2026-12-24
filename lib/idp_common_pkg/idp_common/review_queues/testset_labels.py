@@ -156,30 +156,160 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+#: The most row comparisons a list alignment makes (rows left after the unchanged
+#: head and tail are set aside, before times after). Beyond it the remaining rows
+#: are paired by position, so an edit history entry costs bounded time.
+MAX_ALIGNMENT_CELLS = 250_000
+
+_ABSENT = object()
+
+
 def field_diffs(previous: Optional[dict], saved: dict) -> dict:
     """Field path → ``{originalValue, newValue}`` for every value a review changed.
 
-    Uses the same flattening as the confidence curve, so "changed" means the same
-    thing to the audit trail and to the calibration signal.
+    Paths are the confidence curve's (``flatten_values``), so "changed" names the
+    same fields to the audit trail and to the calibration signal. Lists are
+    compared by row rather than by position (:func:`_aligned_rows`): a row removed
+    or added is **one** change at the row's path, carrying the whole row, and only
+    the rows paired with a differing row are diffed value by value. Compared by
+    position, removing one row recorded every value of every later row as changed.
     """
     if not previous:
         return {}
+    diffs: dict = {}
     try:
-        from idp_common.evaluation.curve_store import flatten_values
+        from idp_common.evaluation.curve_store import (
+            field_child_path,
+            flatten_values,
+            list_child_path,
+        )
 
-        before = flatten_values(previous.get("inference_result") or {})
-        after = flatten_values(saved.get("inference_result") or {})
+        _diff_into(
+            diffs,
+            previous.get("inference_result") or {},
+            saved.get("inference_result") or {},
+            "",
+            (flatten_values, field_child_path, list_child_path),
+        )
     except Exception as e:  # noqa: BLE001 — provenance must not fail the save
         logger.warning(f"Could not diff review changes: {e}")
         return {}
-
-    diffs = {}
-    for path in set(before) | set(after):
-        original = before.get(path)
-        new = after.get(path)
-        if original != new:
-            diffs[path] = {"originalValue": original, "newValue": new}
     return diffs
+
+
+def _record(diffs: dict, path: str, original: Any, new: Any) -> None:
+    """One change. A path already recorded (a row removed and another added at the
+    same index, from two different gaps) becomes the replacement it is: each side
+    keeps the value one of the two records carried."""
+    if path in diffs:
+        entry = diffs[path]
+        if entry["originalValue"] is None:
+            entry["originalValue"] = original
+        if new is not None:
+            entry["newValue"] = new
+        return
+    diffs[path] = {"originalValue": original, "newValue": new}
+
+
+def _diff_into(diffs: dict, before: Any, after: Any, path: str, paths: tuple) -> None:
+    flatten_values, field_child_path, list_child_path = paths
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in [*before, *(k for k in after if k not in before)]:
+            _diff_into(
+                diffs,
+                before.get(key, _ABSENT),
+                after.get(key, _ABSENT),
+                field_child_path(path, key),
+                paths,
+            )
+        return
+    if isinstance(before, list) and isinstance(after, list) and path:
+        for b_index, a_index in _aligned_rows(before, after):
+            if b_index is None:
+                _record(diffs, list_child_path(path, a_index), None, after[a_index])
+            elif a_index is None:
+                _record(diffs, list_child_path(path, b_index), before[b_index], None)
+            else:
+                _diff_into(
+                    diffs,
+                    before[b_index],
+                    after[a_index],
+                    list_child_path(path, a_index),
+                    paths,
+                )
+        return
+    # Anything else (scalars, a value only one side has, a type change): the
+    # scalar leaves on each side, by path, as the curve flattens them.
+    old = {} if before is _ABSENT else flatten_values(before, path)
+    new = {} if after is _ABSENT else flatten_values(after, path)
+    for leaf in [*old, *(p for p in new if p not in old)]:
+        if old.get(leaf) != new.get(leaf):
+            _record(diffs, leaf, old.get(leaf), new.get(leaf))
+
+
+def _row_identity(row: Any) -> str:
+    return json.dumps(row, sort_keys=True, default=str)
+
+
+def _aligned_rows(before: list, after: list) -> list:
+    """``(before index, after index)`` for each row that differs between two lists.
+
+    An unchanged row is matched with its copy on the other side and left out; a
+    pair with ``None`` on one side is a row removed or added; a pair of two indices
+    is a row that changed in place. Rows are matched on their content: the
+    unchanged head and tail first, then a longest common subsequence of the rest,
+    and the rows between two matches are paired by position, the surplus on the
+    longer side being removed or added. Beyond :data:`MAX_ALIGNMENT_CELLS` the
+    middle is paired by position alone.
+    """
+    ids_b = [_row_identity(r) for r in before]
+    ids_a = [_row_identity(r) for r in after]
+    n, m = len(ids_b), len(ids_a)
+    head = 0
+    while head < n and head < m and ids_b[head] == ids_a[head]:
+        head += 1
+    tail = 0
+    while (
+        tail < n - head
+        and tail < m - head
+        and ids_b[n - 1 - tail] == ids_a[m - 1 - tail]
+    ):
+        tail += 1
+    mid_b = list(range(head, n - tail))
+    mid_a = list(range(head, m - tail))
+
+    matches: list = []
+    if mid_b and mid_a and len(mid_b) * len(mid_a) <= MAX_ALIGNMENT_CELLS:
+        rows, cols = len(mid_b), len(mid_a)
+        table = [[0] * (cols + 1) for _ in range(rows + 1)]
+        for i in range(rows - 1, -1, -1):
+            for j in range(cols - 1, -1, -1):
+                if ids_b[mid_b[i]] == ids_a[mid_a[j]]:
+                    table[i][j] = table[i + 1][j + 1] + 1
+                else:
+                    table[i][j] = max(table[i + 1][j], table[i][j + 1])
+        i = j = 0
+        while i < rows and j < cols:
+            if ids_b[mid_b[i]] == ids_a[mid_a[j]]:
+                matches.append((mid_b[i], mid_a[j]))
+                i += 1
+                j += 1
+            elif table[i + 1][j] >= table[i][j + 1]:
+                i += 1
+            else:
+                j += 1
+
+    out: list = []
+    prev_b, prev_a = head - 1, head - 1
+    for b_match, a_match in [*matches, (n - tail, m - tail)]:
+        gap_b = list(range(prev_b + 1, b_match))
+        gap_a = list(range(prev_a + 1, a_match))
+        paired = min(len(gap_b), len(gap_a))
+        out.extend(zip(gap_b[:paired], gap_a[:paired]))
+        out.extend((b, None) for b in gap_b[paired:])
+        out.extend((None, a) for a in gap_a[paired:])
+        prev_b, prev_a = b_match, a_match
+    return out
 
 
 def append_edit_history(

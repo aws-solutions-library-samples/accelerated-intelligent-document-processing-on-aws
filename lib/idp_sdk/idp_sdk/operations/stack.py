@@ -1001,6 +1001,18 @@ class StackOperation:
         resources = self._client._get_stack_resources(stack_name)
         return StackResources(**resources)
 
+    def section_vector_index(self, stack_name: Optional[str] = None) -> Optional[str]:
+        """The stack's section vector index ARN (#2176), or None when it has none.
+
+        Read from the resources, or, for a host resolved through its Parameter
+        Store contract (which does not carry it), from the stack's outputs.
+        """
+        from idp_sdk.operations.document import _section_vector_index
+
+        name = self._client._require_stack(stack_name)
+        resources = self._client._get_stack_resources(stack_name)
+        return _section_vector_index(resources, name, self._client._region)
+
     def exists(
         self,
         stack_name: Optional[str] = None,
