@@ -281,3 +281,13 @@ describe('row keys the merge would not read (#2857)', () => {
     expect(validateWith(cls({}, { history: { ...row(), 'x-aws-idp-row-key': 'award_number' } })).valid).toBe(true);
   });
 });
+
+describe('row key on rows that are not objects (#2857)', () => {
+  it('blocks Save, as the backend refuses it', () => {
+    const { result } = renderHook(() => useSchemaValidation());
+    const c = cls({}, { tags: { type: 'array', items: { type: 'string' }, 'x-aws-idp-row-key': 'x' } });
+    const res = result.current.validateSchema(c, []);
+    expect(res.valid).toBe(false);
+    expect(res.errors[0].message).toContain('not objects');
+  });
+});

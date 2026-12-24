@@ -108,6 +108,7 @@ const rowKeyMessages = defineMessages<{
   notFieldNames: { readonly field: string };
   unknownFields: { readonly field: string; readonly fields: string; readonly available: string };
   nested: { readonly field: string };
+  notObjects: { readonly field: string };
   multiInstance: NoMessageValues;
 }>({
   nested: {
@@ -116,6 +117,12 @@ const rowKeyMessages = defineMessages<{
       'A row key is set inside "{field}". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.',
     description:
       'Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name.',
+  },
+  notObjects: {
+    id: 'schemaBuilder.rowKey.validation.notObjects',
+    defaultMessage: 'Row key is set on "{field}", whose rows are not objects with fields. Remove the row key or make each row an object.',
+    description:
+      'Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name.',
   },
   multiInstance: {
     id: 'schemaBuilder.rowKey.validation.multiInstance',
@@ -150,14 +157,22 @@ const english = (): IntlShape => {
   return englishIntl;
 };
 
-/** Item field names of a list, through a local `$ref` or a designer class reference; null when unknown. */
-const rowFields = (spec: Record<string, unknown>, defsRoot: Record<string, unknown>, classes: readonly unknown[]): string[] | null => {
+/**
+ * Item field names of a list, through a local `$ref` or a designer class reference.
+ * `'not-objects'` when the rows are resolved and are not objects with fields, which
+ * the backend refuses; `null` only for a `$ref` the editor cannot resolve here.
+ */
+const rowFields = (
+  spec: Record<string, unknown>,
+  defsRoot: Record<string, unknown>,
+  classes: readonly unknown[],
+): string[] | 'not-objects' | null => {
   const items = spec.items;
-  if (!items || typeof items !== 'object') return null;
+  if (!items || typeof items !== 'object') return 'not-objects';
   const resolved = derefLocal(items, defsRoot);
   if (resolved.properties && typeof resolved.properties === 'object') return Object.keys(resolved.properties as object);
   const ref = (items as Record<string, unknown>).$ref;
-  if (typeof ref !== 'string') return null;
+  if (typeof ref !== 'string') return 'not-objects';
   const name = ref.replace('#/$defs/', '');
   const target = classes.find((c) => c && typeof c === 'object' && (c as Record<string, unknown>).name === name);
   if (!target) return null;
@@ -205,6 +220,10 @@ const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[],
     }
     const available = rowFields(spec, defsRoot, classes);
     if (available === null) continue;
+    if (available === 'not-objects') {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notObjects, { field }) });
+      continue;
+    }
     const unknown = (names as string[]).filter((n) => !available.includes(n));
     if (unknown.length > 0) {
       errors.push({

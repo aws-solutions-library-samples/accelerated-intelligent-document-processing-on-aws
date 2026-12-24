@@ -15899,6 +15899,10 @@
     "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
     "sourceHash": "d0f5c510e0bfc6f5"
   },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "La clé de ligne est définie sur « {field} », dont les lignes ne sont pas des objets avec des champs. Retirez la clé de ligne ou faites de chaque ligne un objet.",
+    "sourceHash": "dccea071f9031c14"
+  },
   "schemaBuilder.rowKey.validation.unknownFields": {
     "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
     "sourceHash": "b9f19fdae68c7555"

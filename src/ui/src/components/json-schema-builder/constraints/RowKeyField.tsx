@@ -86,9 +86,10 @@ interface RowKeyFieldProps {
  */
 const RowKeyField = ({ attribute, availableClasses, onUpdate }: RowKeyFieldProps): React.JSX.Element | null => {
   const intl = useIntl();
-  if (attribute.type !== 'array') return null;
-  const fields = rowFieldNames(attribute, availableClasses);
   const selected = storedRowKey(attribute);
+  // Shown for a list, and for any attribute still carrying a key, so it can be removed.
+  if (attribute.type !== 'array' && selected.length === 0) return null;
+  const fields = attribute.type === 'array' ? rowFieldNames(attribute, availableClasses) : [];
   if (fields.length === 0 && selected.length === 0) return null;
   const unknown = selected.filter((f) => !fields.includes(f));
   return (

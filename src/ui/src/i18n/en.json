@@ -15899,6 +15899,10 @@
     "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
     "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
   },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "defaultMessage": "Row key is set on \"{field}\", whose rows are not objects with fields. Remove the row key or make each row an object.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name."
+  },
   "schemaBuilder.rowKey.validation.unknownFields": {
     "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
     "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
