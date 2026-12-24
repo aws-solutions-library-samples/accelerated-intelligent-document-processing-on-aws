@@ -730,6 +730,51 @@ def test_an_unlisted_stage_property_fails(vendored):
         _translate(t, vendored)
 
 
+# ------------------------------------------------------------ HTTP API stage
+@pytest.mark.parametrize(
+    "getatt", [{"Fn::GetAtt": ["Logs", "Arn"]}, {"Fn::GetAtt": "Logs.Arn"}]
+)
+def test_an_http_api_stage_carries_its_access_log_settings(vendored, getatt):
+    """An HTTP API stage's ``AccessLogSettings`` becomes the provider's
+    ``access_log_settings`` block, naming the log group's bare ARN as a REST
+    stage's destination does; a destination that is not a log group's ARN is
+    left as written."""
+    firehose = "arn:aws:firehose:us-east-1:111122223333:deliverystream/x"
+    t = {
+        "Resources": {
+            "Logs": {"Type": "AWS::Logs::LogGroup", "Properties": {}},
+            "Stage": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "$default",
+                    "AccessLogSettings": {
+                        "DestinationArn": getatt,
+                        "Format": '{"requestId":"$context.requestId"}',
+                    },
+                },
+            },
+            "Other": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "other",
+                    "AccessLogSettings": {"DestinationArn": firehose, "Format": "{}"},
+                },
+            },
+        }
+    }
+    _, main = _translate(t, vendored)
+    stage = _lines(_block(main, 'resource "aws_apigatewayv2_stage" "stage"'))
+    assert {
+        "access_log_settings {",
+        "destination_arn = aws_cloudwatch_log_group.logs.arn",
+        'format = "{\\"requestId\\":\\"$context.requestId\\"}"',
+    } <= stage, stage
+    other = _block(main, 'resource "aws_apigatewayv2_stage" "other"')
+    assert f'destination_arn = "{firehose}"' in other, other
+
+
 # -------------------------------------------------------------------- registry
 def test_every_apigateway_type_is_mapped_and_declares_adoption(vendored):
     from idp_tf import aws_mappers_apigw

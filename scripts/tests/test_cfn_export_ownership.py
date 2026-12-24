@@ -171,6 +171,7 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
         "InputBucketName",
         "InstalledFeaturesTableArn",
         "InstalledFeaturesTableName",
+        "LoggingBucketName",
         "OutputBucketName",
         "RegisterFeatureFunctionArn",
         "RegisterFeatureHooksFunctionArn",

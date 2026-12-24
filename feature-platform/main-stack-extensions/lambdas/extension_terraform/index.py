@@ -68,6 +68,9 @@ _RUNNER_ENABLED = os.environ.get("RUNNER_ENABLED", "false") == "true"
 _RUNS_TABLE = os.environ.get("RUNS_TABLE", "")
 _STATE_BUCKET = os.environ.get("STATE_BUCKET", "")
 _STATE_KMS_KEY_ARN = os.environ.get("STATE_KMS_KEY_ARN", "")
+# The host value LoggingBucketName: where a module's custom-resource bridge bucket
+# logs its access.
+_LOGGING_BUCKET_NAME = os.environ.get("LOGGING_BUCKET_NAME", "")
 _RUNNER_CLUSTER = os.environ.get("RUNNER_CLUSTER", "")
 _RUNNER_TASK_DEFINITION = os.environ.get("RUNNER_TASK_DEFINITION", "")
 _RUNNER_LOG_GROUP = os.environ.get("RUNNER_LOG_GROUP", "")
@@ -537,6 +540,7 @@ def get_configuration(args: Dict[str, Any]) -> Dict[str, Any]:
         # the runner share one state per extension.
         runner_state_bucket=_STATE_BUCKET if _RUNNER_ENABLED else None,
         runner_state_kms_key_id=_STATE_KMS_KEY_ARN or None,
+        access_log_bucket=_LOGGING_BUCKET_NAME or None,
     )
     active = None
     if _RUNNER_ENABLED:

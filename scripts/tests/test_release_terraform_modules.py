@@ -189,3 +189,31 @@ def test_the_artifact_verification_includes_the_module_check(monkeypatch, releas
     monkeypatch.setattr(release, "fetch", fetch)
 
     assert release.verify_artifacts("1.2.3") == ["no headless module"]
+
+
+def test_the_dry_run_names_every_artifact_check(release, monkeypatch):
+    """``make release DRY_RUN=1`` prints one line per check the verification
+    makes, and the verification makes exactly the checks the dry run names."""
+    called = []
+    for _, name in release.ARTIFACT_CHECKS:
+        assert callable(getattr(release, name)), name
+        monkeypatch.setattr(
+            release, name, lambda version, name=name: called.append(name) or []
+        )
+    assert release.verify_artifacts("9.9.9") == []
+    assert called == [name for _, name in release.ARTIFACT_CHECKS]
+    assert set(called) >= {
+        "template_problems",
+        "images_manifest_problems",
+        "terraform_module_problems",
+    }
+
+    lines = release.dry_run_verify_lines()
+    assert len(lines) == len(release.ARTIFACT_CHECKS)
+    text = " ".join(lines)
+    for needle in ("images.json", "Terraform module", "latest pointer"):
+        assert needle in text, text
+
+    source = (REPO_ROOT / "scripts" / "release.py").read_text()
+    # The dry run prints those lines rather than a sentence of its own.
+    assert "for line in dry_run_verify_lines():" in source
