@@ -1204,6 +1204,14 @@ twice, as two principals, both on
   console, or else the identity itself. This applies to an install from the web
   UI's **Install** and **Update** links too, which open the console as the
   signed-in identity.
+- The same principal, the one that creates the extension's resources (or the
+  identity running `--terraform`), turns on its HTTP API stage's access log, and
+  API Gateway documents the CloudWatch Logs delivery actions that needs:
+  `logs:CreateLogDelivery`, `logs:GetLogDelivery`, `logs:UpdateLogDelivery`,
+  `logs:DeleteLogDelivery`, `logs:ListLogDeliveries`, `logs:PutResourcePolicy`,
+  `logs:DescribeResourcePolicies` and `logs:DescribeLogGroups`, none of which takes
+  a resource ARN. The example service role holds `logs:*`, and the host's extension
+  Terraform runner holds them.
 
 The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
 and the `PassRolePolicy` its stack creates for deploying identities grants the
