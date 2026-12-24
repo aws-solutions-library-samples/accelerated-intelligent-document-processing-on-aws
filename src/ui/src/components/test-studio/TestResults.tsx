@@ -40,6 +40,7 @@ import useAppContext from '../../contexts/app';
 import { formatConfigVersionLink } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
+import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
 import OmittedDetailNotice from './OmittedDetailNotice';
 import RunConfigExportAlert from './RunConfigExportAlert';
@@ -957,8 +958,8 @@ interface ComprehensiveBreakdownProps {
 
 const ComprehensiveBreakdown = ({
   costBreakdown,
-  accuracyBreakdown,
-  splitClassificationMetrics,
+  accuracyBreakdown: reportedAccuracyBreakdown,
+  splitClassificationMetrics: reportedSplitMetrics,
   gradedPacketMetrics,
   fieldMetrics,
   averageWeightedScore,
@@ -967,6 +968,11 @@ const ComprehensiveBreakdown = ({
   const { formatFixed, formatNumber, formatPercent, locale } = useFormatters();
   const intl = useIntl();
   const notAvailable = intl.formatMessage(messages.notAvailable);
+  // A run that scored nothing reports these metrics as nulls, which are not
+  // shown as a table of zeros (see metricValue.ts).
+  const accuracyBreakdown = withMeasuredValues(reportedAccuracyBreakdown);
+  const splitClassificationMetrics = withMeasuredValues(reportedSplitMetrics, isSplitRateKey);
+  const fixed3 = (value: number): string => formatFixed(value, 3);
   const hasGradedPacketMetrics = !!gradedPacketMetrics?.mean && Object.keys(gradedPacketMetrics.mean).length > 0;
 
   if (!costBreakdown && !accuracyBreakdown && !splitClassificationMetrics && !hasGradedPacketMetrics && !fieldMetrics) {
@@ -1008,10 +1014,7 @@ const ComprehensiveBreakdown = ({
                           <MetricInfo metric="Page Level Accuracy" />
                         </>
                       ),
-                      value:
-                        typeof splitClassificationMetrics.page_level_accuracy === 'number'
-                          ? formatFixed(splitClassificationMetrics.page_level_accuracy, 3)
-                          : splitClassificationMetrics.page_level_accuracy?.toString() || '0',
+                      value: metricText(splitClassificationMetrics.page_level_accuracy, fixed3, intl),
                     });
                   }
 
@@ -1023,10 +1026,7 @@ const ComprehensiveBreakdown = ({
                           <MetricInfo metric="Split Accuracy With Order" />
                         </>
                       ),
-                      value:
-                        typeof splitClassificationMetrics.split_accuracy_with_order === 'number'
-                          ? formatFixed(splitClassificationMetrics.split_accuracy_with_order, 3)
-                          : splitClassificationMetrics.split_accuracy_with_order?.toString() || '0',
+                      value: metricText(splitClassificationMetrics.split_accuracy_with_order, fixed3, intl),
                     });
                   }
                 }
@@ -1078,7 +1078,7 @@ const ComprehensiveBreakdown = ({
                                 {metricKey && <MetricInfo metric={metricKey} />}
                               </>
                             ),
-                            value: formatFixed(value !== null && value !== undefined ? value : 0, 3),
+                            value: metricText(value, fixed3, intl),
                           };
                         })
                       : []),
@@ -1215,7 +1215,7 @@ const ComprehensiveBreakdown = ({
                                 <FormattedMessage {...messages.rowGradedMetric} values={{ group: metricGroup, name: displayName }} />
                               </>
                             ),
-                            value: typeof value === 'number' ? formatFixed(value, 3) : String(value ?? '0'),
+                            value: metricText(value, fixed3, intl),
                           };
                         })
                       : []),
@@ -1238,12 +1238,11 @@ const ComprehensiveBreakdown = ({
                                   {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                 </>
                               ),
-                              value:
-                                typeof value === 'number' && key.includes('accuracy')
-                                  ? formatFixed(value, 3)
-                                  : value !== null && value !== undefined
-                                    ? value.toString()
-                                    : '0',
+                              value: isSplitRateKey(key)
+                                ? metricText(value, fixed3, intl)
+                                : value !== null && value !== undefined
+                                  ? String(value)
+                                  : '0',
                             };
                           })
                       : []),

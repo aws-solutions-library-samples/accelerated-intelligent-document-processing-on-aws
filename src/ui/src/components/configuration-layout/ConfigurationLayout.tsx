@@ -1263,6 +1263,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
       ? intl.formatMessage(pageMessages.stackManagedDisabledReason)
       : undefined;
 
+  // `default` and the stack-managed profiles cannot be saved here, so their settings are
+  // shown read-only rather than as controls that respond and then cannot be kept; the
+  // read-only alert above the form says why and offers Save as Profile.
+  const canEditProfile = canWrite && !(currentVersionName === 'default' || currentVersion?.managed === true);
+
   // Initialize form values from merged config
   useEffect(() => {
     if (mergedConfig) {
@@ -3061,8 +3066,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   defaultConfig={defaultConfig}
                   mergedConfig={mergedConfig}
                   isCustomized={isCustomized}
-                  onResetToDefault={!canWrite || currentVersionName === 'default' ? null : resetToDefault}
-                  onChange={canWrite ? handleFormChange : undefined}
+                  onResetToDefault={canEditProfile ? resetToDefault : null}
+                  onChange={canEditProfile ? handleFormChange : undefined}
+                  readOnly={!canEditProfile}
                   extractionSchema={extractionSchema}
                   currentVersionName={currentVersionName}
                   activeTabId={configBuilderActiveTab}
@@ -3070,7 +3076,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   showRuleSchema
                   showRoutingTab
                   routing={formValues.routing}
-                  routingReadOnly={!isAdmin}
+                  routingReadOnly={!isAdmin || !canEditProfile}
                   classes={formValues.classes}
                   policyClasses={formValues.policy_classes}
                   routingServerError={routingServerError}
@@ -3167,7 +3173,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                 height="70vh"
                 defaultLanguage="json"
                 value={jsonContent}
-                onChange={canWrite ? handleJsonEditorChange : undefined}
+                onChange={canEditProfile ? handleJsonEditorChange : undefined}
                 onMount={handleEditorDidMount}
                 options={{
                   minimap: { enabled: false },
@@ -3179,7 +3185,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   lineNumbers: 'on',
                   renderLineHighlight: 'all',
                   tabSize: 2,
-                  readOnly: !canWrite,
+                  readOnly: !canEditProfile,
                 }}
               />
             )}
@@ -3190,7 +3196,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   height="70vh"
                   defaultLanguage="yaml"
                   value={yamlContent}
-                  onChange={canWrite ? handleYamlEditorChange : undefined}
+                  onChange={canEditProfile ? handleYamlEditorChange : undefined}
                   onMount={handleEditorDidMount}
                   options={{
                     minimap: { enabled: false },
@@ -3202,7 +3208,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     lineNumbers: 'on',
                     renderLineHighlight: 'all',
                     tabSize: 2,
-                    readOnly: !canWrite,
+                    readOnly: !canEditProfile,
                   }}
                 />
               </Box>

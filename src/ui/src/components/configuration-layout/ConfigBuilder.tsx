@@ -955,6 +955,12 @@ interface ConfigBuilderProps {
   policyClasses?: unknown;
   /** What the server refused about the routing table on the last save. */
   routingServerError?: string | null;
+  /**
+   * Show the settings without letting them change: every input of the Processing Settings tab
+   * is read-only, and the list buttons and Restore default are not offered. For a profile
+   * that cannot be saved (`default` and the stack-managed profiles), whose page says why.
+   */
+  readOnly?: boolean;
 }
 
 const ConfigBuilder = ({
@@ -986,6 +992,7 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
+  readOnly = false,
 }: ConfigBuilderProps): React.JSX.Element => {
   const intl = useIntl();
   // The schema's labels, help text and option names in the UI's language (issue #3061).
@@ -1193,6 +1200,7 @@ const ConfigBuilder = ({
   };
 
   const updateValue = (path: string, value: unknown): void => {
+    if (readOnly) return;
     // Don't create properties for empty/meaningless values, BUT preserve empty arrays
     // as they represent intentional user deletions of list items
     // IMPORTANT: Don't filter out boolean false values - they are meaningful!
@@ -1753,6 +1761,7 @@ const ConfigBuilder = ({
                           updateValue(path, newValues);
                         }}
                         ariaLabel={intl.formatMessage(messages.removeItem)}
+                        disabled={readOnly}
                       />
 
                       <ExtBox
@@ -2022,6 +2031,7 @@ const ConfigBuilder = ({
             </ExtBox>
             <Button
               iconName="add-plus"
+              disabled={readOnly}
               onClick={() => {
                 setActiveAddModal(path);
                 setNewItemName('');
@@ -2120,9 +2130,10 @@ const ConfigBuilder = ({
     // saved customization (isFieldCustomized, the same signal that paints the yellow
     // "modified" highlight, so the button always accompanies it). We require only a
     // known defaultConfig to revert to; handleRestoreDefault falls back to reverting
-    // the form value directly when onResetToDefault isn't wired (e.g. read-only or the
-    // 'default' version), so the control no longer silently disappears there.
-    const showRestoreDefault = (isFormValueDifferentFromDefault || isFieldCustomized) && !!defaultConfig;
+    // the form value directly when onResetToDefault isn't wired. It is not offered at
+    // all on a profile that cannot be saved (`readOnly`), where a restored value could
+    // not be kept.
+    const showRestoreDefault = !readOnly && (isFormValueDifferentFromDefault || isFieldCustomized) && !!defaultConfig;
 
     // Check if this is a 'name' field inside an array item by looking for array indices in path
     const isNameInArray =
@@ -2184,6 +2195,7 @@ const ConfigBuilder = ({
           onChange={({ detail }) => updateValue(path, detail.selectedOption.value)}
           options={choices.map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
           disabled={hookDisabled}
+          readOnly={readOnly}
         />
       );
     } else if (
@@ -2216,6 +2228,7 @@ const ConfigBuilder = ({
             rows={isPromptField ? 8 : 3}
             className="expandable-textarea"
             disabled={hookDisabled}
+            readOnly={readOnly}
           />
           {isPromptField && (
             <Box textAlign="right">
@@ -2242,7 +2255,12 @@ const ConfigBuilder = ({
       // but a profile that already has it on can still turn it off.
       const toggleRefused = hookDisabled || (isRejectedValue(hookRule, !displayValue) && !isRejectedValue(hookRule, !!displayValue));
       const toggle = (
-        <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} disabled={toggleRefused} />
+        <Toggle
+          checked={!!displayValue}
+          onChange={({ detail }) => updateValue(path, detail.checked)}
+          disabled={toggleRefused}
+          readOnly={readOnly}
+        />
       );
       input = useBdaChanged ? (
         <SpaceBetween size="xs">
@@ -2273,6 +2291,7 @@ const ConfigBuilder = ({
           }}
           placeholder={undefined}
           disabled={hookDisabled}
+          readOnly={readOnly}
         />
       );
     }
@@ -2467,6 +2486,7 @@ const ConfigBuilder = ({
                       onChange={({ detail }) => onDescriptionChange?.(detail.value)}
                       placeholder={intl.formatMessage(messages.profileDescriptionPlaceholder)}
                       invalid={!!versionDescription && versionDescription.length > 200}
+                      readOnly={readOnly}
                     />
                   </FormField>
 
@@ -2647,6 +2667,7 @@ const ConfigBuilder = ({
             })()}
             onChange={({ detail }) => updateValue(expandEditor.path, detail.value)}
             rows={28}
+            readOnly={readOnly}
           />
         )}
       </Modal>
