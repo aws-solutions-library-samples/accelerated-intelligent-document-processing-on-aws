@@ -9088,8 +9088,8 @@
     "sourceHash": "5d591a71e0b09235"
   },
   "featurePage.cloudformation.cliDescription": {
-    "message": "La même action avec idp-feature-cli, toutes les valeurs remplies. Exécutez-la avec des identifiants AWS de ce compte qui permettent de créer l’extension, y compris ses rôles IAM.",
-    "sourceHash": "869c0cdf1367916d"
+    "message": "La même action avec idp-feature-cli, avec toutes les valeurs que cet hôte connaît. Exécutez-la avec des identifiants AWS de ce compte qui permettent de créer l’extension, y compris ses rôles IAM. Si le modèle de l’extension a un paramètre sans valeur par défaut, ajoutez-le avec --parameters Name=value, sinon CloudFormation refuse de créer la pile.",
+    "sourceHash": "0cc3bdca088119cb"
   },
   "featurePage.cloudformation.cliHeader": {
     "message": "Depuis un terminal",

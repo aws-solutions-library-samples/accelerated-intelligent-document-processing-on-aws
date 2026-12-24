@@ -9088,8 +9088,8 @@
     "description": "Title of the edit page's help panel."
   },
   "featurePage.cloudformation.cliDescription": {
-    "defaultMessage": "The same action with idp-feature-cli, with every value filled in. Run it with AWS credentials for this account that may create the extension, IAM roles included.",
-    "description": "Description of the command section of the CloudFormation install dialog. idp-feature-cli is the name of a command and stays as it is."
+    "defaultMessage": "The same action with idp-feature-cli, with every value this host knows filled in. Run it with AWS credentials for this account that may create the extension, IAM roles included. If the extension template has a parameter with no default, add it with --parameters Name=value, or CloudFormation refuses to create the stack.",
+    "description": "Description of the command section of the CloudFormation install dialog. idp-feature-cli is the name of a command and --parameters Name=value is the option it takes; both stay as they are."
   },
   "featurePage.cloudformation.cliHeader": {
     "defaultMessage": "From a terminal",

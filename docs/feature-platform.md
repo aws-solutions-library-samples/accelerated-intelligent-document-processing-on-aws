@@ -951,7 +951,10 @@ confirm a run, or run the console's or the command's action yourself.
 Every value of the command is filled in by the host (the template URL, the host's
 name, the Region, the stack name or the Terraform directory and state location), so
 it can be pasted as it is. What the host cannot know is said in text beside it, never
-as a placeholder inside it. On a CloudFormation host an extension is uninstalled by
+as a placeholder inside it. The host does not read the extension template's own
+parameters, so a parameter with no default is not in the CloudFormation command: the
+dialog says to add it with `--parameters Name=value`, without which CloudFormation
+refuses to create the stack. On a CloudFormation host an extension is uninstalled by
 deleting its stack in the CloudFormation console; the page offers no uninstall there.
 
 ### Extensions on a Terraform host
