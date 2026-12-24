@@ -25,10 +25,11 @@ import { CodeBlock } from './ExtensionTerraformModal';
 export type ExtensionCloudFormationAction = 'install' | 'update';
 
 type NamedActionValues = { readonly action: ExtensionCloudFormationAction; readonly name: string };
+type IntroValues = NamedActionValues & { readonly cli: 'yes' | 'no' };
 
 const messages = defineMessages<{
   title: NamedActionValues;
-  intro: NamedActionValues;
+  intro: IntroValues;
   consoleHeader: NoMessageValues;
   consoleDescription: NoMessageValues;
   consoleButton: { readonly action: ExtensionCloudFormationAction };
@@ -46,9 +47,9 @@ const messages = defineMessages<{
   intro: {
     id: 'featurePage.cloudformation.intro',
     defaultMessage:
-      '{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension registers itself with this UI once its stack is deployed, typically within a few minutes.',
+      '{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} {cli, select, yes {Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension} other {Do it in the CloudFormation console. The extension}} registers itself with this UI once its stack is deployed, typically within a few minutes.',
     description:
-      'Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name.',
+      'Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name; {cli} is yes when the dialog also shows a command for a terminal, and no when it offers the console only.',
   },
   consoleHeader: {
     id: 'featurePage.cloudformation.consoleHeader',
@@ -122,7 +123,7 @@ const ExtensionCloudFormationModal = ({
     >
       <SpaceBetween size="l">
         <Box>
-          <FormattedMessage {...messages.intro} values={{ action, name }} />
+          <FormattedMessage {...messages.intro} values={{ action, name, cli: launch.cliCommand ? 'yes' : 'no' }} />
         </Box>
         <Container
           data-testid="cloudformation-console"

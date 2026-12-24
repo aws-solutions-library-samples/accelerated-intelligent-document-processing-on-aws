@@ -140,8 +140,9 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // Install and Update open one dialog per host type. A Terraform host has no
   // stack to create (its launchUrl is empty and must not be opened): its dialog
   // shows the Terraform configuration, the command and, with the runner, a run in
-  // this account. A CloudFormation host's dialog offers the console and the
-  // command. Update is the same launch URL: the resolver keeps the stack name, so
+  // this account. A CloudFormation host's dialog offers the console and, when the
+  // host sends one, the command; the buttons say they open a dialog, so it always
+  // opens one. Update is the same launch URL: the resolver keeps the stack name, so
   // the console performs an Update Stack.
   const openAction = useCallback(
     async (action: ExtensionCloudFormationAction) => {
@@ -154,11 +155,6 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
             return;
           }
           setTerraformAction(action);
-          return;
-        }
-        if (!urlInfo.cliCommand) {
-          // An older host sends no command: straight to the console, as before.
-          window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
           return;
         }
         setCloudFormationLaunch({ action, launch: urlInfo });

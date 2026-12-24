@@ -9120,12 +9120,12 @@
     "description": "Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with CloudFormation: opens the dialog that installs it in the CloudFormation console or from a terminal."
   },
   "featurePage.cloudformation.installHelp": {
-    "defaultMessage": "The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
-    "description": "Help text under the Install button, on a host deployed with CloudFormation."
+    "defaultMessage": "The button opens a dialog with the ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, and with a command from a terminal when this host provides one. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Help text under the Install button, on a host deployed with CloudFormation. The dialog always offers the console; it offers the command only when the host sends one."
   },
   "featurePage.cloudformation.intro": {
-    "defaultMessage": "{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
-    "description": "Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name."
+    "defaultMessage": "{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} {cli, select, yes {Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension} other {Do it in the CloudFormation console. The extension}} registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name; {cli} is yes when the dialog also shows a command for a terminal, and no when it offers the console only."
   },
   "featurePage.cloudformation.title": {
     "defaultMessage": "{action, select, install {Install {name}} other {Update {name}}}",

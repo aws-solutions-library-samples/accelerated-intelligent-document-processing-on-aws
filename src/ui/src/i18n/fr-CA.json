@@ -9120,12 +9120,12 @@
     "sourceHash": "569ca49f4aaf7846"
   },
   "featurePage.cloudformation.installHelp": {
-    "message": "Le bouton présente deux façons d’installer l’extension comme pile CloudFormation : dans la console CloudFormation, préremplie avec son modèle et ses paramètres, ou avec une commande depuis un terminal. L’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
-    "sourceHash": "3f0dd29c56b0277d"
+    "message": "Le bouton ouvre une boîte de dialogue qui présente les façons d’installer l’extension comme pile CloudFormation : dans la console CloudFormation, préremplie avec son modèle et ses paramètres, et avec une commande depuis un terminal lorsque cet hôte en fournit une. L’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "5731e2988f88ddb7"
   },
   "featurePage.cloudformation.intro": {
-    "message": "{action, select, install {{name} est installée comme pile CloudFormation distincte.} other {{name} est mise à jour par la mise à jour de sa pile CloudFormation.}} Choisissez comment : dans la console CloudFormation, ou avec une commande depuis un terminal. Dans les deux cas, l’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
-    "sourceHash": "eb64fff1f8c39201"
+    "message": "{action, select, install {{name} est installée comme pile CloudFormation distincte.} other {{name} est mise à jour par la mise à jour de sa pile CloudFormation.}} {cli, select, yes {Choisissez comment : dans la console CloudFormation, ou avec une commande depuis un terminal. Dans les deux cas, l’extension} other {Faites-le dans la console CloudFormation. L’extension}} s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "9c75a363691e5a7e"
   },
   "featurePage.cloudformation.title": {
     "message": "{action, select, install {Installer {name}} other {Mettre à jour {name}}}",

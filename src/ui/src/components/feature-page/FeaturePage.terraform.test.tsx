@@ -14,7 +14,7 @@ import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import FeaturePage from './FeaturePage';
 import type {
@@ -191,7 +191,15 @@ describe('FeaturePage install and update on a Terraform host', () => {
     expect(graphql).not.toHaveBeenCalled();
   });
 
-  it('keeps opening the console directly for a host that sends no command', async () => {
+  it('says the Install button opens a dialog', () => {
+    mockPage();
+    mockLaunchUrl(launchUrl());
+    renderPage(['Admin']);
+
+    expect(screen.getByRole('button', { name: 'Install' })).toHaveAttribute('aria-haspopup', 'dialog');
+  });
+
+  it('opens the dialog with the console only for a host that sends no command', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     mockPage();
     const value = launchUrl({ cliCommand: null });
@@ -200,8 +208,15 @@ describe('FeaturePage install and update on a Terraform host', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
-    await waitFor(() => expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer'));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Install docs-by-status' })).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('cloudformation-cli-command')).not.toBeInTheDocument();
+    // The intro offers only what the dialog shows.
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/Do it in the CloudFormation console/)).toBeInTheDocument();
+    expect(dialog.queryByText(/with a command from a terminal/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create the stack in the console' }));
+    expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer');
   });
 
   it('says a release with no Terraform module is not available, and opens no dialog', async () => {
@@ -231,6 +246,9 @@ describe('FeaturePage install and update on a Terraform host', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
+    expect(await screen.findByRole('heading', { name: 'Install docs-by-status' })).toBeInTheDocument();
+    expect(graphql).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create the stack in the console' }));
     await waitFor(() => expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer'));
   });
 });
@@ -346,9 +364,9 @@ const mockCatalogInstallTool = (installTool: FeatureDeploymentTool | null, terra
 
 /** The CloudFormation help text under Install. */
 const CLOUDFORMATION_INSTALL_HELP =
-  'The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled ' +
-  'with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its ' +
-  'stack is deployed, typically within a few minutes.';
+  'The button opens a dialog with the ways to install the extension as a CloudFormation stack: in the CloudFormation console, ' +
+  'pre-filled with its template and parameters, and with a command from a terminal when this host provides one. The extension ' +
+  'registers itself with this UI once its stack is deployed, typically within a few minutes.';
 
 describe('FeaturePage on a Terraform host, for a release with no Terraform module', () => {
   const reason = 'docs-by-status is not yet available for Terraform deployments: its current release reads exports';
@@ -397,7 +415,7 @@ describe('FeaturePage install and update labels from the catalog installTool', (
 
     expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Install with Terraform' })).not.toBeInTheDocument();
-    const help = screen.getByText(/The button shows two ways to install the extension/);
+    const help = screen.getByText(/The button opens a dialog with the ways to install the extension/);
     expect(help.textContent).toBe(CLOUDFORMATION_INSTALL_HELP);
   });
 

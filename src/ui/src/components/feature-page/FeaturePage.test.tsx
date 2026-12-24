@@ -297,7 +297,8 @@ describe('FeaturePage 7-state renderer', () => {
     });
     renderPage(['Viewer']);
     expect(screen.getByText(/Awaiting installation/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Launch stack/i })).not.toBeInTheDocument();
+    // Exact, so it cannot match 'Installed' or 'Awaiting installation'.
+    expect(screen.queryByRole('button', { name: 'Install' })).not.toBeInTheDocument();
     // Managing the subscription is an AWS-account action guarded by the caller's
     // own IAM permissions, not by the IDP Admin group — a viewer may be the
     // account's billing owner, and they are the one being charged.
