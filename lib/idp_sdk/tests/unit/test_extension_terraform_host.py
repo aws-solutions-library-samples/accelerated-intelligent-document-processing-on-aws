@@ -10,6 +10,7 @@ applies it, and the configuration generated for a customer's own pipeline.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -200,8 +201,7 @@ class _S3Error(Exception):
         self.response = {"Error": {"Code": code}}
 
 
-@pytest.mark.parametrize("code", ["AccessDenied", "NoSuchKey", "403", "404"])
-def test_a_release_without_a_module_says_so_rather_than_access_denied(code):
+def _reader_without_pointer(code):
     objects, _ = _published()
     del objects[(BUCKET, f"{BASE}/terraform/latest.json")]
 
@@ -210,10 +210,41 @@ def test_a_release_without_a_module_says_so_rather_than_access_denied(code):
             raise _S3Error(code)
         return objects[(bucket, key)]
 
+    return read
+
+
+@pytest.mark.parametrize(
+    "code, public",
+    [
+        ("NoSuchKey", False),
+        ("404", False),
+        ("NoSuchKey", True),
+        ("404", True),
+        # A seller bucket is read unsigned and cannot be listed, so S3 answers
+        # AccessDenied for a key that is not there.
+        ("AccessDenied", True),
+        ("403", True),
+    ],
+)
+def test_a_release_without_a_module_says_so_rather_than_access_denied(code, public):
+    location = _location()
+    if public:
+        location = dataclasses.replace(location, public=True)
     with pytest.raises(host.TerraformUnavailable) as err:
-        host.load_verified_module(_location(), read)
+        host.load_verified_module(location, _reader_without_pointer(code))
     assert "publishes no Terraform module" in str(err.value)
     assert "Access Denied" not in str(err.value)
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "403"])
+def test_access_denied_in_the_hosts_own_bucket_is_not_called_a_missing_release(code):
+    """The host's own artifacts bucket is one its role can list, so a refusal
+    there is about this deployment's permissions, not about the release."""
+    with pytest.raises(host.ExtensionModuleError) as err:
+        host.load_verified_module(_location(), _reader_without_pointer(code))
+    assert not isinstance(err.value, host.TerraformUnavailable)
+    assert code in str(err.value)
+    assert "publishes no Terraform module" not in str(err.value)
 
 
 def test_another_pointer_failure_is_still_reported_as_it_is():
