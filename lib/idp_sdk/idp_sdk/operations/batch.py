@@ -352,25 +352,29 @@ class BatchOperation:
 
         import boto3
 
-        lambda_client = boto3.client("lambda", region_name=self._client._region)
-        all_functions = []
-        paginator = lambda_client.get_paginator("list_functions")
-        for page in paginator.paginate():
-            all_functions.extend(page["Functions"])
+        from idp_sdk._core.stack_info import ADAPTIVE_RETRIES, api_resolver_function
+
+        region = self._client._region
+        lambda_client = boto3.client(
+            "lambda", region_name=region, config=ADAPTIVE_RETRIES
+        )
+        cfn = boto3.client(
+            "cloudformation", region_name=region, config=ADAPTIVE_RETRIES
+        )
 
         stack_name = self._client._require_stack()
 
+        # Both functions are read from the stack's own resources, never by scanning
+        # every function in the account (#2894).
         # Enhancement 1 — Step 1: Invoke TestSetResolverFunction for auto-detection.
         # This is non-fatal: a missing resolver is logged as a warning and execution continues.
-        test_set_resolver_function = next(
-            (
-                f["FunctionName"]
-                for f in all_functions
-                if stack_name in f["FunctionName"]
-                and "TestSetResolverFunction" in f["FunctionName"]
-            ),
-            None,
-        )
+        try:
+            test_set_resolver_function = api_resolver_function(
+                cfn, stack_name, "TestSetResolverFunction"
+            )
+        except Exception as exc:
+            logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
+            test_set_resolver_function = None
 
         if test_set_resolver_function:
             try:
@@ -397,14 +401,8 @@ class BatchOperation:
             )
 
         # Locate TestRunnerFunction (required)
-        test_runner_function = next(
-            (
-                f["FunctionName"]
-                for f in all_functions
-                if stack_name in f["FunctionName"]
-                and "TestRunnerFunction" in f["FunctionName"]
-            ),
-            None,
+        test_runner_function = api_resolver_function(
+            cfn, stack_name, "TestRunnerFunction"
         )
 
         if not test_runner_function:

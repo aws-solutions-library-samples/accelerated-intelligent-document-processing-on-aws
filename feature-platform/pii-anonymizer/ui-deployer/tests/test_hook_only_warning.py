@@ -37,7 +37,8 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
 HOOK_ONLY = {"versionName": "locked", "requireLambdaHook": True}
 OPEN = {"versionName": "open", "requireLambdaHook": False}
 REDACT = {"tokenize": False}
-TOKENIZE = {"tokenize": True}
+TOKENIZE = {"tokenize": True, "methods": ["comprehend", "regex"]}
+TOKENIZE_LLM = {"tokenize": True, "methods": ["comprehend", "llm"]}
 
 
 def _run(calls: list[tuple[str, list]]) -> dict:
@@ -78,15 +79,29 @@ def test_a_hook_only_base_is_warned_about_in_the_redaction_modes() -> None:
 def test_no_warning_unless_the_base_is_hook_only(base: dict | None) -> None:
     assert _warning(base, REDACT) is None
     assert _warning(base, TOKENIZE) is None
+    assert _warning(base, TOKENIZE_LLM) is None
 
 
 @pytest.mark.unit
-def test_tokenize_mode_is_not_warned_about() -> None:
-    # The wizard's tokenize profile selects no model: Comprehend and regex call
-    # none, and it writes no llm_model_id for the llm method.
+def test_tokenize_mode_without_the_llm_method_is_not_warned_about() -> None:
+    # Comprehend and regex call no model.
     assert _warning(HOOK_ONLY, TOKENIZE) is None
+    assert _warning(HOOK_ONLY, {"tokenize": True}) is None
+
+
+@pytest.mark.unit
+def test_tokenize_mode_with_the_llm_method_is_warned_about() -> None:
+    """The wizard writes `llm_model_id` for the llm method (#2882), and the
+    tokenizer then calls Bedrock directly with it; its hooks stop the run on an
+    error, so a denied call fails every document."""
+    warning = _warning(HOOK_ONLY, TOKENIZE_LLM)
+    assert warning and "hook-only" in warning
+    assert "LLM detection method calls Amazon Bedrock directly" in warning
+    assert "LambdaHook" in warning
+    assert "every document processed under the profile then fails" in warning
+    assert "Redact copy" not in warning
     profile = (SRC / "tokenizeConfig.ts").read_text(encoding="utf-8")
-    assert "llm_model_id" not in profile
+    assert "llm_model_id" in profile
 
 
 @pytest.mark.unit
@@ -108,5 +123,7 @@ def test_the_wizard_requests_the_flag_and_shows_the_warning() -> None:
     assert selection and "requireLambdaHook" in selection.group(1).split()
     view = (SRC / "ConfigPairingView.tsx").read_text(encoding="utf-8")
     assert "hookOnlyBaseWarning(" in view
-    # Shown before saving and kept in the redaction pair's saved-with-warnings list.
-    assert view.count("hookOnlyWarning ? [hookOnlyWarning] : []") == 1
+    # Shown before saving and kept in the saved-with-warnings list of both the
+    # redaction pair and the tokenize profile.
+    assert view.count("hookOnlyWarning ? [hookOnlyWarning] : []") == 2
+    assert "methods: methods.map((m) => m.value)" in view

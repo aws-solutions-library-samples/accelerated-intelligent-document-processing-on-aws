@@ -122,6 +122,7 @@ page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
 PDF viewer,visionneuse PDF,Noun phrase (component).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
+PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
 placeholder,espace réservé,"Noun; a {NAME} token in a prompt template, filled in at run time."
 policy group,groupe de politiques,Noun phrase.
 policy schema,schéma de politique,Noun phrase.
@@ -195,6 +196,7 @@ Test Studio,Studio de test,Feature name. Team decides between translation and ke
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
 timeline,chronologie,Noun; the History report's tab of all events.
 token,jeton,Noun (a model token or an access token).
+Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it."
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.
