@@ -863,6 +863,49 @@ def test_a_zip_on_a_line_of_its_own_continues_the_address(lines, expected):
     assert _labels(lines) == expected
 
 
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        # A W-2's employer block: the city line, state and ZIP after the street.
+        (
+            ["2936 Howard Radial", "West Raymond NV 44735-6958"],
+            [
+                ("ADDRESS", "2936 Howard Radial"),
+                ("CITY", "West Raymond"),
+                ("STATE", "NV"),
+                ("ZIP", "44735-6958"),
+            ],
+        ),
+        # The employee's city and state, with the ZIP on a line of its own and the
+        # street apart from them (box values between), so there is no street.
+        (
+            ["West Erinfort WY", "45881-3334"],
+            [("CITY", "West Erinfort"), ("STATE", "WY"), ("ZIP", "45881-3334")],
+        ),
+        (
+            ["123 Main St, Apt 4, Springfield IL 62704"],
+            [
+                ("ADDRESS", "123 Main St"),
+                ("ADDRESS", "Apt 4"),
+                ("CITY", "Springfield"),
+                ("STATE", "IL"),
+                ("ZIP", "62704"),
+            ],
+        ),
+        # Alone, a city, state and ZIP is still those three.
+        (
+            ["West Raymond NV 44735-6958"],
+            [("CITY", "West Raymond"), ("STATE", "NV"), ("ZIP", "44735-6958")],
+        ),
+        # Without a ZIP a lone "<words> <XX>" may be a street ending in a direction,
+        # so it stays one address.
+        (["Main Street NE"], [("ADDRESS", "Main Street NE")]),
+    ],
+)
+def test_a_city_state_and_zip_part_is_typed_as_one(lines, expected):
+    assert _labels(lines) == sorted(expected)
+
+
 def test_an_address_that_ends_in_a_state_closes_its_run():
     labels = _labels(["Reno, NV", "Austin, TX"])
     assert ("STATE", "NV") in labels and ("STATE", "TX") in labels

@@ -157,7 +157,11 @@ fails at one of these points, the document fails as well (see
   city, state and ZIP tokens (`[PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001]
   [PII_ZIP_0001]`), so a schema that extracts those as separate fields can still
   fill and restore each one. A ZIP on a part of its own, and a two-letter state code
-  just before it, are recognised as such. A detector can report each line of an
+  just before it, are recognised as such. A part that is a city, a capitalised state
+  code and a ZIP (`West Raymond NV 44735-6958`), or a city and state code just before a
+  ZIP, becomes city, state and ZIP tokens even when the detector reports it apart from
+  the street, as it does on a form that puts the street and the city on lines with
+  other boxes between them. A detector can report each line of an
   address as an address of its own, as it does for a handwritten address read line
   by line. Such lines are joined into one address when they read as one: they sit on
   consecutive lines, and the last part (after the last comma or line break) is a ZIP,
@@ -294,8 +298,9 @@ code, `PO Box 12`) and every whole ZIP is tokenized as before, and nothing other
 methods detect is affected. On the sample W-2s in `samples/w2/` this drops every such
 span and leaves every employee and employer street, city and ZIP tokenized.
 A postal code written with digits only that is not a US ZIP (a four-digit code, for
-instance) is not tokenized when Comprehend reports it on its own; add a custom
-pattern if your documents carry one.
+instance), or a house number on a line of its own, is not tokenized when Comprehend
+reports it as an address by itself; the street, city and state beside it still are.
+Add a custom pattern if your documents carry such values and they must be tokenized.
 
 **Detecting on more than one rendering of the page.** By default the detectors
 read the page's Textract lines, one line per line. That rendering breaks a table row

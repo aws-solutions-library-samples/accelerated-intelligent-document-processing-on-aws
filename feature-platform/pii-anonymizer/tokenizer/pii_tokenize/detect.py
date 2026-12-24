@@ -224,6 +224,29 @@ def detect_comprehend(
     return spans
 
 
+#: A part that is a city, a two-letter state code in capitals and, optionally, a
+#: ZIP: "West Raymond NV 44735-6958", "West Erinfort WY". The city starts with a
+#: letter, so a street ("2936 Howard Radial NV") is never read as one.
+_CITY_STATE = regex.compile(
+    r"^(?P<city>\p{L}[\p{L} .'-]*?)\s+(?P<state>[A-Z]{2})\.?"
+    r"(?:,?\s+(?P<zip>\d{5}(?:-\d{4})?))?$"
+)
+
+
+def _city_state_zip(start: int, body: str) -> List[tuple]:
+    """``(start, end, type)`` for the city, state and any ZIP of a part, or ``[]``."""
+    match = _CITY_STATE.match(body)
+    if not match:
+        return []
+    typed = [
+        (start + match.start("city"), start + match.end("city"), "CITY"),
+        (start + match.start("state"), start + match.end("state"), "STATE"),
+    ]
+    if match.group("zip"):
+        typed.append((start + match.start("zip"), start + match.end("zip"), "ZIP"))
+    return typed
+
+
 #: An address that already ends in a ZIP or postal code is complete.
 _ENDS_WITH_ZIP = regex.compile(r"(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\W*$")
 #: The most parts (street, city, state, ZIP and a unit or two) one address may have.
@@ -327,7 +350,11 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
     and line breaks; the first part is the street (``ADDRESS``), the part before the
     last is the city (``CITY``), and a last part of the form ``<state> <ZIP>`` becomes
     ``STATE`` and ``ZIP``. Any further middle parts (a unit, a district) stay
-    ``ADDRESS``. A part that is only separators is dropped, so every character the
+    ``ADDRESS``. A part of the form ``<city> <ST> <ZIP>``, or ``<city> <ST>`` before a
+    ZIP of its own, is the city, state and ZIP itself, even with no street before it
+    (a form puts the city line apart from the street, and Comprehend then reports
+    it alone): typed so, the model reads a city-state-ZIP line as one rather than
+    as a second street. A part that is only separators is dropped, so every character the
     span covered either stays inside a component or is punctuation.
     """
     out: List[Span] = []
@@ -343,6 +370,17 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if regex.search(r"[\p{L}\p{N}]", body):
                 start = span.start + match.start() + lead
                 parts.append((start, start + len(body), body))
+        if len(parts) == 1:
+            # One part of its own can still be a city, state and ZIP.
+            typed = _city_state_zip(parts[0][0], parts[0][2])
+            if not typed or not _CITY_STATE.match(parts[0][2]).group("zip"):
+                out.append(span)
+                continue
+            out.extend(
+                Span(s, e, t, set(span.sources) | {"address_split"}, span.score)
+                for s, e, t in typed
+            )
+            continue
         if len(parts) < 2:
             out.append(span)
             continue
@@ -350,7 +388,15 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
         last_start, last_end, last_body = parts[-1]
         tail = _STATE_ZIP.match(last_body)
         middle = parts[1:-1]
-        if tail:
+        city_state_zip = _city_state_zip(last_start, last_body)
+        if city_state_zip and _CITY_STATE.match(last_body).group("zip"):
+            # "<city> <ST> <ZIP>": the city is in this part, so every part between
+            # it and the street is a unit or a district.
+            typed.extend(city_state_zip)
+            for start, end, _body in middle:
+                typed.append((start, end, "ADDRESS"))
+            middle = []
+        elif tail:
             typed.append(
                 (
                     last_start + tail.start("state"),
@@ -368,6 +414,17 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if middle and _STATE_ONLY.match(middle[-1][2]):
                 state_start, state_end, _state = middle.pop()
                 typed.append((state_start, state_end, "STATE"))
+            elif middle and _city_state_zip(middle[-1][0], middle[-1][2]):
+                # "<city> <ST>" before the ZIP: its own CITY and STATE.
+                city_start, _end, city_body = middle.pop()
+                typed.extend(_city_state_zip(city_start, city_body))
+                for start, end, _body in middle:
+                    typed.append((start, end, "ADDRESS"))
+                middle = []
+            elif not middle and _city_state_zip(parts[0][0], parts[0][2]):
+                # Only "<city> <ST>" and a ZIP: no street.
+                typed.extend(_city_state_zip(parts[0][0], parts[0][2]))
+                parts = []
         elif _STATE_ONLY.match(last_body):
             # The address ends in a state code with no ZIP after it.
             typed.append((last_start, last_end, "STATE"))
@@ -377,7 +434,8 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             typed.append(
                 (start, end, "CITY" if index == len(middle) - 1 else "ADDRESS")
             )
-        typed.append((parts[0][0], parts[0][1], "ADDRESS"))
+        if parts:
+            typed.append((parts[0][0], parts[0][1], "ADDRESS"))
         for start, end, entity_type in sorted(typed):
             out.append(
                 Span(
