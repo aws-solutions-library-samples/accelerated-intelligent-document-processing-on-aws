@@ -1,64 +1,70 @@
 {
   "ablation": "TU-04",
-  "verdict": "Claude Haiku 5.5 extraction, Textract Layout only, and confidence off or scored by Claude Haiku 5.5 is a good place to start: $21 per 1,000 invoices against $135 for the default, at the same accuracy. Test it on your own documents.",
+  "verdict": "Claude Haiku 5.5 extraction with Textract Layout only is a good place to start. With confidence off it cost $21 per 1,000 invoices, against $147 for the default, at the same weighted accuracy. Scoring confidence with Claude Haiku 5.5 raises that to $29. Test it on your own documents.",
   "runs": {
     "realkie": {
-      "Default": [
-        "RealKIE-FCC-Verified-20261113-213122",
-        "RealKIE-FCC-Verified-20261113-213123",
-        "RealKIE-FCC-Verified-20261113-213124"
-      ],
       "Claude Haiku 5.5, Layout only, confidence off": [
-        "RealKIE-FCC-Verified-20261113-213133",
-        "RealKIE-FCC-Verified-20261113-213135",
-        "RealKIE-FCC-Verified-20261113-213136"
+        "RealKIE-FCC-Verified-20261224-100717",
+        "RealKIE-FCC-Verified-20261224-100910",
+        "RealKIE-FCC-Verified-20261224-100955"
+      ],
+      "Default": [
+        "RealKIE-FCC-Verified-20261224-100711",
+        "RealKIE-FCC-Verified-20261224-100705",
+        "RealKIE-FCC-Verified-20261224-100656"
       ],
       "Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring": [
-        "RealKIE-FCC-Verified-20261113-213134",
-        "RealKIE-FCC-Verified-20261113-213137",
-        "RealKIE-FCC-Verified-20261113-213138"
+        "RealKIE-FCC-Verified-20261224-101001",
+        "RealKIE-FCC-Verified-20261224-101007",
+        "RealKIE-FCC-Verified-20261224-101102"
       ]
     },
     "fake_w2": {
       "Default": [
-        "Fake-W2-Tax-Forms-20261113-213138",
-        "Fake-W2-Tax-Forms-20261113-213139",
-        "Fake-W2-Tax-Forms-20261113-213145"
+        "Fake-W2-Tax-Forms-20261224-101147",
+        "Fake-W2-Tax-Forms-20261224-101300",
+        "Fake-W2-Tax-Forms-20261224-101325"
       ],
       "Claude Haiku 5.5, Layout only, confidence off": [
-        "Fake-W2-Tax-Forms-20261113-213146",
-        "Fake-W2-Tax-Forms-20261113-213148",
-        "Fake-W2-Tax-Forms-20261113-213149"
+        "Fake-W2-Tax-Forms-20261224-101333",
+        "Fake-W2-Tax-Forms-20261224-101400",
+        "Fake-W2-Tax-Forms-20261224-101428"
       ],
       "Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring": [
-        "Fake-W2-Tax-Forms-20261113-213147",
-        "Fake-W2-Tax-Forms-20261113-213150",
-        "Fake-W2-Tax-Forms-20261113-213151"
+        "Fake-W2-Tax-Forms-20261224-101444",
+        "Fake-W2-Tax-Forms-20261224-101509",
+        "Fake-W2-Tax-Forms-20261224-101515"
       ]
     }
   },
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:68fda818ccf7"
+  },
+  "max_failed": {},
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
   "cache_isolated": [
-    "RealKIE-FCC-Verified-20261113-213122",
-    "RealKIE-FCC-Verified-20261113-213123",
-    "RealKIE-FCC-Verified-20261113-213124",
-    "RealKIE-FCC-Verified-20261113-213133",
-    "RealKIE-FCC-Verified-20261113-213134",
-    "RealKIE-FCC-Verified-20261113-213135",
-    "RealKIE-FCC-Verified-20261113-213136",
-    "RealKIE-FCC-Verified-20261113-213137",
-    "RealKIE-FCC-Verified-20261113-213138",
-    "Fake-W2-Tax-Forms-20261113-213138",
-    "Fake-W2-Tax-Forms-20261113-213139",
-    "Fake-W2-Tax-Forms-20261113-213145",
-    "Fake-W2-Tax-Forms-20261113-213146",
-    "Fake-W2-Tax-Forms-20261113-213147",
-    "Fake-W2-Tax-Forms-20261113-213148",
-    "Fake-W2-Tax-Forms-20261113-213149",
-    "Fake-W2-Tax-Forms-20261113-213150",
-    "Fake-W2-Tax-Forms-20261113-213151"
+    "Fake-W2-Tax-Forms-20261224-101147",
+    "Fake-W2-Tax-Forms-20261224-101300",
+    "Fake-W2-Tax-Forms-20261224-101325",
+    "Fake-W2-Tax-Forms-20261224-101333",
+    "Fake-W2-Tax-Forms-20261224-101400",
+    "Fake-W2-Tax-Forms-20261224-101428",
+    "Fake-W2-Tax-Forms-20261224-101444",
+    "Fake-W2-Tax-Forms-20261224-101509",
+    "Fake-W2-Tax-Forms-20261224-101515",
+    "RealKIE-FCC-Verified-20261224-100656",
+    "RealKIE-FCC-Verified-20261224-100705",
+    "RealKIE-FCC-Verified-20261224-100711",
+    "RealKIE-FCC-Verified-20261224-100717",
+    "RealKIE-FCC-Verified-20261224-100910",
+    "RealKIE-FCC-Verified-20261224-100955",
+    "RealKIE-FCC-Verified-20261224-101001",
+    "RealKIE-FCC-Verified-20261224-101007",
+    "RealKIE-FCC-Verified-20261224-101102"
   ]
 }

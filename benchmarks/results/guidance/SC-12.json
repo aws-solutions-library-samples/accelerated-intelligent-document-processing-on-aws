@@ -4,6 +4,11 @@
   "region": "us-east-1",
   "source": "Test Studio runs DocSplit-Poly-Seq-20261118-161828, DocSplit-Poly-Seq-20261118-164945, DocSplit-Poly-Seq-20261118-165649, DocSplit-Poly-Seq-20261118-161805, DocSplit-Poly-Seq-20261118-210758, DocSplit-Poly-Seq-20261118-210813, DocSplit-Poly-Seq-20261118-170107, DocSplit-Poly-Seq-20261118-165731, DocSplit-Poly-Seq-20261118-171823, DocSplit-Poly-Seq-20261118-172239, DocSplit-Poly-Seq-20261118-173421, DocSplit-Poly-Seq-20261118-173624, DocSplit-Poly-Seq-20261118-174232, DocSplit-Poly-Seq-20261118-175359, DocSplit-Poly-Seq-20261118-175226, DocSplit-Poly-Seq-20261118-162508, DocSplit-Poly-Seq-20261118-161841 (62 failed documents left out of the scores)",
   "verdict": "Claude Haiku 5.5 is a good place to start for classifying sections. The Strands Decider 2B comes close if you give each class a one-line description of what its pages look like and send it the first two page images. It then gave the right class to 95% of correctly split sections, against 98% for Claude Haiku 5.5 with the same descriptions, at about the same cost ($31 per 1,000 packets). With the preset's longer class descriptions, written for an LLM, it got 77%. Both got about the same share of sections exactly right (77% and 78%), because most errors come from finding where each section starts, which Claude Haiku 5.5 does in every row. Test it on your own packets.",
+  "finding": {
+    "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
+    "measured": "November 2026",
+    "data": "sha256:4f9a688fb733"
+  },
   "cells": {
     "docsplit_100|Decision model \u00b7 first page image|weighted_accuracy": {
       "mean": 0.328998,
