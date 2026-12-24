@@ -16623,6 +16623,10 @@
     "defaultMessage": "Delete",
     "description": "Button of the Delete user dialog that deletes the user."
   },
+  "userManagement.delete.row": {
+    "defaultMessage": "Delete",
+    "description": "Button in a row of the users table that opens the Delete user dialog for that user."
+  },
   "userManagement.delete.title": {
     "defaultMessage": "Delete user",
     "description": "Title of the dialog that confirms deleting a user in User Management."

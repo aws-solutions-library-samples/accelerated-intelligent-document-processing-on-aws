@@ -54,6 +54,7 @@ const messages = defineMessages<{
   deleteBody: { readonly email: string };
   deleteCancel: NoMessageValues;
   deleteConfirm: NoMessageValues;
+  deleteRow: NoMessageValues;
   deleteAriaLabel: { readonly email: string };
   removeToken: { readonly name: string };
 }>({
@@ -128,6 +129,11 @@ const messages = defineMessages<{
     id: 'userManagement.delete.confirm',
     defaultMessage: 'Delete',
     description: 'Button of the Delete user dialog that deletes the user.',
+  },
+  deleteRow: {
+    id: 'userManagement.delete.row',
+    defaultMessage: 'Delete',
+    description: 'Button in a row of the users table that opens the Delete user dialog for that user.',
   },
   deleteAriaLabel: {
     id: 'userManagement.delete.ariaLabel',
@@ -438,8 +444,8 @@ const UserManagementLayout = (): React.JSX.Element => {
   };
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
-    setDeletingUser(null);
     if (!awsConfig) {
+      setDeletingUser(null);
       setError('Configuration not ready');
       return;
     }
@@ -464,6 +470,8 @@ const UserManagementLayout = (): React.JSX.Element => {
       setError(`Failed to delete user: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
+      // Closed once the call settles, so its Delete button shows the call running.
+      setDeletingUser(null);
     }
   };
 
@@ -648,7 +656,7 @@ const UserManagementLayout = (): React.JSX.Element => {
             disabled={loading || refreshing}
             ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
           >
-            {intl.formatMessage(messages.deleteConfirm)}
+            {intl.formatMessage(messages.deleteRow)}
           </Button>
         </SpaceBetween>
       ),

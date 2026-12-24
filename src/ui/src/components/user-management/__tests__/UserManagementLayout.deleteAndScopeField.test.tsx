@@ -78,6 +78,29 @@ describe('UserManagementLayout delete and scope field', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('keeps the dialog open, its Delete button loading, until the delete settles', async () => {
+    const base = mockGraphql.getMockImplementation() as (args: { query: string }) => Promise<unknown>;
+    let settle: (value: unknown) => void = () => undefined;
+    mockGraphql.mockImplementation((args: { query: string }) =>
+      args.query.includes('deleteUser') ? new Promise((resolve) => (settle = resolve)) : base(args),
+    );
+    render(<UserManagementLayout />, intl);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete viewer@example.com' }));
+    const text = await screen.findByText(/Delete the user viewer@example.com\?/);
+    const dialog = text.closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+    const modal = createWrapper(document.body)
+      .findAllModals()
+      .find((m) => m.isVisible())!;
+    expect(modal.findHeader().getElement().textContent).toBe('Delete user');
+    expect(modal.findFooter()!.findAllButtons().at(-1)!.findLoadingIndicator()).not.toBeNull();
+
+    settle({ data: {} });
+    await waitFor(() => expect(screen.queryByText(/Delete the user viewer@example.com\?/)).not.toBeInTheDocument());
+  });
+
   it('does not show the empty-scope placeholder over the profiles chosen', async () => {
     render(<UserManagementLayout />, intl);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit scope' }));

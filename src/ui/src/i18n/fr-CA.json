@@ -16612,7 +16612,7 @@
     "sourceHash": "058a32c42077013a"
   },
   "userManagement.delete.body": {
-    "message": "Supprimer l’utilisateur {email}? Il ne pourra plus se connecter. Cette action est irréversible.",
+    "message": "Supprimer le compte {email}? Cette personne ne pourra plus se connecter. Cette action est irréversible.",
     "sourceHash": "832ed38065c102cf"
   },
   "userManagement.delete.cancel": {
@@ -16620,6 +16620,10 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "userManagement.delete.confirm": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
     "message": "Supprimer",
     "sourceHash": "e2d0a54968ead24e"
   },

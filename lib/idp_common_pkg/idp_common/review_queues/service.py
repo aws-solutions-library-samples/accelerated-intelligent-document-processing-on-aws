@@ -159,7 +159,7 @@ CLAIM_NEXT_MAX_PAGES = 10
 #: The most pages one queue listing reads to fill a page, when the items it reads
 #: are outside the caller's scope.
 LIST_MAX_PAGES = 10
-#: An item the caller released (Skip) this recently is offered to them by Claim next
+#: An item the caller released (Release) this recently is offered to them by Claim next
 #: only after every other candidate, so Next item does not hand it straight back.
 RECENT_RELEASE_MS = 15 * 60_000
 #: Draft objects live in the output bucket under the document's review segment.
@@ -1286,8 +1286,8 @@ class ReviewQueueService:
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
                 candidates.extend(self._claimable_peek(caller, r))
-            # Oldest first, except that an item the caller just skipped goes behind
-            # the others: Skip keeps its enqueue time, so it would be next again.
+            # Oldest first, except that an item the caller just released goes behind
+            # the others: Release keeps its enqueue time, so it would be next again.
             candidates.sort(
                 key=lambda i: (
                     self._recently_released_by(caller, i, now_ms),
@@ -1340,7 +1340,7 @@ class ReviewQueueService:
     def _recently_released_by(
         caller: CallerContext, record: ReviewItemRecord, now_ms: int
     ) -> bool:
-        """Whether the item's latest result is the caller's own release (Skip),
+        """Whether the item's latest result is the caller's own release,
         recorded within ``RECENT_RELEASE_MS``."""
         if not record.recorded_results:
             return False

@@ -180,7 +180,7 @@ def _scoped(profile):
 
 @pytest.mark.unit
 class TestNextItem:
-    def test_next_item_does_not_hand_back_the_item_just_skipped(
+    def test_next_item_does_not_hand_back_the_item_just_released(
         self, directory, review_table
     ):
         service = _service(directory, review_table)
@@ -192,11 +192,11 @@ class TestNextItem:
         assert first.item is not None and first.item.object_key == "old.pdf"
         service.release(_annotator(), "old.pdf", "0" * 21, "Out of time")
 
-        # Skip keeps the item's enqueue time, so it would be the oldest again.
+        # Release keeps the item's enqueue time, so it would be the oldest again.
         second = service.claim_next(_annotator())
         assert second.item is not None and second.item.object_key == "new.pdf"
 
-    def test_a_skipped_item_is_still_offered_when_it_is_the_only_one(
+    def test_a_released_item_is_still_offered_when_it_is_the_only_one(
         self, directory, review_table
     ):
         service = _service(directory, review_table)

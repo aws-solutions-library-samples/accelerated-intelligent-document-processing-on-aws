@@ -485,10 +485,18 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [tokenRefused, setTokenRefused] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  // How many pages of this queue the list shows. Load more adds one, and every load
-  // (the poll included) reads that many again, so a refresh neither undoes Load more
-  // nor drops a selection on a later page.
+  // How many pages of this queue the list shows. Load more adds one. A load the user
+  // asks for (Refresh, or one after an action) reads that many again; the poll reads
+  // the first page only and keeps the later pages as they were, so neither undoes
+  // Load more or drops a selection on a later page, and the poll's cost does not grow
+  // with how far the user paged.
   const pagesShown = useRef<{ queue: string; pages: number }>({ queue: queueId, pages: 1 });
+  // The first page's item ids as last read, so a poll knows which shown items it replaces.
+  const firstPageIds = useRef<Set<string>>(new Set());
+  // A poll tick is skipped while any load runs, and only the latest load started applies
+  // its result, so an older, slower read cannot put the list back.
+  const loadsInFlight = useRef(0);
+  const loadSeq = useRef(0);
 
   const savedDefinitions = useSavedQueueDefinitions();
   // The routing rules that name this queue: an Admin's to read, once per queue and on Refresh.
@@ -515,30 +523,69 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     if (mine) setMySummary(mine.queues.find((q) => q.name === queueId) ?? null);
   }, [isAdmin, queueId, savedDefinitions]);
 
-  const load = useCallback(async () => {
-    if (roleLoading) return;
-    try {
-      const [first] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
-      const pages = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
-      let page = first;
-      const read = [...first.items];
-      for (let shown = 1; shown < pages && page.nextToken; shown += 1) {
-        page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken: page.nextToken });
-        read.push(...page.items);
+  const readQueue = useCallback(
+    async (mode: 'all' | 'poll') => {
+      if (roleLoading) return;
+      const seq = ++loadSeq.current;
+      loadsInFlight.current += 1;
+      const toWork = fromReviewItem(isAdmin ? 'review' : 'queues');
+      try {
+        const [first] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
+        if (seq !== loadSeq.current) return;
+        const pages = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
+        const firstItems = first.items.map(toWork);
+        const previousFirst = firstPageIds.current;
+        firstPageIds.current = new Set(firstItems.map((i) => i.id));
+        if (mode === 'poll' && pages > 1) {
+          // Replace the first page and keep the later pages, and their token, as shown.
+          const fresh = firstPageIds.current;
+          // A later page's item stays; one of the old first page stays only if it is still there.
+          const stays = (id: string) => fresh.has(id) || !previousFirst.has(id);
+          setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i.id))]);
+          setSelected((prev) => prev.filter((sel) => stays(sel.id)));
+          setError(null);
+          return;
+        }
+        let page = first;
+        const read = [...firstItems];
+        let refused = false;
+        for (let shown = 1; shown < pages && page.nextToken; shown += 1) {
+          try {
+            page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken: page.nextToken });
+          } catch (err) {
+            // The same path as Load more's: keep what was read and offer to load from the start.
+            if (!isRefusedPageToken(err)) throw err;
+            refused = true;
+            break;
+          }
+          if (seq !== loadSeq.current) return;
+          read.push(...page.items.map(toWork));
+        }
+        setItems(read);
+        setSelected((prev) => prev.filter((sel) => read.some((i) => i.id === sel.id)));
+        setNextToken(refused ? null : (page.nextToken ?? null));
+        setTokenRefused(refused);
+        setError(null);
+      } catch (err) {
+        if (seq !== loadSeq.current) return;
+        logger.error('queue load failed', err);
+        setError(err);
+      } finally {
+        loadsInFlight.current -= 1;
       }
-      const loaded = read.map(fromReviewItem(isAdmin ? 'review' : 'queues'));
-      setItems(loaded);
-      setSelected((prev) => prev.filter((s) => loaded.some((i) => i.id === s.id)));
-      setNextToken(page.nextToken ?? null);
-      setTokenRefused(false);
-      setError(null);
-    } catch (err) {
-      logger.error('queue load failed', err);
-      setError(err);
-    }
-  }, [queueId, roleLoading, loadContext]);
+    },
+    [queueId, roleLoading, loadContext],
+  );
 
-  usePolling(load, { enabled: !roleLoading, intervalMs: POLL_MS, immediate: true });
+  /** A load the user asked for, or one after an action: every page shown is read again. */
+  const load = useCallback(() => readQueue('all'), [readQueue]);
+  /** The poll: the first page only, and never while another load runs. */
+  const poll = useCallback(async () => {
+    if (loadsInFlight.current > 0) return;
+    await readQueue('poll');
+  }, [readQueue]);
+
+  usePolling(poll, { enabled: !roleLoading, intervalMs: POLL_MS, immediate: true });
 
   const definition = useMemo(() => definitions.find((d) => d.id === queueId) ?? null, [definitions, queueId]);
   // The last definition this queue was read with, which the Settings dialog edits. A

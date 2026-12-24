@@ -63,6 +63,20 @@ const firstPage = (nextToken: string | null = null) => ({
 });
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
+// The poll is driven by hand: `poll.tick()` runs the page's poll callback as one interval tick would.
+const poll = vi.hoisted(() => ({ tick: async (): Promise<void> => undefined }));
+vi.mock('../../../hooks/use-polling', async () => {
+  const { useEffect } = await import('react');
+  const usePolling = (callback: () => void | Promise<void>, { enabled, immediate }: { enabled: boolean; immediate?: boolean }) => {
+    poll.tick = async () => {
+      await callback();
+    };
+    useEffect(() => {
+      if (enabled && immediate) void callback();
+    }, [enabled]);
+  };
+  return { default: usePolling, usePolling };
+});
 vi.mock('../../../contexts/app', () => ({ default: () => ({ setSuccessMessage: vi.fn(), setErrorMessage: vi.fn() }) }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ isAdmin: role.isAdmin, isAnnotator: !role.isAdmin, loading: false }) }));
 vi.mock('../../../hooks/use-review-work', () => ({ useOptionalReviewWork: () => null }));
@@ -430,6 +444,72 @@ describe('Load more', () => {
     nextToken: null,
   };
   const pageFor = (args: unknown) => Promise.resolve((args as { nextToken?: string }).nextToken === 'pt1' ? secondPage : firstPage('pt1'));
+
+  const loadTwoPages = async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+  };
+  const refreshButton = () =>
+    createWrapper(document.body)
+      .findAllButtons()
+      .find((b) => b.getElement().getAttribute('aria-label') === 'Refresh')!;
+
+  it('is not undone by the poll, which reads the first page only and keeps the selection', async () => {
+    await loadTwoPages();
+    await act(async () => {
+      itemsTable().findRowSelectionArea(2)!.click();
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    await act(async () => {
+      await poll.tick();
+    });
+
+    // One read, of the first page; the page Load more added is kept as shown.
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 1);
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
+    expect(itemsTable().findRows()).toHaveLength(2);
+    expect(itemsTable().findRowSelectionArea(2)!.find('input')!.getElement()).toHaveProperty('checked', true);
+  });
+
+  it('skips a poll tick while a read is still running', async () => {
+    await loadTwoPages();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = poll.tick();
+      await poll.tick();
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore + 1);
+    await act(async () => {
+      answer(firstPage('pt1'));
+      await first;
+    });
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
+  it('offers to load from the start when a later page is refused on a refresh', async () => {
+    await loadTwoPages();
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      (args as { nextToken?: string }).nextToken === 'pt1'
+        ? Promise.reject({ errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] })
+        : Promise.resolve(firstPage('pt1')),
+    );
+
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
+    expect(itemsTable().findRows()).toHaveLength(1);
+  });
 
   it('is not undone by a refresh, which reads every page shown again and keeps the selection', async () => {
     fetchQueueItems.mockImplementation(pageFor);
