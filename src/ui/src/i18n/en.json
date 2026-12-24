@@ -9159,6 +9159,46 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "featurePage.catalog.availableIn": {
+    "defaultMessage": "Available in {regions}. Deploy the accelerator in one of those Regions to install it.",
+    "description": "Note under an extension on the Extensions catalog page that is not published for this Region. {regions} is a comma-separated list of AWS Region codes, such as us-east-1, us-west-2."
+  },
+  "featurePage.catalog.availableToInstall": {
+    "defaultMessage": "Available to install",
+    "description": "Badge beside an open-source extension that is not installed, on the Extensions catalog page."
+  },
+  "featurePage.catalog.description": {
+    "defaultMessage": "Installable add-ons that extend the IDP Accelerator. Open an extension to install or update it.",
+    "description": "Description under the heading of the Extensions catalog page. IDP Accelerator is the product name."
+  },
+  "featurePage.catalog.empty": {
+    "defaultMessage": "No extensions are available in this deployment.",
+    "description": "Shown on the Extensions catalog page when it lists no extension."
+  },
+  "featurePage.catalog.installed": {
+    "defaultMessage": "Installed",
+    "description": "Badge beside an installed, up-to-date extension on the Extensions catalog page."
+  },
+  "featurePage.catalog.notInRegion": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Badge beside an extension on the Extensions catalog page that is not published for the AWS Region of this deployment."
+  },
+  "featurePage.catalog.notPublished": {
+    "defaultMessage": "This extension is not published for installation in this Region.",
+    "description": "Note under an extension on the Extensions catalog page that is not published for any Region this page knows of."
+  },
+  "featurePage.catalog.subscriptionRequired": {
+    "defaultMessage": "Subscription required",
+    "description": "Badge beside an AWS Marketplace extension that is not installed, on the Extensions catalog page."
+  },
+  "featurePage.catalog.title": {
+    "defaultMessage": "Extensions catalog",
+    "description": "Heading of the page that lists every extension, installed and available."
+  },
+  "featurePage.catalog.updateAvailable": {
+    "defaultMessage": "Update available",
+    "description": "Badge beside an installed extension, on the Extensions catalog page, whose catalog has a newer version."
+  },
   "featurePage.cloudformation.cliDescription": {
     "defaultMessage": "The same action with idp-feature-cli, with every value this host knows filled in. Run it with AWS credentials for this account that may create the extension, IAM roles included. If the extension template has a parameter with no default, add it with --parameters Name=value, or CloudFormation refuses to create the stack.",
     "description": "Description of the command section of the CloudFormation install dialog. idp-feature-cli is the name of a command and --parameters Name=value is the option it takes; both stay as they are."
@@ -9203,6 +9243,158 @@
     "defaultMessage": "{action, select, install {Install {name}} other {Update {name}}}",
     "description": "Title of the dialog that installs or updates an extension on a host deployed with CloudFormation. {action} is install or update; {name} is the extension display name."
   },
+  "featurePage.entitlement.mismatch": {
+    "defaultMessage": "This extension enforces its subscription against {declared}, but this stack’s catalog lists it as {inCatalog}. The host is following the extension; update the catalog entry (licenseMode) to agree.",
+    "description": "Note for an operator in the subscription banner of an extension's page, when the extension and the stack's catalog name different subscription authorities. {declared} and {inCatalog} are identifiers such as marketplace-live or simulated, or the unknown-authority wording. licenseMode is a catalog field name and stays as written."
+  },
+  "featurePage.entitlement.mismatchLiveVsSimulated": {
+    "defaultMessage": "This extension requires a real AWS Marketplace subscription, but this stack’s catalog lists it for simulator development. The host is checking real AWS Marketplace to match the extension; update the catalog entry (licenseMode) to agree.",
+    "description": "Note for an operator in the subscription banner of an extension's page, when the extension checks real AWS Marketplace but the stack's catalog entry says simulator. licenseMode is a catalog field name and stays as written."
+  },
+  "featurePage.entitlement.reasonAdvisory": {
+    "defaultMessage": "The AWS Marketplace subscription check could not be completed, so access was allowed rather than blocking a subscription you may hold. Either the host is missing the aws-marketplace:SearchAgreements permission, or it is calling the Agreement API in a Region that doesn't host it (MarketplaceAgreementRegion must be us-east-1). The resolver's CloudWatch logs name which.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. aws-marketplace:SearchAgreements is an IAM permission, Agreement API an AWS API name, MarketplaceAgreementRegion a stack parameter and us-east-1 a Region code; all stay as written."
+  },
+  "featurePage.entitlement.reasonAuto": {
+    "defaultMessage": "Subscription checks are turned off for this deployment (FeaturePlatformSubscriptionMode=auto), so every extension is treated as subscribed.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. FeaturePlatformSubscriptionMode=auto is a stack parameter setting and stays as written."
+  },
+  "featurePage.entitlement.reasonOther": {
+    "defaultMessage": "The subscription state for this extension was not verified.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page, when no more specific reason is known."
+  },
+  "featurePage.entitlement.reasonSimulated": {
+    "defaultMessage": "This deployment is pointed at a marketplace simulator or a custom entitlement endpoint (FeaturePlatformSimulatorEndpoint), not real AWS Marketplace, so the subscription shown here is simulated. Expected in development; not expected in production.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. FeaturePlatformSimulatorEndpoint is a stack parameter and stays as written."
+  },
+  "featurePage.entitlement.sourceAdvisory": {
+    "defaultMessage": "unconfirmed",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when the AWS Marketplace check could not be completed and access was allowed anyway. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceAuto": {
+    "defaultMessage": "checks disabled",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when subscription checks are turned off for the deployment. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceMarketplaceLive": {
+    "defaultMessage": "AWS Marketplace",
+    "description": "Name of the authority that confirmed an extension subscription, in parentheses in the \"Subscription active\" banner on its page: real AWS Marketplace. Product name."
+  },
+  "featurePage.entitlement.sourceNone": {
+    "defaultMessage": "not checked",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when no subscription check applies to the extension. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceOss": {
+    "defaultMessage": "open source",
+    "description": "Shown in parentheses in the \"Subscription active\" banner for an open-source extension. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceSimulated": {
+    "defaultMessage": "Marketplace simulator",
+    "description": "Name of the authority that answered an extension subscription check, in parentheses in the \"Subscription active\" banner: a development stand-in for AWS Marketplace."
+  },
+  "featurePage.entitlement.sourceUnknown": {
+    "defaultMessage": "unknown",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when the server named no authority for the subscription check. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.unknownAuthority": {
+    "defaultMessage": "an unknown authority",
+    "description": "Stands in for {declared} in the note \"This extension enforces its subscription against {declared}, ...\" when the extension names no authority."
+  },
+  "featurePage.entitlement.unknownMode": {
+    "defaultMessage": "unknown",
+    "description": "Stands in for {inCatalog} in the note \"... this stack’s catalog lists it as {inCatalog}.\" when the catalog names no authority."
+  },
+  "featurePage.help.awsMarketplace": {
+    "defaultMessage": "AWS Marketplace",
+    "description": "Badge beside the name of a paid extension in the Extensions help panel. Product name."
+  },
+  "featurePage.help.docsDeveloperGuide": {
+    "defaultMessage": "Developer Guide — build an extension",
+    "description": "Link, in the Extensions help panel, to the documentation page on building an extension."
+  },
+  "featurePage.help.docsFeaturePlatform": {
+    "defaultMessage": "Feature Platform",
+    "description": "Link, in the Extensions help panel, to the documentation page of the Feature Platform, the framework extensions are built on."
+  },
+  "featurePage.help.installedVersion": {
+    "defaultMessage": "Installed v{version}",
+    "description": "Line in the Selected extension section of the Extensions help panel. {version} is the installed version number, such as 1.2.0."
+  },
+  "featurePage.help.intro": {
+    "defaultMessage": "Extensions are installable add-ons that extend the IDP Accelerator. Each runs as its own CloudFormation stack in this account and appears here once installed.",
+    "description": "First paragraph of the Extensions help panel. IDP Accelerator is the product name."
+  },
+  "featurePage.help.kindMarketplace": {
+    "defaultMessage": "<b>AWS Marketplace</b> — paid extensions delivered via an AWS Marketplace subscription. Subscribe on the listing, then install the extension into this stack.",
+    "description": "Item of the Two kinds list in the Extensions help panel. <b>AWS Marketplace</b> is the name of the kind, as its badge shows it."
+  },
+  "featurePage.help.kindOss": {
+    "defaultMessage": "<b>Open source</b> — bundled with the accelerator and installable directly, at no additional cost beyond the AWS resources they create.",
+    "description": "Item of the Two kinds list in the Extensions help panel. <b>Open source</b> is the name of the kind, as its badge shows it."
+  },
+  "featurePage.help.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Link to the selected extension's documentation, and heading of the documentation links, in the Extensions help panel."
+  },
+  "featurePage.help.lifecycle": {
+    "defaultMessage": "Lifecycle",
+    "description": "Heading, in the Extensions help panel, of the list of the steps of an extension, from subscribing to updating."
+  },
+  "featurePage.help.navigationNote": {
+    "defaultMessage": "Most extensions appear in the navigation; open <b>Browse catalog</b> to see the full catalog, including reference samples that don't get a navigation entry until installed. From an extension's page an admin can subscribe, install or update it, or open its documentation. Marketplace extensions are published per Region — one that isn't available in this stack's Region says so on its page instead of offering an install.",
+    "description": "Last paragraph of the Extensions help panel. <b>Browse catalog</b> names the first link of the Extensions section of the side navigation."
+  },
+  "featurePage.help.notInRegion": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an extension not published for the AWS Region of this deployment."
+  },
+  "featurePage.help.notInstalled": {
+    "defaultMessage": "Not installed",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an extension that is not installed."
+  },
+  "featurePage.help.openSource": {
+    "defaultMessage": "Open source",
+    "description": "Badge beside the name of an open-source extension in the Extensions help panel."
+  },
+  "featurePage.help.ready": {
+    "defaultMessage": "Ready",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an installed, up-to-date extension."
+  },
+  "featurePage.help.requiresSubscription": {
+    "defaultMessage": "Requires an AWS Marketplace subscription.",
+    "description": "Line in the Selected extension section of the Extensions help panel for a paid extension that is not installed."
+  },
+  "featurePage.help.selectedExtension": {
+    "defaultMessage": "Selected extension",
+    "description": "Heading of the help panel's section about the extension whose page is open."
+  },
+  "featurePage.help.stepInstall": {
+    "defaultMessage": "<b>Install</b> — launch the extension's CloudFormation stack into this account. It registers itself back to this UI once deployed.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Install</b> names the button on an extension's page."
+  },
+  "featurePage.help.stepReady": {
+    "defaultMessage": "<b>Ready</b> — installed and up to date; the extension's own page is live.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Ready</b> is the status shown above, under Selected extension."
+  },
+  "featurePage.help.stepSubscribe": {
+    "defaultMessage": "<b>Subscribe</b> — for a Marketplace extension, start an AWS Marketplace subscription before installing. You accept pricing, the seller licence terms, and the AWS Customer Agreement on the listing.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Subscribe</b> names the button on a paid extension's page. AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.help.stepUpdate": {
+    "defaultMessage": "<b>Update</b> — a newer version is available. Updating relaunches the same CloudFormation stack, so the extension is upgraded in place rather than installed a second time.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Update</b> names the button on an installed extension's page."
+  },
+  "featurePage.help.title": {
+    "defaultMessage": "Extensions",
+    "description": "Heading of the help panel of the Extensions pages."
+  },
+  "featurePage.help.twoKinds": {
+    "defaultMessage": "Two kinds",
+    "description": "Heading, in the Extensions help panel, of the list of the two kinds of extension."
+  },
+  "featurePage.help.updateAvailable": {
+    "defaultMessage": "Update available",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an installed extension whose catalog has a newer version."
+  },
   "featurePage.landing.update": {
     "defaultMessage": "Update",
     "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
@@ -9214,6 +9406,226 @@
   "featurePage.landing.updateWithTerraform": {
     "defaultMessage": "Update with Terraform",
     "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates the extension."
+  },
+  "featurePage.loader.loadError": {
+    "defaultMessage": "Feature failed to load",
+    "description": "Header of the error shown on an installed extension's page when its user interface could not be loaded. The error message follows."
+  },
+  "featurePage.loader.loading": {
+    "defaultMessage": "Loading feature…",
+    "description": "Text under the spinner while an installed extension's user interface loads on its page."
+  },
+  "featurePage.state.activeHeader": {
+    "defaultMessage": "Subscription active ({source})",
+    "description": "Header of the banner on an installed paid extension's page when its subscription was confirmed. {source} names who confirmed it, such as AWS Marketplace."
+  },
+  "featurePage.state.activeHeaderExpires": {
+    "defaultMessage": "Subscription active ({source}) · expires {expires}",
+    "description": "Header of the confirmed-subscription banner when the subscription has an end date. {source} names who confirmed it, such as AWS Marketplace; {expires} is a formatted date and time."
+  },
+  "featurePage.state.activeIcon": {
+    "defaultMessage": "Subscription active",
+    "description": "Screen-reader label of the success icon of the confirmed-subscription banner."
+  },
+  "featurePage.state.afterSubscribing": {
+    "defaultMessage": "Once the subscription is active, an admin can install the extension into this IDP stack.",
+    "description": "Last sentence of the Subscription required banner."
+  },
+  "featurePage.state.askAdminToUpdate": {
+    "defaultMessage": "Ask your admin to install the update.",
+    "description": "Sentence after the body of the Update available banner, for a user who is not an Admin."
+  },
+  "featurePage.state.awaitingBodyActive": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> is active, but the feature stack has not been installed into this IDP stack yet. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for a paid extension whose subscription is active. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.awaitingBodyOss": {
+    "defaultMessage": "<b>{name}</b> is available but has not been installed into this IDP stack yet. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for an open-source extension. {name} is the extension name."
+  },
+  "featurePage.state.awaitingBodyUnverified": {
+    "defaultMessage": "<b>{name}</b> has not been installed into this IDP stack yet, and the host could not confirm an AWS Marketplace subscription for it. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for a paid extension whose subscription could not be confirmed. {name} is the extension name."
+  },
+  "featurePage.state.awaitingHeader": {
+    "defaultMessage": "Awaiting installation",
+    "description": "Header of the banner on an extension's page, for a user who is not an Admin, when it is not installed yet."
+  },
+  "featurePage.state.cancelError": {
+    "defaultMessage": "Failed to cancel subscription",
+    "description": "Header of the error shown in the subscription banner when cancelling the subscription failed. The server message follows."
+  },
+  "featurePage.state.cancelSubscription": {
+    "defaultMessage": "Cancel Subscription",
+    "description": "Button, for an Admin, in the subscription banner of a simulator-backed subscription, that cancels it."
+  },
+  "featurePage.state.checkingSubscription": {
+    "defaultMessage": "Checking subscription…",
+    "description": "Text under the spinner while an extension's page reads whether the extension is installed and subscribed."
+  },
+  "featurePage.state.expiredBody": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> has expired. The feature is shown in read-only mode. Renew on AWS Marketplace to restore full access.",
+    "description": "Body of the Subscription expired banner. {name} is the extension name."
+  },
+  "featurePage.state.expiredHeader": {
+    "defaultMessage": "Subscription expired",
+    "description": "Header of the banner on an installed paid extension's page when its subscription has expired."
+  },
+  "featurePage.state.infoIcon": {
+    "defaultMessage": "Info",
+    "description": "Screen-reader label of the information icon of a banner on an extension's page."
+  },
+  "featurePage.state.installBodyActive": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> is active. Install the feature stack into this account to start using it.",
+    "description": "Body of the Subscription active banner on a paid extension that is not installed. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installBodyOss": {
+    "defaultMessage": "<b>{name}</b> is available to install. Install the feature stack into this account to start using it.",
+    "description": "Body of the Ready to install banner. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installBodyUnverified": {
+    "defaultMessage": "The host could not confirm an AWS Marketplace subscription for <b>{name}</b>, and is allowing installation anyway. The extension performs its own subscription check at runtime, so it may still refuse to work until you subscribe.",
+    "description": "Body of the Subscription not verified banner on a paid extension that is not installed. {name} is the extension name."
+  },
+  "featurePage.state.installDescriptionActive": {
+    "defaultMessage": "Your subscription is active. Install the feature stack to unlock it.",
+    "description": "Description under the name of a paid extension that is not installed, on its page, when the subscription is active and the catalog gives no description. The feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installDescriptionOss": {
+    "defaultMessage": "Install this extension to add it to your IDP stack.",
+    "description": "Description under the name of an open-source extension that is not installed, on its page, when the catalog gives none."
+  },
+  "featurePage.state.installDescriptionUnverified": {
+    "defaultMessage": "Your subscription could not be confirmed. You can still install the feature stack.",
+    "description": "Description under the name of a paid extension that is not installed, on its page, when the subscription could not be confirmed and the catalog gives no description. The feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installableIn": {
+    "defaultMessage": "It can be installed in <b>{regions}</b>. To use it, deploy the IDP Accelerator in one of those Regions.",
+    "description": "Second sentence of the Not available in this Region banner. {regions} is a comma-separated list of AWS Region codes. IDP Accelerator is the product name."
+  },
+  "featurePage.state.launchError": {
+    "defaultMessage": "Failed to build launch URL",
+    "description": "Header of the error shown under the Install button on a CloudFormation host when the server could not prepare the CloudFormation console link. The server message follows."
+  },
+  "featurePage.state.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Link on an extension's page to the extension's documentation, opened in a new tab."
+  },
+  "featurePage.state.listingHint": {
+    "defaultMessage": "Click <b>View on AWS Marketplace</b> to accept pricing, the seller EULA, and the AWS Customer Agreement. A real AWS Marketplace subscription can only be created there.",
+    "description": "Sentences of the Subscription required banner when only the listing link is offered. <b>View on AWS Marketplace</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.state.manageSubscription": {
+    "defaultMessage": "Manage subscription",
+    "description": "Button in the subscription banners of a paid extension's page that opens the user's AWS Marketplace subscriptions console in a new tab."
+  },
+  "featurePage.state.noListingUrl": {
+    "defaultMessage": "This stack has no AWS Marketplace listing URL registered for <b>{name}</b>, so there is no link to offer here. Add <b>marketplaceListingUrl</b> to its entry in <b>config_library/extensions-marketplace.yaml</b> and republish.",
+    "description": "Sentences of the Subscription required banner when there is no way to subscribe from this page. {name} is the extension name; marketplaceListingUrl is a field name and config_library/extensions-marketplace.yaml a file path, both kept as written."
+  },
+  "featurePage.state.noRegions": {
+    "defaultMessage": "No Regions are currently published for this extension.",
+    "description": "Second sentence of the Not available in this Region banner when the extension is published for no Region."
+  },
+  "featurePage.state.noSubscriptionYet": {
+    "defaultMessage": "You don't have an active subscription for <b>{name}</b> yet.",
+    "description": "First sentence of the Subscription required banner. {name} is the extension name."
+  },
+  "featurePage.state.notInRegionHeader": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Header of the banner on an extension's page when the extension is not published for the AWS Region of this deployment."
+  },
+  "featurePage.state.notInRegionNamed": {
+    "defaultMessage": "<b>{name}</b> isn't available in {region}.",
+    "description": "First sentence of the Not available in this Region banner. {name} is the extension name, {region} the AWS Region code of this deployment, such as eu-west-1."
+  },
+  "featurePage.state.notInRegionUnnamed": {
+    "defaultMessage": "<b>{name}</b> isn't available in this Region.",
+    "description": "First sentence of the Not available in this Region banner when the Region is not known. {name} is the extension name."
+  },
+  "featurePage.state.notInstalledDescription": {
+    "defaultMessage": "This feature has not been installed yet.",
+    "description": "Description under the name of an extension on its page, for a user who is not an Admin, when it is not installed."
+  },
+  "featurePage.state.opensInNewTab": {
+    "defaultMessage": "Opens in a new tab",
+    "description": "Screen-reader label of the external-link icon beside the Learn more link on an extension's page."
+  },
+  "featurePage.state.readyToInstall": {
+    "defaultMessage": "Ready to install",
+    "description": "Header of the banner on an open-source extension's page, for an Admin, when the extension is not installed yet."
+  },
+  "featurePage.state.renew": {
+    "defaultMessage": "Renew",
+    "description": "Button in the Subscription expired banner that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.subscribe": {
+    "defaultMessage": "Subscribe",
+    "description": "Primary button, for an Admin, on a paid extension's page that opens the AWS Marketplace listing to subscribe."
+  },
+  "featurePage.state.subscribeError": {
+    "defaultMessage": "Failed to subscribe",
+    "description": "Header of the error shown on a paid extension's page when the Subscribe request failed. The server message follows."
+  },
+  "featurePage.state.subscribeHint": {
+    "defaultMessage": "Click <b>Subscribe</b> to open the AWS Marketplace listing in a new tab, where you accept pricing, the seller EULA, and the AWS Customer Agreement.",
+    "description": "Sentence of the Subscription required banner, for an Admin who is offered the Subscribe button. <b>Subscribe</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.state.subscriptionActive": {
+    "defaultMessage": "Subscription active",
+    "description": "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the subscription is active."
+  },
+  "featurePage.state.subscriptionNotVerified": {
+    "defaultMessage": "Subscription not verified",
+    "description": "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the host allows installing it without a confirmed subscription."
+  },
+  "featurePage.state.subscriptionRequiredDescription": {
+    "defaultMessage": "This feature requires an active AWS Marketplace subscription.",
+    "description": "Description under the name of a paid extension on its page when there is no subscription and the catalog gives no description."
+  },
+  "featurePage.state.subscriptionRequiredHeader": {
+    "defaultMessage": "Subscription required",
+    "description": "Header of the banner on a paid extension's page when the user's account has no active subscription for it."
+  },
+  "featurePage.state.unverifiedBody": {
+    "defaultMessage": "Access to <b>{name}</b> is being allowed without a confirmed AWS Marketplace subscription.",
+    "description": "First sentence of the unverified-subscription warning banner; the reason follows. {name} is the extension name."
+  },
+  "featurePage.state.unverifiedHeader": {
+    "defaultMessage": "Access allowed without a verified subscription · source: {source}",
+    "description": "Header of the warning banner on an installed paid extension's page when access is allowed without a confirmed subscription. {source} is an identifier of the check, such as auto, advisory or simulated, kept as written."
+  },
+  "featurePage.state.upToDate": {
+    "defaultMessage": "v{version} — up to date",
+    "description": "Banner on an installed extension's page when it runs the latest version. {version} is a version number such as 1.2.0."
+  },
+  "featurePage.state.upToDateIcon": {
+    "defaultMessage": "Active",
+    "description": "Screen-reader label of the success icon of the up-to-date banner on an installed extension page."
+  },
+  "featurePage.state.updateBody": {
+    "defaultMessage": "You are running <b>v{installed}</b>. Version <b>v{latest}</b> is available.",
+    "description": "Body of the Update available banner. {installed} is the installed version number and {latest} the newer one."
+  },
+  "featurePage.state.updateButton": {
+    "defaultMessage": "Update",
+    "description": "Button, for an Admin, in the Update available banner on a CloudFormation host: opens the dialog that updates the extension."
+  },
+  "featurePage.state.updateHeader": {
+    "defaultMessage": "Update available: v{version}",
+    "description": "Header of the banner on an installed extension's page when a newer version is published. {version} is that version number."
+  },
+  "featurePage.state.viewOnMarketplace": {
+    "defaultMessage": "View on AWS Marketplace",
+    "description": "Button on an extension's page that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.viewSubscriptionOnMarketplace": {
+    "defaultMessage": "View subscription on AWS Marketplace",
+    "description": "Button in the unverified-subscription warning banner that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.warningIcon": {
+    "defaultMessage": "Warning",
+    "description": "Screen-reader label of the warning icon of a banner on an extension's page."
   },
   "featurePage.terraform.actionLabel": {
     "defaultMessage": "Action",
@@ -11273,7 +11685,7 @@
   },
   "navigation.extensions.install": {
     "defaultMessage": "Install",
-    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet."
+    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet and whose page offers an install button."
   },
   "navigation.extensions.marketplaceSubscriptionNote": {
     "defaultMessage": "Requires an AWS Marketplace subscription.",
@@ -11285,7 +11697,7 @@
   },
   "navigation.extensions.notInstalled": {
     "defaultMessage": "Not installed",
-    "description": "Badge, for a user who cannot install, next to an extension in the Extensions section of the side navigation that is not installed yet."
+    "description": "Badge next to an extension in the Extensions section of the side navigation that is not installed yet, shown in place of Install when the user cannot install it from its page: they are not an Admin, the extension needs an AWS Marketplace subscription, or the host cannot install this release."
   },
   "navigation.extensions.section": {
     "defaultMessage": "Extensions",

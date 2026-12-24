@@ -14,6 +14,12 @@
  * listCatalogFeatures, neither of which carries a verdict — so the fix was to
  * stop claiming one. These tests pin that: the badge reports installed-ness, and
  * nothing about subscription state.
+ *
+ * "Install" is a different matter: it names a control, so it appears only where
+ * the extension's page offers one, as decided by the page's own function
+ * (`pageOffersInstall` in feature-page/install-offer.ts). A Marketplace
+ * extension's page offers Install only once it has an entitlement verdict the nav
+ * does not have, so the nav says "Not installed" for it.
  */
 
 import { render, screen } from '@testing-library/react';
@@ -71,12 +77,14 @@ describe('Extensions nav badges', () => {
     renderNav([], [catalogFeature()]);
 
     expect(screen.queryByText('Subscribe')).not.toBeInTheDocument();
-    expect(screen.getByText('Install')).toBeInTheDocument();
+    expect(screen.getByText('Not installed')).toBeInTheDocument();
   });
 
-  it('shows the same badge for OSS and marketplace when neither is installed', () => {
-    // One badge, because the nav knows one thing: it isn't installed. Which step
-    // comes first is the feature page's business — it has the verdict.
+  it('offers Install only beside the extension whose page offers it', () => {
+    // An Admin on a marketplace extension's page sees Subscribe until the page's
+    // per-extension check says the subscription is active, so the nav, which makes
+    // no such check, must not badge it Install. An OSS extension is always entitled,
+    // so its page shows the Install button.
     renderNav(
       [],
       [
@@ -85,7 +93,23 @@ describe('Extensions nav badges', () => {
       ],
     );
 
-    expect(screen.getAllByText('Install')).toHaveLength(2);
+    expect(screen.getAllByText('Install')).toHaveLength(1);
+    expect(screen.getAllByText('Not installed')).toHaveLength(1);
+  });
+
+  it('does not offer Install where the Terraform host cannot install the release', () => {
+    // The page shows "Not yet available for Terraform deployments" in place of the button.
+    renderNav([], [catalogFeature({ source: 'oss', installTool: 'terraform', terraformUnavailable: 'No Terraform module.' })]);
+
+    expect(screen.getByText('Not installed')).toBeInTheDocument();
+    expect(screen.queryByText('Install')).not.toBeInTheDocument();
+  });
+
+  it('treats a catalog entry with no source as needing the page to decide', () => {
+    // The resolver answers ACTIVE without a check only for an explicit `oss`.
+    renderNav([], [catalogFeature({ source: null })]);
+
+    expect(screen.getByText('Not installed')).toBeInTheDocument();
   });
 
   it('shows no badge once installed and up to date', () => {
@@ -125,7 +149,7 @@ describe('Extensions nav badges', () => {
   it('keeps the admin wording by default, so existing callers are unchanged', () => {
     // The parameter defaults to true: a caller that does not know the role must not
     // silently downgrade every badge to passive wording.
-    renderNav([], [catalogFeature()]);
+    renderNav([], [catalogFeature({ source: 'oss' })]);
 
     expect(screen.getByText('Install')).toBeInTheDocument();
     expect(screen.queryByText('Not installed')).not.toBeInTheDocument();
