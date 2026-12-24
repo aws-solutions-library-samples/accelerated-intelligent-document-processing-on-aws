@@ -48,7 +48,15 @@ pytestmark = pytest.mark.unit
 REPO = Path(__file__).resolve().parents[2]
 DISCOVER = REPO / "scripts" / "discover_templates.sh"
 PAIR = {"lambda:InvokeFunction", "lambda:InvokeFunctionUrl"}
-IAM_TYPES = {"AWS::IAM::Role", "AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"}
+# Resource types whose properties hold identity-policy statements: the IAM types,
+# and the SAM types whose ``Policies`` property takes inline statements.
+IAM_TYPES = {
+    "AWS::IAM::Role",
+    "AWS::IAM::Policy",
+    "AWS::IAM::ManagedPolicy",
+    "AWS::Serverless::Function",
+    "AWS::Serverless::StateMachine",
+}
 
 
 class _Loader(yaml.SafeLoader):
