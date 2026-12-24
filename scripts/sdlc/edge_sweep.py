@@ -1668,8 +1668,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--deadline-minutes",
         type=float,
-        default=165.0,
-        help="no review starts that could end after this (default: 165)",
+        default=225.0,
+        help="no review starts that could end after this (default: 225)",
     )
     parser.add_argument(
         "--concurrency",

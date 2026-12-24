@@ -3,6 +3,13 @@ Transform: AWS::Serverless-2016-10-31
 Description: AWS GenAI IDP Accelerator - API Resolvers Nested Stack - Lambda Functions and HTTP API dispatcher
 
 Parameters:
+  SectionVectorIndexArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The parent's S3 Vectors index of section embeddings (#2176), or empty when the
+      parent was deployed without SectionVectorSearch.
+
   # Background worker ARNs (for resolver invocations)
   AgentChatProcessorFunctionArn:
     Type: String
@@ -498,6 +505,7 @@ Mappings:
         #set($context.responseOverride.header.Location = "/$context.stage/index.html$qs")
 
 Conditions:
+  HasSectionVectorIndex: !Not [!Equals [!Ref SectionVectorIndexArn, ""]]
   DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
   UseEgressSubnets: !And
     - !Condition DeployInVPC
@@ -2206,6 +2214,7 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [HasSectionVectorIndex, !Ref SectionVectorIndexArn, !Ref AWS::NoValue]
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
@@ -2217,6 +2226,17 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DeleteDocumentResolverFunctionLogGroup
       Policies:
+        # Deleting a document deletes its section vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
+        - !If
+          - HasSectionVectorIndex
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
+                Resource: !Ref SectionVectorIndexArn
+          - !Ref AWS::NoValue
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.

@@ -64,6 +64,9 @@ ALL_OUTPUTS = {
     "S3EvaluationBaselineBucketName": "idp-test-evaluationbaselinebucket-1a2b",
     "S3TestSetBucketName": "idp-test-testsetbucket-1a2b",
     "HITLTableName": "idp-test-HITLTable-1a2b",
+    "SectionVectorIndexArn": (
+        "arn:aws:s3vectors:us-east-1:123456789012:bucket/idp-test-svb/index/sections"
+    ),
     "LambdaLookupFunctionName": "IDP-test-DocumentStatusLookup-abc",
     "StateMachineArn": (
         "arn:aws:states:us-east-1:123456789012:stateMachine:IDP-test-StateMachine"
@@ -174,6 +177,7 @@ def test_every_friendly_name_resolves_from_the_stack(aws):
         "StateMachineArn": ALL_OUTPUTS["StateMachineArn"],
         "DocumentsTable": TABLE_NAME,
         "HITLTable": ALL_OUTPUTS["HITLTableName"],
+        "SectionVectorIndex": ALL_OUTPUTS["SectionVectorIndexArn"],
         "SettingsParameter": f"{STACK_NAME}-Settings",
     }
     assert resources["DocumentQueueUrl"].endswith(QUEUE_NAME)
