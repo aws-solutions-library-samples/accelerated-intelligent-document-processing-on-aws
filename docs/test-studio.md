@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Test Studio
 
-The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI.
+The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI. To use it to tune a configuration on your own documents, follow [Measure, Tune, Re-measure](measure-tune-remeasure.md).
 
 ## What to expect
 
@@ -1123,6 +1123,13 @@ set by the scope check, so it has no Test Studio work, and works only the Produc
 review queues that list it; the form says so while no set is selected. Assignments
 can be changed later from **Edit scope** without recreating the account, and
 clearing them removes access to every set rather than granting all of them.
+
+A user can hold `Annotator` alongside a higher role, for example a Reviewer who is
+also in the Annotator group through the Cognito console or an identity provider
+claim. User Management lists such a user under the higher role, and still shows
+their test sets in the **Test Set Scope** column and in **Edit scope**, because the
+scope check applies `allowedTestSets` to anyone in the Annotator group. Admin and
+Author are never test-set scoped, so the field is not offered for them.
 
 ### What an annotator sees
 
