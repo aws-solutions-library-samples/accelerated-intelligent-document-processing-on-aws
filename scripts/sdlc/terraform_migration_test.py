@@ -176,10 +176,13 @@ UPSTREAM_EXAMPLE = "examples/unified-processor"
 #: Which old deployment the run migrates. ``base`` is the example with every
 #: data-owning feature on and MCP off, which is what the command handles by
 #: itself. ``mcp`` also turns on upstream's MCP integration, and ``mcp-datasets``
-#: that and both Test Studio datasets. Each puts an ``aws_cloudformation_stack`` in
-#: the old state that ``plan`` refuses, and the run then performs the manual
-#: procedure in docs/terraform-migration.md ("Old deployments with a private
-#: network, MCP or test datasets") before ``plan`` (phase ``pre-plan-features``).
+#: that and both Test Studio datasets. Each puts an ``aws_cloudformation_stack``
+#: (and, for MCP, a Cognito resource server) in the old state that ``plan``
+#: refuses, and the run then performs the targeted destroy itself, the manual
+#: form of the procedure in docs/terraform-migration.md ("Old deployments with a
+#: private network, MCP or test datasets"), before ``plan`` (phase
+#: ``pre-plan-features``). It does not run ``remove-mcp``, which automates the MCP
+#: part, so that command has unit coverage only.
 #: ``mcp-datasets`` cannot pass at the pinned releases: upstream packages its
 #: dataset deployers without their dependencies (``cfnresponse``, read from
 #: modules/processing-environment-api/test-studio.tf), so their custom resources
@@ -2388,9 +2391,9 @@ class Run:
         return problems
 
     def phase_pre_plan_features(self) -> str:
-        """The guide's MCP and test-dataset procedures: one targeted destroy of the
-        MCP integration and both dataset stacks in the old directory, checked as the
-        guide says to check it, then checks that it removed the gateway and the
+        """The manual form of the guide's MCP and test-dataset procedures (not the
+        ``remove-mcp`` command): one targeted destroy of the MCP integration and both
+        dataset stacks in the old directory, checked by the rule ``remove-mcp`` uses, then checks that it removed the gateway and the
         resource server and left every dataset record and file as it was."""
         if self.s.variant not in MCP_VARIANTS:
             return f"nothing to do for the {self.s.variant} variant"

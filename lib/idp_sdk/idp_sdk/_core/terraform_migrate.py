@@ -815,7 +815,12 @@ def _rule_prefix(rule: str) -> str:
     if len(lines) != 1:
         return ""
     m = _PREFIX.match(lines[0])
-    return json.loads(f'"{m.group(1)}"') if m else ""
+    if not m:
+        return ""
+    try:
+        return json.loads(f'"{m.group(1)}"')
+    except ValueError:  # an HCL escape JSON does not share: whole bucket
+        return ""
 
 
 @dataclass
