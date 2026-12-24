@@ -1016,7 +1016,7 @@ Download the exact output bytes of one document version. Each output object is f
 - `output_dir` (str, required): Local directory to save results
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`
+**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`. Raises `ValueError` ("No manifest found for version ...") when the run has no manifest, which S3 reports as `NoSuchKey`, or as `AccessDenied` to a caller that may read the bucket's objects but not list them; any other S3 error is raised as it is.
 
 ```python
 versions = client.batch.list_versions(document_id="invoices/inv-001.pdf")

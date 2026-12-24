@@ -134,13 +134,41 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 | Hook point | What the tokenizer does |
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
-| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** below). |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). If tokenizing fails, the document's page artifacts, with the versions this run wrote, are deleted from the Output bucket (see **When tokenizing fails** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
 document instead of letting it continue. If the hook dispatcher itself times out or
 fails at one of these points, the document fails as well (see
 [pipeline hooks](../feature-platform.md#pipeline-hooks)).
+
+**When tokenizing fails.** The OCR step writes each page's artifacts (the four
+files above and the page image) to the host's Output bucket before the tokenizer
+runs. When `postOcr` fails for any reason it can catch (a residual value, a detector
+or S3 error, a refused setting), the tokenizer deletes every artifact under the
+document's `pages/` path in the Output bucket, tokenized pages included, with every
+version of it this run wrote, and then fails the document, so no untokenized page
+artifact stays there. For a page the tokenizer had not yet rewritten, the versions
+an earlier run of the same document wrote, which that run's manifest keeps for
+`download_version`, are left as they are; a page it rewrote had its earlier versions
+deleted by the rewrite, as on a run that succeeds. When the document passed to the hook
+cannot be read, its pages are found from the document id in the reference the host
+passed; its start time is unknown then, so every version and delete marker under its
+`pages/` path is deleted, an earlier run's included. The cleanup lists the document's
+pages once and deletes them a thousand objects per call. The tokenizer also stops 90
+seconds before its Lambda timeout, so a document too large to finish in time is
+cleaned up instead of being left by the timeout.
+
+Nothing is kept for a retry because none is needed: reprocessing the document from
+the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer
+again from the uploaded file, and starting it at a later step is refused because its
+pages have no text (the reprocess check answers `OUTPUT_MISSING`, "the document has no page
+text and images; start at the beginning"). The original page images of pages already protected stay in the
+extension's restricted bucket until `TokenizeRetentionDays`, as they do for a document
+that succeeds. Two failures happen outside the tokenizer and leave the artifacts in
+place: the hook dispatcher failing to invoke it at all, and the tokenizer's process
+ending before it can run its cleanup (out of memory, for instance). The document fails
+in both cases.
 
 ### Tokens
 
@@ -302,6 +330,29 @@ instance), or a house number on a line of its own, is not tokenized when Compreh
 reports it as an address by itself; the street, city and state beside it still are.
 Add a custom pattern if your documents carry such values and they must be tokenized.
 
+**Names Comprehend reports as addresses.** On a W-2, Comprehend also reports the
+employee's and employer's names as addresses (`April Hensley`, `Mitchell`,
+`Richardson-Brown PLC`), so they were tokenized as `[PII_ADDRESS_0001]` and the
+extraction model often read the name as an address. An `ADDRESS` from Comprehend is
+typed `NAME` when it has no digit, no street type or unit word (`Road`, `Circles`,
+`Suite`, `Apt`, `PO Box`), no two-letter state code in capitals, does not end in a US
+state name, and has no address around it: no state code or ZIP on one of the three
+lines after it, and no street line (a house number, then a street type or unit word)
+on one of the three lines before it. It is still tokenized; only the token's type
+changes. With `comprehend_entity_types` set to a list without `NAME`, it keeps the
+`ADDRESS` type. A city on its own line with its state below it, or below its street, stays an
+address. On the sample W-2s in `samples/w2/` (cached Textract and Comprehend output)
+every employee name is now a `NAME` token (5 of 20 before), and one city whose state
+is more than three lines away became a `NAME` token too.
+
+**Phone numbers Comprehend reports in amounts.** Comprehend also reports pieces of a
+form's amounts as phone numbers (the `48` of `109979.48`, the `8178` of `8178.06`).
+A `PHONE` from Comprehend is dropped when it has fewer than seven digits, or when it
+is an amount or part of one (a number written with cents or thousands commas).
+Every other phone number is tokenized as before, including one with dashes, dots,
+brackets, a country code or an extension, and a slice of a longer number that is not
+an amount, such as an unspaced phone number.
+
 **Detecting on more than one rendering of the page.** By default the detectors
 read the page's Textract lines, one line per line. That rendering breaks a table row
 apart, so a name in a table cell can end up split over lines with other cells
@@ -459,9 +510,11 @@ value_protection:
 - **The original file is kept in the Input bucket**, where host operations that read
   the Input bucket can reach it.
 - **A document is tokenized in one invocation** of the tokenizer function, which has
-  870 seconds and 2 GB. Its time grows with the number of pages and with the number of
-  distinct PII values, because every page is checked against every value found in the
-  document; with `onError: fail`, a document that runs out of either fails. No supported
+  870 seconds and 2 GB, of which the last 90 seconds are kept for removing the page
+  artifacts of a document that fails (see **When tokenizing fails**). Its time grows
+  with the number of pages and with the number of distinct PII values, because every
+  page is checked against every value found in the document; with `onError: fail`, a
+  document that runs out of either fails. No supported
   page count has been measured yet, so try the mode on your longest documents first.
 
 ## Use cases
