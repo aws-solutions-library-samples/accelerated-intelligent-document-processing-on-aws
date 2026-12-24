@@ -101,6 +101,20 @@ describe('the Assign dialog', () => {
     );
   });
 
+  it('closes the dialog and reports the error when the Annotators cannot be read', async () => {
+    state.graphql.mockRejectedValue(new Error('throttled'));
+    renderWithIntl(<Harness items={[item('doc.pdf')]} />);
+    fireEvent.click(screen.getByText('open'));
+    await waitFor(() => expect(state.app.setErrorMessage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        createWrapper(document.body)
+          .findAllModals()
+          .some((m) => m.isVisible()),
+      ).toBe(false),
+    );
+  });
+
   it('asks again for each selection', async () => {
     state.graphql
       .mockResolvedValueOnce({ data: { listAnnotators: ['a@x.com'] } })

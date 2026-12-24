@@ -241,6 +241,11 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
     try {
       const eligible = await listEligibleAnnotatorEmails(items);
       if (mine === request.current) setAnnotators(eligible);
+    } catch (err) {
+      // Nothing was read, so the dialog must not say that nobody qualifies: it closes,
+      // and the error the caller shows is the only answer.
+      if (mine === request.current) setTarget(null);
+      throw err;
     } finally {
       if (mine === request.current) setAnnotatorsLoading(false);
     }

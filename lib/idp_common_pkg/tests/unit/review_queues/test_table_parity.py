@@ -157,8 +157,9 @@ def test_every_release_with_this_table_lacks_at_most_one_of_its_indexes(
             ["git", "-C", str(REPO_ROOT), "show", f"{tag}:template.yaml"],
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
         )
+        assert shown.returncode == 0, f"{tag} has no template.yaml"
         table = yaml.load(shown.stdout, Loader=_Loader)["Resources"].get("HITLTable")
         assert table is not None, f"{tag} has no HITLTable"
         before = {g["IndexName"] for g in table["Properties"]["GlobalSecondaryIndexes"]}
