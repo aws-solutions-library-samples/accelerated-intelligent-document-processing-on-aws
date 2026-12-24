@@ -128,3 +128,9 @@
   font-size: 1.3rem;
   margin: 0 0 4px;
 }
+
+/* The open panel, pinned right on a wide window, keeps the page out from under it:
+   QuickStartWidget sets the reserved width (its width plus margin) on <body>. */
+body.quick-start-widget-docked {
+  padding-right: var(--quick-start-widget-reserve, 0px);
+}
