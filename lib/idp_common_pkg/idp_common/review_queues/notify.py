@@ -6,6 +6,11 @@
 Every function here never raises: a failed notice must not fail a claim, a
 disposition or a sweep. Bodies name the document basename (a case item's title) and
 the queue, never notes or draft contents.
+
+Each notice carries a message key and its arguments (``message_key``,
+``message_args``), which the web UI words in the reader's language from its catalog
+(``src/ui/src/components/inbox/server-messages.ts``); ``title`` and ``body`` are the
+same text in English, stored for any reader that does not know the key.
 """
 
 from __future__ import annotations
@@ -64,6 +69,8 @@ def _post(
     dedupe_key: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     severity: Optional[str] = None,
+    message_key: Optional[str] = None,
+    message_args: Optional[dict[str, Any]] = None,
 ) -> int:
     """Post in chunks of ≤ 100 users and ≤ 10 groups; return the number of calls."""
     users = [u for u in dict.fromkeys(u.strip().lower() for u in users) if u]
@@ -92,6 +99,11 @@ def _post(
                 dedupe_key=dedupe_key,
                 idempotency_key=idempotency_key,
                 **({"severity": severity} if severity else {}),
+                **(
+                    {"message_key": message_key, "message_args": message_args}
+                    if message_key
+                    else {}
+                ),
             )
             if result is None:
                 logger.debug("event=review_notice_skipped type=%s", type_id)
@@ -123,6 +135,8 @@ def queue_items_waiting(
         users=emails,
         groups=groups,
         dedupe_key=f"review-queue:{ref.profile}#{ref.queue}",
+        message_key="review.queueItemsWaiting",
+        message_args={"queue": ref.queue, "profile": ref.profile},
     )
     return True
 
@@ -135,6 +149,8 @@ def item_reassigned(item: ReviewItemRecord, owner_email: str) -> None:
         link=_link(item),
         users=[owner_email],
         idempotency_key=f"review-reassign:{item.cycle_id}#{item.version}",
+        message_key="review.itemReassigned",
+        message_args={"item": _title(item), "queue": item.queue},
     )
 
 
@@ -147,6 +163,16 @@ def claim_released(
         "reprocessed": "The document was reprocessed, so its review was withdrawn.",
         "reassign": "An Admin assigned the item to another reviewer.",
     }
+    # The message key names the reason's wording; one the UI does not know reads as
+    # "your claim ended", as the English does.
+    variant = {
+        "force_release": "forceRelease",
+        "move": "move",
+        "reprocessed": "reprocessed",
+        "reassign": "reassign",
+        "take_over": "takeOver",
+        "skipped": "skipped",
+    }.get(reason, "ended")
     if reason == "take_over":
         # The draft is keyed by item and cycle, so the Admin carries on from it.
         body = "An Admin took over the item to finish it. Your draft stays with it."
@@ -164,6 +190,8 @@ def claim_released(
         link=_link(item),
         users=[former_owner_email],
         idempotency_key=f"review-release:{item.cycle_id}#{item.version}",
+        message_key=f"review.claimReleased.{variant}",
+        message_args={"item": _title(item)},
     )
 
 
@@ -178,6 +206,8 @@ def claim_expiring(item: ReviewItemRecord) -> None:
         users=[item.owner_email],
         dedupe_key=f"review-lease:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-lease-warn:{item.cycle_id}:{item.lease_expires_at_ms}",
+        message_key="review.claimExpiring",
+        message_args={"item": _title(item)},
     )
 
 
@@ -192,6 +222,8 @@ def claim_expired(item: ReviewItemRecord) -> None:
         users=[item.owner_email],
         dedupe_key=f"review-lease:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-lease-expired:{item.cycle_id}:{item.lease_expires_at_ms}",
+        message_key="review.claimExpired",
+        message_args={"item": _title(item)},
     )
 
 
@@ -211,6 +243,12 @@ def task_reminder(item: ReviewItemRecord) -> None:
         users=[item.owner_email],
         dedupe_key=f"review-task:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-task-reminder:{item.cycle_id}:{item.claimed_at_ms}",
+        message_key=(
+            "review.taskReminder.case"
+            if item.subject == "case"
+            else "review.taskReminder.document"
+        ),
+        message_args={"item": _title(item), "queue": item.queue},
     )
 
 
@@ -236,8 +274,21 @@ def bulk_job_finished(job: Any) -> int:
     )
     body = (
         f"{skipped} skipped, {job.processed} processed"
-        + (f", {trouble} need attention" if trouble else "")
+        + (
+            f", {trouble} needs attention"
+            if trouble == 1
+            else f", {trouble} need attention"
+            if trouble
+            else ""
+        )
         + (f". Error: {job.error}" if failed and job.error else ".")
+    )
+    variant = (
+        ("failedWithError" if job.error else "failed")
+        if failed
+        else "cancelled"
+        if cancelled
+        else "finished"
     )
     return _post(
         type_id="review.bulk_job_finished",
@@ -247,4 +298,12 @@ def bulk_job_finished(job: Any) -> int:
         users=[job.requester_key],
         dedupe_key=f"bulk-job-{job.job_id}",
         severity="warning" if (failed or trouble) else "info",
+        message_key=f"review.bulkJob.{variant}",
+        message_args={
+            "skipped": skipped,
+            "total": job.total,
+            "processed": job.processed,
+            "trouble": trouble,
+            **({"error": str(job.error)} if failed and job.error else {}),
+        },
     )

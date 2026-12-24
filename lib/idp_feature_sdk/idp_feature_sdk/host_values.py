@@ -10,7 +10,8 @@ one String parameter each in AWS Systems Manager Parameter Store:
     /idp/<host name>/ContractVersion     CONTRACT_VERSION
     /idp/<host name>/ContractRevision    CONTRACT_REVISION (from revision 2)
     /idp/<host name>/<Name>              one per name in CLIENT_VALUE_NAMES,
-                                         for idp-cli and the SDK (revision 2)
+                                         for idp-cli and the SDK (revisions 2
+                                         and 3)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -105,7 +106,7 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
 #: The revision a host of this release publishes.
-CONTRACT_REVISION = "2"
+CONTRACT_REVISION = "3"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -121,6 +122,22 @@ CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "HITLTableName",
     "LookupFunctionName",
     "StateMachineArn",
+    # Revision 3: what the config, Test Studio, chat, attributes and tenancy
+    # commands read (issue 2963), published by the API resolver stack.
+    # AllowedSignUpEmailDomain is published only when it is not empty, because a
+    # parameter's value cannot be.
+    "AbortTestRunsResolverFunctionArn",
+    "AllowedSignUpEmailDomain",
+    "HttpApiEndpoint",
+    "IdHelperChatMemoryTableName",
+    "ReportingDatabaseName",
+    "ReprocessDocumentResolverFunctionArn",
+    "ReviewQueuesResolverFunctionArn",
+    "TenantGrantSource",
+    "TenantIsolationMode",
+    "TestResultsResolverFunctionArn",
+    "TestRunnerFunctionName",
+    "TestSetResolverFunctionName",
 )
 #: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
 #: extension Terraform runner keeps each extension's state in. Published only by a

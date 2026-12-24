@@ -34,7 +34,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
 | `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers. `user_scope_lookup`: another user's profile scope, which `ReviewQueueService` checks when an item is assigned |
-| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups, stored address and `sub` (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
+| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`; `annotator_candidates`, each with their stored address, `sub` and Admin membership, behind `listAnnotators(items:)`) and one user's groups, stored address and `sub` (`cognito_user_lookup`, `is_annotator`), used by both assignment paths; and one account's current groups by username (`cognito_groups_lookup`, the bulk job role re-check). Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
 | `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in Blueprint mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
@@ -789,7 +789,12 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   admit the item or cannot be read. The check runs when the item is assigned: an
   item assigned before the assignee's scope was narrowed stays assigned to them,
   their own calls refuse it, and an Admin unassigns it with
-  `forceReleaseReviewItem`.
+  `forceReleaseReviewItem`. `eligible_assignees` (`listAnnotators(items:)`, the
+  Assign dialog, at most `MAX_ASSIGN_ITEMS` items) applies the same decision
+  (`_assignee_context`, `_assignment_refusal`) to every Annotator
+  (`annotator_candidates`, two Cognito group listings) and returns those every item
+  can go to, so the dialog offers nobody Assign would refuse; a scope that cannot be
+  read refuses the whole list, as it refuses an assignment.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
@@ -821,7 +826,31 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `idp_common.config_scope.scope_allows` and so admits no item without a profile to a
   scoped caller. It applies to the per-item operations and to every listing
   (`list_queue_items` for one queue or all of the caller's, `get_my_queues`,
-  `list_my_work`, `claim_next`). A listing that leaves items out still pages
+  `list_my_work`, `claim_next`). For a scoped caller, `list_queue_items`,
+  `claim_next` and the `get_my_queues` counts read `QueueProfileIndex`
+  (`QueueProfilePK = QP#<queueId>#<profile>`, `QueueSK`) once it is usable
+  (`ReviewQueueService._queue_page`, `_scoped_profiles`): the profiles a queue has
+  held are listed from its `QPROF#<queueId>` rows, the ones the caller's scope
+  admits (`scope_allows`, patterns included) are read, one partition each, and
+  merged by `QueueSK`, so the read starts at the caller's own items whatever the
+  backlog of other profiles' items, and the page token keeps its form (the last
+  `QueueSK` read). The store writes an item's `QPROF#` row before the item
+  (`ReviewStore._ensure_queue_profile`, once per pair per store), so no indexed item
+  sits in a partition the read does not know. The index is used for a queue once
+  the sweeper has given every item of that queue written before the index existed
+  its key (`ReviewSweeper._backfill_profile_index`, position in `QPINDEX`/`BACKFILL`):
+  a queue is marked ready (`QPINDEX`/`Q#<queueId>`) after a whole read of it updates
+  nothing and DynamoDB answers a query of the index
+  (`ReviewStore.profile_index_queryable`), because a stack update can complete while
+  DynamoDB is still building the index over the table's items and refuses every
+  read of it until then. Readiness is per queue so that a queue defined later is read
+  by the sweeper before its scoped reads use the index. The sweeper's spare pages
+  re-read the ready queues in turn: one holding an item without the key (written by a
+  release without the index, after a rollback) gets the key and loses its mark until
+  a clean read, and a container re-reads a mark after `PROFILE_INDEX_READY_TTL_S`. A read of the index that
+  fails anyway falls back to the bounded read. Until then, and always for Admins and
+  unscoped callers, the queue is read in order as follows. A listing that leaves
+  items out still pages
   forward, so a page can be short. `list_queue_items` for one queue reads on until
   the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than
   the page still lacks, so the token resumes after the last item read and a page is
@@ -1283,6 +1312,17 @@ the recorded sub; a by-profile job whose profile leaves the scope fails
 at its next step (`resubmit_required`), because its scope cannot be re-checked
 reliably; submitting it again records a job that can.
 
+The requester's role is read again before every page (`BulkSkipService._role_refusal`,
+the worker's `_role_resolver`: `annotators.cognito_groups_lookup`, by the recorded
+`RequesterUsername`, else the issued address). The job stops at that page as `FAILED`
+with `role_revoked` when the account is gone or disabled, when it holds neither role
+the bulk API admits (`BULK_JOB_GROUPS`, Admin and Reviewer), or when the job was
+submitted as an Admin and the requester no longer is one, so a job never runs with
+more authority than its requester has now. A read that fails defers the step
+(`RoleCheckFailures`); `MAX_ROLE_CHECK_FAILURES` failures in a row stop the job with
+`role_check_failed` rather than let it run unverified. The worker's role holds
+`cognito-idp:ListUsers` and `AdminListGroupsForUser` on the stack's user pool only.
+
 `cancel_job` (the requester or an Admin; another user's job reads as not found) sets a
 `QUEUED` or `RUNNING` job to `CANCELLED` with a conditional write, records
 `CancelledBy` and notifies the requester; a finished job is refused (`JOB_FINISHED`).
@@ -1326,7 +1366,10 @@ tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
 phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
 item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
-metrics. Every write is conditional on the item `Version`, so a concurrent writer
+metrics. For every queue not yet marked ready for `QueueProfileIndex` it also gives
+older items their `QueueProfilePK`, `BACKFILL_MAX_PAGES` pages of `BACKFILL_PAGE`
+items per run, resuming from `QPINDEX`/`BACKFILL` (`profileIndexBackfilled` in the
+sweep report). Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
 
 ## Notifications

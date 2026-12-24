@@ -38,6 +38,11 @@ MAX_BODY_LENGTH = 4000
 MAX_METADATA_KEYS = 20
 MAX_METADATA_BYTES = 2048
 MAX_USERS = 100
+#: A message key names the web UI's catalog entry that words a message in the
+#: reader's language; its arguments fill that entry's placeholders.
+MESSAGE_KEY_PATTERN = r"^[a-z][A-Za-z0-9_.-]{2,127}$"
+MAX_MESSAGE_ARGS = 20
+MAX_MESSAGE_ARGS_BYTES = 2048
 MAX_GROUPS = 10
 
 #: ``list_messages`` page size: the default and the clamp bounds (D15).
@@ -87,6 +92,11 @@ class NotificationRequest(BaseModel):
     dedupe_key: str | None = Field(default=None, min_length=1, max_length=256)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
     metadata: dict[str, MetadataValue] | None = None
+    #: The catalog entry the web UI words the message with, in the reader's
+    #: language, and its arguments. ``title`` and ``body`` stay the English text,
+    #: shown wherever the key is unknown (an older UI, another client).
+    message_key: str | None = Field(default=None, pattern=MESSAGE_KEY_PATTERN)
+    message_args: dict[str, str | int | float | bool] | None = None
     users: list[str] = Field(default_factory=list, max_length=MAX_USERS)
     groups: list[str] = Field(default_factory=list, max_length=MAX_GROUPS)
 
@@ -127,6 +137,30 @@ class NotificationRequest(BaseModel):
             raise ValueError(f"metadata exceeds {MAX_METADATA_BYTES} bytes as JSON")
         return v
 
+    @field_validator("message_args")
+    @classmethod
+    def _check_message_args(
+        cls, v: dict[str, str | int | float | bool] | None
+    ) -> dict[str, str | int | float | bool] | None:
+        if v is None:
+            return None
+        if len(v) > MAX_MESSAGE_ARGS:
+            raise ValueError(f"message_args allows at most {MAX_MESSAGE_ARGS} keys")
+        for key in v:
+            if not _METADATA_KEY_RE.match(key):
+                raise ValueError(f"invalid message argument name {key!r}")
+        if len(metadata_json(dict(v)).encode("utf-8")) > MAX_MESSAGE_ARGS_BYTES:
+            raise ValueError(
+                f"message_args exceeds {MAX_MESSAGE_ARGS_BYTES} bytes as JSON"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _args_need_a_key(self) -> "NotificationRequest":
+        if self.message_args is not None and self.message_key is None:
+            raise ValueError("message_args needs a message_key")
+        return self
+
     @field_validator("users")
     @classmethod
     def _normalize_users(cls, v: list[str]) -> list[str]:
@@ -165,6 +199,10 @@ class InboxMessage(_ApiModel):
     read: bool
     read_at: str | None = None
     metadata: str | None = None
+    #: The web UI's catalog entry for this message and its arguments (JSON), when
+    #: the producer gave one; ``title`` and ``body`` are its English text.
+    message_key: str | None = None
+    message_args: str | None = None
 
 
 class MessagePage(_ApiModel):

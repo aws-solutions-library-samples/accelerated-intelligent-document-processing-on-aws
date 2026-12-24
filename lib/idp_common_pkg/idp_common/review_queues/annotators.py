@@ -65,6 +65,49 @@ def cognito_user_lookup(
     return lookup
 
 
+def cognito_groups_lookup(
+    user_pool_id: str, client_factory: Optional[Callable[[], Any]] = None
+) -> Callable[[str, str], Optional[frozenset[str]]]:
+    """A lookup of one user's current Cognito groups, by username, else by email.
+
+    Returns ``None`` when the account does not exist or is disabled, which a caller
+    re-checking a role must read as "no role". The username (``cognito:username``)
+    names the account exactly; the email, the address as issued, is used only when
+    no username was recorded. A failed call raises.
+    """
+    state: dict[str, Any] = {}
+
+    def lookup(username: str, email: str = "") -> Optional[frozenset[str]]:
+        client = _client(state, client_factory)
+        if username:
+            safe = username.replace("\\", "").replace('"', "")
+            attribute = "username"
+        elif email:
+            safe = email.replace("\\", "").replace('"', "")
+            attribute = "email"
+        else:
+            return None
+        users = client.list_users(
+            UserPoolId=user_pool_id, Filter=f'{attribute} = "{safe}"', Limit=2
+        ).get("Users", [])
+        if len(users) != 1 or users[0].get("Enabled") is False:
+            return None
+        groups: set[str] = set()
+        kwargs: dict[str, Any] = {
+            "UserPoolId": user_pool_id,
+            "Username": users[0]["Username"],
+        }
+        while True:
+            page = client.admin_list_groups_for_user(**kwargs)
+            groups.update(g["GroupName"] for g in page.get("Groups", []))
+            token = page.get("NextToken")
+            if not token:
+                return frozenset(groups)
+            kwargs["NextToken"] = token
+
+    return lookup
+
+
 def is_annotator(lookup: Callable[[str], Optional[UserInfo]], email: str) -> bool:
     info = lookup(email)
     return bool(info and info.exists and ANNOTATOR_GROUP in info.groups)
@@ -89,6 +132,58 @@ def annotator_emails(
         if not token:
             return sorted(emails)
         kwargs["NextToken"] = token
+
+
+def _group_members(client: Any, user_pool_id: str, group: str) -> list[dict[str, Any]]:
+    """Every enabled member of a Cognito group, as ``ListUsersInGroup`` users."""
+    users: list[dict[str, Any]] = []
+    kwargs: dict[str, Any] = {"UserPoolId": user_pool_id, "GroupName": group}
+    while True:
+        page = client.list_users_in_group(**kwargs)
+        users.extend(u for u in page.get("Users", []) if u.get("Enabled") is not False)
+        token = page.get("NextToken")
+        if not token:
+            return users
+        kwargs["NextToken"] = token
+
+
+def annotator_candidates(
+    user_pool_id: str, client_factory: Optional[Callable[[], Any]] = None
+) -> list[UserInfo]:
+    """Every enabled Annotator as a ``UserInfo``, sorted by lowercased email.
+
+    Each carries the address as stored and the ``sub`` (what a scope lookup needs)
+    and its groups as far as assignment cares: ``Annotator``, and ``Admin`` for a
+    member of that group too, whose scope is never looked up. Two group listings,
+    whatever the number of Annotators.
+    """
+    client = _client({}, client_factory)
+
+    def attributes(user: dict[str, Any]) -> dict[str, str]:
+        return {
+            str(a.get("Name")): str(a.get("Value") or "")
+            for a in user.get("Attributes", [])
+            if a.get("Name")
+        }
+
+    admins = {u.get("Username") for u in _group_members(client, user_pool_id, "Admin")}
+    out: dict[str, UserInfo] = {}
+    for user in _group_members(client, user_pool_id, ANNOTATOR_GROUP):
+        attrs = attributes(user)
+        email = attrs.get("email", "")
+        if not email:
+            continue
+        groups = {ANNOTATOR_GROUP} | (
+            {"Admin"} if user.get("Username") in admins else set()
+        )
+        out[email.lower()] = UserInfo(
+            email=email.lower(),
+            exists=True,
+            groups=frozenset(groups),
+            issued_email=email,
+            sub=attrs.get("sub", ""),
+        )
+    return [out[k] for k in sorted(out)]
 
 
 #: Persona precedence, highest first: the same order User Management derives a

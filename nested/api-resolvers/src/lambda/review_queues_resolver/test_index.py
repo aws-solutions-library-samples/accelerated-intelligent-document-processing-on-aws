@@ -724,6 +724,48 @@ class TestQueueDefinitions:
             assert module.handler(_event("listAnnotators"), None) == ["a@x.com"]
         emails.assert_called_once_with("pool-1")
 
+    def test_list_annotators_for_items_asks_the_service_who_can_take_them(
+        self, module, monkeypatch
+    ):
+        # The Assign dialog: only the Annotators every selected item can go to, as
+        # the service judges an assignee (queue membership and scope).
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        candidates = [object()]
+        module._SERVICE.eligible_assignees.return_value = ["a@x.com"]
+        items = [
+            {"objectKey": "a.pdf", "cycleId": "0" * 21},
+            {"objectKey": "b.pdf", "cycleId": "1" * 21},
+        ]
+        with patch.object(
+            module, "annotator_candidates", return_value=candidates
+        ) as listed:
+            assert module.handler(_event("listAnnotators", {"items": items}), None) == [
+                "a@x.com"
+            ]
+        listed.assert_called_once_with("pool-1")
+        caller, refs, given = module._SERVICE.eligible_assignees.call_args.args
+        assert caller.is_admin
+        assert refs == [("a.pdf", "0" * 21), ("b.pdf", "1" * 21)]
+        assert given is candidates
+
+    @pytest.mark.parametrize(
+        "items",
+        [[], [{"objectKey": "a.pdf"}], [{"objectKey": "a.pdf", "cycleId": "x"}]],
+        ids=["empty", "no-cycle", "bad-cycle"],
+    )
+    def test_list_annotators_refuses_malformed_items(self, module, monkeypatch, items):
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event("listAnnotators", {"items": items}), None)
+
+    def test_list_annotators_refuses_more_items_than_one_dialog_asks_about(
+        self, module, monkeypatch
+    ):
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        items = [{"objectKey": f"{i}.pdf", "cycleId": "0" * 21} for i in range(101)]
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event("listAnnotators", {"items": items}), None)
+
 
 @pytest.mark.unit
 class TestQueueVersions:

@@ -149,6 +149,38 @@ Parameters:
       takes effect at the next fresh sign-in, so a shorter value shortens how long a
       removed grant can outlive its removal.
 
+  CognitoEmailSesIdentityArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity/[^\s]+$'
+    ConstraintDescription: >-
+      Must be empty or the ARN of an Amazon SES identity,
+      arn:<partition>:ses:<region>:<account>:identity/<email address or domain>
+    Description: >-
+      (Optional) ARN of a verified Amazon SES identity (an email address or a
+      domain) in this account that Cognito sends the web UI's invitation,
+      verification and password-reset emails through, instead of Cognito's default
+      email and its low daily quota. Empty (default) keeps Cognito's default email.
+      The identity must be in a Region Cognito allows for this Region's user pools,
+      and the account must be out of the SES sandbox in that Region to email
+      unverified addresses. The principal deploying the stack needs
+      iam:CreateServiceLinkedRole the first time, for Cognito's email service-linked
+      role. See docs/deployment.md.
+
+  CognitoEmailFromAddress:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[^@<>\s]+@[^@<>\s]+$|^[^@<>\r\n]*<[^@<>\s]+@[^@<>\s]+>$'
+    ConstraintDescription: >-
+      Must be empty, an email address, or a name and address such as
+      "IDP Admin <idp@example.com>"
+    Description: >-
+      (Optional) The From address of Cognito's emails when
+      CognitoEmailSesIdentityArn is set: an address of that identity, alone or as
+      "Name <address>". Required when the identity is a domain; when it is an email
+      address and this is empty, Cognito sends from that address. Has no effect
+      without CognitoEmailSesIdentityArn, and the stack refuses it alone.
+
   # External Identity Provider (Federation)
 
   ExternalIdPType:
@@ -1414,6 +1446,15 @@ Parameters:
   # =========================================================================
 
 Rules:
+  # The From address is an address of the SES identity Cognito sends through; with
+  # Cognito's default email it would be ignored, so a deployer setting it alone is
+  # told rather than left to find that nothing changed.
+  CognitoEmailFromAddressNeedsSesIdentity:
+    RuleCondition: !Not [ !Equals [ !Ref CognitoEmailFromAddress, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref CognitoEmailSesIdentityArn, "" ] ]
+        AssertDescription: "CognitoEmailFromAddress requires CognitoEmailSesIdentityArn (the Amazon SES identity the address belongs to)."
+
   # IdpClaim grants tenants from the IdP's group/role claim, which Cognito stores in
   # custom:idp_groups only when ExternalIdPGroupAttributeName names the claim. Without
   # it no user could ever be granted a tenant.
@@ -1621,6 +1662,10 @@ Conditions:
   # General rules
   ShouldAllowSignUpEmailDomain:
     !Not [ !Equals [ !Ref AllowedSignUpEmailDomain, "" ] ]
+  UseSesForCognitoEmail:
+    !Not [ !Equals [ !Ref CognitoEmailSesIdentityArn, "" ] ]
+  HasCognitoEmailFromAddress:
+    !Not [ !Equals [ !Ref CognitoEmailFromAddress, "" ] ]
   ShouldEnableGeoRestriction: !Not [ !Equals [ !Ref CloudFrontAllowedGeos, "" ] ]
   ShouldEnablePostProcessingLambdaHook:
     !Not [ !Equals [ !Ref PostProcessingLambdaHookFunctionArn, "" ] ]
@@ -1801,7 +1846,9 @@ Metadata:
   # of removing the wrong resources. (An idp-cli from before this key existed does
   # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
   # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
-  # template changes what either transform has to remove or rewrite.
+  # template would make a transform written for the previous value remove the wrong
+  # set or leave an invalid template; something it would leave harmlessly (an unused
+  # parameter, a condition or rule whose parameters are still declared) needs none.
   IdpTransformFormat: 2
   cfn-lint:
     config:
@@ -1818,6 +1865,8 @@ Metadata:
           - TenantGrantSource
           - TenantSelection
           - RefreshTokenValidityHours
+          - CognitoEmailSesIdentityArn
+          - CognitoEmailFromAddress
       - Label:
           default: "Configuration"
         Parameters:
@@ -4441,6 +4490,10 @@ Resources:
         UsersTableArn: !GetAtt UsersTable.Arn
         TenantIsolationMode: !Ref TenantIsolationMode
         TenantGrantSource: !Ref TenantGrantSource
+        # Contract revision 3: the client values this nested stack publishes under
+        # /idp/<stack>/ with the Feature Platform (idp_sdk._core.stack_info).
+        PublishClientValues: !If [IsFeaturePlatformEnabled, "true", "false"]
+        AllowedSignUpEmailDomain: !Ref AllowedSignUpEmailDomain
 
         # S3 VPC endpoint URL - passed to presigner resolver Lambdas only when
         # explicitly opted in (S3PresignedUrlViaVpcEndpoint=true or BYO override).
@@ -15133,14 +15186,17 @@ Resources:
           AttributeType: S
         - AttributeName: SweepSK
           AttributeType: S
+        - AttributeName: QueueProfilePK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
       GlobalSecondaryIndexes:
-        # Final from day one: DynamoDB rejects changes to an existing GSI's keys or
-        # projection on stack update. All four are sparse.
+        # Final once deployed: DynamoDB rejects changes to an existing GSI's keys or
+        # projection on stack update, and creates at most one GSI per table update,
+        # so an index is added one per release. All five are sparse.
         # QueueIndex: every OPEN or CLAIMED item of a queue, oldest first.
         - IndexName: QueueIndex
           KeySchema:
@@ -15174,6 +15230,17 @@ Resources:
             - AttributeName: SweepPK
               KeyType: HASH
             - AttributeName: SweepSK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # QueueProfileIndex: a queue's OPEN or CLAIMED items of one configuration
+        # profile, oldest first, so a caller scoped to some profiles reads only
+        # theirs. Added in 0.7.1, the only index that release adds to this table.
+        - IndexName: QueueProfileIndex
+          KeySchema:
+            - AttributeName: QueueProfilePK
+              KeyType: HASH
+            - AttributeName: QueueSK
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
@@ -16074,8 +16141,21 @@ Resources:
                   - "The ApplicationWebURL is shown in the CloudFormation stack Outputs"
       AutoVerifiedAttributes:
         - email
-      EmailConfiguration:
-        EmailSendingAccount: COGNITO_DEFAULT
+      # Cognito's default email unless CognitoEmailSesIdentityArn names an SES
+      # identity (#2794). Off, the property renders exactly as before, so an
+      # existing pool sees no change. On, Cognito sends through the identity with
+      # its AWSServiceRoleForAmazonCognitoIdpEmailService service-linked role
+      # (ses:SendEmail and ses:SendRawEmail), which it creates with the deploying
+      # principal's credentials on first use; this stack grants SES nothing.
+      EmailConfiguration: !If
+        - UseSesForCognitoEmail
+        - EmailSendingAccount: DEVELOPER
+          SourceArn: !Ref CognitoEmailSesIdentityArn
+          From: !If
+            - HasCognitoEmailFromAddress
+            - !Ref CognitoEmailFromAddress
+            - !Ref AWS::NoValue
+        - EmailSendingAccount: COGNITO_DEFAULT
       EmailVerificationMessage: >-
         Please verify your email to complete account registration. Confirmation Code
         {####}.

@@ -658,3 +658,98 @@ class TestAJobDeletedWhileItRuns:
         assert env.jobs.acquire_lock(job_id, 0)
         env.service.fail_job(job_id, "chunk_missing")
         assert env.jobs.acquire_lock("brj-" + "c" * 24, 0)
+
+
+def _roles(*answers):
+    """A ``role_resolver`` that gives each answer in turn (the last one after that);
+    an exception instance is raised instead of returned. Records each job it read."""
+    calls = []
+
+    def resolver(meta):
+        calls.append(meta.get("RequesterUsername"))
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    resolver.calls = calls
+    return resolver
+
+
+@pytest.mark.unit
+class TestTheRequesterRoleIsReadEveryPage:
+    def test_a_requester_who_keeps_the_role_finishes_the_job(self, review_table):
+        roles = _roles(frozenset({"Reviewer"}))
+        env = make_env(review_table, role_resolver=roles)
+        job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        assert job_view(_meta(env, job_id)).status is JobStatus.SUCCEEDED
+        # Once per page, by the username recorded at submission.
+        assert roles.calls == ["rev", "rev"]
+
+    def test_losing_the_role_stops_the_job_at_its_next_page(self, review_table):
+        notifier = MagicMock()
+        roles = _roles(frozenset({"Reviewer"}), frozenset({"Viewer"}))
+        env = make_env(review_table, role_resolver=roles, notifier=notifier)
+        keys = [f"d{i:02d}.pdf" for i in range(30)]
+        job_id, wake = _job(env, REV, keys)
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert (view.status, view.error) == (JobStatus.FAILED, "role_revoked")
+        # The first page ran; nothing after it.
+        assert view.processed == bulk_jobs.PAGE_SIZE
+        assert env.status(keys[-1]) == "Review Pending"
+        notifier.assert_called_once()
+        # The lock is free for the next job.
+        assert env.jobs.acquire_lock("brj-" + "c" * 24, 0)
+
+    @pytest.mark.parametrize(
+        "now",
+        [None, frozenset(), frozenset({"Annotator"})],
+        ids=["account-gone-or-disabled", "no-group", "other-role"],
+    )
+    def test_a_requester_without_the_role_runs_no_page(self, review_table, now):
+        env = make_env(review_table, role_resolver=_roles(now))
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert (view.status, view.error, view.processed) == (
+            JobStatus.FAILED,
+            "role_revoked",
+            0,
+        )
+
+    def test_an_admin_job_stops_when_the_requester_is_no_longer_admin(
+        self, review_table
+    ):
+        # Submitted as an Admin (unscoped); still a Reviewer, but the job's
+        # authority was Admin's, so it stops rather than run with a wider scope.
+        env = make_env(review_table, role_resolver=_roles(frozenset({"Reviewer"})))
+        job_id, wake = _job(env, ADMIN, [f"d{i}.pdf" for i in range(7)])
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert (view.status, view.error) == (JobStatus.FAILED, "role_revoked")
+
+    def test_an_unreadable_role_defers_then_stops_the_job(self, review_table):
+        env = make_env(review_table, role_resolver=_roles(RuntimeError("throttled")))
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        for attempt in (1, 2):
+            assert env.service.run_job_step(job_id, wake, PLENTY) == DEFER_SECONDS
+            meta = _meta(env, job_id)
+            assert (meta["RoleCheckFailures"], job_view(meta).processed) == (
+                attempt,
+                0,
+            )
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert (view.status, view.error) == (JobStatus.FAILED, "role_check_failed")
+
+    def test_a_read_that_succeeds_again_clears_the_failures(self, review_table):
+        roles = _roles(RuntimeError("throttled"), frozenset({"Reviewer"}))
+        env = make_env(review_table, role_resolver=roles)
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        assert env.service.run_job_step(job_id, wake, PLENTY) == DEFER_SECONDS
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        meta = _meta(env, job_id)
+        assert job_view(meta).status is JobStatus.SUCCEEDED
+        assert "RoleCheckFailures" not in meta

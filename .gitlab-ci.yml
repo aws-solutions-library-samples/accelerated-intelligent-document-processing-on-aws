@@ -646,6 +646,9 @@ terraform_checks:
 # (one Jackson module moved without the others) merged green. Unfiltered, like
 # every fast_checks job, so Dependabot's Maven bumps run it. Mirrors GitHub's
 # `dmn_engine_checks`. No Python and no AWS: a JDK 21 Maven image plus make.
+# The image comes from Amazon ECR Public. GitHub's job runs without it, because
+# GitHub-hosted runners hit ECR Public's anonymous monthly data limit (#2939);
+# these runners run in AWS, and ECR Public transfers to AWS compute are not metered.
 dmn_engine_checks:
   <<: *fast_check_job
   image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21

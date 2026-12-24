@@ -832,6 +832,35 @@ class TestMonitorProgress:
         assert asked == ["batch-1", "batch-1", "batch-1"]
         assert clock.slept == [7, 7]
 
+    def test_a_watched_document_is_read_as_a_document(self, monkeypatch):
+        """``status --document-id --wait``: every poll reads the document with
+        ``get_documents_status``; ``get_status`` would read its id as a batch id
+        and answer "Batch not found" (#2961)."""
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, batch_asked = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+        asked: list[list[str]] = []
+        replies = [
+            batch([doc("b-1/a.pdf", "RUNNING")]),
+            batch([doc("b-1/a.pdf", "COMPLETED")], all_complete=True),
+        ]
+
+        def get_documents_status(document_ids):
+            asked.append(list(document_ids))
+            return replies[min(len(asked) - 1, len(replies) - 1)]
+
+        client.batch.get_documents_status = get_documents_status  # type: ignore[method-assign]
+
+        code = cli_module._monitor_progress(
+            client=client,
+            batch_id="b-1/a.pdf",
+            refresh_interval=1,
+            document_id="b-1/a.pdf",
+        )
+
+        assert code == 0
+        assert asked == [["b-1/a.pdf"], ["b-1/a.pdf"]]
+        assert batch_asked == []
+
     def test_it_renders_the_state_of_every_poll_it_made(self, monkeypatch):
         """The intervening frames, not just the last one.
 

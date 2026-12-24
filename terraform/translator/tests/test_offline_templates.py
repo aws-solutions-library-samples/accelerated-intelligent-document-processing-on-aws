@@ -688,6 +688,25 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
         assert _attr(block, "vpc_id", '(local.c_deploy_in_vpc ? var.vpc_id : "")')
 
 
+#: A value other than the rule's literal for each rule parameter that carries an
+#: ``AllowedPattern``, which a generated ``x-<name>`` would fail, so the plan would
+#: refuse the variable instead of evaluating the rule.
+RULE_PATTERN_SAMPLES = {
+    "CognitoEmailSesIdentityArn": "arn:aws:ses:us-east-1:123456789012:identity/example.com",
+    "CognitoEmailFromAddress": "idp@example.com",
+}
+
+
+def _pattern_sample(name: str, pattern: str, literal: str) -> str:
+    assert name in RULE_PATTERN_SAMPLES, (
+        f"{name} has an AllowedPattern and a rule reads it: add a value matching "
+        f"{pattern!r} to RULE_PATTERN_SAMPLES"
+    )
+    sample = RULE_PATTERN_SAMPLES[name]
+    assert re.fullmatch(pattern, sample) and sample != literal, (name, sample)
+    return sample
+
+
 def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
     """(label, parameter values, descriptions CloudFormation would refuse with)
     for the defaults, every rule active and satisfied, and each assertion
@@ -715,8 +734,12 @@ def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
         allowed = params[p].get("AllowedValues")
         if want:
             env[p] = lit
+        elif allowed:
+            env[p] = next(a for a in allowed if a != lit)
+        elif "AllowedPattern" in params[p]:
+            env[p] = _pattern_sample(p, params[p]["AllowedPattern"], lit)
         else:
-            env[p] = next(a for a in allowed if a != lit) if allowed else f"x-{p}"
+            env[p] = f"x-{p}"
 
     def refused(env):
         return {
