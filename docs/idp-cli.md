@@ -3742,10 +3742,12 @@ idp-cli test-result [OPTIONS]
   `--output-dir` the command does not fetch the configuration
 - `--region`: AWS region (optional)
 
-The summary names the **Test Set Version** the run was scored against, or `current
-labels (not pinned)` for a run started without one, so two runs can be checked for the
-same version before they are compared (see `--test-set-version` on
-[`process`](#process--run-inference)).
+The summary names the **Test Set Version** the run was pinned to, or `current labels
+(not pinned)` for a run started without one, so two runs can be checked for the same
+version before they are compared (see `--test-set-version` on
+[`process`](#process--run-inference)). A run pinned to a version with no stored labels
+was scored against the current labels all the same, and the run record does not show
+it; `process` warns about such a version when the run starts.
 
 **Examples:**
 ```bash

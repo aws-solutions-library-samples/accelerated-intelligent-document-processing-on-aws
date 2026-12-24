@@ -162,7 +162,9 @@ class BatchOperation:
             test_set_version: Published version of the test set to score the
                 run against. Omit to score the set's current labels, including
                 corrections still in progress. Only with ``test_set``; the stack
-                refuses a version the set has not published.
+                refuses a version the set has not published. A published version
+                with no stored labels is scored against the current labels while
+                the run records the version, and a warning is logged.
             attributes: Caller-supplied document attributes stored with every
                 document and returned with its results (see
                 ``docs/document-attributes.md``). A manifest row's own
