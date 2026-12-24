@@ -117,7 +117,8 @@ const rowKeyMessages = defineMessages<{
   notFieldNames: {
     id: 'schemaBuilder.rowKey.validation.notFieldNames',
     defaultMessage: 'The row key of "{field}" must be a field name or a list of field names.',
-    description: 'Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name.',
+    description:
+      'Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name.',
   },
   unknownFields: {
     id: 'schemaBuilder.rowKey.validation.unknownFields',
