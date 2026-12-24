@@ -1397,6 +1397,7 @@ idp-cli run-inference [OPTIONS]
 - `--config-profile` (alias: `--config-version`): Configuration profile to use for processing (e.g., `default`, `lending`)
 - `--config-revision`: Revision of `--config-profile` to pin (e.g. `7`). Omit it to process under the profile's current configuration; pinning reproduces exactly what that revision recorded
 - `--context`: Context description for test run (used with --test-set, e.g., "Model v2.1", "Production validation")
+- `--test-set-version`: Published version of `--test-set` to score the run against (e.g. `3`), the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `--test-set`; the stack refuses a version the set has not published. A published version with no stored labels (the web UI's run form marks it *No stored labels*) is scored against the current labels while the run records the version, and the command prints a warning before the run starts
 - `--attribute KEY=VALUE` (repeatable) and `--attributes-file <json>`: [Document attributes](./document-attributes.md) stored with every document and returned with its results. Values given with `--attribute` are strings and override the file's value for the same key; a manifest's `attributes` column overrides both per row. An invalid set is refused before anything is uploaded. Not accepted with `--test-set`
 - `--monitor`: Monitor progress until completion
 - `--refresh-interval`: Seconds between status checks (default: 5)
@@ -1511,6 +1512,16 @@ idp-cli process \
     --test-set fcc-example-test \
     --config-profile lending \
     --context "Testing with the lending profile" \
+    --monitor
+
+# Score a test set run against published version 3 of its labels, under
+# revision 7 of a profile, so a later run pinned the same way is comparable
+idp-cli process \
+    --stack-name my-stack \
+    --test-set fcc-example-test \
+    --test-set-version 3 \
+    --config-profile lending \
+    --config-revision 7 \
     --monitor
 ```
 
@@ -3774,6 +3785,14 @@ idp-cli test-result [OPTIONS]
   response and includes the configuration the run captured, under `config`; without
   `--output-dir` the command does not fetch the configuration
 - `--region`: AWS region (optional)
+
+The summary names the **Test Set Version** the run was pinned to (or `current labels`,
+with the draft version when an annotation transition was open) and, for a run started
+under a configuration profile, the **Configuration** profile and revision it ran under, so two runs can be checked for the same
+version before they are compared (see `--test-set-version` on
+[`process`](#process--run-inference)). A run pinned to a version with no stored labels
+was scored against the current labels all the same, and the run record does not show
+it; `process` warns about such a version when the run starts.
 
 **Examples:**
 ```bash

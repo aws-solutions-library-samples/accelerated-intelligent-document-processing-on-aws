@@ -55,9 +55,34 @@ Throughout the process, the agent produces:
 - A succinct **markdown optimization log**
 - A structured **final report** showing all experiments tried and which configuration it recommends
 
+## What it optimizes, and checking the result
+
+The Auto Optimizer is a closed-source extension, so the scorer it runs is not part of
+this repository. The paper behind it ([IDP AutoOpt](https://arxiv.org/abs/2607.26075),
+Section 2) defines the score in its IDP experiments as **field-level extraction
+accuracy**, the share of fields extracted correctly, with each field compared by strict
+exact match. It maximises that score on the labeled set you give it, subject to the
+cost-per-page ceiling. In the paper's experiments the agent optimizes only on that set,
+and a separate test set it never sees is used for the final evaluation (Section 4).
+
+The configuration it recommends is chosen because it scored best on the documents it
+was tuned on. The paper reports that its improvements carried over to unseen documents
+on the paper's own datasets (see [Scientific validation](#scientific-validation)); a
+held-out run is how you confirm that on yours before you promote it:
+
+1. Keep a **held-out test set** in Test Studio: documents of the same kinds that are
+   not in the set you give the optimizer. Publish a version of it.
+2. Run that test set version under your current configuration revision and under the
+   recommended one, each more than once, from Test Studio or with
+   `idp-cli process --test-set <id> --test-set-version <n>`.
+3. Compare the runs as [Measure, Tune, Re-measure](../measure-tune-remeasure.md#6-decide-whether-a-difference-is-real)
+   describes. Test Studio's **Weighted Overall Score** weights fields and is not the
+   same number as exact-match field accuracy, so compare the two configurations with
+   each other on the held-out set rather than with the optimizer's own score.
+
 ## Scientific validation
 
-The Auto Optimizer system is scientifically validated in [this paper submitted to the 2026 Conference on Empirical Methods in Natural Language Processing (EMNLP)](https://arxiv.org/abs/2607.26075). In controlled experiments it surpassed human expert accuracy on multiple real-world document datasets, and those improvements generalize to unseen documents with no overfitting.
+The Auto Optimizer system is scientifically validated in [this paper submitted to the 2026 Conference on Empirical Methods in Natural Language Processing (EMNLP)](https://arxiv.org/abs/2607.26075). In the paper's controlled experiments it surpassed human expert accuracy on multiple real-world document datasets, and on those datasets its improvements carried over to held-out documents with no sign of overfitting. Your documents are not those datasets, so confirm the result on a held-out set of your own, as [What it optimizes, and checking the result](#what-it-optimizes-and-checking-the-result) describes.
 
 ## Availability
 

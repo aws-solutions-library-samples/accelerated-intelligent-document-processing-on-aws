@@ -821,6 +821,7 @@ class TestTestSetPath:
             "number_of_files": 6,
             "config_version": "v2",
             "config_revision": None,
+            "test_set_version": None,
         }
         assert "Batch ID: test-run-42" in result.output
         assert "Documents queued: 6" in result.output
@@ -2112,3 +2113,103 @@ class TestReprocessDocumentResults:
         )
 
         assert "batch/[red]a[/red].pdf: starts at extraction" in result.output
+
+
+class TestTestSetVersion:
+    """`--test-set-version` pins the labels a `--test-set` run is scored against (#2951).
+
+    Without it a CLI run always scored the set's current labels, while Test Studio
+    could pin a published version, so the two could not run the same comparison.
+    """
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_reaches_the_sdk(self, runner, command):
+        patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-9", queued=2
+        )
+        try:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--test-set-version",
+                    "3",
+                ],
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        kwargs = client.batch.process_test_set.call_args.kwargs
+        assert kwargs["test_set_version"] == 3
+        assert "Scoring against test set version 3" in result.output
+
+    def test_a_version_with_no_stored_labels_is_printed_as_a_warning(self):
+        """The SDK reports it as an event; the CLI must print it, not drop it."""
+        from idp_cli.cli import _print_test_set_progress
+        from idp_sdk.operations.batch import TEST_SET_PROGRESS_EVENTS
+
+        assert set(TEST_SET_PROGRESS_EVENTS["no_stored_labels"]) == {
+            "test_set",
+            "test_set_version",
+            "message",
+        }
+        with patch("idp_cli.cli.console") as console:
+            _print_test_set_progress(
+                "no_stored_labels",
+                {
+                    "test_set": "s",
+                    "test_set_version": 3,
+                    "message": "Test set 's' version 3 has no stored labels",
+                },
+            )
+        printed = " ".join(str(c.args[0]) for c in console.print.call_args_list)
+        assert "version 3 has no stored labels" in printed
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_is_refused_without_a_test_set(self, runner, command):
+        """Refused, not ignored: a caller who meant to pin must not believe a
+        directory batch was scored against a test set version."""
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--dir",
+                    ".",
+                    "--test-set-version",
+                    "3",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "--test-set-version can only be used with --test-set" in result.output
+        assert mock_cls.called is False
+
+    @pytest.mark.parametrize("value", ["0", "-1", "latest"])
+    def test_a_version_that_cannot_exist_is_refused_by_the_option(self, runner, value):
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--test-set-version",
+                    value,
+                ],
+            )
+
+        assert result.exit_code == 2, result.output
+        # The option's own validation, not click's "No such option".
+        assert "Invalid value for '--test-set-version'" in result.output
+        assert mock_cls.called is False
