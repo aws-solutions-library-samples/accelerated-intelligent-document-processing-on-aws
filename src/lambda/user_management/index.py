@@ -812,8 +812,8 @@ def _annotator_group_members():
 
 
 def _mark_annotator_members(users, items):
-    """Set ``isAnnotator`` on each listed user: whether they are in the Annotator
-    group, whatever their persona.
+    """Set ``isAnnotator`` on each listed user: whether they hold the Annotator role,
+    as their persona or through the Annotator group whatever their persona.
 
     ``persona`` is the highest role a user holds, so a Reviewer who is also an
     Annotator reads as a Reviewer, and the test sets they are scoped to were hidden

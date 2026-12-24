@@ -4,7 +4,7 @@
 /** The fields of a listed user that decide whether the test-set axis applies. */
 export interface TestSetScopeUser {
   persona: string;
-  // Whether the user is in the Annotator group, whatever their persona. Absent when
+  // Whether the user holds the Annotator role (persona or group membership). Absent when
   // listUsers could not read the group.
   isAnnotator?: boolean | null;
   allowedTestSets?: (string | null)[] | null;

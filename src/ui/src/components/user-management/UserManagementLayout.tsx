@@ -110,7 +110,7 @@ interface User {
   // Set when an identity provider (idp) or entitlement push (api) granted the scope.
   scopeSource?: string | null;
   scopeTenant?: string | null;
-  // Whether the user is in the Annotator group, whatever their persona. Absent when
+  // Whether the user holds the Annotator role (persona or group membership). Absent when
   // listUsers could not read the group. See testSetScopeApplies.
   isAnnotator?: boolean | null;
 }
