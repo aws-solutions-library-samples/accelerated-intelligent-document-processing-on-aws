@@ -175,14 +175,16 @@ const ConfigurationVersionsTable = ({
       header: 'Created',
       cell: (item: ConfigVersion) => (item.createdAt ? formatDateTime(new Date(item.createdAt)) : '-'),
       sortingField: 'createdAt',
-      width: 180,
+      // 200 rather than 180: the Korean date (`2026. 12. 4. 오전 4:55:24`) is wider than the
+      // English one and was cut off at 180 by 5 px at the default font size.
+      width: 200,
     },
     {
       id: 'updatedAt',
       header: 'Updated',
       cell: (item: ConfigVersion) => (item.updatedAt ? formatDateTime(new Date(item.updatedAt)) : '-'),
       sortingField: 'updatedAt',
-      width: 180,
+      width: 200,
     },
     {
       id: 'history',
