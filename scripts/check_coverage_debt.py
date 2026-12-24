@@ -667,16 +667,32 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
     outside ``root`` in a report whose roots are all here is still left out quietly, as
     it is not this tree's file.
     """
+    return {
+        key: round(float(cls.get("line-rate")) * 100, 2)
+        for key, cls in placed_classes(report, root)
+        if cls.get("line-rate") is not None
+    }
+
+
+def placed_classes(
+    report: Path, root: Path | None = None
+) -> list[tuple[str, ET.Element]]:
+    """Every `<class>` of a Cobertura report with its key relative to ``root``.
+
+    The one place a report's files are placed in this checkout, shared by
+    :func:`read_report` and `coverage_table.py`'s statement counts so that the two
+    cannot key the same file differently. See :func:`read_report` for the rules and
+    for when it raises :class:`ReportRootError`.
+    """
     tree = ET.parse(report)
     roots = [Path(s.text) for s in tree.iter("source") if s.text]
     base = (root or REPO_ROOT).resolve()
     local = [_local_source(source, base) for source in roots]
     unplaced: list[str] = []
-    rates: dict[str, float] = {}
+    out: list[tuple[str, ET.Element]] = []
     for cls in tree.iter("class"):
         filename = cls.get("filename")
-        rate = cls.get("line-rate")
-        if filename is None or rate is None:
+        if filename is None:
             continue
         key = filename
         placed = not roots
@@ -695,7 +711,7 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
             # name a file outside the tree (a child process importing a sibling),
             # which is not this tree's to compare and is left out as before.
             unplaced.append(filename)
-        rates[key] = round(float(rate) * 100, 2)
+        out.append((key, cls))
     if unplaced:
         raise ReportRootError(
             f"{report}: {len(unplaced)} file(s) of this report cannot be placed under "
@@ -705,7 +721,7 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
             f"no file of it can be compared. Re-run the suite in this checkout, or "
             f"rewrite the <source> element(s) to this checkout's path."
         )
-    return rates
+    return out
 
 
 class ReportRootError(ValueError):
