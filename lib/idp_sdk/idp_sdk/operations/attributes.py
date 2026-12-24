@@ -37,7 +37,7 @@ class AttributeOperation:
         from idp_sdk._core.stack_info import StackInfo
 
         name = self._client._require_stack(stack_name)
-        physical = StackInfo(name, self._client._region)._get_table_name(logical_id)
+        physical = StackInfo(name, self._client._region).stack_resource(logical_id)
         if not physical:
             raise IDPResourceNotFoundError(f"{logical_id} not found in stack '{name}'")
         return boto3.resource("dynamodb", region_name=self._client._region).Table(

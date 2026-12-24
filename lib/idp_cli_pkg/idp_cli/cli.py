@@ -3780,6 +3780,7 @@ def status(
                     client=_client,
                     batch_id=identifier,
                     refresh_interval=refresh_interval,
+                    document_id=document_id,
                 )
             )
         else:
@@ -3787,7 +3788,13 @@ def status(
             from idp_sdk import IDPClient as _IDPClient
 
             _client = _IDPClient(stack_name=stack_name, region=region)
-            batch_status = _client.batch.get_status(identifier)
+            # A document id is read as one, never as a batch id: the batch lookup
+            # answers "Batch not found" for it (#2961).
+            batch_status = (
+                _client.batch.get_documents_status([document_id])
+                if document_id
+                else _client.batch.get_status(identifier)
+            )
             if document_id:
                 batch_status = _with_single_document_review(
                     _client, batch_status, document_id
@@ -5104,18 +5111,21 @@ def _monitor_progress(
     document_ids: Optional[list] = None,
     region: Optional[str] = None,
     resources: Optional[dict] = None,
+    document_id: Optional[str] = None,
 ) -> int:
     """
     Monitor batch progress with live updates using IDPClient.
 
     Args:
         client: IDPClient instance (preferred) OR pass stack_name+region for legacy callers
-        batch_id: Batch identifier
+        batch_id: Batch identifier, or the label shown when ``document_id`` is given
         refresh_interval: Seconds between status checks
         stack_name: (legacy) CloudFormation stack name
         document_ids: (legacy, unused) kept for signature compatibility
         region: (legacy) AWS region
         resources: (legacy, unused) kept for signature compatibility
+        document_id: Watch this one document (``status --document-id --wait``)
+            instead of a batch; read with ``batch.get_documents_status``
 
     Returns:
         The exit code the batch's outcome implies, on the same scale
@@ -5161,7 +5171,11 @@ def _monitor_progress(
         with Live(console=console, refresh_per_second=1) as live:
             while True:
                 # Get current status via SDK
-                batch_status = idp_client.batch.get_status(batch_id)
+                batch_status = (
+                    idp_client.batch.get_documents_status([document_id])
+                    if document_id
+                    else idp_client.batch.get_status(batch_id)
+                )
                 status_data, stats = _batch_status_to_display_dicts(batch_status)
                 elapsed_time = time.time() - start_time
 

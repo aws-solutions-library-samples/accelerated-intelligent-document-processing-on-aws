@@ -24,7 +24,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from idp_common.run_plan.resolver_requests import ResolverCallError
 from idp_sdk._core.region import resolve_region
-from idp_sdk._core.stack_info import StackInfo
+from idp_sdk._core.stack_info import CONTRACT_API_RESOLVER_OUTPUTS, StackInfo
 from idp_sdk.exceptions import (
     IDPConfigurationError,
     IDPProcessingError,
@@ -78,11 +78,18 @@ def api_resolver_stack_output(stack_info: StackInfo, output_key: str) -> Optiona
 
     The nested stack's logical id is ``APIRESOLVERSTACK``. Stacks deployed from
     templates that still used AWS AppSync call it ``APPSYNCSTACK``, so both are
-    tried.
+    tried. An output in ``stack_info.CONTRACT_API_RESOLVER_OUTPUTS`` is read from
+    the host's Parameter Store contract first (revision 3), so the caller needs no
+    ``cloudformation:`` permission on a host that publishes it.
 
     Raises:
         ValueError: neither nested stack has the output.
     """
+    name = CONTRACT_API_RESOLVER_OUTPUTS.get(output_key)
+    if name is not None:
+        answer = stack_info.contract_values([name], optional=())
+        if answer is not None:
+            return answer[name]
     try:
         return stack_info.get_nested_stack_output(
             nested_stack_pattern="apiresolver",

@@ -130,14 +130,17 @@ class TenancyOperation:
         return boto3.client(service, region_name=self._client._region)
 
     def _resources(self, stack_name: str, logical_ids) -> Dict[str, str]:
-        wanted = set(logical_ids)
-        found: Dict[str, str] = {}
-        paginator = self._boto("cloudformation").get_paginator("list_stack_resources")
-        for page in paginator.paginate(StackName=stack_name):
-            for r in page.get("StackResourceSummaries", []):
-                if r.get("LogicalResourceId") in wanted:
-                    found[r["LogicalResourceId"]] = r.get("PhysicalResourceId")
-        return found
+        """From the host's Parameter Store contract when it publishes all of them,
+        otherwise from the stack's resources (``stack_info.stack_resources``)."""
+        from idp_sdk._core.stack_info import stack_resources
+
+        return stack_resources(
+            stack_name,
+            self._client._region,
+            logical_ids,
+            cfn=self._boto("cloudformation"),
+            ssm=self._boto("ssm"),
+        )
 
     def _table(self, name: str):
         import boto3
@@ -179,13 +182,17 @@ class TenancyOperation:
         return stored_scopes(self._table(users))
 
     def _parameter(self, stack_name: str, key: str) -> Optional[str]:
-        stacks = self._boto("cloudformation").describe_stacks(StackName=stack_name)[
-            "Stacks"
-        ]
-        for p in stacks[0].get("Parameters") or []:
-            if p.get("ParameterKey") == key:
-                return p.get("ParameterValue")
-        return None
+        """From the host's Parameter Store contract when it publishes the
+        parameter, otherwise from the stack (``stack_info.stack_parameter``)."""
+        from idp_sdk._core.stack_info import stack_parameter
+
+        return stack_parameter(
+            stack_name,
+            self._client._region,
+            key,
+            cfn=self._boto("cloudformation"),
+            ssm=self._boto("ssm"),
+        )
 
     def grant_source(self, stack_name: Optional[str] = None) -> str:
         """The stack's ``TenantGrantSource``: ``Manual``, ``IdpClaim`` or ``Api``.
@@ -962,7 +969,7 @@ class TenancyOperation:
         domain = self.verify_email_domain(name, email_domain)
         buckets = self._buckets(name)
         ctx = ui_api.resolve_ui_context(
-            name, self._client._region, self._boto("cloudformation")
+            name, self._client._region, self._boto("cloudformation"), self._boto("ssm")
         )
         cognito = self._boto("cognito-idp")
         s3 = self._boto("s3")
