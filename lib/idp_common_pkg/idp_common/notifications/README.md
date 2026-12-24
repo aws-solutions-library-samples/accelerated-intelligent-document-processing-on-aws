@@ -109,7 +109,7 @@ the web UI words a key it knows from its catalog
 message with no key, a key it does not know, or arguments that do not fit it. A
 message stored before keys existed keeps its text. Keep the English of the key in the
 UI and the stored `title` and `body` identical: the review queue notices are held to
-that by a shared fixture (`review_queues/notify.py`,
+that by a shared fixture (`review_queues/notify.py`, `mcp_credentials.expiry_notice`,
 `tests/unit/review_queues/test_server_message_keys.py`).
 
 ## Severity and links

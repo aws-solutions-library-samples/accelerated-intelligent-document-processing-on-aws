@@ -18,7 +18,7 @@ import pytest
 from moto import mock_aws
 
 import idp_common.evaluation.curve_store as curve_store
-from idp_common.review_queues import keys, testset_docs
+from idp_common.review_queues import keys, testset_docs, testset_labels
 from idp_common.review_queues.exceptions import (
     ReviewConflict,
     ReviewItemNotFound,
@@ -32,6 +32,7 @@ from idp_common.review_queues.testset_labels import (
     TestSetLabels,
     append_edit_history,
     baseline_key,
+    field_diffs,
 )
 
 from ._table import REGION, create_review_table
@@ -324,6 +325,110 @@ CURVE_PREVIOUS = {
     "metadata": {"config_version": "profileA", "confidence_fingerprint": "fp1"},
 }
 CURVE_SAVED = {"inference_result": {"total": "100.00", "date": "2026-02-02"}}
+
+
+def _rows(count):
+    return [{"n": str(i), "amount": f"{i}.00", "memo": f"m{i}"} for i in range(count)]
+
+
+def _diff(before_rows, after_rows, **extra):
+    return field_diffs(
+        {"inference_result": {"lines": before_rows, **extra}},
+        {"inference_result": {"lines": after_rows, **extra}},
+    )
+
+
+@pytest.mark.unit
+class TestFieldDiffsByRow:
+    """The edit history compares list rows by identity, not by position (#2994).
+
+    Compared by position, removing one row shifted every later row up one index,
+    so each of their values read as changed: a live run recorded 205 changes for
+    one removal.
+    """
+
+    def test_removing_one_row_records_one_change(self):
+        rows = _rows(50)
+        after = rows[:10] + rows[11:]
+        assert _diff(rows, after) == {
+            "lines[10]": {"originalValue": rows[10], "newValue": None}
+        }
+
+    def test_adding_one_row_records_one_change(self):
+        rows = _rows(20)
+        added = {"n": "new", "amount": "9.99", "memo": ""}
+        assert _diff(rows, rows[:5] + [added] + rows[5:]) == {
+            "lines[5]": {"originalValue": None, "newValue": added}
+        }
+
+    def test_an_edit_inside_a_row_is_still_one_value(self):
+        rows = _rows(5)
+        after = [dict(r) for r in rows]
+        after[3]["amount"] = "7.77"
+        assert _diff(rows, after) == {
+            "lines[3].amount": {"originalValue": "3.00", "newValue": "7.77"}
+        }
+
+    def test_a_removal_and_an_edit_further_down_are_two_changes(self):
+        rows = _rows(30)
+        after = [dict(r) for r in rows[:4] + rows[5:]]
+        after[19]["memo"] = "fixed"  # was row 20
+        assert _diff(rows, after) == {
+            "lines[4]": {"originalValue": rows[4], "newValue": None},
+            "lines[19].memo": {"originalValue": "m20", "newValue": "fixed"},
+        }
+
+    def test_a_replaced_row_is_diffed_value_by_value(self):
+        rows = _rows(3)
+        after = [rows[0], {"n": "x", "amount": "1.00", "memo": "m1"}, rows[2]]
+        assert _diff(rows, after) == {
+            "lines[1].n": {"originalValue": "1", "newValue": "x"}
+        }
+
+    def test_rows_of_a_nested_list_are_aligned_too(self):
+        before = {"inference_result": {"groups": [{"items": ["a", "b", "c", "d"]}]}}
+        after = {"inference_result": {"groups": [{"items": ["a", "c", "d"]}]}}
+        assert field_diffs(before, after) == {
+            "groups[0].items[1]": {"originalValue": "b", "newValue": None}
+        }
+
+    def test_values_outside_lists_are_diffed_as_before(self):
+        rows = _rows(3)
+        assert _diff(rows, rows[1:], total="1") == {
+            "lines[0]": {"originalValue": rows[0], "newValue": None}
+        }
+        changed = field_diffs(
+            {"inference_result": {"total": "1", "gone": "x"}},
+            {"inference_result": {"total": "2", "new": {"a": "y"}}},
+        )
+        assert changed == {
+            "total": {"originalValue": "1", "newValue": "2"},
+            "gone": {"originalValue": "x", "newValue": None},
+            "new.a": {"originalValue": None, "newValue": "y"},
+        }
+
+    def test_a_row_removed_and_another_added_at_one_index_is_a_replacement(self):
+        """Two gaps can reach one index from both sides; both rows must survive."""
+        rows = {k: {"n": k} for k in "ABCDEFP"} | {
+            f"X{i}": {"n": f"X{i}"} for i in range(1, 5)
+        }
+        before = [rows[k] for k in "ABCDEF"]
+        after = [rows["X1"], rows["X2"], rows["X3"], rows["X4"], rows["B"], rows["P"]]
+        diffs = _diff(before, after)
+        assert diffs["lines[3]"] == {"originalValue": rows["D"], "newValue": rows["X4"]}
+        assert all(
+            d["originalValue"] is not None or d["newValue"] is not None
+            for d in diffs.values()
+        )
+
+    def test_a_list_too_large_to_align_falls_back_to_position(self, monkeypatch):
+        monkeypatch.setattr(testset_labels, "MAX_ALIGNMENT_CELLS", 4)
+        rows = _rows(6)
+        diffs = _diff(rows, rows[:1] + rows[2:-1] + [{"n": "z"}])
+        # Head (row 0) still matches; the four middle rows are paired by position.
+        assert "lines[0]" not in diffs and "lines[0].n" not in diffs
+        assert diffs["lines[1].n"] == {"originalValue": "1", "newValue": "2"}
+        assert diffs["lines[5]"]["newValue"] is None
 
 
 def curve_item(table, sk, test_set_id=SET):

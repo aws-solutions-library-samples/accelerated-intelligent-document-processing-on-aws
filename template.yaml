@@ -419,6 +419,18 @@ Parameters:
     AllowedValues: [ 'true', 'false' ]
     Description: Offer Quick Start (prompt-based configuration bootstrap) in the web UI. When false, the UI hides it and the chat routes refuse it; idp-cli bootstrap is unaffected
 
+  SectionVectorSearch:
+    Type: String
+    Default: "DISABLED"
+    AllowedValues:
+      - "DISABLED"
+      - "ENABLED"
+    Description: >-
+      Create an Amazon S3 Vectors index for section embeddings, so the Analytics agent
+      can search processed sections by what they show. A configuration profile then
+      opts in with classification.section_vectors.enabled. Needs Bedrock model access
+      to Cohere Embed v4. Not available with the GovCloud or headless templates.
+
   # Optional Knowledge Base Configuration
   DocumentKnowledgeBase:
     Default: "BEDROCK_KNOWLEDGE_BASE (Create)"
@@ -1714,6 +1726,12 @@ Conditions:
     !Not [ !Equals [ !Ref PublicArtifactsBucket, "" ] ]
 
   IsS3VectorsVectorStore: !Equals [ !Ref KnowledgeBaseVectorStore, "S3_VECTORS" ]
+  # Section embeddings in their own S3 Vectors bucket (#2176).
+  ShouldCreateSectionVectors: !Equals [ !Ref SectionVectorSearch, "ENABLED" ]
+  # The stack key must let the S3 Vectors indexing service use it for either store.
+  GrantS3VectorsIndexingOnKey: !Or
+    - !Condition IsS3VectorsVectorStore
+    - !Condition ShouldCreateSectionVectors
   CreateAgentCoreLambda: !Equals [ !Ref EnableMCP, "true" ]
   CreateExternalAppClient: !Equals [ !Ref EnableMCP, "true" ]
   HasExternalIdP: !Not [ !Equals [ !Ref ExternalIdPType, "" ] ]
@@ -1849,7 +1867,7 @@ Metadata:
   # template would make a transform written for the previous value remove the wrong
   # set or leave an invalid template; something it would leave harmlessly (an unused
   # parameter, a condition or rule whose parameters are still declared) needs none.
-  IdpTransformFormat: 2
+  IdpTransformFormat: 3
   cfn-lint:
     config:
       ignore_checks:
@@ -1892,6 +1910,10 @@ Metadata:
           - KnowledgeBaseVectorStore
           - KnowledgeBaseEmbeddingModel
           - KnowledgeBaseModelId
+      - Label:
+          default: "Section Search"
+        Parameters:
+          - SectionVectorSearch
       - Label:
           default: "Post Processing"
         Parameters:
@@ -2102,6 +2124,8 @@ Metadata:
         default: "Knowledge Base Embedding Model"
       KnowledgeBaseModelId:
         default: "Knowledge Base Model Id"
+      SectionVectorSearch:
+        default: "Section Vector Search"
       BedrockGuardrailId:
         default: "Bedrock Guardrail Id"
       BedrockGuardrailVersion:
@@ -3178,6 +3202,7 @@ Resources:
       Timeout: 900
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
@@ -3236,6 +3261,19 @@ Resources:
             TableName: !Ref IdHelperChatMemoryTable
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTable
+        # The MCP search tool runs the Analytics agent, which has search_document_sections (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -4272,6 +4310,7 @@ Resources:
       TemplateURL: ./patterns/unified/.aws-sam/packaged.yaml
       Parameters:
         StackName: !Ref AWS::StackName
+        SectionVectorIndexArn: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, ""]
         InputBucket: !Ref InputBucket
         DiscoveryBucket: !Ref DiscoveryBucket
         DiscoveryTrackingTable: !Ref DiscoveryTrackingTable
@@ -4386,6 +4425,7 @@ Resources:
     Properties:
       TemplateURL: ./nested/api-resolvers/.aws-sam/packaged.yaml
       Parameters:
+        SectionVectorIndexArn: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, ""]
         # GraphQL API removed: the nested stack now hosts only the REST API +
         # dispatcher. The GraphQLApiId/GraphQLApiArn/GraphQLApiUrl params are no
         # longer passed (the nested template no longer declares them).
@@ -5084,7 +5124,7 @@ Resources:
                   "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
             - !Ref AWS::NoValue
           - !If
-            - IsS3VectorsVectorStore
+            - GrantS3VectorsIndexingOnKey
             - Sid: Allow S3 Vectors indexing service to use the key
               Effect: Allow
               Principal:
@@ -5104,6 +5144,133 @@ Resources:
     Properties:
       AliasName: !Sub "alias/${AWS::StackName}-customer-encryption-key"
       TargetKeyId: !Ref CustomerManagedEncryptionKey
+
+  ##########################################################################
+  # Section vector search (#2176): one S3 Vectors bucket and index holding an
+  # embedding of each classified section, written by the classification step
+  # when a profile sets classification.section_vectors.enabled, searched by the
+  # Analytics agent's search_document_sections tool, and deleted with the
+  # document (idp_common.section_vectors). Its own bucket rather than an index in
+  # the knowledge base's, so it exists whatever the knowledge base settings are and
+  # no knowledge-base role can delete it. Encrypted with the stack key, whose
+  # policy grants the S3 Vectors indexing service (GrantS3VectorsIndexingOnKey);
+  # a supplied key needs that grant in its own policy.
+  ##########################################################################
+  SectionVectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      EncryptionConfiguration:
+        SseType: "aws:kms"
+        KmsKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+
+  SectionVectorIndex:
+    Type: AWS::S3Vectors::Index
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      VectorBucketArn: !GetAtt SectionVectorBucket.VectorBucketArn
+      IndexName: sections
+      DataType: float32
+      # idp_common.section_vectors.DIMENSION; BedrockClient asks Cohere Embed v4
+      # for 1,024 dimensions. Changing it replaces the index and its vectors.
+      Dimension: 1024
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        # idp_common.section_vectors.NON_FILTERABLE_KEYS. The object key can be
+        # longer than the 2 KB filterable metadata allows.
+        NonFilterableMetadataKeys:
+          - document_id
+          - page_ids
+      Tags:
+        - Key: "idp:embedding"
+          Value: "cohere.embed-v4:0@1024"
+
+  SectionVectorSweepLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
+
+  # Deletes the vectors of documents past their tracking row's expiry
+  # (DataRetentionInDays), which the S3 lifecycle and DynamoDB TTL remove without
+  # passing through the delete path. A search never returns them after expiry.
+  SectionVectorSweepFunction:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
+    Condition: ShouldCreateSectionVectors
+    Metadata:
+      IdpImage:
+        source: src/lambda/section_vector_sweep
+        recipe: python
+      cfn_nag:
+        rules_to_suppress:
+          - id: W92
+            reason: "Function does not require reserved concurrency; it runs once a day"
+    # checkov:skip=CKV_AWS_116: "A failed daily sweep is repeated by the next day's run; a DLQ would add nothing"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs once a day"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:section-vector-sweep>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          SECTION_VECTOR_INDEX_ARN: !GetAtt SectionVectorIndex.IndexArn
+      LoggingConfig:
+        LogGroup: !Ref SectionVectorSweepLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3vectors:ListVectors
+                - s3vectors:GetVectors
+                - s3vectors:DeleteVectors
+              Resource: !GetAtt SectionVectorIndex.IndexArn
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SectionVectorSweepLogGroup}"
+                - !GetAtt SectionVectorSweepLogGroup.Arn
+
+  SectionVectorSweepSchedule:
+    Type: AWS::Events::Rule
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      Description: Daily deletion of expired documents' section vectors.
+      ScheduleExpression: "cron(45 4 * * ? *)"
+      State: ENABLED
+      Targets:
+        - Id: SectionVectorSweep
+          Arn: !GetAtt SectionVectorSweepFunction.Arn
+
+  SectionVectorSweepPermission:
+    Type: AWS::Lambda::Permission
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      FunctionName: !Ref SectionVectorSweepFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt SectionVectorSweepSchedule.Arn
 
   ##########################################################################
   # MCP Content Bucket for base64 document processing
@@ -11046,6 +11213,7 @@ Resources:
         LogGroup: !Ref WorkflowTrackerLogGroup
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
           METRIC_NAMESPACE: !Ref AWS::StackName
@@ -11087,6 +11255,20 @@ Resources:
           # tell this stack's documents from another's on the shared default bus.
           STACK_NAME: !Ref AWS::StackName
       Policies:
+        # Deleting a superseded original deletes its section vectors (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
             - Effect: Allow
@@ -14257,6 +14439,7 @@ Resources:
           - !Ref AWS::NoValue
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           QUICK_START_ENABLED: !Ref EnableQuickStartWidget
@@ -14317,6 +14500,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # The agents' document, log and trace tools apply the caller's
         # configuration-profile scope (idp_common.agents.common.caller_context),
         # read from the caller's UsersTable row on either key space: the SUB#<sub>
@@ -14668,6 +14864,7 @@ Resources:
       Timeout: 900
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           # The Lambda Web Adapter runs as an extension in the image and
           # starts run.sh, the image's entry point; it streams the response.
           AWS_LWA_INVOKE_MODE: response_stream
@@ -14734,6 +14931,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ChatStreamProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -15717,6 +15927,7 @@ Resources:
           - !Ref AWS::NoValue
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
@@ -15764,6 +15975,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # The agents' document, log and trace tools apply the caller's
         # configuration-profile scope (idp_common.agents.common.caller_context),
         # read from the caller's UsersTable row on either key space: the SUB#<sub>
@@ -20731,6 +20955,12 @@ Resources:
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerLogGroup, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeploymentG2, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorBucket, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorIndex, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepFunction, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepPermission, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepSchedule, !Ref AWS::NoValue]
         - !If [UseCloudFrontHosting, !Ref SecurityHeadersPolicy, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucket, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucketPolicy, !Ref AWS::NoValue]
@@ -21042,6 +21272,13 @@ Outputs:
       without an Export cannot collide, and unlike the export it is readable from
       `describe-stacks` in every configuration.
     Value: !Ref TrackingTable
+  SectionVectorIndexArn:
+    Condition: ShouldCreateSectionVectors
+    Description: >-
+      ARN of the S3 Vectors index holding section embeddings (#2176). The SDK and
+      idp-cli read it to delete a document's vectors with the document.
+    Value: !GetAtt SectionVectorIndex.IndexArn
+
   HITLTableName:
     Description: >-
       Name of the DynamoDB table holding HITL review queue items, drafts, history

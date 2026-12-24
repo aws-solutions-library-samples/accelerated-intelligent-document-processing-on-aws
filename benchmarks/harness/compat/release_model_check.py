@@ -392,12 +392,24 @@ _INERT_AT_PRIOR_BEHAVIOUR: Tuple[Tuple[Tuple[str, ...], Any], ...] = (
 )
 
 
+#: Newer blocks that change nothing a cell measures while their ``enabled`` is
+#: off, whatever their other keys hold:
+#:
+#: * ``section_vectors`` (#2176): stores section embeddings for search after
+#:   classification; off, a release with it runs what a release without it does.
+_INERT_WHILE_DISABLED: Tuple[Tuple[str, ...], ...] = (("section_vectors",),)
+
+
 def _inert_at_prior_behaviour(classification: Dict[str, Any], path: str) -> bool:
     """Whether ``path`` is a newer key set to what a release without it does."""
     parts = tuple(path.split(".")[1:])
     for key, prior in _INERT_AT_PRIOR_BEHAVIOUR:
         if parts == key:
             return _get(classification, key) == prior
+    for key in _INERT_WHILE_DISABLED:
+        if parts[: len(key)] == key:
+            block = _get(classification, key)
+            return isinstance(block, dict) and block.get("enabled") in (False, None)
     return False
 
 

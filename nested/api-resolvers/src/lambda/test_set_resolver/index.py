@@ -167,12 +167,13 @@ def validate_document_class(document_class):
     → a forced class and a forced section. Nothing along that path constrained it,
     and the dispatcher deliberately does not deep-validate nested input fields.
 
-    This bounds the shape only. It deliberately does NOT check membership of the
-    deployment's configured classes: this Lambda has no CONFIGURATION_TABLE grant,
-    so that check needs an env var and a read permission it does not currently
-    have. A well-formed but unconfigured class therefore still yields a section
-    with no schema and so no extracted fields — visibly wrong in the UI rather
-    than silently wrong. Worth closing separately.
+    This bounds the shape only. It does NOT check membership of the deployment's
+    configured classes, although this Lambda can read the configuration table (for
+    the label schema check, ``_refuse_labels_that_break_schema``): which profile's
+    classes a re-extract is held to is a separate decision. A well-formed but
+    unconfigured class therefore still yields a section with no schema and so no
+    extracted fields — visibly wrong in the UI rather than silently wrong. Worth
+    closing separately.
     """
     if document_class is None or document_class == "":
         return True  # Optional: absence means "leave the class alone".
@@ -6082,6 +6083,132 @@ def _load_test_set_records():
     return items
 
 
+#: How long a profile read for the label check is reused by this container. A save
+#: names one profile at a time and an edited class is rare mid-session, so a minute
+#: saves a read per save without holding a stale schema for long.
+_LABEL_SCHEMA_CONFIG_TTL_SECONDS = 60
+_label_schema_configs: dict = {}
+
+
+def _label_schema_config(version):
+    """The merged configuration ``version`` (None: the active one), cached briefly."""
+    from idp_common.config import get_config
+
+    key = version or ""
+    hit = _label_schema_configs.get(key)
+    now = time.time()
+    if hit and now - hit[0] < _LABEL_SCHEMA_CONFIG_TTL_SECONDS:
+        return hit[1]
+    config = get_config(version=version)
+    _label_schema_configs[key] = (now, config)
+    return config
+
+
+class _ProfileOutOfScope(Exception):
+    """The label check's profile is not one the writer may read; the check is skipped."""
+
+
+def _label_schema_loader(event, declared):
+    """``load_config`` for the label check, holding the profile to the writer's scope.
+
+    The refusal names required fields and list bounds of the profile it loads, so a
+    profile the writer may not read is not loaded: the set's own declared profile is
+    governed by the set's scope, as in ``_assert_named_profile_in_scope``; any other
+    (the stored label's stamp) must be in the writer's ``allowedConfigVersions``; and
+    the active profile, which this check cannot name, only for an unrestricted writer.
+    A scope that cannot be resolved skips the check rather than loading the profile.
+    """
+
+    def load(version):
+        if not (version and version == declared):
+            try:
+                allowed = _caller_config_scope(event)
+            except PermissionError as e:
+                raise _ProfileOutOfScope(
+                    "the writer's scope could not be resolved"
+                ) from e
+            if version is None and allowed is not None:
+                raise _ProfileOutOfScope(
+                    "the active profile is not checked for a scoped writer"
+                )
+            if version is not None and not scope_allows(allowed, version):
+                raise _ProfileOutOfScope(
+                    f"profile {version} is outside the writer's scope"
+                )
+        return _label_schema_config(version)
+
+    return load
+
+
+def _refuse_labels_that_break_schema(
+    test_set_id, object_key, section_id, label, event=None, draft=False
+):
+    """Raise ``ValueError`` when ``label`` newly breaks its class schema.
+
+    The ground-truth editor's save check, held on the server too
+    (``idp_common.review_queues.label_structure``): a save whose labels break the class
+    schema's list sizes or required fields where the stored label did not is refused,
+    naming the problems, and one carrying only problems the stored label already had
+    is accepted. With ``draft`` the section's current draft counts as well, since the
+    editor compares with what it loaded and Process Changes sends the draft. Not checked, as in the editor, when the class
+    schema cannot be read, when the stored label cannot be read, or when the profile is
+    not one the writer may read (``_label_schema_loader``).
+    """
+    from idp_common.review_queues.label_structure import check_labels
+    from idp_common.review_queues.testset_labels import SECTION_ID_RE
+
+    if label is None or not os.environ.get("CONFIGURATION_TABLE_NAME"):
+        return
+    # A malformed id is the write's to refuse; it must not reach an S3 key here first.
+    if not SECTION_ID_RE.fullmatch(section_id or ""):
+        return
+
+    try:
+        stored = _labels().read_label(test_set_id, object_key, section_id)
+    except Exception as e:  # noqa: BLE001 -- without the baseline nothing can be called new
+        logger.warning(
+            f"Could not read the stored label, so the save is not checked: {e}"
+        )
+        return
+    earlier = []
+    if draft:
+        earlier = _current_draft(test_set_id, object_key, section_id)
+        if earlier is None:
+            return
+    meta = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"}) or {}
+    # The set's own profile, whichever tier records it (a declared configVersion, a
+    # bound one, or the drafting run's), as _assert_named_profile_in_scope resolves it.
+    declared = _resolve_set_config_version(test_set_id, meta)[0] if meta else None
+    refusal = check_labels(
+        label,
+        stored,
+        declared_config_version=declared,
+        load_config=_label_schema_loader(event, declared),
+        also_before=earlier,
+    )
+    if refusal:
+        raise ValueError(f"LABELS_BREAK_SCHEMA: {refusal}")
+
+
+def _current_draft(test_set_id, object_key, section_id):
+    """``[draft]`` for the section's current draft, ``[]`` when it has none, or None
+    when it cannot be read (the check is then skipped, as for the stored label)."""
+    try:
+        drafts = _labels().drafts(test_set_id, object_key)
+        found = next((d for d in drafts if d.section_id == section_id), None)
+        if found is None:
+            return []
+        body = s3_client.get_object(
+            Bucket=os.environ["TEST_SET_BUCKET"], Key=found.s3_key
+        )
+        return [json.loads(body["Body"].read())]
+    except Exception as e:  # noqa: BLE001 -- an unread draft is no baseline
+        logger.warning(
+            f"Could not read the section's draft, so the save is not checked: {e}"
+        )
+        return None
+
+
 def save_test_set_document_section(args, event=None):
     """Save (or, without ``data``, confirm) one section's labels of a test-set document.
 
@@ -6112,6 +6239,11 @@ def save_test_set_document_section(args, event=None):
         label = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(label, dict):
             raise ValueError("data must be a JSON object")
+        # Process Changes sends a section's draft here, which is what the editor
+        # compared against, so the draft is a baseline on this path too.
+        _refuse_labels_that_break_schema(
+            test_set_id, object_key, section_id, label, event=event, draft=True
+        )
     caller = (caller_email(event) or "").lower()
     # The one reviewed-label writer: provenance, field diffs, the curve observations,
     # and the section's draft deleted.
@@ -6174,6 +6306,10 @@ def save_test_set_document_section_draft(args, event=None):
     if len(raw if isinstance(raw, str) else json.dumps(raw)) > MAX_SECTION_LABEL_BYTES:
         raise ValueError("DRAFT_TOO_LARGE: the section's edits are too large")
     data = json.loads(raw) if isinstance(raw, str) else raw
+    if isinstance(data, dict):
+        _refuse_labels_that_break_schema(
+            test_set_id, object_key, section_id, data, event=event, draft=True
+        )
     base_revision = args.get("baseRevision")
     try:
         draft = _labels().save_draft(

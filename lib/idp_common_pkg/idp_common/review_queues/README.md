@@ -51,6 +51,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `review_routing_setting.py` | `review_routing_enabled_provider`: `hitl.enabled` of the active profile, cached, for `MyReviewQueues.review_routing_enabled`. `None` when the profile could not be read |
 | `status_object.py` | Building, writing (`write`, which `publish` calls after it takes the sequence) and deleting `<document>/review/status.json` |
 | `notify.py` | Inbox messages (`review.*` notification types); never raises |
+| `label_structure.py` | The server's copy of the ground-truth editor's save check: `check_labels` refuses labels that newly break their class schema's `minItems`, `maxItems` or `required` against the stored label (`introduced_violations`), reading the class schema from the profile stamped on the stored label (never on the labels sent), then the set's declared profile, then the active one, and not checking where the schema cannot be read; `also_before` adds baselines whose violations are not new (the current draft). Used by `test_set_resolver` on the draft and reviewed saves, which holds the profile to the writer's scope before loading it |
 | `testset_labels.py` | `TestSetLabels`: the one writer of a reviewed Test Studio label (`write_reviewed`: `labelSource = reviewed-human`, the `_editHistory` entry with field diffs, capped at `MAX_EDIT_HISTORY_ENTRIES`, the confidence-curve observations, the section's draft deleted), and section drafts (save, list, delete, move). Used by `test_set_resolver` and `complete_section_review` |
 | `section_writes.py` | Which objects of an existing document a direct upload may write. `artifact_shape` names a key relative to its owning document (`PAGE_TEXT`: `pages/<n>/result.json` or `parsedResult.json`; `SECTION_RESULT`: `sections/<id>/result.json`), and `assert_not_in_review` refuses (`QUEUE_MANAGED`) a write to a document in review, given its tracking row. Used by `uploadDocument` (`upload_resolver`), which writes only page text in the Output bucket |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
@@ -1160,8 +1161,11 @@ authorisation, as for every other operation, so grant it as you would Admin.
 `saveTestSetDocumentSection` (authored ground truth) and `completeSectionReview` (a
 document with a review copy) call `write_reviewed`, so a reviewed label always carries
 the same provenance: `labelSource = reviewed-human`, an `_editHistory` entry naming the
-editor, the source and the changed fields (`field_diffs`, the flattening the curve
-uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
+editor, the source and the changed fields (`field_diffs`, with the curve's field
+paths; a list's items are matched by content, the unchanged head and tail and then a
+longest common subsequence, so a removed or added item is one change carrying the whole
+item and only items paired with a differing one are diffed value by value, by position
+beyond `MAX_ALIGNMENT_CELLS` comparisons; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
 stored label only, so an `_editHistory` in the incoming data is discarded), and the curve
 observations (`record_curve_observations`, only when the replaced label carries
 confidences). The handlers keep the summary, count and HITL bookkeeping;

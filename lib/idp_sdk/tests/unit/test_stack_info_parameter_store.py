@@ -91,6 +91,7 @@ CFN_ANSWER = {
     "StateMachineArn": OUTPUTS["StateMachineArn"],
     "DocumentsTable": CFN_TABLE,
     "HITLTable": "cfn-hitl",
+    "SectionVectorIndex": "",
     "SettingsParameter": f"{HOST}-Settings",
 }
 

@@ -808,6 +808,92 @@ class TestProcessTestSet:
         assert result.batch_id == "run-1"
         assert result.source == "test-set:set-a"
 
+    @pytest.mark.parametrize("method", ["process", "run"])
+    def test_a_pinned_test_set_version_reaches_the_runner_payload(
+        self, client, fake_lambda, s3, method
+    ):
+        """``testSetVersion`` is the field the web UI's ``startTestRun`` sends
+        (#2951). Without it the run is scored against the set's current labels while
+        the caller believes it was pinned. ``run`` is the deprecated spelling and
+        forwards its keyword arguments."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        s3.put_object(Bucket=TESTSET_BUCKET, Key="set-a/input/a.pdf", Body=b"a")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            getattr(client.batch, method)(test_set="set-a", test_set_version=3)
+
+        runner_call = next(
+            payload
+            for name, payload in lambda_client.invocations
+            if "TestRunnerFunction" in name
+        )
+        assert runner_call["arguments"]["input"] == {
+            "testSetId": "set-a",
+            "testSetVersion": 3,
+        }
+
+    def test_a_test_set_version_without_a_test_set_is_refused(
+        self, client, fake_lambda, tmp_path
+    ):
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        _write_pdf(tmp_path, "a.pdf")
+
+        with pytest.raises(IDPConfigurationError, match="only to a test set run"):
+            client.batch.process(directory=str(tmp_path), test_set_version=3)
+        assert lambda_client.invocations == []
+
+    @pytest.mark.parametrize(
+        ("stored", "warned"), [(False, True), (True, False)], ids=["none", "stored"]
+    )
+    def test_a_pinned_version_with_no_stored_labels_is_warned_about(
+        self, client, fake_lambda, s3, caplog, stored, warned
+    ):
+        """A version with no stored labels is scored against the current labels
+        while the run records the version, so the caller is told before it starts,
+        as the web UI's run form tells its user."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        answers = iter(
+            [
+                {},  # getTestSets (auto-detection)
+                [{"version": 3, "hasStoredLabels": stored}],
+            ]
+        )
+        original = lambda_client.invoke
+
+        def invoke(FunctionName, Payload):  # noqa: N803 - boto3 parameter name
+            if "TestSetResolverFunction" in FunctionName:
+                lambda_client.invocations.append((FunctionName, json.loads(Payload)))
+                body = json.dumps(next(answers)).encode("utf-8")
+                return {"Payload": Mock(read=Mock(return_value=body))}
+            return original(FunctionName=FunctionName, Payload=Payload)
+
+        lambda_client.invoke = invoke
+
+        with caplog.at_level("WARNING"):
+            client.batch.process(test_set="set-a", test_set_version=3)
+
+        asked = [
+            payload["info"]["fieldName"]
+            for name, payload in lambda_client.invocations
+            if "TestSetResolverFunction" in name
+        ]
+        assert asked == ["getTestSets", "getTestSetVersions"]
+        assert ("version 3 has no stored labels" in caplog.text) is warned
+
+    @pytest.mark.parametrize("value", [0, -2, True, "3", 2.0])
+    def test_a_test_set_version_that_cannot_exist_is_refused_before_any_call(
+        self, client, fake_lambda, value
+    ):
+        """Refused as a configuration error before either Lambda is invoked, so a
+        typo does not start a paid run. ``True`` is an ``int`` to Python and would
+        otherwise be sent as version 1."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+
+        with pytest.raises(IDPConfigurationError, match="positive integer"):
+            client.batch.process(test_set="set-a", test_set_version=value)
+        assert lambda_client.invocations == []
+
 
 @pytest.mark.unit
 @pytest.mark.batch
