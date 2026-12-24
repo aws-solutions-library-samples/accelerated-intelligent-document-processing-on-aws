@@ -902,8 +902,10 @@
         "lambdas/register_feature_hooks/hook_point_reachability.py": 100.0,
         "lambdas/register_feature_hooks/index.py": 91.19,
         "lambdas/register_feature_hooks/log_sanitizer.py": 74.0,
+        "lambdas/subscribe_feature/cognito_groups.py": 26.92,
         "lambdas/subscribe_feature/index.py": 92.37,
         "lambdas/subscribe_feature/log_sanitizer.py": 70.0,
+        "lambdas/unsubscribe_feature/cognito_groups.py": 26.92,
         "lambdas/unsubscribe_feature/index.py": 91.67,
         "lambdas/unsubscribe_feature/log_sanitizer.py": 70.0,
         "terraform_runner/runner.py": 94.57
