@@ -180,6 +180,25 @@ def test_a_failed_state_read_keeps_the_crawler_waited_for():
     assert Throttled.reads >= 4
 
 
+def test_an_unreadable_nested_stack_does_not_stop_the_parents_crawler():
+    from idp_sdk._core.glue_crawlers import stop_stack_crawlers
+
+    class Broken(FakePaginator):
+        def paginate(self, StackName: str):  # noqa: N803
+            if StackName == "arn:nested":
+                raise _ClientError("Throttling")
+            yield from super().paginate(StackName)
+
+    class Cfn(FakeCfn):
+        def get_paginator(self, name: str):
+            return Broken(self.tree)
+
+    glue = FakeGlue({"S1-crawler": "RUNNING"})
+    findings = stop_stack_crawlers(Cfn(TREE), glue, "S1", sleep=_no_sleep)
+    assert glue.stops == ["S1-crawler"]
+    assert len(findings) == 1 and "arn:nested" in findings[0]
+
+
 def test_delete_stack_stops_crawlers_before_the_delete_call(monkeypatch):
     """Ordering through the real ``delete_stack``: the stop happens, and finishes,
     before ``DeleteStack`` is sent, and a failure to stop does not prevent it."""
@@ -236,3 +255,16 @@ def test_delete_stack_still_deletes_when_crawlers_cannot_be_read(monkeypatch):
 
     deployer.delete_stack("S1", wait=False)
     assert deleted == ["S1"]
+
+
+def test_without_a_findings_list_an_unreadable_stack_raises():
+    class Cfn:
+        def get_paginator(self, name: str):
+            class P:
+                def paginate(self, StackName: str):  # noqa: N803
+                    raise _ClientError("AccessDenied")
+
+            return P()
+
+    with pytest.raises(_ClientError):
+        stack_crawlers(Cfn(), "S1")

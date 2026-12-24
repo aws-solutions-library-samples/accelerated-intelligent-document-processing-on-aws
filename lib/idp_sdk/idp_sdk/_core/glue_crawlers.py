@@ -50,14 +50,28 @@ def _is_code(exc: BaseException, codes: tuple) -> bool:
     return any(c in str(exc) for c in codes)
 
 
-def stack_crawlers(cfn: Any, stack_name: str) -> List[str]:
-    """Names of the Glue crawlers in ``stack_name`` and its nested stacks."""
+def stack_crawlers(
+    cfn: Any, stack_name: str, findings: Optional[List[str]] = None
+) -> List[str]:
+    """Names of the Glue crawlers in ``stack_name`` and its nested stacks.
+
+    A stack whose resources cannot be listed is skipped and, when ``findings`` is
+    given, recorded there, so the crawlers found in the other stacks are still
+    returned; without ``findings`` the error propagates.
+    """
     crawlers: List[str] = []
     pending = [stack_name]
     paginator = cfn.get_paginator("list_stack_resources")
     while pending:
         stack = pending.pop(0)
-        for page in paginator.paginate(StackName=stack):
+        try:
+            pages = list(paginator.paginate(StackName=stack))
+        except Exception as exc:  # noqa: BLE001 - recorded per stack when asked
+            if findings is None:
+                raise
+            findings.append(f"Glue crawlers of {stack} not read: {exc}")
+            continue
+        for page in pages:
             for res in page.get("StackResourceSummaries", []):
                 physical = res.get("PhysicalResourceId") or ""
                 if not physical:
@@ -146,11 +160,17 @@ def stop_crawlers(
 
 
 def stop_stack_crawlers(cfn: Any, glue: Any, stack_name: str, **wait: Any) -> List[str]:
-    """:func:`stack_crawlers`, then :func:`stop_crawlers`. Never raises."""
+    """:func:`stack_crawlers`, then :func:`stop_crawlers`. Never raises.
+
+    A stack in the tree whose resources cannot be listed is reported and skipped;
+    the crawlers of every other stack are still stopped.
+    """
+    unread: List[str] = []
     try:
-        crawlers = stack_crawlers(cfn, stack_name)
+        crawlers = stack_crawlers(cfn, stack_name, unread)
     except Exception as exc:  # noqa: BLE001 - logged; the delete goes ahead
-        finding = f"Glue crawlers not read, so none was stopped: {exc}"
+        unread.append(f"Glue crawlers not read, so none was stopped: {exc}")
+        crawlers = []
+    for finding in unread:
         logger.warning(f"{finding}; the stack delete is attempted anyway")
-        return [finding]
-    return stop_crawlers(glue, crawlers, **wait)
+    return unread + stop_crawlers(glue, crawlers, **wait)

@@ -120,6 +120,11 @@ In a VPC deployment with no egress route, the tracker reaches EventBridge throug
 the `events` interface endpoint (`CreateEventsEndpoint`, on by default); without
 it, every publish fails and is counted in the metric.
 
+The event guarantees the tracking record and what the API reads from it, not the
+reporting tables: the tracker writes a document's reporting rows (the Athena and
+reporting-bucket data) after it publishes the event, so a consumer that queries
+those on this event can find them not there yet.
+
 ## Permissions
 
 The workflow tracker's role is allowed `events:PutEvents` on the `default` bus
