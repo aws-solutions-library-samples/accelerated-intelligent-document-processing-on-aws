@@ -1520,13 +1520,27 @@ class GenaiIdpTerraformMigration:
             }
         )
         if elsewhere:
+            lookups = [
+                f"`aws bedrock-agentcore-control get-gateway --gateway-identifier {g}`"
+                for g in parts.gateway_ids
+            ] + [
+                f"`aws cognito-idp describe-resource-server --user-pool-id {pool} "
+                f"--identifier {ident}`"
+                for pool, ident in parts.resource_servers
+            ]
             findings.append(
                 f"the old gateway stack is in {', '.join(elsewhere)}, and this "
                 f"command's credentials and Region are account {account} in "
                 f"{region}, so whether the gateway and the resource server are gone "
-                "was not checked: run `remove-mcp` again with credentials and "
-                "--region for that account (it finds nothing left to destroy and "
-                "checks), or look them up yourself"
+                "was not checked. A second run cannot check either, because the "
+                "destroy has removed them from the old state. With credentials for "
+                "that account and Region, run "
+                + (
+                    " and ".join(lookups)
+                    if lookups
+                    else "`aws bedrock-agentcore-control list-gateways`"
+                )
+                + "; each should answer not found"
             )
             parts.gateway_ids, parts.resource_servers = [], []
         if parts.stacks and not parts.gateway_ids and not elsewhere:

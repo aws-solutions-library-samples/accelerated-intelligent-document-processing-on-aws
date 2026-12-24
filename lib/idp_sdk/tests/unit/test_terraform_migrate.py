@@ -2502,6 +2502,9 @@ class TestRemoveMcp:
         result = op.remove_mcp(str(old), apply=True)
         assert result.ok is False and len(result.findings) == 1
         assert "was not checked" in result.findings[0]
+        # A re-run finds nothing left to destroy, so the finding names the lookups.
+        assert f"get-gateway --gateway-identifier {GATEWAY_ID}" in result.findings[0]
+        assert f"--identifier {tm.MCP_RESOURCE_SERVER}" in result.findings[0]
         agentcore.get_gateway.assert_not_called()
         op._boto("cognito-idp").describe_resource_server.assert_not_called()
 
