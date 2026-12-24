@@ -930,7 +930,8 @@ class BulkSkipService:
         # job still holds it: a cancelled job holds it until its worker next runs.
         # A deleted job's worker stops when it records its next result, so at most
         # one more document is skipped after the delete, and that result's row is
-        # taken back (``record_result``).
+        # taken back (``record_result``). Another job may take the freed lock while
+        # that worker finishes its document, so for that moment two workers run.
         self.jobs.release_lock(job_id)
         logger.info("event=bulk_job_deleted")
         return True
