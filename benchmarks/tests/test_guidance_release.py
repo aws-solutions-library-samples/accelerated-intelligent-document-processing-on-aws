@@ -408,3 +408,12 @@ def test_re_collecting_without_a_pinned_manifest_keeps_the_results_pin(tmp_path)
         "data": "x"
     }
     assert "finding" not in cgr.keep_pin(new, tmp_path / "missing.json")
+
+
+def test_a_generated_finding_is_never_reported_as_moved():
+    ab = {"id": "SC-99", "page": "x", "feature": "Approach comparison"}
+    old = results_file()
+    new = copy.deepcopy(old)
+    new["cells"]["realkie|A|weighted_accuracy"]["mean"] = 0.5
+    text = "\n".join(release.compare_one(ab, new, old))
+    assert "MOVED" not in text and "nothing to confirm" in text

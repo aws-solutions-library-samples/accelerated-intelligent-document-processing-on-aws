@@ -32,7 +32,7 @@
   "split_classes": 1,
   "merged_clusters": 0,
   "names_agree": 10,
-  "mean_field_recall": 0.6759,
+  "mean_field_recall": null,
   "per_class": [
     {
       "class": "BANK_CHECK",
@@ -46,7 +46,7 @@
       "name_agrees": true,
       "proposed_fields": 15,
       "preset_fields": 15,
-      "field_recall": 0.8571,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -62,7 +62,7 @@
       "name_agrees": true,
       "proposed_fields": 26,
       "preset_fields": 16,
-      "field_recall": 0.75,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -78,7 +78,7 @@
       "name_agrees": false,
       "proposed_fields": 14,
       "preset_fields": 8,
-      "field_recall": 1.0,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -94,7 +94,7 @@
       "name_agrees": true,
       "proposed_fields": 32,
       "preset_fields": 28,
-      "field_recall": 0.6842,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -110,7 +110,7 @@
       "name_agrees": true,
       "proposed_fields": 10,
       "preset_fields": 10,
-      "field_recall": 0.6,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -127,7 +127,7 @@
       "name_agrees": true,
       "proposed_fields": 6,
       "preset_fields": 4,
-      "field_recall": 0.5,
+      "field_recall": null,
       "documents_in_cluster": 2,
       "cluster_size": 2
     },
@@ -143,7 +143,7 @@
       "name_agrees": true,
       "proposed_fields": 107,
       "preset_fields": 7,
-      "field_recall": 0.8571,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -159,7 +159,7 @@
       "name_agrees": true,
       "proposed_fields": 17,
       "preset_fields": 14,
-      "field_recall": 0.9,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -175,7 +175,7 @@
       "name_agrees": true,
       "proposed_fields": 27,
       "preset_fields": 6,
-      "field_recall": 0.4,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -191,7 +191,7 @@
       "name_agrees": true,
       "proposed_fields": 6,
       "preset_fields": 8,
-      "field_recall": 0.25,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -207,7 +207,7 @@
       "name_agrees": true,
       "proposed_fields": 43,
       "preset_fields": 44,
-      "field_recall": 0.6364,
+      "field_recall": null,
       "documents_in_cluster": 4,
       "cluster_size": 4
     }
@@ -463,5 +463,6 @@
     "doc-c94b52911c19.jpg": "W2",
     "doc-1b52c1e6c1b2.jpg": "W2",
     "doc-b92825e3162d.jpg": "W2"
-  }
+  },
+  "field_recall_note": "Omitted: not comparable with summary.json's field recall."
 }

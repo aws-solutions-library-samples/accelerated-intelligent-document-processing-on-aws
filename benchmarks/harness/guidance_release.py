@@ -392,6 +392,16 @@ def compare_one(
     ab: dict[str, Any], current: dict[str, Any], previous: dict[str, Any] | None
 ) -> list[str]:
     pin = current.get("finding") or {}
+    if ab.get("feature"):
+        # The page writes this Finding from the data on every render
+        # (render_splitting_approaches.py), so it is current by construction.
+        return [
+            f"### {ab['id']} ({ab.get('page') or 'no page'})",
+            "",
+            f"- Results: {current.get('release')}, {current.get('measured')}; the "
+            "page writes its Finding from them, so there is nothing to confirm",
+            "",
+        ]
     moved = not is_current(current)
     lines = [f"### {ab['id']} ({ab.get('page') or 'no page'})", ""]
     lines.append(

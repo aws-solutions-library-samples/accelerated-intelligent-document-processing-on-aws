@@ -740,9 +740,8 @@ and the reflection, `min_cluster_size` 2), and scores discovery's own output:
 
 **Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
 `benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
-collection and clustered and named it the same way both times (the first run's output, as the harness wrote it, is
-`first-run.json` beside it; its field recall was scored before the field match
-followed `$ref`, so only its clustering, names and tokens compare); the figures are from the second run, the one the field
+collection and clustered and named it the same way both times (the first run's output is `first-run.json` beside it,
+with its field recall omitted as not comparable); the figures are from the second run, the one the field
 match above was applied to. Discovery proposed 12
 classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
 classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from

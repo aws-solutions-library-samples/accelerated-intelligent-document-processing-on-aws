@@ -46,8 +46,8 @@ The rows are starting points, not guarantees. Most extraction rows rest on one k
 document, RealKIE-FCC-Verified invoices; Blueprint mode is compared with Pipeline mode in
 one benchmark only, and handwritten forms and packets with field ground truth are not
 covered (see [Limits](#limits)). A result holds
-for the release and models it names, and the costs are on-demand us-east-1 prices from
-the date each page states.
+for the release and models it names, and the costs are the on-demand prices in
+`config_library/pricing.yaml` as of the date each page states.
 
 ## Benchmark process
 
@@ -73,7 +73,7 @@ the date each page states.
    and [Confidence Calibration Metrics](../test-studio.md#confidence-calibration-metrics) for
    confidence.
 5. **Cost and time.** Cost comes from each document's metered tokens and requests, priced at
-   on-demand us-east-1 rates from [config_library/pricing.yaml](../../config_library/pricing.yaml).
+   the on-demand rates in [config_library/pricing.yaml](../../config_library/pricing.yaml).
    Time is the median per document.
 6. **Comparison.** Each table reports the mean over the runs with two standard errors. A
    difference counts as measurable only when it exceeds twice the combined standard error.
