@@ -8,7 +8,8 @@ or as the string a YAML, DynamoDB or UI round-trip produced. ``bool("false")``
 is ``True``, so a reader that tests the raw value with truthiness runs a
 Pipeline-mode profile in Blueprint mode. ``idp_common.config.flags`` holds the
 one tolerant reading (``flag_is_true``, with ``blueprint_mode_value`` for the two
-names), and every reader in the shipped code goes through it.
+names), and the readers of a raw value in the shipped code go through it, or
+through an equivalent coercion of their own.
 
 This test parses every tracked Python file of the shipped trees (the SDK, CLI,
 ``idp_common``, the Lambda functions and the feature-platform extensions) and

@@ -937,7 +937,10 @@ class ConfigOperation:
                             f"Could not read configuration profile "
                             f"'{config_version}' to tell whether it already "
                             f"exists, so nothing was uploaded: {e}. Retry the "
-                            "upload; if the error persists, check the stack's "
+                            "upload. If the error persists, the stored profile "
+                            "itself may not load: upload the file under a "
+                            "different profile name, or repair or delete the "
+                            f"'Config#{config_version}' item in the stack's "
                             "configuration table."
                         ),
                         warnings=validation_warnings,
