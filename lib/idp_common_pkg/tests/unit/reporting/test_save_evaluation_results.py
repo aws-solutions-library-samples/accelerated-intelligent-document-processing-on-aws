@@ -270,20 +270,20 @@ class TestPartitioningAndKeys:
         # flat layout the Glue table expects.
         key = self._keys(saver)["document_metrics"]
         filename = key.split("/")[-1]
-        assert filename.startswith("batch-1_doc.pdf_")
+        assert filename.startswith("batch-1~2Fdoc.pdf_")
         assert key.count("/") == 3, f"the id created extra prefix levels: {key}"
 
     def test_backslashes_are_escaped_too(self, saver):
         doc = _document(id="win\\path\\doc.pdf")
         key = self._keys(saver, doc)["document_metrics"]
-        assert "win_path_doc.pdf" in key
+        assert "win~5Cpath~5Cdoc.pdf" in key
 
     def test_the_filename_carries_a_millisecond_timestamp(self, saver):
         # This is what keeps a re-evaluation from overwriting the first run's row: both
         # would otherwise write the same key on the same day and the earlier result
         # would disappear rather than being visibly superseded.
         key = self._keys(saver)["document_metrics"]
-        stamp = key.split("batch-1_doc.pdf_")[1].removesuffix("_results.parquet")
+        stamp = key.split("batch-1~2Fdoc.pdf_")[1].removesuffix("_results.parquet")
         assert len(stamp) == len("20250910_120327_256"), stamp
         assert stamp.startswith("20250910_120327")
 
@@ -312,7 +312,7 @@ class TestPartitioningAndKeys:
     def test_the_id_falls_back_to_the_input_key_then_to_unknown(self, saver):
         doc = _document()
         doc.id = None
-        assert "batch-1_doc.pdf" in self._keys(saver, doc)["document_metrics"]
+        assert "batch-1~2Fdoc.pdf" in self._keys(saver, doc)["document_metrics"]
         saver._save_records_as_parquet.reset_mock()
         doc2 = _document()
         doc2.id = None

@@ -98,8 +98,8 @@ Authorization is enforced at multiple layers:
 > operations,
 > resolved at build time to every group `template.yaml` creates); and **8 require only
 > authentication**, which includes a caller in no group at all.
-> 71 additionally enforce config-version scope, 11 filter
-> list rows by it, and 26 enforce per-object ownership. `scripts/api_rbac_expectations.yaml`
+> 72 additionally enforce config-version scope, 11 filter
+> list rows by it, and 28 enforce per-object ownership. `scripts/api_rbac_expectations.yaml`
 > is the manifest of record for all of this. Its `known_gaps` block holds
 > `GAP-SEC-INCONCLUSIVE-5XX`, which bounds what the live harness can conclude (a
 > 5xx scores a cell INCONCLUSIVE, not a pass), and one accepted authorization gap,

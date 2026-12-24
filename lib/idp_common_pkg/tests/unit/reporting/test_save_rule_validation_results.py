@@ -287,7 +287,7 @@ class TestDocumentIdCoalescing:
         # default alone would put None into re.sub() and raise, aborting the save for a
         # document whose validation succeeded.
         key = self._key(saver, _payload(document_id=None), _document())
-        assert "batch-1_doc.pdf_summary.parquet" in key
+        assert "batch-1~2Fdoc.pdf_summary.parquet" in key
 
     def test_both_being_absent_falls_back_to_unknown(self, saver):
         doc = _document()
@@ -297,7 +297,7 @@ class TestDocumentIdCoalescing:
 
     def test_slashes_and_backslashes_are_escaped(self, saver):
         key = self._key(saver, _payload(document_id="a/b\\c.pdf"), _document())
-        assert "a_b_c.pdf_summary.parquet" in key
+        assert "a~2Fb~5Cc.pdf_summary.parquet" in key
         assert key.count("/") == 2, f"the id created extra prefix levels: {key}"
 
 
@@ -534,7 +534,7 @@ class TestRuleDetailRecords:
         key = _writes(saver)["rule_validation_summary"][1]
         assert (
             key
-            == "rule_validation_summary/date=2025-09-10/batch-1_doc.pdf_summary.parquet"
+            == "rule_validation_summary/date=2025-09-10/batch-1~2Fdoc.pdf_summary.parquet"
         )
 
 
