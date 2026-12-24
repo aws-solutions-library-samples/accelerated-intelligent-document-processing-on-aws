@@ -37,6 +37,12 @@ evaluation, rule validation and discovery run in both processing modes.
 Each row names the setting that selects the model and the
 `model_lambda_hook_arn` field its call reads. Set the model to `LambdaHook` and
 the ARN to your function; the ARN is used only when the model is `LambdaHook`.
+The function may be named by full ARN, ARN with an alias, bare name or
+`name:alias`, and in every form its name must start with `GENAIIDP-`. A web UI save
+that sets or changes a `model_lambda_hook_arn` is refused unless the caller is an
+Admin, because the pipeline's own roles invoke it; an Author may select
+`LambdaHook` as the model once an Admin has set the function (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)).
 
 | Step | Config Field | Hook ARN field | Description |
 |------|-------------|----------------|-------------|

@@ -44,7 +44,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `routing_step.py` | `decide`: the routing decision after policy rule validation (`hold`, `continue` or `rejected`), with the reason the reviewer reads and the failed policy rules of a document it places. `evaluate_table` and `test_table`, which `testRoutingTable` uses, and `fallback_text`, the generated reason |
 | `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason` |
 | `apply_review.py` | `apply_review_changes`: the step of the run after a completed review that applies it. Writes the corrections, records the review on every section result, clears the alerts. For a section the run extracted again it sets the corrections on the new result (`merge_corrections`) and records it as not confirmed (`extracted_review_record`) |
-| `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the leaf paths under `inference_result` that differ between two results). Standard library only, so `apply_review` compares a draft with a result without loading the service |
+| `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the paths under `inference_result` that differ between two results, from `idp_common.field_diff`, so a list row removed or added is one path naming the row). The standard library and `field_diff` only, so `apply_review` compares a draft with a result without loading the service |
 | `tracker.py` | WorkflowTracker integration: activation after phase 1 and completion after the finalize run |
 | `service.py` | `ReviewQueueService`: listing, claims, leases, drafts, dispositions, the supervisor actions, queue administration (`create_queue`, `update_queue`, `list_queues`, `delete_queue`) and who may send a document back (`authorize_send_back`). `complete` decides where the run after the review starts, and `completion_plan` answers what completing or sending back would run |
 | `finalize.py` | The finalize token, `DocumentResubmitter` (puts a tracked document back on the DocumentQueue, optionally with a `ResubmitIdempotencyToken`, and raises on failure), `FinalizeSender` (the finalize message, a `DocumentResubmitter` that resets metering; `plan_for` reads the run plan off the item) and `apply_corrections` |
@@ -620,7 +620,7 @@ section:
 | The section | Its result | Its review record | On the document |
 |---|---|---|---|
 | Not extracted again | The draft is written over it (`apply_corrections`) | `review_record`: `confirmed: true`, `changed_paths` from the draft | Alerts, alert total and missing required fields cleared |
-| Extracted again, with a draft | Each correction is set on the new result (`merge_corrections`) | `extracted_review_record`: `confirmed: false`, `extracted_again: true`, `changed_paths` (applied), `unapplied_paths` | Alerts and missing required fields on an applied path removed, the others kept; alert total cleared |
+| Extracted again, with a draft | Each correction is set on the new result (`merge_corrections`) | `extracted_review_record`: `confirmed: false`, `extracted_again: true`, `changed_paths` (applied), `unapplied_paths`, and `positional_paths` when a list was merged by position | Alerts and missing required fields on an applied path removed, the others kept; alert total cleared |
 | Extracted again, no draft | Unchanged | `extracted_review_record` with no paths | Kept |
 
 The sections extracted again are the item's `restart_sections`, or every processed
@@ -640,7 +640,25 @@ from the base (`draft_diff.leaf_values`). Each one the draft holds is set on `ne
 with `idp_common.field_paths.set_path`, which sets a path only where every container
 before its last step exists. The rest are recorded as unapplied: a path that no
 longer resolves (a list row the new extraction does not have), and a value the
-reviewer removed, which is not removed from a new extraction. An alert or a missing
+reviewer removed, which is not removed from a new extraction.
+
+List rows are matched by content (`idp_common.field_diff.row_gaps`). A row the
+reviewer removed or added is one unapplied path naming the row (a removed row by its
+index in the base, an added row by its index in the draft, so the two can name the
+same index and are then one entry), and is neither
+removed from nor inserted into the new result, so the rows after it keep their own
+values. A row the reviewer changed is set on the row at the same position **in the
+base**, which the new result has when it holds as many rows as the base. A list
+whose rows cannot be matched that way falls back to the merge by position, leaf by
+leaf, and its path is returned in `positional` and recorded as `positional_paths`
+(with an `event=review_merge_positional` warning): a gap between two unchanged rows
+with a different number of rows on each side (the reviewer removed or added rows and
+changed others next to them, so which row became which is a guess), a list with too
+many rows between its unchanged head and tail to align (`field_diff.MAX_ALIGNMENT_CELLS`,
+`row_gaps_capped`), whose rows are then paired by position whatever their counts, or
+a new result holding a different number of rows than the base when a row was changed.
+A list whose rows were only changed in place is merged by position, as it always was. Setting a
+value changes no list's length, so merging again gives the same result. An alert or a missing
 required field counts as answered when it is on an applied path, under it or over
 it. A base copy that is missing reads as empty; any other read error fails the step.
 

@@ -158,6 +158,34 @@ Parameters:
       endpoint. Also used by subscribeFeature / unsubscribeFeature resolvers
       (they POST to `<endpoint>/admin/entitlements[/expire]`).
 
+  # The simulator's IAM-authorized control endpoint and the ARN of the function
+  # behind it. Forwarded from the main stack's
+  # FeaturePlatformSimulatorControlEndpoint and
+  # FeaturePlatformSimulatorControlFunctionArn, whose patterns and pairing rules
+  # are enforced there. Empty (default) keeps the unsigned call to
+  # SimulatorEntitlementEndpoint.
+  SimulatorControlEndpoint:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+\.lambda-url\.[a-z0-9-]+\.on\.aws/?$'
+    ConstraintDescription: must be empty or an https Lambda function URL.
+    Description: >-
+      The marketplace simulator's IAM-authorized control endpoint, a Lambda
+      function URL with AuthType AWS_IAM. When set, unsubscribeFeature sends its
+      expire call there, SigV4-signed with its role, instead of to
+      SimulatorEntitlementEndpoint. Published as
+      /idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint.
+
+  SimulatorControlFunctionArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[a-zA-Z0-9_-]{1,64}(:[a-zA-Z0-9_$-]{1,128})?$'
+    ConstraintDescription: must be empty or a Lambda function ARN.
+    Description: >-
+      ARN of the function behind SimulatorControlEndpoint (with its alias
+      qualifier when the URL is on an alias). The resolver role is granted
+      lambda:InvokeFunctionUrl and lambda:InvokeFunction on this ARN only.
+
   SubscriptionMode:
     Type: String
     # Matches the main stack's FeaturePlatformSubscriptionMode default. These
@@ -453,6 +481,8 @@ Conditions:
   HasSellerBuckets: !Not [!Equals [!Join ['', !Ref SellerBucketObjectArns], '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   HasLoggingBucket: !Not [!Equals [!Ref LoggingBucketName, '']]
+  HasSimulatorControlEndpoint: !Not [!Equals [!Ref SimulatorControlEndpoint, '']]
+  HasSimulatorControlFunctionArn: !Not [!Equals [!Ref SimulatorControlFunctionArn, '']]
   # A Terraform host: its extension pages serve Terraform modules, never a
   # CloudFormation console link. Always false on a CloudFormation stack.
   IsTerraformHost: !Equals [!Ref HostDeploymentTool, terraform]
@@ -688,6 +718,28 @@ Resources:
                 - Effect: Allow
                   Action: s3:GetObject
                   Resource: !Ref SellerBucketObjectArns
+          - !Ref AWS::NoValue
+        # unsubscribeFeature signs its expire call to the simulator's
+        # IAM-authorized control endpoint (a Lambda function URL). The Lambda
+        # Developer Guide ("Control access to Lambda function URLs", AWS_IAM auth
+        # type) requires both lambda:InvokeFunctionUrl and lambda:InvokeFunction
+        # for such a call; docs/aws-services-and-roles.md records a live check in
+        # which the chat function URL accepted InvokeFunction alone. Granting both
+        # works under either reading. InvokeFunction also permits a direct Invoke
+        # of that one function; a simulator that wants URL calls only can say so
+        # in its resource policy (lambda:InvokedViaFunctionUrl). Scoped to the one
+        # function ARN the operator names; absent when none is.
+        - !If
+          - HasSimulatorControlFunctionArn
+          - PolicyName: InvokeSimulatorControlEndpoint
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - lambda:InvokeFunctionUrl
+                    - lambda:InvokeFunction
+                  Resource: !Ref SimulatorControlFunctionArn
           - !Ref AWS::NoValue
         - PolicyName: MarketplaceEntitlement
           PolicyDocument:
@@ -1173,6 +1225,9 @@ Resources:
       Environment:
         Variables:
           SIMULATOR_ADMIN_ENDPOINT: !Ref SimulatorEntitlementEndpoint
+          # When set, the expire call goes here, SigV4-signed (see the
+          # InvokeSimulatorControlEndpoint policy on FeaturePlatformLambdaRole).
+          SIMULATOR_CONTROL_ENDPOINT: !Ref SimulatorControlEndpoint
           # productCode comes from the feature's InstalledFeatures row.
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           DEFAULT_CUSTOMER_IDENTIFIER: !Ref DefaultCustomerIdentifier
@@ -2433,7 +2488,8 @@ Resources:
   # absence as revision 1 (the 0.7.0 set) and resolves the host through
   # CloudFormation. Revision 3 adds the client values the API resolver stack
   # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
-  # value LoggingBucketName (below). Revisions add names within
+  # value LoggingBucketName (below), and revision 5 the simulator control
+  # endpoint below. Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2442,7 +2498,21 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ContractRevision'
       Type: String
       Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
-      Value: '4'
+      Value: '5'
+
+  # The marketplace simulator's IAM-authorized control endpoint
+  # (idp_feature_sdk.host_values.SIMULATOR_CONTROL_ENDPOINT_NAME), which
+  # idp-feature-cli signs its simulator control calls for. A contract value from
+  # revision 5: no export, no extension reads it, and published only when set,
+  # because a Parameter Store value cannot be empty.
+  HostSimulatorControlEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasSimulatorControlEndpoint
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/FeaturePlatformSimulatorControlEndpoint'
+      Type: String
+      Description: The marketplace simulator's IAM-authorized control endpoint.
+      Value: !Ref SimulatorControlEndpoint
 
   HostClientStateMachineArnParameter:
     Type: AWS::SSM::Parameter

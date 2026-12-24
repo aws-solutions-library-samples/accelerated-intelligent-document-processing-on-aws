@@ -78,13 +78,13 @@ def list_credentials(stack_name: str, region: Optional[str], as_json: bool):
         table.add_column(col)
     for i in items:
         table.add_row(
-            i.client_id,
-            i.name or "",
-            i.role or "",
-            ", ".join(i.allowed_config_versions) or "(all)",
+            escape(i.client_id),
+            escape(i.name or ""),
+            escape(i.role or ""),
+            escape(", ".join(i.allowed_config_versions) or "(all)"),
             "yes" if i.write_tools else "no",
-            i.status or "",
-            i.expires_at or "never",
+            escape(i.status or ""),
+            escape(i.expires_at or "never"),
         )
     err_console.print(table)
 
@@ -205,7 +205,7 @@ def rotate_credential(
     )
     err_console.print(
         "[yellow]The new client secret below is shown once. The old credential "
-        f"stops working in {overlap_days} day(s).[/yellow]"
+        f"stops working in {escape(str(overlap_days))} day(s).[/yellow]"
     )
     _emit(_issued_payload(issued))
 
