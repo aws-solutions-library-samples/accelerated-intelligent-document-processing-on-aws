@@ -42,7 +42,7 @@ How the entries of ``translate.py`` for these types are carried over:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import hcl
@@ -913,7 +913,25 @@ HTTP_API = HttpApiMapper(
     spec={"Body": ("json", "body")},
 )
 
-HTTP_API_STAGE = SpecMapper(
+
+@dataclass
+class HttpApiStageMapper(SpecMapper):
+    """``aws_apigatewayv2_stage``. Its access-log destination, when it is a log
+    group's ``GetAtt Arn``, names the bare ARN, as a REST stage's does
+    (:func:`_stage_props`): the provider documents the destination as the log
+    group's ARN, which its ``aws_cloudwatch_log_group.arn`` gives without
+    CloudFormation's ``:*``."""
+
+    def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        props = dict(plan.props)
+        if "AccessLogSettings" in props:
+            props["AccessLogSettings"] = tr._bare_log_group_arn(
+                props["AccessLogSettings"]
+            )
+        return super().emit(tr, replace(plan, props=props), res)
+
+
+HTTP_API_STAGE = HttpApiStageMapper(
     tf_type="aws_apigatewayv2_stage",
     # Ref is the stage name, which is the provider's id.
     ref_attr="id",
@@ -924,6 +942,14 @@ HTTP_API_STAGE = SpecMapper(
         "AutoDeploy": ("attr", "auto_deploy"),
         "Description": ("attr", "description"),
         "Tags": ("map", "tags"),
+        "AccessLogSettings": (
+            "block",
+            "access_log_settings",
+            {
+                "DestinationArn": ("attr", "destination_arn"),
+                "Format": ("attr", "format"),
+            },
+        ),
     },
 )
 

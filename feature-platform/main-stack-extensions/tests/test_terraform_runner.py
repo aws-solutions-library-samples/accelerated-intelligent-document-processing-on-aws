@@ -56,6 +56,7 @@ class _Terraform:
         )
 
     def host_extension_apply(self, module, **kwargs):
+        self.apply_kwargs = kwargs
         self.calls.append(
             ("apply", module.version, kwargs["previous_module"], kwargs["state_bucket"])
         )
@@ -294,3 +295,49 @@ def test_an_uninstall_after_a_failed_install_destroys_with_the_published_module(
     assert _load().main(_env("uninstall"), SimpleNamespace(terraform=terraform)) == 0
     assert terraform.calls[0][0] == "module"
     assert terraform.calls[1] == ("destroy", b"module-zip-1.1.0", "artifacts")
+
+
+@pytest.mark.parametrize("bucket", ["host-logs", None])
+def test_an_install_passes_the_hosts_logging_bucket(aws, bucket):
+    """The task's LOGGING_BUCKET_NAME (the host value LoggingBucketName) is the
+    bucket the module's bridge bucket logs to; without it, none is passed."""
+    _pending(aws)
+    terraform = _Terraform()
+    env = _env("install")
+    if bucket:
+        env["LOGGING_BUCKET_NAME"] = bucket
+    assert _load().main(env, SimpleNamespace(terraform=terraform)) == 0
+    assert terraform.apply_kwargs["access_log_bucket"] == bucket
+
+
+def test_the_task_and_the_configuration_function_are_given_the_logging_bucket():
+    """The runner task and the function that generates the configuration both
+    read LOGGING_BUCKET_NAME, and the template gives both the host's bucket."""
+    from pathlib import Path
+
+    import yaml
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    def _tag(loader, suffix, node):
+        if isinstance(node, yaml.ScalarNode):
+            value = loader.construct_scalar(node)
+        elif isinstance(node, yaml.SequenceNode):
+            value = loader.construct_sequence(node, deep=True)
+        else:
+            value = loader.construct_mapping(node, deep=True)
+        return {suffix: value}
+
+    _Loader.add_multi_constructor("!", _tag)
+    path = Path(__file__).resolve().parents[1] / "template.yaml"
+    resources = yaml.load(path.read_text(), Loader=_Loader)["Resources"]
+    container = resources["ExtensionTerraformRunnerTaskDefinition"]["Properties"][
+        "ContainerDefinitions"
+    ][0]
+    env = {e["Name"]: e["Value"] for e in container["Environment"]}
+    assert env["LOGGING_BUCKET_NAME"] == {"Ref": "LoggingBucketName"}
+    variables = resources["ExtensionTerraformFunction"]["Properties"]["Environment"][
+        "Variables"
+    ]
+    assert variables["LOGGING_BUCKET_NAME"] == {"Ref": "LoggingBucketName"}
