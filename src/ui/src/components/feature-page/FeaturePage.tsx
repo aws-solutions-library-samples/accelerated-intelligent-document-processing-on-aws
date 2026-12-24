@@ -1,9 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
+import { useIntl } from 'react-intl';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 
 import useInstalledFeatures from '../../hooks/use-installed-features';
@@ -14,7 +15,7 @@ import useSubscribeFeature from '../../hooks/use-subscribe-feature';
 import useUnsubscribeFeature from '../../hooks/use-unsubscribe-feature';
 import { DEFAULT_LOCALE } from '../../i18n/locales';
 import { useOptionalLocale } from '../../i18n/LocaleProvider';
-import type { FeatureHostContext } from '../../types/feature-platform';
+import type { ExtensionTerraformAction, FeatureHostContext, FeatureLaunchUrl } from '../../types/feature-platform';
 // Region this stack runs in — used only to name the Region in the
 // "not available in <region>" message. The server-side catalog resolver is
 // authoritative about availability; this is display text.
@@ -24,7 +25,10 @@ import { FEATURES_PATH_PREFIX } from '../../routes/constants';
 import FeatureLoader from './FeatureLoader';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
 import LandingUpdateNotice from './LandingUpdateNotice';
+import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
+import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
+import { installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -104,6 +108,17 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const { subscribe, loading: subscribing, error: subscribeError } = useSubscribeFeature();
   const { unsubscribe, loading: cancelling, error: cancelError } = useUnsubscribeFeature();
   const locale = useOptionalLocale()?.locale ?? DEFAULT_LOCALE;
+  const intl = useIntl();
+  // The action of the open Terraform dialog (a Terraform host only), or null.
+  const [terraformAction, setTerraformAction] = useState<ExtensionTerraformAction | null>(null);
+  // The open CloudFormation dialog (a CloudFormation host only): the action and
+  // the launch URL it offers, or null.
+  const [cloudFormationLaunch, setCloudFormationLaunch] = useState<{
+    action: ExtensionCloudFormationAction;
+    launch: FeatureLaunchUrl;
+  } | null>(null);
+  // Why this host cannot install the release, when the launch URL says so.
+  const [launchUnavailable, setLaunchUnavailable] = useState<string | null>(null);
 
   const installed = useMemo(() => byId(featureId), [byId, featureId]);
   const catalogEntry = useMemo(() => catalogById(featureId), [catalogById, featureId]);
@@ -125,27 +140,45 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     [routerNavigate, featureId],
   );
 
-  const handleInstall = useCallback(async () => {
-    try {
-      const urlInfo = await fetchLaunchUrl(featureId);
-      // Open in a new tab so the user can come back to the IDP UI after Create stack.
-      window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      // error is surfaced via the hook's `error` state
-    }
-  }, [fetchLaunchUrl, featureId]);
+  // Install and Update open one dialog per host type. A Terraform host has no
+  // stack to create (its launchUrl is empty and must not be opened): its dialog
+  // shows the Terraform configuration, the command and, with the runner, a run in
+  // this account. A CloudFormation host's dialog offers the console and, when the
+  // host sends one, the command; the buttons say they open a dialog, so it always
+  // opens one. Update is the same launch URL: the resolver keeps the stack name, so
+  // the console performs an Update Stack.
+  const openAction = useCallback(
+    async (action: ExtensionCloudFormationAction) => {
+      setLaunchUnavailable(null);
+      try {
+        const urlInfo = await fetchLaunchUrl(featureId);
+        if (urlInfo.deploymentTool === 'terraform') {
+          if (urlInfo.terraformUnavailable) {
+            setLaunchUnavailable(urlInfo.terraformUnavailable);
+            return;
+          }
+          setTerraformAction(action);
+          return;
+        }
+        setCloudFormationLaunch({ action, launch: urlInfo });
+      } catch {
+        // error is surfaced via the hook's `error` state
+      }
+    },
+    [fetchLaunchUrl, featureId],
+  );
+  const handleInstall = useCallback(() => void openAction('install'), [openAction]);
+  const handleUpdate = useCallback(() => void openAction('update'), [openAction]);
+  const closeCloudFormationModal = useCallback(() => setCloudFormationLaunch(null), []);
 
-  const handleUpdate = useCallback(async () => {
-    // Update == Launch Stack with the latest version. Same CFN quick-create
-    // URL mechanism; because the stackName is preserved by the server-side
-    // resolver, this performs an Update Stack.
-    try {
-      const urlInfo = await fetchLaunchUrl(featureId);
-      window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      // error surfaced via hook
-    }
-  }, [fetchLaunchUrl, featureId]);
+  // Uninstall is offered only for an extension Terraform installed: a
+  // CloudFormation-installed extension is removed by deleting its stack in the
+  // CloudFormation console, which this page does not offer.
+  const handleUninstall = useCallback(() => setTerraformAction('uninstall'), []);
+  const closeTerraformModal = useCallback(() => setTerraformAction(null), []);
+  const handleTerraformRunSucceeded = useCallback(() => {
+    void refreshInstalled();
+  }, [refreshInstalled]);
 
   // Tracks whether we're waiting for the admin to return from the
   // Marketplace / simulator tab. When true, the next `window.focus` event
@@ -198,13 +231,45 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     }
   }, [unsubscribe, featureId, refreshEntitlement, refreshInstalled]);
 
+  // The Terraform dialog is rendered beside whichever state the page is in, so
+  // it stays open while the installed list refreshes after a run (the page shows
+  // its loading state meanwhile) and after an uninstall moves the page to the
+  // not-installed state.
+  const terraformModal = terraformAction ? (
+    <ExtensionTerraformModal
+      featureId={featureId}
+      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      action={terraformAction}
+      onDismiss={closeTerraformModal}
+      onSucceeded={handleTerraformRunSucceeded}
+    />
+  ) : null;
+  const cloudFormationModal = cloudFormationLaunch ? (
+    <ExtensionCloudFormationModal
+      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      action={cloudFormationLaunch.action}
+      launch={cloudFormationLaunch.launch}
+      onDismiss={closeCloudFormationModal}
+    />
+  ) : null;
+  const withModal = (node: React.ReactNode): React.JSX.Element => (
+    <>
+      {node}
+      {terraformModal}
+      {cloudFormationModal}
+    </>
+  );
+  // On a Terraform host, why this release cannot be installed there: from the
+  // catalog before anything is clicked, or from the launch URL afterwards.
+  const terraformUnavailable = catalogEntry?.terraformUnavailable ?? launchUnavailable;
+
   if (!featureId) {
     // /features with no id: the catalog browser — the discovery surface for
     // available (not-yet-installed) extensions, which don't get nav links.
     return <FeatureCatalogBrowser />;
   }
   if (installedLoading || entitlementLoading) {
-    return <LoadingBlock />;
+    return withModal(<LoadingBlock />);
   }
 
   const state = entitlement?.state ?? 'NONE';
@@ -229,22 +294,25 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // this Region, a Subscribe button would dead-end, because even a valid
   // subscription can't be installed here. An already-installed feature is
   // exempt — it demonstrably works, whatever the catalog now says.
-  if (!installed && catalogEntry?.availableInRegion === false) {
-    return (
+  // Which not-installed view applies, decided in one place so the side
+  // navigation's Install badge (feature-platform-nav-items.ts) agrees with it.
+  const notInstalledView = notInstalledViewOf({ installed: !!installed, catalogEntry, entitlementState: state, isAdmin });
+  if (notInstalledView === 'not-in-region') {
+    return withModal(
       <NotAvailableInRegion
         featureDisplayName={featureDisplayName}
         description={featureDescription}
         docsUrl={docsUrl}
-        availableRegions={catalogEntry.availableRegions ?? []}
+        availableRegions={catalogEntry?.availableRegions ?? []}
         currentRegion={awsRegion}
         marketplaceUrl={marketplaceUrl}
-      />
+      />,
     );
   }
 
   // --- NONE ---------------------------------------------------------------
   if (state === 'NONE') {
-    return (
+    return withModal(
       <SubscriptionRequired
         featureDisplayName={featureDisplayName}
         description={featureDescription}
@@ -255,7 +323,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         onSubscribe={isAdmin ? handleSubscribe : undefined}
         subscribing={subscribing}
         subscribeError={subscribeError?.message ?? null}
-      />
+      />,
     );
   }
 
@@ -270,27 +338,31 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const unverifiedGrant = !isOss && isUnverifiedGrant(state, entitlement?.source);
 
   // --- ACTIVE + not installed ---------------------------------------------
-  if (state === 'ACTIVE' && !installed) {
-    return isAdmin ? (
-      <InstallPrompt
-        featureDisplayName={featureDisplayName}
-        description={featureDescription}
-        docsUrl={docsUrl}
-        isOss={isOss}
-        unverified={unverifiedGrant}
-        loading={launchLoading}
-        onInstall={handleInstall}
-        errorMessage={launchError?.message ?? null}
-      />
-    ) : (
-      <AwaitingAdminInstall featureDisplayName={featureDisplayName} docsUrl={docsUrl} isOss={isOss} unverified={unverifiedGrant} />
+  if (notInstalledView === 'install-prompt' || notInstalledView === 'awaiting-admin') {
+    return withModal(
+      notInstalledView === 'install-prompt' ? (
+        <InstallPrompt
+          featureDisplayName={featureDisplayName}
+          description={featureDescription}
+          docsUrl={docsUrl}
+          isOss={isOss}
+          unverified={unverifiedGrant}
+          loading={launchLoading}
+          onInstall={handleInstall}
+          errorMessage={launchError?.message ?? null}
+          installTool={catalogEntry?.installTool}
+          terraformUnavailable={terraformUnavailable}
+        />
+      ) : (
+        <AwaitingAdminInstall featureDisplayName={featureDisplayName} docsUrl={docsUrl} isOss={isOss} unverified={unverifiedGrant} />
+      ),
     );
   }
 
   // From this point on, `installed` is non-null.
   if (!installed) {
     // Safety: EXPIRED + not installed falls here. Treat as NONE.
-    return (
+    return withModal(
       <SubscriptionRequired
         featureDisplayName={featureDisplayName}
         marketplaceUrl={marketplaceUrl}
@@ -298,7 +370,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         onSubscribe={isAdmin ? handleSubscribe : undefined}
         subscribing={subscribing}
         subscribeError={subscribeError?.message ?? null}
-      />
+      />,
     );
   }
 
@@ -334,16 +406,22 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     />
   );
 
+  // Admin-only (the server refuses anyone else), only for an extension that
+  // Terraform installed, and only on a host that installs with Terraform: a
+  // CloudFormation host serves no Terraform dialog, so the button would dead-end.
+  const canUninstall = isAdmin && installed.deployer === 'terraform' && catalogEntry?.installTool === 'terraform';
+
   // --- EXPIRED + installed ------------------------------------------------
   if (state === 'EXPIRED') {
-    return (
+    return withModal(
       <SpaceBetween size="l">
         <ExpiredBanner featureDisplayName={featureDisplayName} marketplaceUrl={marketplaceUrl} />
         {/* Dimmed wrapper — pointer-events:none makes the read-only nature obvious. */}
         <div aria-disabled="true" style={{ opacity: 0.55, pointerEvents: 'none', filter: 'grayscale(0.3)' }}>
           {featureContent}
         </div>
-      </SpaceBetween>
+        {canUninstall && <UninstallExtensionButton onClick={handleUninstall} />}
+      </SpaceBetween>,
     );
   }
 
@@ -364,13 +442,16 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // resolver already fixed: a feature installed with `--from-code` can be
   // AHEAD of the published latest, and plain inequality then invited the admin
   // to "update" backwards.
-  const hasUpdate = installed.updateAvailable && !!installed.latestVersion;
+  const hasUpdate = installedHasUpdate(installed);
+  // Whether the notice carries the Update button. Decided in one place so the side
+  // navigation's Update badge (feature-platform-nav-items.ts) agrees with it.
+  const offersUpdate = pageOffersUpdate({ installed, entitlementState: state, isAdmin, terraformUnavailable });
   // The landing feature is a business user's home page: the subscription notices
   // are for the Admins who can act on them, and the version notice is a single
   // line that appears only when there is an update.
   const showSubscriptionNotice = !landing || isAdmin;
 
-  return (
+  return withModal(
     <SpaceBetween size="l">
       {/* EXACTLY ONE subscription banner. These two used to render together, so
           an advisory grant produced a yellow "Subscription not verified"
@@ -393,10 +474,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
           source={entitlementSource}
-          reason={unverifiedReason(entitlementSource)}
+          reason={unverifiedReason(entitlementSource, intl)}
           // Appended to the existing banner rather than added as another one —
           // the contradictory-banner stack is what the previous change removed.
-          mismatchNote={licenseModeMismatchNote(entitlement)}
+          mismatchNote={licenseModeMismatchNote(entitlement, intl)}
           marketplaceUrl={marketplaceUrl}
           canCancel={canCancelSubscription}
           onCancel={canCancelSubscription ? handleCancel : undefined}
@@ -409,7 +490,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         entitlement.source !== 'auto' && (
           <ActiveSubscriptionBanner
             entitlement={entitlement}
-            mismatchNote={licenseModeMismatchNote(entitlement)}
+            mismatchNote={licenseModeMismatchNote(entitlement, intl)}
             canCancel={canCancelSubscription}
             onCancel={canCancelSubscription ? handleCancel : undefined}
             cancelling={cancelling}
@@ -421,8 +502,9 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         hasUpdate && (
           <LandingUpdateNotice
             latestVersion={installed.latestVersion as string}
-            onUpdate={isAdmin ? handleUpdate : undefined}
+            onUpdate={offersUpdate ? handleUpdate : undefined}
             loading={launchLoading}
+            installTool={catalogEntry?.installTool}
           />
         )
       ) : hasUpdate ? (
@@ -430,16 +512,19 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           installedVersion={installed.installedVersion}
           latestVersion={installed.latestVersion as string}
           isAdmin={isAdmin}
-          onUpdate={isAdmin ? handleUpdate : undefined}
+          onUpdate={offersUpdate ? handleUpdate : undefined}
           loading={launchLoading}
+          installTool={catalogEntry?.installTool}
+          terraformUnavailable={isAdmin ? terraformUnavailable : null}
         />
       ) : (
         // Version only — the subscription is stated once, by the banner above.
         <UpToDateBanner version={installed.installedVersion} />
       )}
       <LearnMore docsUrl={docsUrl} />
+      {canUninstall && <UninstallExtensionButton onClick={handleUninstall} />}
       {featureContent}
-    </SpaceBetween>
+    </SpaceBetween>,
   );
 };
 

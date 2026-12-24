@@ -59,3 +59,39 @@ def test_the_premise_holds_an_extension_template_declares_the_transform():
         "Transform: AWS::Serverless-2016-10-31" in path.read_text()
         for path in FEATURE_TEMPLATES
     )
+
+
+def _covers_host_values(statement: dict) -> bool:
+    actions = {a.lower() for a in _as_list(statement.get("Action"))}
+    if statement.get("Effect") != "Allow" or not (
+        actions & {"ssm:getparameter", "ssm:*", "*"}
+    ):
+        return False
+    for resource in _as_list(statement.get("Resource")):
+        text = resource if isinstance(resource, str) else str(resource.get("Fn::Sub"))
+        if text.endswith(":parameter/idp/idp-*"):
+            return True
+    return False
+
+
+def test_the_role_may_read_the_hosts_published_values():
+    """idp-feature-cli deploy reads /idp/<host>/ContractVersion with the installing
+    identity and refuses an unreadable set, so a probe that installs an extension
+    needs the read on the idp-* hosts it deploys."""
+    template = load_template(TEMPLATE)
+    statements = _statements_for_role(template, ROLE)
+    assert any(_covers_host_values(s) for s in statements)
+
+
+def test_the_host_value_grant_is_read_only_and_scoped_to_ci_hosts():
+    template = load_template(TEMPLATE)
+    for statement in _statements_for_role(template, ROLE):
+        actions = {a.lower() for a in _as_list(statement.get("Action"))}
+        if not any(a.startswith("ssm:") for a in actions):
+            continue
+        assert actions == {"ssm:getparameter"}, actions
+        for resource in _as_list(statement.get("Resource")):
+            text = (
+                resource if isinstance(resource, str) else str(resource.get("Fn::Sub"))
+            )
+            assert text.endswith(":parameter/idp/idp-*"), text

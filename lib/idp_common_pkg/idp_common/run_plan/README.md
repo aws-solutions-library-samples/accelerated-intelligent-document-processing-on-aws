@@ -622,6 +622,17 @@ that includes sections stores it on the tracking row. A run that fails before
 classification produces no sections and so never stores it; the queue processor's
 WARNING, which names the document and the profile, is the record then.
 
+The fallback only works when the configuration has Pipeline-mode classification
+prompts, which a profile stored in Blueprint mode does not (its defaults carry no
+classification block). `blueprint_fallback_error(config, version)` returns a
+`BlueprintProjectNotLinkedError` naming the profile, the `blueprint_service` and the
+remedy when `use_aws_blueprints` is true and the classification service would find no
+prompt for its page-reading call, and `None` otherwise. The OCR step raises it before
+OCR runs and the classification step before the model is called, so such a document
+fails with its cause rather than with the classification step's missing-prompt error.
+`tests/unit/run_plan/test_blueprint_fallback.py` holds the predicate equal to the
+classification service's own answer.
+
 ## Exceptions
 
 `RunPlanError` is a `ValueError`. `UnknownStep` and `StepNotInMode` derive from it.

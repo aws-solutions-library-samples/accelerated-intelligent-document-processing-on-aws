@@ -73,6 +73,7 @@ def _fresh_invocation(rollup: Any) -> Any:
     pass or fail for reasons that have nothing to do with their own setup.
     """
     rollup._feature_names_memo = None
+    rollup._feature_name_keys = {}
     rollup._stack_tree_cache = None
     rollup._feature_stack_cache = None
     rollup._data_plane_arn_cache = None
@@ -80,13 +81,17 @@ def _fresh_invocation(rollup: Any) -> Any:
     return rollup
 
 
-def _tag_page(*stack_names: str, token: str | None = None) -> dict:
-    """One ``get_resources`` page, one Lambda per stack name."""
+def _tag_page(
+    *stack_names: str,
+    token: str | None = None,
+    key: str = "aws:cloudformation:stack-name",
+) -> dict:
+    """One ``get_resources`` page, one Lambda per stack name, tagged ``key``."""
     return {
         "ResourceTagMappingList": [
             {
                 "ResourceARN": f"arn:aws:lambda:us-east-1:1:function:{name}-fn",
-                "Tags": [{"Key": "aws:cloudformation:stack-name", "Value": name}],
+                "Tags": [{"Key": key, "Value": name}],
             }
             for name in stack_names
         ],
@@ -142,6 +147,8 @@ class TestFeatureStackNames:
         client.get_resources.side_effect = [
             _tag_page("idp-dev-qs1-feature-a", token="more"),
             _tag_page("idp-dev-qs1-feature-b"),
+            # The second key's scan (idp:stack-name) finds nothing.
+            _tag_page(key="idp:stack-name"),
         ]
         with patch.object(rollup, "tagging_client", client):
             assert rollup._feature_stack_names("idp-dev-qs1") == [
@@ -573,7 +580,8 @@ class TestTerraformDeployment:
         assert m._CFN_STACK_NAME_TAG == "aws:cloudformation:stack-name"
 
     def test_feature_discovery_queries_the_cloudformation_key(self) -> None:
-        """The feature stack is CFN-tagged whatever the host is."""
+        """A CloudFormation-installed feature is CFN-tagged whatever the host is,
+        so that key is scanned first; the Terraform key follows."""
         m = self._tf_module()
         client = MagicMock()
         client.get_resources.return_value = {
@@ -592,10 +600,13 @@ class TestTerraformDeployment:
         with patch.object(m, "tagging_client", client):
             assert m._feature_stack_names("tfidp") == ["tfidp-feature-idp-monitor"]
 
-        key = client.get_resources.call_args.kwargs["TagFilters"][0]["Key"]
-        assert key == "aws:cloudformation:stack-name", (
-            f"feature discovery queried {key!r}; on Terraform that matches no "
-            "feature resource, so the extension stays unpriced"
+        keys = [
+            c.kwargs["TagFilters"][0]["Key"]
+            for c in client.get_resources.call_args_list
+        ]
+        assert keys == ["aws:cloudformation:stack-name", "idp:stack-name"], (
+            f"feature discovery queried {keys!r}; without the CloudFormation key a "
+            "CloudFormation-installed extension stays unpriced"
         )
 
     def test_both_key_spaces_are_queried_for_arns(self) -> None:
@@ -661,7 +672,8 @@ class TestFeatureScanIsMemoised:
             second = rollup._feature_stack_names("idp-dev-qs1")
 
         assert first == second == ["idp-dev-qs1-feature-idp-monitor"]
-        assert client.get_resources.call_count == 1
+        # One scan per stack-name key, and none again.
+        assert client.get_resources.call_count == 2
 
     def test_a_throttle_is_re_raised_without_rescanning(self, rollup: Any) -> None:
         client = MagicMock()
@@ -728,7 +740,7 @@ class TestScanIsSkippedWithoutTheFeaturePlatform:
             assert rollup._feature_stack_names("idp-dev-qs1") == [
                 "idp-dev-qs1-feature-idp-monitor"
             ]
-        assert client.get_resources.call_count == 1
+        assert client.get_resources.call_count == 2
 
     def test_an_absent_variable_means_enabled(self, rollup: Any) -> None:
         """⚠️ A stack deployed before this variable existed must keep scanning.
@@ -745,4 +757,57 @@ class TestScanIsSkippedWithoutTheFeaturePlatform:
             patch.object(rollup, "tagging_client", client),
         ):
             rollup._feature_stack_names("idp-dev-qs1")
-        assert client.get_resources.call_count == 1
+        assert client.get_resources.call_count == 2
+
+
+@pytest.mark.unit
+class TestTerraformInstalledExtension:
+    """An extension installed with ``idp-feature-cli deploy --terraform`` is a
+    Terraform module, so its functions carry ``idp:stack-name`` with the same
+    ``<host>-feature-<id>`` value, beside a CloudFormation host as beside a
+    Terraform one. Found only under the CloudFormation key it would never be
+    priced, and read as costing nothing."""
+
+    @staticmethod
+    def _client() -> MagicMock:
+        client = MagicMock()
+
+        def pages(**kwargs: Any) -> dict:
+            key = kwargs["TagFilters"][0]["Key"]
+            if key == "idp:stack-name":
+                return _tag_page("idp-dev-qs1-feature-tf", key=key)
+            return _tag_page("idp-dev-qs1-feature-cfn")
+
+        client.get_resources.side_effect = pages
+        return client
+
+    def test_it_is_found_and_queried_under_its_own_key(self, rollup: Any) -> None:
+        with patch.object(rollup, "tagging_client", self._client()):
+            names = rollup._feature_stack_names("idp-dev-qs1")
+        assert names == ["idp-dev-qs1-feature-cfn", "idp-dev-qs1-feature-tf"]
+        rollup._stack_tree_cache = ["idp-dev-qs1", *names]
+        rollup._feature_stack_cache = names
+        try:
+            queries = rollup._stack_tag_queries()
+        finally:
+            rollup._stack_tree_cache = None
+            rollup._feature_stack_cache = None
+        assert queries == [
+            (
+                "aws:cloudformation:stack-name",
+                ["idp-dev-qs1", "idp-dev-qs1-feature-cfn"],
+            ),
+            ("idp:stack-name", ["idp-dev-qs1-feature-tf"]),
+        ]
+
+    def test_a_value_under_the_terraform_key_must_still_name_a_feature(
+        self, rollup: Any
+    ) -> None:
+        """The host's own Terraform functions carry the key too, with the root and
+        nested-module names; those are not features."""
+        client = MagicMock()
+        client.get_resources.side_effect = lambda **kw: _tag_page(
+            "idp-dev-qs1", "idp-dev-qs1-PATTERNSTACK", key=kw["TagFilters"][0]["Key"]
+        )
+        with patch.object(rollup, "tagging_client", client):
+            assert rollup._feature_stack_names("idp-dev-qs1") == []

@@ -13,6 +13,7 @@ from idp_common.api_adapter import (
     ResourceNotFound,
     caller_error_text,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
@@ -170,8 +171,9 @@ _SCOPE_EXEMPT_GROUPS = {"Admin", "Author"}
 _SCOPED_GROUP = "Annotator"
 
 # A Reviewer works production review only: test-set documents are worked by
-# Annotators. A caller holding Reviewer and none of these is refused a document that
-# carries a `TestSetId` (`_refuse_reviewer_on_test_set`).
+# Annotators. A caller holding Reviewer and none of these is refused a document a
+# Test Studio run submitted, recognised by `document_scope.hides_test_run_document`
+# (`_refuse_reviewer_on_test_set`).
 _REVIEWER_GROUP = "Reviewer"
 _TEST_SET_WORK_GROUPS = {"Admin", "Author", "Annotator"}
 _REVIEWER_TEST_SET_REFUSAL = "Unauthorized: test-set documents are worked by Annotators"
@@ -182,14 +184,40 @@ def _is_reviewer_only(groups):
     return _REVIEWER_GROUP in groups and not _TEST_SET_WORK_GROUPS.intersection(groups)
 
 
-def _refuse_reviewer_on_test_set(operation, groups, test_set_id):
-    """Refuse a Reviewer-only caller a document that belongs to a test set.
+def _refuse_reviewer_on_test_set(operation, groups, object_key, row):
+    """Refuse a Reviewer-only caller a document a Test Studio run submitted.
+
+    The document is recognised by ``document_scope.hides_test_run_document``, from
+    ``row`` (its tracking row, or a projection holding the Test Studio markers;
+    empty or ``None`` when there is none) and the run's folder in ``object_key``,
+    so a document marked only by ``SubmissionSource`` or its run's folder is refused
+    as one carrying a ``TestSetId`` is.
 
     A decision about the OBJECT, so it raises `ResourceAccessDenied` (a
     `PermissionError`, 403, ``authzControl: "resource"``), as this resolver's other
     per-object refusals do.
     """
-    if test_set_id and _is_reviewer_only(groups):
+    if not _is_reviewer_only(groups):
+        return
+    from idp_common import document_scope
+
+    try:
+        hidden = document_scope.hides_test_run_document(
+            groups,
+            object_key,
+            tracking_table=_tracking_table_resource,
+            item=row or None,
+        )
+    except Exception as e:  # noqa: BLE001 — fail closed
+        logger.error(
+            "Refusing a reviewer: whether the document is a Test Studio run's could "
+            "not be read: %s",
+            e,
+        )
+        raise ResourceAccessDenied(
+            "Unauthorized: your access to this document could not be verified"
+        ) from e
+    if hidden:
         logger.warning(
             "Forbidden: reviewer may not %s a test-set document; test-set documents "
             "are worked by Annotators",
@@ -205,7 +233,7 @@ _tracking_table = None
 
 
 def _tracking_table_resource():
-    """The tracking table, for the scope check's `TestSetId` read."""
+    """The tracking table, for the scope and Test Studio run checks' reads."""
     global _tracking_table
     if _tracking_table is None:
         _tracking_table = boto3.resource("dynamodb").Table(
@@ -261,9 +289,9 @@ def _assert_annotator_scope(event, object_key):
     fail in, but it also makes the role's legitimate use unavailable. See the note on
     this function in the operation's entry in `scripts/api_rbac_expectations.yaml`.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if _SCOPE_EXEMPT_GROUPS.intersection(groups):
         return
     if _SCOPED_GROUP not in groups and not _is_reviewer_only(groups):
@@ -291,7 +319,7 @@ def _assert_annotator_scope(event, object_key):
     test_set_id = (item.get("Item") or {}).get("TestSetId")
     if _is_reviewer_only(groups):
         # A Reviewer re-groups production documents only; same read, no second one.
-        _refuse_reviewer_on_test_set("re-group", groups, test_set_id)
+        _refuse_reviewer_on_test_set("re-group", groups, object_key, item.get("Item"))
         return
     if not test_set_id:
         # A production document: an Annotator may re-group it only while holding its
@@ -506,9 +534,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if "Admin" in groups:
         return
 
@@ -540,7 +566,9 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
             _tracking_table_resource()
             .get_item(
                 Key={"PK": f"doc#{object_key}", "SK": "none"},
-                ProjectionExpression="HITLStatus, HITLReviewOwner, TestSetId",
+                ProjectionExpression=(
+                    "HITLStatus, HITLReviewOwner, TestSetId, SubmissionSource"
+                ),
             )
             .get("Item")
             or {}
@@ -554,7 +582,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
         ) from e
 
     # A Reviewer processes production documents only, read off the same row.
-    _refuse_reviewer_on_test_set("process changes on", groups, row.get("TestSetId"))
+    _refuse_reviewer_on_test_set("process changes on", groups, object_key, row)
 
     hitl_status = row.get("HITLStatus")
     view = normalize_hitl_status(hitl_status)
@@ -1242,6 +1270,20 @@ def save_document_section_edits(event):
         )
         raise _refusal(_QUEUE_MANAGED_MESSAGE)
     _assert_caller_may_process(event, object_key, document, edit_only=True)
+    if args.get("baselineData") is not None:
+        # A Test Studio run's baseline is its test set's ground truth, edited in
+        # Test Studio; copyToBaseline refuses such a document for every role, with
+        # this text, and so does this save when it carries a baseline.
+        from idp_common import document_scope
+
+        if document_scope.is_test_run_document_key(
+            object_key, tracking_table=_tracking_table_resource
+        ):
+            logger.warning(
+                "Rejecting saveDocumentSectionEdits with a baseline: the document "
+                "is a Test Studio run's"
+            )
+            raise _refusal(document_scope.TEST_RUN_BASELINE_REFUSAL)
     status = str(getattr(document.status, "value", document.status) or "").upper()
     if status not in _EDITABLE_STATUSES:
         logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")
@@ -1292,11 +1334,9 @@ def _assert_operation_group(event, field_name):
     caller can never reach an operation even if the schema directive is
     missing/misconfigured.
     """
-    caller_groups = (
-        event.get("identity", {}).get("claims", {}).get("cognito:groups") or []
+    caller_groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
     )
-    if isinstance(caller_groups, str):
-        caller_groups = [caller_groups]
     required = _OPERATION_GROUPS.get(field_name, {"Admin", "Reviewer"})
     if not (required.intersection(caller_groups)):
         logger.warning(

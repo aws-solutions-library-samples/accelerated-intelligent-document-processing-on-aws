@@ -258,6 +258,10 @@ def test_iam_role_splits_policies_and_dependents_wait_for_them(schema):
     # in place (aws_mappers.ROLE_SLEEP_SUFFIX).
     assert 'resource "time_sleep" "r_iam" ' not in out
     assert "create_before_destroy = true" in sleep
+    # Longer than the slowest IAM propagation measured for a new role passed to
+    # Lambda (14.2 s, aws_mappers.ROLE_SLEEP_DURATION), which the provider does not
+    # retry.
+    assert 'create_duration = "20s"' in sleep
     # A function name is required by the provider and absent here.
     assert "function_name = " in fn
 
@@ -423,6 +427,42 @@ def test_a_retained_unnamed_table_gets_a_stable_suffix(schema):
     out = render(t, schema)["main.tf"]
     assert 'resource "time_static" "t_name_suffix"' in out
     assert "time_static.t_name_suffix.unix" in out
+
+
+def _role(**extra) -> dict:
+    return {
+        "Type": "AWS::IAM::Role",
+        "DeletionPolicy": "Retain",
+        "Properties": {
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "lambda.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                ],
+            }
+        },
+        **extra,
+    }
+
+
+def test_a_role_deleted_with_the_deployment_is_not_retained(schema):
+    """``IdpDeleteWithDeployment`` marks a Retain that is for an update removing
+    the resource, not for deleting the deployment (#2964): the module destroys it,
+    while a plain Retain still keeps its resource out of the destroy."""
+    t = {
+        "Resources": {
+            "Kept": _role(),
+            "Gone": _role(Metadata={"IdpDeleteWithDeployment": True}),
+            "NotTrue": _role(Metadata={"IdpDeleteWithDeployment": "true"}),
+        }
+    }
+    tr = Translator(t, schema, mode="aws")
+    assert sorted(tr.retained) == ["Kept", "NotTrue"]
+    assert not any(".gone" in a for a in tr.retained_addresses())
 
 
 def test_generated_names_of_stateful_resources_survive_a_change_in_derivation(schema):
@@ -605,6 +645,20 @@ def test_a_template_with_neither_gives_a_bridge_without_either(vendored):
     assert "aws_s3_bucket_logging" not in bridge
 
 
+@pytest.mark.parametrize("vpc", [None, ("vpc_config {}", "true")])
+def test_the_bridge_function_waits_for_its_role_to_be_passable(vpc):
+    """A principal whose iam:PassRole reads the role's tags is refused CreateFunction
+    for some seconds after the role is created, and the provider does not retry it."""
+    from idp_tf.static_files import bridge_tf
+
+    bridge = bridge_tf(None, vpc=vpc)
+    function = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert "time_sleep.cfn_bridge_iam" in function.split("depends_on", 1)[1]
+    sleep = _block(bridge, 'resource "time_sleep" "cfn_bridge_iam"')
+    assert 'create_duration = "30s"' in sleep
+    assert "aws_lambda_function" not in sleep
+
+
 _VPC = {
     "Fn::If": [
         "DeployInVPC",
@@ -747,7 +801,10 @@ def test_a_template_with_no_function_in_a_vpc_gives_a_bridge_outside_it(vendored
     bridge = bridge_tf(None, vpc=None)
     assert "vpc_config" not in bridge
     assert "cfn_bridge_vpc" not in bridge
-    assert "depends_on = [aws_iam_role_policy.cfn_bridge]\n" in bridge
+    assert (
+        "depends_on = [aws_iam_role_policy.cfn_bridge, time_sleep.cfn_bridge_iam]\n"
+        in bridge
+    )
 
 
 def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):

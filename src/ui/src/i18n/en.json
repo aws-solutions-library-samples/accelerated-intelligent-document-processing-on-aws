@@ -251,6 +251,10 @@
     "defaultMessage": "Packaging documents",
     "description": "Progress step under the Quick Start input while the attached documents are packaged for upload."
   },
+  "agentChat.quickStartUpload.policyUnconfirmed": {
+    "defaultMessage": "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
+    "description": "Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed."
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "defaultMessage": "Upload failed",
     "description": "Error under the Quick Start input when uploading the attached documents failed with no error message."
@@ -2635,6 +2639,26 @@
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
     "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "defaultMessage": "Your configuration scope names profiles exactly, so you cannot create a new one. Ask an Admin to create it, or to give you a scope pattern that covers it.",
+    "description": "Why the Create profile and Save as Profile actions are disabled for an Author whose configuration scope lists exact profile names only. Shown as the disabled reason of those buttons and menu items."
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "defaultMessage": "\"{name}\" is in your scope by its exact name, which does not let you create it. Ask an Admin to create it, or to give you a scope pattern that covers it.",
+    "description": "Error under the new profile name field when the typed name is one of the Author's exact scope entries (not a pattern). {name} is the typed profile name."
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "defaultMessage": "\"{name}\" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.",
+    "description": "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*."
+  },
+  "configuration.profileCreate.noTenantReason": {
+    "defaultMessage": "You cannot create a profile: this stack keeps tenants apart, and your account resolves to no profile, either because it has no tenant or configuration scope or because the scope could not be checked. Reload the page to check again, or ask an Admin to grant you a scope.",
+    "description": "Why the Create profile and Save as Profile actions are disabled for an Author the server resolves to no profile: on a stack that isolates tenants, an account with no configuration scope, or one whose scope could not be read. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items."
+  },
+  "configuration.profileCreate.patternsHint": {
+    "defaultMessage": "You can create profiles named {patterns}.",
+    "description": "Help text under the new profile name field, shown to an Author whose configuration scope is limited by name patterns. {patterns} is the comma-separated list of their patterns, such as claims-*."
+  },
   "configuration.profiles.activateAction": {
     "defaultMessage": "activate this configuration profile",
     "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when activating a profile failed."
@@ -3235,6 +3259,10 @@
     "defaultMessage": "<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu."
   },
+  "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
+    "defaultMessage": "In the Discovery bucket, only your own uploads can be read: use a folder under {folder}.",
+    "description": "Constraint text under the S3 Prefix field of the multi-document discovery form, shown when the Discovery bucket is the source. {folder} is the key prefix of the uploads of the signed-in user, such as discovery-uploads/1234abcd-.../."
+  },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",
     "description": "Constraint text under the policy group field. {maxLength} is the maximum length (64)."
@@ -3340,7 +3368,7 @@
     "description": "Header of the warning on a Policy Discovery job when the uploaded document looks like a sample document (for example one bank statement) rather than a policy that states rules."
   },
   "discovery.writableProfiles.noneWritable": {
-    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only. Create a profile with Create profile if your configuration scope allows it, or ask an Admin to create one for you.",
     "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
   },
   "discovery.writableProfiles.noneWritableHeader": {
@@ -3353,7 +3381,7 @@
   },
   "discovery.writableProfiles.pickerDescription": {
     "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
-    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin."
   },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
@@ -5031,6 +5059,26 @@
     "defaultMessage": "Document preview",
     "description": "Alternative text of an image document in the source view."
   },
+  "documents.formField.addField": {
+    "defaultMessage": "Add field",
+    "description": "Menu button under a group of fields (or the open section's fields) in the Visual Editor tab of the ground-truth editor of a Test Studio document. It lists the fields the class schema declares that the extraction left out; choosing one adds it, empty."
+  },
+  "documents.formField.addFieldAriaLabel": {
+    "defaultMessage": "Add a field to {label}",
+    "description": "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's path in the results (such as Vendor, or LineItems[1] for a list row), shown as is, or Document Data for the open section's own fields."
+  },
+  "documents.formField.addItem": {
+    "defaultMessage": "Add item",
+    "description": "Button under a list (such as an invoice's line items) in the Visual Editor tab of the ground-truth editor of a Test Studio document: adds an empty item to the list, with every field the class schema gives its items."
+  },
+  "documents.formField.addItemAriaLabel": {
+    "defaultMessage": "Add an item to {label}",
+    "description": "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is, or the name of an empty list being filled in."
+  },
+  "documents.formField.addItemAtMax": {
+    "defaultMessage": "The class schema allows at most {max, plural, one {# item} other {# items}} in this list.",
+    "description": "Why the Add item button under a list in the ground-truth editor of a Test Studio document is unavailable: the list already holds the most items its schema's maxItems allows. {max} is that number."
+  },
   "documents.formField.baselineEdited": {
     "defaultMessage": "✏️ Baseline Edited",
     "description": "Badge beside a field's name in the Visual Editor tab of the edit page's section editor, once the user has changed the field's evaluation baseline value."
@@ -5079,6 +5127,14 @@
     "defaultMessage": "Expected (baseline):",
     "description": "Label before a field's evaluation baseline value in the Visual Editor tab of the edit page's section editor while Show Evaluation is on."
   },
+  "documents.formField.fillFields": {
+    "defaultMessage": "Add its fields",
+    "description": "Button in place of the input of an empty (null) group of fields, such as an address the extraction did not find, in the Visual Editor tab of the ground-truth editor of a Test Studio document: replaces the null with the group's fields from the class schema, each empty."
+  },
+  "documents.formField.fillFieldsAriaLabel": {
+    "defaultMessage": "Add the fields of {label}",
+    "description": "Screen-reader name of the Add its fields button of an empty group of fields in the ground-truth editor of a Test Studio document. {label} is the group's name, as the document holds it."
+  },
   "documents.formField.groupScore": {
     "defaultMessage": "Group Score: {score}",
     "description": "Under a group's heading in the Visual Editor tab of the edit page's section editor while Show Evaluation is on: the group's evaluation score. {score} is a percentage, already formatted."
@@ -5114,6 +5170,14 @@
   "documents.formField.nullPlaceholder": {
     "defaultMessage": "null (enter value to change)",
     "description": "Placeholder of the input of a field whose value is null, in the Visual Editor tab of the edit page's section editor. null is the JSON value, kept as is."
+  },
+  "documents.formField.removeItemAriaLabel": {
+    "defaultMessage": "Remove item {index} of {label}",
+    "description": "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is."
+  },
+  "documents.formField.removeItemAtMin": {
+    "defaultMessage": "The class schema requires at least {min, plural, one {# item} other {# items}} in this list.",
+    "description": "Why the remove button beside a list item in the ground-truth editor of a Test Studio document is unavailable: the list holds the fewest items its schema's minItems allows. {min} is that number."
   },
   "documents.formField.rootHeading": {
     "defaultMessage": "Document Data",
@@ -5530,6 +5594,10 @@
   "documents.pageImage.alt": {
     "defaultMessage": "Page {page}",
     "description": "Alternative text of the page image. {page} is the page number."
+  },
+  "documents.pageImage.earlierRunImageRemoved": {
+    "defaultMessage": "The page image of this previous version is no longer available. If the document was processed in the PII Anonymization extension's \"Tokenize and restore\" mode, the image was removed when the document was tokenized again. The current results are not affected.",
+    "description": "Shown in the page image viewer, in place of the page, while a past run of the document is selected and that run's version of the page image cannot be loaded. The PII Anonymization extension's tokenize-and-restore mode deletes earlier versions of every page image it rewrites, which is the usual reason."
   },
   "documents.pageImage.loadFailed": {
     "defaultMessage": "The page images for this document could not be loaded.",
@@ -6223,6 +6291,10 @@
     "defaultMessage": "assessment_fields_unscored",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when populated fields of a section carry no confidence score. English is the code itself; translate it as a short readable label."
   },
+  "documents.processingIssue.code.assessmentGeometryDeadlineReached": {
+    "defaultMessage": "assessment_geometry_deadline_reached",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when locating the bounding boxes of extracted values stopped to stay within the Lambda time limit, so some values have no box; the values and their confidence scores are complete. English is the code itself; translate it as a short readable label."
+  },
   "documents.processingIssue.code.assessmentGeometryIncomplete": {
     "defaultMessage": "assessment_geometry_incomplete",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when scored fields have no bounding box. English is the code itself; translate it as a short readable label."
@@ -6287,6 +6359,10 @@
     "defaultMessage": "extraction_class_not_configured",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section's class does not exist in the configuration the document was processed under, so nothing was extracted from the section. English is the code itself; translate it as a short readable label."
   },
+  "documents.processingIssue.code.extractionDuplicateCheckIncomplete": {
+    "defaultMessage": "extraction_duplicate_check_incomplete",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and the check for list rows that different shards both extracted stopped at the Lambda time limit before it had compared every row; the rows are unchanged. English is the code itself; translate it as a short readable label."
+  },
   "documents.processingIssue.code.extractionFailed": {
     "defaultMessage": "extraction_failed",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when extraction failed for a section, including when a content filter withheld the model's reply. English is the code itself; translate it as a short readable label."
@@ -6334,6 +6410,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "defaultMessage": "extraction_sparse",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the share of the schema's fields that were populated is below a threshold: a possible silent extraction loss. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "defaultMessage": "extraction_suspected_duplicate_rows",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and rows from different shards look like the same record, in a list that declares no row key; the rows were kept as they are. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "defaultMessage": "extraction_time_limit_reached",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the Lambda time limit stopped the extraction agent before it finished and the extraction it had already made was kept. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "defaultMessage": "extraction_unfinished_lists",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the agent left list fields empty or mostly empty although the section's text holds a substantial table, and did not finish them when asked. English is the code itself; translate it as a short readable label."
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "defaultMessage": "extraction_validation_failed",
@@ -8687,6 +8775,26 @@
     "defaultMessage": "This section has no inference_result at all.",
     "description": "Text of the note in the edit page's section editor when the open section's results hold no inference_result. inference_result is the results' JSON key, kept as is."
   },
+  "editScreen.sectionEditor.problem.maxItems": {
+    "defaultMessage": "{path} can hold at most {limit, plural, one {# item} other {# items}}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds more items than its schema's maxItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the maximum."
+  },
+  "editScreen.sectionEditor.problem.minItems": {
+    "defaultMessage": "{path} needs at least {limit, plural, one {# item} other {# items}}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds fewer items than its schema's minItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the minimum."
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "defaultMessage": "{count, plural, one {# more problem} other {# more problems}}",
+    "description": "Last item of the list of problems in the structureInvalid error of the ground-truth editor, when the list names only the first few: how many more there are. {count} is that number. Starts lower-case because it follows other problems in a list."
+  },
+  "editScreen.sectionEditor.problem.required": {
+    "defaultMessage": "{path} is missing the required field {field}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a group of fields lacks a field its schema requires. {path} is the group's path in the results (such as LineItems[0]) and {field} the missing field's name, both shown as is."
+  },
+  "editScreen.sectionEditor.problem.requiredRoot": {
+    "defaultMessage": "the section is missing the required field {field}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: the section's own fields lack one the schema requires. {field} is the missing field's name, shown as is. Starts lower-case because it follows other problems in a list."
+  },
   "editScreen.sectionEditor.renderingPages": {
     "defaultMessage": "Rendering document pages…",
     "description": "Shown beside a spinner in the edit page's section editor while the document's page images load."
@@ -8714,6 +8822,22 @@
   "editScreen.sectionEditor.showEvaluation": {
     "defaultMessage": "Show Evaluation",
     "description": "Toggle in the header of the edit page's section editor that compares every field with the document's evaluation baseline."
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "defaultMessage": "Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document while the Show Fields menu hides some fields. Add item, Add field and All fields name controls of the editor, and Show Fields the menu."
+  },
+  "editScreen.sectionEditor.structureInvalid": {
+    "defaultMessage": "Not saved: these labels no longer fit the {documentClass} schema: {problems}. Undo those changes, then save again.",
+    "description": "Error in the ground-truth editor of a Test Studio document when Save or Process Changes is refused because the edits (usually made in the JSON Editor tab) break the class schema's list sizes or required fields. {documentClass} is the section's document class; {problems} is a list of the problems, each one of the problem messages, already joined."
+  },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "defaultMessage": "Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it."
+  },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "defaultMessage": "The {documentClass} schema refers to {refs}, which it does not define, so the fields there offer no Add item or Add field and Save does not check them. An Admin can correct the class in the configuration.",
+    "description": "Warning in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema uses JSON Schema references ($ref) that point at no definition of the class. {documentClass} is the section's document class; {refs} is a comma-separated list of the references, such as #/$defs/Address. Add item and Add field name controls of the editor."
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "defaultMessage": "You have unsaved ground truth changes. Discard them and switch sections?",
@@ -8851,9 +8975,17 @@
     "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with several sections. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with several sections. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
     "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with one section. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "defaultMessage": "This section has no document class, so there is no schema to extract against — that is why it has no fields. Set its class in Edit Page Grouping first; re-extracting before that will not produce anything.",
@@ -9079,6 +9211,242 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "featurePage.catalog.availableIn": {
+    "defaultMessage": "Available in {regions}. Deploy the accelerator in one of those Regions to install it.",
+    "description": "Note under an extension on the Extensions catalog page that is not published for this Region. {regions} is a comma-separated list of AWS Region codes, such as us-east-1, us-west-2."
+  },
+  "featurePage.catalog.availableToInstall": {
+    "defaultMessage": "Available to install",
+    "description": "Badge beside an open-source extension that is not installed, on the Extensions catalog page."
+  },
+  "featurePage.catalog.description": {
+    "defaultMessage": "Installable add-ons that extend the IDP Accelerator. Open an extension to install or update it.",
+    "description": "Description under the heading of the Extensions catalog page. IDP Accelerator is the product name."
+  },
+  "featurePage.catalog.empty": {
+    "defaultMessage": "No extensions are available in this deployment.",
+    "description": "Shown on the Extensions catalog page when it lists no extension."
+  },
+  "featurePage.catalog.installed": {
+    "defaultMessage": "Installed",
+    "description": "Badge beside an installed, up-to-date extension on the Extensions catalog page."
+  },
+  "featurePage.catalog.notInRegion": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Badge beside an extension on the Extensions catalog page that is not published for the AWS Region of this deployment."
+  },
+  "featurePage.catalog.notPublished": {
+    "defaultMessage": "This extension is not published for installation in this Region.",
+    "description": "Note under an extension on the Extensions catalog page that is not published for any Region this page knows of."
+  },
+  "featurePage.catalog.subscriptionRequired": {
+    "defaultMessage": "Subscription required",
+    "description": "Badge beside an AWS Marketplace extension that is not installed, on the Extensions catalog page."
+  },
+  "featurePage.catalog.title": {
+    "defaultMessage": "Extensions catalog",
+    "description": "Heading of the page that lists every extension, installed and available."
+  },
+  "featurePage.catalog.updateAvailable": {
+    "defaultMessage": "Update available",
+    "description": "Badge beside an installed extension, on the Extensions catalog page, whose catalog has a newer version."
+  },
+  "featurePage.cloudformation.cliDescription": {
+    "defaultMessage": "The same action with idp-feature-cli, with every value this host knows filled in. Run it with AWS credentials for this account that may create the extension, IAM roles included. If the extension template has a parameter with no default, add it with --parameters Name=value, or CloudFormation refuses to create the stack.",
+    "description": "Description of the command section of the CloudFormation install dialog. idp-feature-cli is the name of a command and --parameters Name=value is the option it takes; both stay as they are."
+  },
+  "featurePage.cloudformation.cliHeader": {
+    "defaultMessage": "From a terminal",
+    "description": "Header of the section of the CloudFormation install dialog that shows the idp-feature-cli command."
+  },
+  "featurePage.cloudformation.close": {
+    "defaultMessage": "Close",
+    "description": "Button at the foot of the CloudFormation install dialog that closes it."
+  },
+  "featurePage.cloudformation.consoleButton": {
+    "defaultMessage": "{action, select, install {Create the stack in the console} other {Update the stack in the console}}",
+    "description": "Button of the CloudFormation install dialog that opens the console in a new tab. {action} is install or update."
+  },
+  "featurePage.cloudformation.consoleDescription": {
+    "defaultMessage": "Opens the CloudFormation console in a new tab, with the template and its parameters filled in. Review them and confirm there. The console uses your own AWS permissions, which must allow creating everything the extension creates, IAM roles included.",
+    "description": "Description of the console section of the CloudFormation install dialog."
+  },
+  "featurePage.cloudformation.consoleHeader": {
+    "defaultMessage": "In the CloudFormation console",
+    "description": "Header of the section of the CloudFormation install dialog that opens the stack in the AWS console."
+  },
+  "featurePage.cloudformation.copyCliCommand": {
+    "defaultMessage": "Copy the command",
+    "description": "Accessible label of the Copy button beside the idp-feature-cli command in the CloudFormation install dialog."
+  },
+  "featurePage.cloudformation.installButton": {
+    "defaultMessage": "Install",
+    "description": "Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with CloudFormation: opens the dialog that installs it in the CloudFormation console or from a terminal."
+  },
+  "featurePage.cloudformation.installHelp": {
+    "defaultMessage": "The button opens a dialog with the ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, and with a command from a terminal when this host provides one. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Help text under the Install button, on a host deployed with CloudFormation. The dialog always offers the console; it offers the command only when the host sends one."
+  },
+  "featurePage.cloudformation.intro": {
+    "defaultMessage": "{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} {cli, select, yes {Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension} other {Do it in the CloudFormation console. The extension}} registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name; {cli} is yes when the dialog also shows a command for a terminal, and no when it offers the console only."
+  },
+  "featurePage.cloudformation.title": {
+    "defaultMessage": "{action, select, install {Install {name}} other {Update {name}}}",
+    "description": "Title of the dialog that installs or updates an extension on a host deployed with CloudFormation. {action} is install or update; {name} is the extension display name."
+  },
+  "featurePage.entitlement.mismatch": {
+    "defaultMessage": "This extension enforces its subscription against {declared}, but this stack’s catalog lists it as {inCatalog}. The host is following the extension; update the catalog entry (licenseMode) to agree.",
+    "description": "Note for an operator in the subscription banner of an extension's page, when the extension and the stack's catalog name different subscription authorities. {declared} and {inCatalog} are identifiers such as marketplace-live or simulated, or the unknown-authority wording. licenseMode is a catalog field name and stays as written."
+  },
+  "featurePage.entitlement.mismatchLiveVsSimulated": {
+    "defaultMessage": "This extension requires a real AWS Marketplace subscription, but this stack’s catalog lists it for simulator development. The host is checking real AWS Marketplace to match the extension; update the catalog entry (licenseMode) to agree.",
+    "description": "Note for an operator in the subscription banner of an extension's page, when the extension checks real AWS Marketplace but the stack's catalog entry says simulator. licenseMode is a catalog field name and stays as written."
+  },
+  "featurePage.entitlement.reasonAdvisory": {
+    "defaultMessage": "The AWS Marketplace subscription check could not be completed, so access was allowed rather than blocking a subscription you may hold. Either the host is missing the aws-marketplace:SearchAgreements permission, or it is calling the Agreement API in a Region that doesn't host it (MarketplaceAgreementRegion must be us-east-1). The resolver's CloudWatch logs name which.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. aws-marketplace:SearchAgreements is an IAM permission, Agreement API an AWS API name, MarketplaceAgreementRegion a stack parameter and us-east-1 a Region code; all stay as written."
+  },
+  "featurePage.entitlement.reasonAuto": {
+    "defaultMessage": "Subscription checks are turned off for this deployment (FeaturePlatformSubscriptionMode=auto), so every extension is treated as subscribed.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. FeaturePlatformSubscriptionMode=auto is a stack parameter setting and stays as written."
+  },
+  "featurePage.entitlement.reasonOther": {
+    "defaultMessage": "The subscription state for this extension was not verified.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page, when no more specific reason is known."
+  },
+  "featurePage.entitlement.reasonSimulated": {
+    "defaultMessage": "This deployment is pointed at a marketplace simulator or a custom entitlement endpoint (FeaturePlatformSimulatorEndpoint), not real AWS Marketplace, so the subscription shown here is simulated. Expected in development; not expected in production.",
+    "description": "Why an extension is allowed without a verified subscription, in the warning banner on its page. FeaturePlatformSimulatorEndpoint is a stack parameter and stays as written."
+  },
+  "featurePage.entitlement.sourceAdvisory": {
+    "defaultMessage": "unconfirmed",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when the AWS Marketplace check could not be completed and access was allowed anyway. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceAuto": {
+    "defaultMessage": "checks disabled",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when subscription checks are turned off for the deployment. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceMarketplaceLive": {
+    "defaultMessage": "AWS Marketplace",
+    "description": "Name of the authority that confirmed an extension subscription, in parentheses in the \"Subscription active\" banner on its page: real AWS Marketplace. Product name."
+  },
+  "featurePage.entitlement.sourceNone": {
+    "defaultMessage": "not checked",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when no subscription check applies to the extension. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceOss": {
+    "defaultMessage": "open source",
+    "description": "Shown in parentheses in the \"Subscription active\" banner for an open-source extension. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.sourceSimulated": {
+    "defaultMessage": "Marketplace simulator",
+    "description": "Name of the authority that answered an extension subscription check, in parentheses in the \"Subscription active\" banner: a development stand-in for AWS Marketplace."
+  },
+  "featurePage.entitlement.sourceUnknown": {
+    "defaultMessage": "unknown",
+    "description": "Shown in parentheses in the \"Subscription active\" banner when the server named no authority for the subscription check. Lowercase, as it sits inside parentheses."
+  },
+  "featurePage.entitlement.unknownAuthority": {
+    "defaultMessage": "an unknown authority",
+    "description": "Stands in for {declared} in the note \"This extension enforces its subscription against {declared}, ...\" when the extension names no authority."
+  },
+  "featurePage.entitlement.unknownMode": {
+    "defaultMessage": "unknown",
+    "description": "Stands in for {inCatalog} in the note \"... this stack’s catalog lists it as {inCatalog}.\" when the catalog names no authority."
+  },
+  "featurePage.help.awsMarketplace": {
+    "defaultMessage": "AWS Marketplace",
+    "description": "Badge beside the name of a paid extension in the Extensions help panel. Product name."
+  },
+  "featurePage.help.docsDeveloperGuide": {
+    "defaultMessage": "Developer Guide — build an extension",
+    "description": "Link, in the Extensions help panel, to the documentation page on building an extension."
+  },
+  "featurePage.help.docsFeaturePlatform": {
+    "defaultMessage": "Feature Platform",
+    "description": "Link, in the Extensions help panel, to the documentation page of the Feature Platform, the framework extensions are built on."
+  },
+  "featurePage.help.installedVersion": {
+    "defaultMessage": "Installed v{version}",
+    "description": "Line in the Selected extension section of the Extensions help panel. {version} is the installed version number, such as 1.2.0."
+  },
+  "featurePage.help.intro": {
+    "defaultMessage": "Extensions are installable add-ons that extend the IDP Accelerator. Each runs as its own CloudFormation stack in this account and appears here once installed.",
+    "description": "First paragraph of the Extensions help panel. IDP Accelerator is the product name."
+  },
+  "featurePage.help.kindMarketplace": {
+    "defaultMessage": "<b>AWS Marketplace</b> — paid extensions delivered via an AWS Marketplace subscription. Subscribe on the listing, then install the extension into this stack.",
+    "description": "Item of the Two kinds list in the Extensions help panel. <b>AWS Marketplace</b> is the name of the kind, as its badge shows it."
+  },
+  "featurePage.help.kindOss": {
+    "defaultMessage": "<b>Open source</b> — bundled with the accelerator and installable directly, at no additional cost beyond the AWS resources they create.",
+    "description": "Item of the Two kinds list in the Extensions help panel. <b>Open source</b> is the name of the kind, as its badge shows it."
+  },
+  "featurePage.help.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Link to the selected extension's documentation, and heading of the documentation links, in the Extensions help panel."
+  },
+  "featurePage.help.lifecycle": {
+    "defaultMessage": "Lifecycle",
+    "description": "Heading, in the Extensions help panel, of the list of the steps of an extension, from subscribing to updating."
+  },
+  "featurePage.help.navigationNote": {
+    "defaultMessage": "Most extensions appear in the navigation; open <b>Browse catalog</b> to see the full catalog, including reference samples that don't get a navigation entry until installed. From an extension's page an admin can subscribe, install or update it, or open its documentation. Marketplace extensions are published per Region — one that isn't available in this stack's Region says so on its page instead of offering an install.",
+    "description": "Last paragraph of the Extensions help panel. <b>Browse catalog</b> names the first link of the Extensions section of the side navigation."
+  },
+  "featurePage.help.notInRegion": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an extension not published for the AWS Region of this deployment."
+  },
+  "featurePage.help.notInstalled": {
+    "defaultMessage": "Not installed",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an extension that is not installed."
+  },
+  "featurePage.help.openSource": {
+    "defaultMessage": "Open source",
+    "description": "Badge beside the name of an open-source extension in the Extensions help panel."
+  },
+  "featurePage.help.ready": {
+    "defaultMessage": "Ready",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an installed, up-to-date extension."
+  },
+  "featurePage.help.requiresSubscription": {
+    "defaultMessage": "Requires an AWS Marketplace subscription.",
+    "description": "Line in the Selected extension section of the Extensions help panel for a paid extension that is not installed."
+  },
+  "featurePage.help.selectedExtension": {
+    "defaultMessage": "Selected extension",
+    "description": "Heading of the help panel's section about the extension whose page is open."
+  },
+  "featurePage.help.stepInstall": {
+    "defaultMessage": "<b>Install</b> — launch the extension's CloudFormation stack into this account. It registers itself back to this UI once deployed.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Install</b> names the button on an extension's page."
+  },
+  "featurePage.help.stepReady": {
+    "defaultMessage": "<b>Ready</b> — installed and up to date; the extension's own page is live.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Ready</b> is the status shown above, under Selected extension."
+  },
+  "featurePage.help.stepSubscribe": {
+    "defaultMessage": "<b>Subscribe</b> — for a Marketplace extension, start an AWS Marketplace subscription before installing. You accept pricing, the seller licence terms, and the AWS Customer Agreement on the listing.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Subscribe</b> names the button on a paid extension's page. AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.help.stepUpdate": {
+    "defaultMessage": "<b>Update</b> — a newer version is available. Updating relaunches the same CloudFormation stack, so the extension is upgraded in place rather than installed a second time.",
+    "description": "Item of the Lifecycle list in the Extensions help panel. <b>Update</b> names the button on an installed extension's page."
+  },
+  "featurePage.help.title": {
+    "defaultMessage": "Extensions",
+    "description": "Heading of the help panel of the Extensions pages."
+  },
+  "featurePage.help.twoKinds": {
+    "defaultMessage": "Two kinds",
+    "description": "Heading, in the Extensions help panel, of the list of the two kinds of extension."
+  },
+  "featurePage.help.updateAvailable": {
+    "defaultMessage": "Update available",
+    "description": "Status, in the Selected extension section of the Extensions help panel, of an installed extension whose catalog has a newer version."
+  },
   "featurePage.landing.update": {
     "defaultMessage": "Update",
     "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
@@ -9086,6 +9454,502 @@
   "featurePage.landing.updateAvailable": {
     "defaultMessage": "Update available: v{version}",
     "description": "One-line notice above the extension that is the home page of the application, shown only when a newer version of the extension is published. {version} is that version number, such as 1.2.0."
+  },
+  "featurePage.landing.updateWithTerraform": {
+    "defaultMessage": "Update with Terraform",
+    "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates the extension."
+  },
+  "featurePage.loader.loadError": {
+    "defaultMessage": "Feature failed to load",
+    "description": "Header of the error shown on an installed extension's page when its user interface could not be loaded. The error message follows."
+  },
+  "featurePage.loader.loading": {
+    "defaultMessage": "Loading feature…",
+    "description": "Text under the spinner while an installed extension's user interface loads on its page."
+  },
+  "featurePage.state.activeHeader": {
+    "defaultMessage": "Subscription active ({source})",
+    "description": "Header of the banner on an installed paid extension's page when its subscription was confirmed. {source} names who confirmed it, such as AWS Marketplace."
+  },
+  "featurePage.state.activeHeaderExpires": {
+    "defaultMessage": "Subscription active ({source}) · expires {expires}",
+    "description": "Header of the confirmed-subscription banner when the subscription has an end date. {source} names who confirmed it, such as AWS Marketplace; {expires} is a formatted date and time."
+  },
+  "featurePage.state.activeIcon": {
+    "defaultMessage": "Subscription active",
+    "description": "Screen-reader label of the success icon of the confirmed-subscription banner."
+  },
+  "featurePage.state.afterSubscribing": {
+    "defaultMessage": "Once the subscription is active, an admin can install the extension into this IDP stack.",
+    "description": "Last sentence of the Subscription required banner."
+  },
+  "featurePage.state.askAdminToUpdate": {
+    "defaultMessage": "Ask your admin to install the update.",
+    "description": "Sentence after the body of the Update available banner, for a user who is not an Admin."
+  },
+  "featurePage.state.awaitingBodyActive": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> is active, but the feature stack has not been installed into this IDP stack yet. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for a paid extension whose subscription is active. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.awaitingBodyOss": {
+    "defaultMessage": "<b>{name}</b> is available but has not been installed into this IDP stack yet. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for an open-source extension. {name} is the extension name."
+  },
+  "featurePage.state.awaitingBodyUnverified": {
+    "defaultMessage": "<b>{name}</b> has not been installed into this IDP stack yet, and the host could not confirm an AWS Marketplace subscription for it. Ask an IDP administrator to install it.",
+    "description": "Body of the Awaiting installation banner for a paid extension whose subscription could not be confirmed. {name} is the extension name."
+  },
+  "featurePage.state.awaitingHeader": {
+    "defaultMessage": "Awaiting installation",
+    "description": "Header of the banner on an extension's page, for a user who is not an Admin, when it is not installed yet."
+  },
+  "featurePage.state.cancelError": {
+    "defaultMessage": "Failed to cancel subscription",
+    "description": "Header of the error shown in the subscription banner when cancelling the subscription failed. The server message follows."
+  },
+  "featurePage.state.cancelSubscription": {
+    "defaultMessage": "Cancel Subscription",
+    "description": "Button, for an Admin, in the subscription banner of a simulator-backed subscription, that cancels it."
+  },
+  "featurePage.state.checkingSubscription": {
+    "defaultMessage": "Checking subscription…",
+    "description": "Text under the spinner while an extension's page reads whether the extension is installed and subscribed."
+  },
+  "featurePage.state.expiredBody": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> has expired. The feature is shown in read-only mode. Renew on AWS Marketplace to restore full access.",
+    "description": "Body of the Subscription expired banner. {name} is the extension name."
+  },
+  "featurePage.state.expiredHeader": {
+    "defaultMessage": "Subscription expired",
+    "description": "Header of the banner on an installed paid extension's page when its subscription has expired."
+  },
+  "featurePage.state.infoIcon": {
+    "defaultMessage": "Info",
+    "description": "Screen-reader label of the information icon of a banner on an extension's page."
+  },
+  "featurePage.state.installBodyActive": {
+    "defaultMessage": "Your AWS Marketplace subscription for <b>{name}</b> is active. Install the feature stack into this account to start using it.",
+    "description": "Body of the Subscription active banner on a paid extension that is not installed. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installBodyOss": {
+    "defaultMessage": "<b>{name}</b> is available to install. Install the feature stack into this account to start using it.",
+    "description": "Body of the Ready to install banner. {name} is the extension name; the feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installBodyUnverified": {
+    "defaultMessage": "The host could not confirm an AWS Marketplace subscription for <b>{name}</b>, and is allowing installation anyway. The extension performs its own subscription check at runtime, so it may still refuse to work until you subscribe.",
+    "description": "Body of the Subscription not verified banner on a paid extension that is not installed. {name} is the extension name."
+  },
+  "featurePage.state.installDescriptionActive": {
+    "defaultMessage": "Your subscription is active. Install the feature stack to unlock it.",
+    "description": "Description under the name of a paid extension that is not installed, on its page, when the subscription is active and the catalog gives no description. The feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installDescriptionOss": {
+    "defaultMessage": "Install this extension to add it to your IDP stack.",
+    "description": "Description under the name of an open-source extension that is not installed, on its page, when the catalog gives none."
+  },
+  "featurePage.state.installDescriptionUnverified": {
+    "defaultMessage": "Your subscription could not be confirmed. You can still install the feature stack.",
+    "description": "Description under the name of a paid extension that is not installed, on its page, when the subscription could not be confirmed and the catalog gives no description. The feature stack is the extension's CloudFormation stack."
+  },
+  "featurePage.state.installableIn": {
+    "defaultMessage": "It can be installed in <b>{regions}</b>. To use it, deploy the IDP Accelerator in one of those Regions.",
+    "description": "Second sentence of the Not available in this Region banner. {regions} is a comma-separated list of AWS Region codes. IDP Accelerator is the product name."
+  },
+  "featurePage.state.launchError": {
+    "defaultMessage": "Failed to build launch URL",
+    "description": "Header of the error shown under the Install button on a CloudFormation host when the server could not prepare the CloudFormation console link. The server message follows."
+  },
+  "featurePage.state.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Link on an extension's page to the extension's documentation, opened in a new tab."
+  },
+  "featurePage.state.listingHint": {
+    "defaultMessage": "Click <b>View on AWS Marketplace</b> to accept pricing, the seller EULA, and the AWS Customer Agreement. A real AWS Marketplace subscription can only be created there.",
+    "description": "Sentences of the Subscription required banner when only the listing link is offered. <b>View on AWS Marketplace</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.state.manageSubscription": {
+    "defaultMessage": "Manage subscription",
+    "description": "Button in the subscription banners of a paid extension's page that opens the user's AWS Marketplace subscriptions console in a new tab."
+  },
+  "featurePage.state.noListingUrl": {
+    "defaultMessage": "This stack has no AWS Marketplace listing URL registered for <b>{name}</b>, so there is no link to offer here. Add <b>marketplaceListingUrl</b> to its entry in <b>config_library/extensions-marketplace.yaml</b> and republish.",
+    "description": "Sentences of the Subscription required banner when there is no way to subscribe from this page. {name} is the extension name; marketplaceListingUrl is a field name and config_library/extensions-marketplace.yaml a file path, both kept as written."
+  },
+  "featurePage.state.noRegions": {
+    "defaultMessage": "No Regions are currently published for this extension.",
+    "description": "Second sentence of the Not available in this Region banner when the extension is published for no Region."
+  },
+  "featurePage.state.noSubscriptionYet": {
+    "defaultMessage": "You don't have an active subscription for <b>{name}</b> yet.",
+    "description": "First sentence of the Subscription required banner. {name} is the extension name."
+  },
+  "featurePage.state.notInRegionHeader": {
+    "defaultMessage": "Not available in this Region",
+    "description": "Header of the banner on an extension's page when the extension is not published for the AWS Region of this deployment."
+  },
+  "featurePage.state.notInRegionNamed": {
+    "defaultMessage": "<b>{name}</b> isn't available in {region}.",
+    "description": "First sentence of the Not available in this Region banner. {name} is the extension name, {region} the AWS Region code of this deployment, such as eu-west-1."
+  },
+  "featurePage.state.notInRegionUnnamed": {
+    "defaultMessage": "<b>{name}</b> isn't available in this Region.",
+    "description": "First sentence of the Not available in this Region banner when the Region is not known. {name} is the extension name."
+  },
+  "featurePage.state.notInstalledDescription": {
+    "defaultMessage": "This feature has not been installed yet.",
+    "description": "Description under the name of an extension on its page, for a user who is not an Admin, when it is not installed."
+  },
+  "featurePage.state.opensInNewTab": {
+    "defaultMessage": "Opens in a new tab",
+    "description": "Screen-reader label of the external-link icon beside the Learn more link on an extension's page."
+  },
+  "featurePage.state.readyToInstall": {
+    "defaultMessage": "Ready to install",
+    "description": "Header of the banner on an open-source extension's page, for an Admin, when the extension is not installed yet."
+  },
+  "featurePage.state.renew": {
+    "defaultMessage": "Renew",
+    "description": "Button in the Subscription expired banner that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.subscribe": {
+    "defaultMessage": "Subscribe",
+    "description": "Primary button, for an Admin, on a paid extension's page that opens the AWS Marketplace listing to subscribe."
+  },
+  "featurePage.state.subscribeError": {
+    "defaultMessage": "Failed to subscribe",
+    "description": "Header of the error shown on a paid extension's page when the Subscribe request failed. The server message follows."
+  },
+  "featurePage.state.subscribeHint": {
+    "defaultMessage": "Click <b>Subscribe</b> to open the AWS Marketplace listing in a new tab, where you accept pricing, the seller EULA, and the AWS Customer Agreement.",
+    "description": "Sentence of the Subscription required banner, for an Admin who is offered the Subscribe button. <b>Subscribe</b> names that button. EULA is the end user licence agreement; AWS Customer Agreement is the name of a document."
+  },
+  "featurePage.state.subscriptionActive": {
+    "defaultMessage": "Subscription active",
+    "description": "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the subscription is active."
+  },
+  "featurePage.state.subscriptionNotVerified": {
+    "defaultMessage": "Subscription not verified",
+    "description": "Header of the banner on a paid extension's page, for an Admin, when it is not installed and the host allows installing it without a confirmed subscription."
+  },
+  "featurePage.state.subscriptionRequiredDescription": {
+    "defaultMessage": "This feature requires an active AWS Marketplace subscription.",
+    "description": "Description under the name of a paid extension on its page when there is no subscription and the catalog gives no description."
+  },
+  "featurePage.state.subscriptionRequiredHeader": {
+    "defaultMessage": "Subscription required",
+    "description": "Header of the banner on a paid extension's page when the user's account has no active subscription for it."
+  },
+  "featurePage.state.unverifiedBody": {
+    "defaultMessage": "Access to <b>{name}</b> is being allowed without a confirmed AWS Marketplace subscription.",
+    "description": "First sentence of the unverified-subscription warning banner; the reason follows. {name} is the extension name."
+  },
+  "featurePage.state.unverifiedHeader": {
+    "defaultMessage": "Access allowed without a verified subscription · source: {source}",
+    "description": "Header of the warning banner on an installed paid extension's page when access is allowed without a confirmed subscription. {source} is an identifier of the check, such as auto, advisory or simulated, kept as written."
+  },
+  "featurePage.state.upToDate": {
+    "defaultMessage": "v{version} — up to date",
+    "description": "Banner on an installed extension's page when it runs the latest version. {version} is a version number such as 1.2.0."
+  },
+  "featurePage.state.upToDateIcon": {
+    "defaultMessage": "Active",
+    "description": "Screen-reader label of the success icon of the up-to-date banner on an installed extension page."
+  },
+  "featurePage.state.updateBody": {
+    "defaultMessage": "You are running <b>v{installed}</b>. Version <b>v{latest}</b> is available.",
+    "description": "Body of the Update available banner. {installed} is the installed version number and {latest} the newer one."
+  },
+  "featurePage.state.updateButton": {
+    "defaultMessage": "Update",
+    "description": "Button, for an Admin, in the Update available banner on a CloudFormation host: opens the dialog that updates the extension."
+  },
+  "featurePage.state.updateHeader": {
+    "defaultMessage": "Update available: v{version}",
+    "description": "Header of the banner on an installed extension's page when a newer version is published. {version} is that version number."
+  },
+  "featurePage.state.viewOnMarketplace": {
+    "defaultMessage": "View on AWS Marketplace",
+    "description": "Button on an extension's page that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.viewSubscriptionOnMarketplace": {
+    "defaultMessage": "View subscription on AWS Marketplace",
+    "description": "Button in the unverified-subscription warning banner that opens the extension's AWS Marketplace listing in a new tab."
+  },
+  "featurePage.state.warningIcon": {
+    "defaultMessage": "Warning",
+    "description": "Screen-reader label of the warning icon of a banner on an extension's page."
+  },
+  "featurePage.terraform.actionLabel": {
+    "defaultMessage": "Action",
+    "description": "Label of the field that says whether the run installs, updates or uninstalls the extension."
+  },
+  "featurePage.terraform.actionName": {
+    "defaultMessage": "{action, select, install {Install} update {Update} other {Uninstall}}",
+    "description": "Value of the Action field in the extension Terraform dialog. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.backendHeader": {
+    "defaultMessage": "Terraform state",
+    "description": "Header of the note that says where Terraform keeps the state of this extension. The note itself comes from the server."
+  },
+  "featurePage.terraform.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the confirmation that goes back without starting a run."
+  },
+  "featurePage.terraform.cliDescription": {
+    "defaultMessage": "The same action from a terminal, with idp-feature-cli, which writes these files and runs Terraform for you.",
+    "description": "Description under the Command-line equivalent header. idp-feature-cli is the name of a command and stays as it is."
+  },
+  "featurePage.terraform.cliHeader": {
+    "defaultMessage": "Command-line equivalent",
+    "description": "Header of the section that shows the same action as one idp-feature-cli command."
+  },
+  "featurePage.terraform.close": {
+    "defaultMessage": "Close",
+    "description": "Button at the foot of the extension Terraform dialog that closes it."
+  },
+  "featurePage.terraform.commandsDescription": {
+    "defaultMessage": "Run these in the directory that holds the files.",
+    "description": "Description under the Commands header of the extension Terraform dialog."
+  },
+  "featurePage.terraform.commandsHeader": {
+    "defaultMessage": "Commands",
+    "description": "Header of the section that shows the Terraform commands to run."
+  },
+  "featurePage.terraform.configIntro": {
+    "defaultMessage": "{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing on this tab changes your AWS account: apply the configuration below from your own Terraform pipeline.",
+    "description": "Introduction on the Terraform configuration tab of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.configTab": {
+    "defaultMessage": "Terraform configuration",
+    "description": "Tab of the extension Terraform dialog that shows the Terraform files and commands to apply from your own pipeline."
+  },
+  "featurePage.terraform.confirmApply": {
+    "defaultMessage": "Starting the run applies changes to resources in this AWS account.",
+    "description": "Body of the confirmation before an install or update run starts."
+  },
+  "featurePage.terraform.confirmButton": {
+    "defaultMessage": "{action, select, install {Start the installation} update {Start the update} other {Uninstall}}",
+    "description": "Button of the confirmation that starts the run. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.confirmDestroy": {
+    "defaultMessage": "Starting the run destroys the resources of this extension in this AWS account, and anything stored in them may be lost. This cannot be undone.",
+    "description": "Body of the confirmation before an uninstall run starts."
+  },
+  "featurePage.terraform.confirmHeader": {
+    "defaultMessage": "{action, select, install {Install {name} in this account?} update {Update {name} in this account?} other {Uninstall {name} from this account?}}",
+    "description": "Header of the confirmation before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.confirmTypeLabel": {
+    "defaultMessage": "To confirm, type the extension ID, {featureId}.",
+    "description": "Label of the field in which the admin types the extension ID to confirm an uninstall. {featureId} is the ID, such as my-extension."
+  },
+  "featurePage.terraform.confirmTypeMismatch": {
+    "defaultMessage": "The text does not match the extension ID.",
+    "description": "Error under the uninstall confirmation field when what was typed is not the extension ID."
+  },
+  "featurePage.terraform.conflictBody": {
+    "defaultMessage": "No new run was started, because another run for this extension has not finished. Its progress is shown below.",
+    "description": "Body shown when a run could not start because another run for the extension had not finished."
+  },
+  "featurePage.terraform.conflictHeader": {
+    "defaultMessage": "A run is already in progress",
+    "description": "Header shown when a run could not start because another run for the extension had not finished."
+  },
+  "featurePage.terraform.copied": {
+    "defaultMessage": "Copied",
+    "description": "Confirmation shown after a Terraform file or command was copied to the clipboard."
+  },
+  "featurePage.terraform.copy": {
+    "defaultMessage": "Copy",
+    "description": "Button that copies a Terraform file or a command to the clipboard."
+  },
+  "featurePage.terraform.copyCliCommand": {
+    "defaultMessage": "Copy the command",
+    "description": "Accessible label of the Copy button beside the idp-feature-cli command."
+  },
+  "featurePage.terraform.copyCommands": {
+    "defaultMessage": "Copy the commands",
+    "description": "Accessible label of the Copy button beside the Terraform commands."
+  },
+  "featurePage.terraform.copyFailed": {
+    "defaultMessage": "Could not copy",
+    "description": "Shown when the browser refused to copy a Terraform file or command to the clipboard."
+  },
+  "featurePage.terraform.copyFile": {
+    "defaultMessage": "Copy {file}",
+    "description": "Accessible label of the Copy button beside one Terraform file. {file} is the file name, such as main.tf."
+  },
+  "featurePage.terraform.deploymentName": {
+    "defaultMessage": "Deployment name",
+    "description": "Label of the name the extension is deployed under on this host, such as idp-feature-my-extension."
+  },
+  "featurePage.terraform.detailsHeader": {
+    "defaultMessage": "Module",
+    "description": "Header of the section that lists the published Terraform module of the extension (version, source and checksum)."
+  },
+  "featurePage.terraform.download": {
+    "defaultMessage": "Download",
+    "description": "Button beside one Terraform file that downloads it."
+  },
+  "featurePage.terraform.downloadAll": {
+    "defaultMessage": "Download all files",
+    "description": "Button that downloads every file of the Terraform root configuration, one download per file."
+  },
+  "featurePage.terraform.downloadFile": {
+    "defaultMessage": "Download {file}",
+    "description": "Accessible label of the Download button beside one Terraform file. {file} is the file name, such as main.tf."
+  },
+  "featurePage.terraform.extensionLabel": {
+    "defaultMessage": "Extension",
+    "description": "Label of the field that names the extension the run acts on."
+  },
+  "featurePage.terraform.failedBody": {
+    "defaultMessage": "The log above gives the reason. You can also apply the configuration from your own pipeline.",
+    "description": "Body of the error shown when a run failed."
+  },
+  "featurePage.terraform.failedHeader": {
+    "defaultMessage": "The run failed",
+    "description": "Header of the error shown when a run failed."
+  },
+  "featurePage.terraform.filesDescription": {
+    "defaultMessage": "Save these files in a directory of their own: together they are the Terraform root configuration for this action.",
+    "description": "Description under the Files header of the extension Terraform dialog."
+  },
+  "featurePage.terraform.filesHeader": {
+    "defaultMessage": "Files",
+    "description": "Header of the section that shows each file of the Terraform root configuration."
+  },
+  "featurePage.terraform.finishedAt": {
+    "defaultMessage": "Finished",
+    "description": "Label of the date and time a run finished."
+  },
+  "featurePage.terraform.installButton": {
+    "defaultMessage": "Install with Terraform",
+    "description": "Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that installs it."
+  },
+  "featurePage.terraform.installError": {
+    "defaultMessage": "Could not prepare the installation",
+    "description": "Header of the error shown under the Install with Terraform button when the server could not prepare the installation. The server message follows."
+  },
+  "featurePage.terraform.installHelp": {
+    "defaultMessage": "The button shows the Terraform configuration that installs the extension, which you apply from your own pipeline. When this host runs Terraform itself, you can also start the installation from there. The extension registers itself with this UI once it is deployed.",
+    "description": "Help text under the Install with Terraform button, on a host deployed with Terraform."
+  },
+  "featurePage.terraform.loadError": {
+    "defaultMessage": "Could not load the Terraform configuration",
+    "description": "Header of the error shown in the extension Terraform dialog when the configuration could not be read."
+  },
+  "featurePage.terraform.loading": {
+    "defaultMessage": "Loading the Terraform configuration",
+    "description": "Shown in the extension Terraform dialog while the Terraform configuration is being read from the server."
+  },
+  "featurePage.terraform.logAriaLabel": {
+    "defaultMessage": "Run log",
+    "description": "Accessible label of the box that shows the output of a run."
+  },
+  "featurePage.terraform.logEmpty": {
+    "defaultMessage": "No log output yet.",
+    "description": "Shown in the run log box before the run has written anything."
+  },
+  "featurePage.terraform.logHeader": {
+    "defaultMessage": "Log",
+    "description": "Header of the box that shows the output of a run as it arrives."
+  },
+  "featurePage.terraform.moduleSha256": {
+    "defaultMessage": "Module SHA-256",
+    "description": "Label of the SHA-256 checksum the Terraform module is checked against."
+  },
+  "featurePage.terraform.moduleSource": {
+    "defaultMessage": "Module source",
+    "description": "Label of the URL the published Terraform module of the extension is downloaded from."
+  },
+  "featurePage.terraform.noFiles": {
+    "defaultMessage": "The server returned no files for this action. Use the commands and the command-line equivalent below.",
+    "description": "Empty state of the Files section of the extension Terraform dialog."
+  },
+  "featurePage.terraform.readError": {
+    "defaultMessage": "Could not read the progress of the run: {error}. Trying again.",
+    "description": "Warning shown when the progress of a run could not be read; reading carries on. {error} is the text the server sent, shown as it is."
+  },
+  "featurePage.terraform.readErrorHeader": {
+    "defaultMessage": "Progress not updated",
+    "description": "Header of the warning shown when the progress of a run could not be read."
+  },
+  "featurePage.terraform.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button of the error in the extension Terraform dialog: reads the Terraform configuration again."
+  },
+  "featurePage.terraform.runId": {
+    "defaultMessage": "Run ID",
+    "description": "Label of the identifier of a run."
+  },
+  "featurePage.terraform.runIntro": {
+    "defaultMessage": "{action, select, install {Install {name} from here: this host runs Terraform with the configuration on the other tab.} update {Update {name} from here: this host runs Terraform with the configuration on the other tab.} other {Uninstall {name} from here: this host runs Terraform with the configuration on the other tab.}}",
+    "description": "Introduction on the Run in this account tab, before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.runTab": {
+    "defaultMessage": "Run in this account",
+    "description": "Tab of the extension Terraform dialog that starts the action in this AWS account and follows its progress."
+  },
+  "featurePage.terraform.runnerOff": {
+    "defaultMessage": "The extension Terraform runner is off on this host, so the configuration can only be applied from your own pipeline.",
+    "description": "Note on the Terraform configuration tab when the host cannot run Terraform itself."
+  },
+  "featurePage.terraform.runningNote": {
+    "defaultMessage": "Closing this window does not stop the run. Open it again to follow the run.",
+    "description": "Note under a run that has not finished."
+  },
+  "featurePage.terraform.startAnother": {
+    "defaultMessage": "Start another run",
+    "description": "Button shown after a run finished: goes back to the confirmation to start a new run."
+  },
+  "featurePage.terraform.startButton": {
+    "defaultMessage": "{action, select, install {Install in this account} update {Update in this account} other {Uninstall from this account}}",
+    "description": "Button that asks to start the action in this AWS account; a confirmation follows. {action} is install, update or uninstall."
+  },
+  "featurePage.terraform.startError": {
+    "defaultMessage": "Could not start the run",
+    "description": "Header of the error shown when the server refused to start a run. The server message follows."
+  },
+  "featurePage.terraform.startedAt": {
+    "defaultMessage": "Started",
+    "description": "Label of the date and time a run started."
+  },
+  "featurePage.terraform.startedBy": {
+    "defaultMessage": "Started by",
+    "description": "Label of the user who started a run."
+  },
+  "featurePage.terraform.status": {
+    "defaultMessage": "{status, select, PENDING {Pending} RUNNING {Running} SUCCEEDED {Succeeded} FAILED {Failed} other {{status}}}",
+    "description": "Status of a run of the extension Terraform runner. {status} is PENDING, RUNNING, SUCCEEDED or FAILED; any other value is shown as it is."
+  },
+  "featurePage.terraform.statusLabel": {
+    "defaultMessage": "Status",
+    "description": "Label of the status of a run."
+  },
+  "featurePage.terraform.succeeded": {
+    "defaultMessage": "{action, select, install {{name} is installed.} update {{name} is updated.} other {{name} is uninstalled.}} The list of extensions has been refreshed.",
+    "description": "Shown when a run succeeded. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.title": {
+    "defaultMessage": "{action, select, install {Install {name} with Terraform} update {Update {name} with Terraform} other {Uninstall {name} with Terraform}}",
+    "description": "Title of the dialog that installs, updates or uninstalls an extension on a host deployed with Terraform. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.unavailableHeader": {
+    "defaultMessage": "Not yet available for Terraform deployments",
+    "description": "Header of the notice on the page of an extension, on a host deployed with Terraform, when the extension release publishes no Terraform module, so it cannot be installed or updated here. The reason from the server follows."
+  },
+  "featurePage.terraform.uninstall": {
+    "defaultMessage": "Uninstall",
+    "description": "Button on the page of an extension installed with Terraform, for Admin users only: opens the dialog that uninstalls the extension."
+  },
+  "featurePage.terraform.updateButton": {
+    "defaultMessage": "Update with Terraform",
+    "description": "Button on the update notice of an installed extension, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates it."
+  },
+  "featurePage.terraform.version": {
+    "defaultMessage": "Version",
+    "description": "Label of the extension version in the extension Terraform dialog."
   },
   "guidedTour.i18n.closeAnnotation": {
     "defaultMessage": "Close annotation",
@@ -10275,6 +11139,126 @@
     "defaultMessage": "Marked {count, plural, one {# message} other {# messages}} as unread",
     "description": "Notice at the top of the page after the user marked Inbox messages as unread. {count} is the number of messages marked."
   },
+  "inbox.serverMessage.bulkJob.cancelled.title": {
+    "defaultMessage": "Bulk Skip All Reviews cancelled: {skipped} skipped of {total}",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job was cancelled. {skipped} is how many documents it skipped before then and {total} how many it looked at."
+  },
+  "inbox.serverMessage.bulkJob.counts": {
+    "defaultMessage": "{skipped} skipped, {processed} processed{trouble, plural, =0 {} one {, # needs attention} other {, # need attention}}.",
+    "description": "Body of an Inbox message about a bulk Skip All Reviews job that ended. {skipped} is how many documents it skipped, {processed} how many it went through, and {trouble} how many failed or were not attempted (nothing is said when there are none)."
+  },
+  "inbox.serverMessage.bulkJob.countsError": {
+    "defaultMessage": "{skipped} skipped, {processed} processed{trouble, plural, =0 {} one {, # needs attention} other {, # need attention}}. Error: {error}",
+    "description": "Body of an Inbox message about a bulk Skip All Reviews job that stopped with an error. The counts are as in the message without an error; {error} is the error code the job recorded, such as role_revoked, shown as it is."
+  },
+  "inbox.serverMessage.bulkJob.failed.title": {
+    "defaultMessage": "Bulk Skip All Reviews failed",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job stopped with an error."
+  },
+  "inbox.serverMessage.bulkJob.finished.title": {
+    "defaultMessage": "Bulk Skip All Reviews finished: {skipped} skipped of {total}",
+    "description": "Title of an Inbox message telling the reader their bulk Skip All Reviews job finished. {skipped} is how many documents it skipped and {total} how many it looked at. \"Skip All Reviews\" names an action in the web UI."
+  },
+  "inbox.serverMessage.claimExpired.body": {
+    "defaultMessage": "Your claim expired and the item is back in its queue. Your draft is kept.",
+    "description": "Body of an Inbox message: the reader's hold on a review item ended, so others can claim it again. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimExpired.title": {
+    "defaultMessage": "{item}: claim expired",
+    "description": "Title of an Inbox message telling a reviewer their hold on an item ended. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.claimExpiring.body": {
+    "defaultMessage": "Your claim expires soon. Keep working on the item to renew it.",
+    "description": "Body of an Inbox message warning a reviewer that their hold on an item ends soon unless they keep working on it."
+  },
+  "inbox.serverMessage.claimExpiring.title": {
+    "defaultMessage": "{item}: claim expiring",
+    "description": "Title of an Inbox message warning a reviewer that their hold on an item ends soon. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.claimReleased.ended": {
+    "defaultMessage": "Your claim ended. Your draft is kept.",
+    "description": "Body of an Inbox message: the review item the reader held is no longer theirs, for a reason the message does not name. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.forceRelease": {
+    "defaultMessage": "An Admin released your claim. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin unassigned the review item the reader held. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.move": {
+    "defaultMessage": "An Admin moved the item to another queue. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin moved the review item the reader held to another queue. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.reassign": {
+    "defaultMessage": "An Admin assigned the item to another reviewer. Your draft is kept.",
+    "description": "Body of an Inbox message: an Admin gave the review item the reader held to someone else. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.reprocessed": {
+    "defaultMessage": "The document was reprocessed, so its review was withdrawn. Your draft is kept.",
+    "description": "Body of an Inbox message: the document the reader held for review was processed again, which ended its review. Their draft of it is kept."
+  },
+  "inbox.serverMessage.claimReleased.skipped": {
+    "defaultMessage": "The review was skipped; the document completes with its machine results.",
+    "description": "Body of an Inbox message: the review of an item the reader held was skipped, so the document completes with what processing extracted, not the reader's edits."
+  },
+  "inbox.serverMessage.claimReleased.takeOver": {
+    "defaultMessage": "An Admin took over the item to finish it. Your draft stays with it.",
+    "description": "Body of an Inbox message: an Admin took the review item the reader held, to finish it themselves, starting from the reader's draft."
+  },
+  "inbox.serverMessage.claimReleased.title": {
+    "defaultMessage": "{item}: claim released",
+    "description": "Title of an Inbox message telling a reviewer an item they held is no longer theirs. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.itemReassigned.body": {
+    "defaultMessage": "An Admin assigned **{item}** in queue **{queue}** to you.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a review item. {item} is the document's file name (or a case's title) and {queue} the queue's id. Admin and Annotator are user roles."
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "defaultMessage": "The MCP credential {name} ({clientId}) expires on {expiresAt}. Rotate it on the MCP Configuration page to keep its callers working.",
+    "description": "Body of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, {clientId} its client id and {expiresAt} its expiry as an ISO 8601 time, as stored. MCP Configuration is a page name; to rotate is to replace the credential's secret."
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "defaultMessage": "MCP credential {name} expires soon",
+    "description": "Title of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, as its creator typed it. MCP is a product name."
+  },
+  "inbox.serverMessage.queueItemsWaiting.body": {
+    "defaultMessage": "Documents are waiting for review in **{queue}** ({profile}).",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling a queue's Annotators that documents wait. {queue} is the queue's id and {profile} a configuration profile name, as stored."
+  },
+  "inbox.serverMessage.queueItemsWaiting.title": {
+    "defaultMessage": "{queue}: documents waiting",
+    "description": "Title of an Inbox message telling a queue's Annotators that documents wait for review. {queue} is the queue's id, as stored."
+  },
+  "inbox.serverMessage.stillToComplete.title": {
+    "defaultMessage": "{item}: still to complete",
+    "description": "Title of an Inbox reminder that an item assigned to the reader is still open after the queue's time limit. {item} is the document's file name or a case's title."
+  },
+  "inbox.serverMessage.taskReminder.case": {
+    "defaultMessage": "**{item}** in queue **{queue}** was assigned to you and is still open. Answer it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a case's question assigned to the reader. {item} is the case's title and {queue} the queue's id. \"Home › Tasks\" is the page path where the reader works their items."
+  },
+  "inbox.serverMessage.taskReminder.document": {
+    "defaultMessage": "**{item}** in queue **{queue}** was assigned to you and is still open. Annotate and complete it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a document assigned to the reader. {item} is its file name and {queue} the queue's id. \"Home › Tasks\" is the page path where the reader works their items."
+  },
+  "inbox.serverMessage.testSet.assigned": {
+    "defaultMessage": "{assignedBy} assigned **{item}** in test set **{testSet}** to you. Annotate it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator they were assigned a Test Studio document. {assignedBy} is the e-mail address of who assigned it, {item} the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.assignedByAdmin": {
+    "defaultMessage": "An Admin assigned **{item}** in test set **{testSet}** to you. Annotate it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a Test Studio document. {item} is the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.reminder": {
+    "defaultMessage": "**{item}** in test set **{testSet}** was assigned to you and is still open. Annotate and complete it from Home › Tasks.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox reminder about a Test Studio document assigned to the reader. {item} is the file name and {testSet} the test set's id. \"Home › Tasks\" is a page path."
+  },
+  "inbox.serverMessage.testSet.unassigned.body": {
+    "defaultMessage": "**{item}** in test set **{testSet}** is no longer assigned to you.",
+    "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator a Test Studio document is no longer assigned to them. {item} is the file name and {testSet} the test set's id."
+  },
+  "inbox.serverMessage.testSet.unassigned.title": {
+    "defaultMessage": "{item}: unassigned",
+    "description": "Title of an Inbox message telling an Annotator a Test Studio document is no longer assigned to them. {item} is the file name."
+  },
   "inbox.severity.error": {
     "defaultMessage": "Error",
     "description": "Inbox message severity: something failed. Shown in the Inbox table, its filter, the bell and the message dialog."
@@ -10873,7 +11857,7 @@
   },
   "navigation.extensions.install": {
     "defaultMessage": "Install",
-    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet."
+    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet and whose page offers an install button."
   },
   "navigation.extensions.marketplaceSubscriptionNote": {
     "defaultMessage": "Requires an AWS Marketplace subscription.",
@@ -10885,7 +11869,7 @@
   },
   "navigation.extensions.notInstalled": {
     "defaultMessage": "Not installed",
-    "description": "Badge, for a user who cannot install, next to an extension in the Extensions section of the side navigation that is not installed yet."
+    "description": "Badge next to an extension in the Extensions section of the side navigation that is not installed yet, shown in place of Install when the user cannot install it from its page: they are not an Admin, the extension needs an AWS Marketplace subscription, or the host cannot install this release."
   },
   "navigation.extensions.section": {
     "defaultMessage": "Extensions",
@@ -10893,11 +11877,11 @@
   },
   "navigation.extensions.update": {
     "defaultMessage": "Update",
-    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version and whose page offers an update button."
   },
   "navigation.extensions.updateAvailable": {
     "defaultMessage": "Update available",
-    "description": "Badge, for a user who cannot install, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version, shown in place of Update when the user cannot update it from its page: they are not an Admin, the subscription is not known to be active, or the host cannot install the newer release."
   },
   "navigation.home.jobs": {
     "defaultMessage": "Jobs",
@@ -10966,6 +11950,62 @@
   "navigation.testStudio.sets": {
     "defaultMessage": "Test Sets",
     "description": "Side navigation link, in the Test Studio section, to the Test Sets tab."
+  },
+  "navigation.updateStack.acknowledge": {
+    "defaultMessage": "Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again, or the update may fail.} other {{names} may keep old host values until they are applied again, or the update may fail.}}",
+    "description": "Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as \"Alpha and Beta\"; {count} is how many there are."
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "defaultMessage": "Update in the console anyway.",
+    "description": "Checkbox in the Update available popover, shown when the list of installed extensions failed to load, that shows the link to the CloudFormation console once ticked."
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "defaultMessage": "Names the extensions this update affects:",
+    "description": "Label above a command line (idp-cli upgrade check) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "defaultMessage": "Checking installed extensions",
+    "description": "Loading indicator in the Update available popover, for Admin users, while the list of installed extensions is read; the link to the CloudFormation console appears once it is."
+  },
+  "navigation.updateStack.commandCopied": {
+    "defaultMessage": "Command copied",
+    "description": "Confirmation shown after a command line of the Update available popover is copied to the clipboard."
+  },
+  "navigation.updateStack.copyCommand": {
+    "defaultMessage": "Copy command",
+    "description": "Screen-reader label of the copy button next to a command line in the Update available popover."
+  },
+  "navigation.updateStack.copyFailed": {
+    "defaultMessage": "Could not copy the command",
+    "description": "Error shown when a command line of the Update available popover could not be copied to the clipboard."
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "defaultMessage": "Updates the stack and applies the extensions again:",
+    "description": "Label above a command line (idp-cli deploy ... --wait) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "defaultMessage": "After an update in the console, applies again the extensions that hold an old value:",
+    "description": "Label above a command line (idp-cli upgrade reapply-extensions) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.staleBody": {
+    "defaultMessage": "An update made in the console does not apply {count, plural, one {this extension} other {these extensions}} again. An extension in Parameter Store mode keeps the old value of anything the update changes. One that imports the main stack's exports makes such an update fail.",
+    "description": "Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. \"Parameter Store\" is an AWS product name and stays as it is; \"exports\" are CloudFormation stack exports."
+  },
+  "navigation.updateStack.staleHeader": {
+    "defaultMessage": "Extensions that read host values",
+    "description": "Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool)."
+  },
+  "navigation.updateStack.staleItem": {
+    "defaultMessage": "<strong>{name}</strong>: {values}",
+    "description": "One item of the list in the warning of the Update available popover. {name} is the display name of an installed extension; {values} is the list of the host value names it reads, such as \"UserPoolId and UserPoolClientId\", whose names stay in English; <strong> puts the name in bold."
+  },
+  "navigation.updateStack.unknownBody": {
+    "defaultMessage": "Whether this update affects any installed extension is not known. This command names the extensions it affects:",
+    "description": "Text of the warning in the Update available popover when the list of installed extensions failed to load. A command line follows it."
+  },
+  "navigation.updateStack.unknownHeader": {
+    "defaultMessage": "Installed extensions could not be read",
+    "description": "Header of a warning in the Update available popover, for Admin users, when the list of installed extensions failed to load."
   },
   "policySchema.specificity.alertBody": {
     "defaultMessage": "A policy rule should state a general requirement that any document of this type can be checked against. Reword the rule, or mark it as reviewed if the values are limits the policy states.",
@@ -13011,6 +14051,10 @@
     "defaultMessage": "Accepted reasons",
     "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review."
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "defaultMessage": "Add Annotators",
+    "description": "Placeholder of the Eligible Annotators list once at least one Annotator is chosen; the chosen Annotators are shown under the list. Annotator is a user role."
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "defaultMessage": "No Annotator users. Add one in User Management.",
     "description": "Shown in the Eligible Annotators list when there is no Annotator user. User Management is the name of a page."
@@ -13031,8 +14075,12 @@
     "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every Production queue without being listed, and claim their own items.",
     "description": "Description of the Eligible Annotators field for a production queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "defaultMessage": "Remove {email}",
+    "description": "Accessible name of the button that takes a chosen Annotator off the Eligible Annotators list. {email} is the Annotator's e-mail address."
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every test set their configuration-profile scope admits without being listed, and claim their own items.",
+    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Only the Annotators listed here work a Test Studio queue; Reviewers work Production queues only.",
     "description": "Description of the Eligible Annotators field for a Test Studio queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
   "reviewQueues.queueSettings.cancel": {
@@ -13152,7 +14200,7 @@
     "description": "Error under the Name field of the Queue Settings dialog when it is empty."
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "defaultMessage": "A whole number. For information: orders the queues and Next item.",
+    "defaultMessage": "A whole number from 0 to 100. For information: orders the queues and Next item.",
     "description": "Text under the Priority field. Next item is the label of a button."
   },
   "reviewQueues.queueSettings.priority.description": {
@@ -13164,8 +14212,8 @@
     "description": "Label of the Queue Settings dialog's field for the queue's priority, a whole number."
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "defaultMessage": "Enter a whole number.",
-    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
+    "defaultMessage": "Enter a whole number from 0 to 100.",
+    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100."
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "defaultMessage": "The questionnaire was not saved: {reason}",
@@ -13440,8 +14488,8 @@
     "description": "Button of a Review Management load warning or error that loads the queues again."
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "defaultMessage": "Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
-    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
+    "defaultMessage": "Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
+    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. The queues also hold documents of other profiles, which have a switch of their own. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
   },
   "reviewQueues.queuesPage.rowActions": {
     "defaultMessage": "Actions for {name}",
@@ -13622,6 +14670,18 @@
   "reviewQueues.references.revisionColumn": {
     "defaultMessage": "Revision",
     "description": "Column header: which configuration of the profile holds the routing rule (the published revision, or the current one)."
+  },
+  "reviewQueues.references.routingColumn": {
+    "defaultMessage": "Review Routing",
+    "description": "Column header: whether the Review Routing switch is on in the configuration that holds the routing rule. Review Routing is the name of a processing step and of its switch."
+  },
+  "reviewQueues.references.routingOff": {
+    "defaultMessage": "Off: not evaluated",
+    "description": "Review Routing column of a routing rule reference: the switch is off in that configuration, so the rule is not evaluated and sends no document to the queue."
+  },
+  "reviewQueues.references.routingOn": {
+    "defaultMessage": "On",
+    "description": "Review Routing column of a routing rule reference: the switch is on, so the rule is evaluated."
   },
   "reviewQueues.references.ruleColumn": {
     "defaultMessage": "Routing rule",
@@ -13882,6 +14942,10 @@
   "reviewQueues.supervisorActions.moved": {
     "defaultMessage": "Moved {count, plural, one {# item} other {# items}} to {queue}.",
     "description": "Notice after an Admin moved review items to another queue. {count} is how many and {queue} is the queue's name, as stored."
+  },
+  "reviewQueues.supervisorActions.noEligibleAnnotator": {
+    "defaultMessage": "No Annotator can be assigned {count, plural, one {this item} other {these items}}. An Annotator must be listed under Eligible Annotators in the queue's Settings, with a configuration scope in User Management that includes the item's configuration profile.",
+    "description": "Shown in the Annotator list of the Assign to Annotator dialog when no Annotator can take every selected item. {count} is how many items are being assigned. \"Eligible Annotators\" names a field of the queue's Settings dialog; \"User Management\" is a page name; Annotator is a user role."
   },
   "reviewQueues.supervisorActions.noOtherQueue": {
     "defaultMessage": "There is no other queue",
@@ -15515,9 +16579,69 @@
     "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
     "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",
+    "description": "Help under the Decision Model Description field of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "defaultMessage": "Decision Model Description (Optional)",
+    "description": "Label of the optional per-class text field the decision-model section labeler reads, in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "defaultMessage": "e.g., a typed formal letter with a salutation and a signature",
+    "description": "Example text shown in the empty Decision Model Description field of a document class in the schema builder."
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "defaultMessage": "This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.",
+    "description": "Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many."
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "defaultMessage": "The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.",
+    "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {className} is the class holding the reference; {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items. The refusal blocks saving the whole configuration, whichever class is being edited."
+  },
+  "schemaBuilder.rowKey.description": {
+    "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",
+    "description": "Help under the Row key field of a list of objects in the schema builder."
+  },
+  "schemaBuilder.rowKey.label": {
+    "defaultMessage": "Row key (optional)",
+    "description": "Label of the field, shown for a list of objects in the schema builder, that picks the item fields identifying one row."
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "defaultMessage": "No row key",
+    "description": "Placeholder of the Row key field in the schema builder when no field is selected."
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
+    "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "defaultMessage": "A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections."
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "defaultMessage": "A row key is set inside \"{field}\". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
+    "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
+    "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "defaultMessage": "Row key is set on \"{field}\", whose rows are not objects with fields. Remove the row key or make each row an object.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
   },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",
@@ -16250,6 +17374,78 @@
   "topNavigation.user.withRole": {
     "defaultMessage": "{user} ({role})",
     "description": "Text of the user menu button in the top navigation. {user} is the display name or username, {role} the role label (Admin, Author, Reviewer, Viewer or Annotator)."
+  },
+  "userManagement.delete.ariaLabel": {
+    "defaultMessage": "Delete {email}",
+    "description": "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address."
+  },
+  "userManagement.delete.body": {
+    "defaultMessage": "Delete the user {email}? They can no longer sign in. This cannot be undone.",
+    "description": "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address."
+  },
+  "userManagement.delete.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Delete user dialog that closes it without deleting."
+  },
+  "userManagement.delete.confirm": {
+    "defaultMessage": "Delete",
+    "description": "Button of the Delete user dialog that deletes the user."
+  },
+  "userManagement.delete.row": {
+    "defaultMessage": "Delete",
+    "description": "Button in a row of the users table that opens the Delete user dialog for that user."
+  },
+  "userManagement.delete.title": {
+    "defaultMessage": "Delete user",
+    "description": "Title of the dialog that confirms deleting a user in User Management."
+  },
+  "userManagement.removeToken": {
+    "defaultMessage": "Remove {name}",
+    "description": "Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name."
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "defaultMessage": "Choose more profiles",
+    "description": "Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field."
+  },
+  "userManagement.table.actionsColumn": {
+    "defaultMessage": "Actions",
+    "description": "Header of the users table column that holds the Edit scope and Delete buttons of each user."
+  },
+  "userManagement.table.editScope": {
+    "defaultMessage": "Edit scope",
+    "description": "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets."
+  },
+  "userManagement.testSets.createDescription": {
+    "defaultMessage": "The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.",
+    "description": "Help text under the test-set field in the Create user dialog, shown only when the persona is Annotator."
+  },
+  "userManagement.testSets.editDescription": {
+    "defaultMessage": "Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.",
+    "description": "Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role."
+  },
+  "userManagement.testSets.empty": {
+    "defaultMessage": "No test sets found",
+    "description": "Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set."
+  },
+  "userManagement.testSets.label": {
+    "defaultMessage": "Assigned test sets",
+    "description": "Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role."
+  },
+  "userManagement.testSets.labelOptional": {
+    "defaultMessage": "Assigned test sets <em>- optional</em>",
+    "description": "Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty."
+  },
+  "userManagement.testSets.noneCell": {
+    "defaultMessage": "None (Production queues only)",
+    "description": "Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them."
+  },
+  "userManagement.testSets.noneNote": {
+    "defaultMessage": "With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.",
+    "description": "Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. \"Eligible Annotators\" is the name of a review queue setting."
+  },
+  "userManagement.testSets.placeholder": {
+    "defaultMessage": "Choose test sets",
+    "description": "Placeholder of the test-set selector in the Create user and Edit access scope dialogs."
   },
   "welcome.page.description": {
     "defaultMessage": "Get a working configuration in minutes — or jump straight into the console.",

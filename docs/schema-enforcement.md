@@ -20,6 +20,10 @@ Both are under **Configuration → Extraction**, shown when Extraction mode is S
 replaces the forced tool for that request. Where it can't apply, the section runs
 exactly as it would with structured outputs off.
 
+Classification's packet calls have their own setting for the same two
+mechanisms, `packet.schema_enforcement`, described in
+[Schema enforcement for packet calls](classification.md#schema-enforcement-for-packet-calls).
+
 ## Should I turn it on?
 
 Measure on your own documents first. Both settings constrain the *shape* of the
@@ -42,7 +46,7 @@ reply, not the accuracy of the values. On 75 real invoices, 3 runs each
 | Extraction model | Structured outputs | Forced tool |
 |---|---|---|
 | Claude Haiku 4.5, Haiku 5.5, Sonnet 4.5, Sonnet 4.6, Sonnet 5, Opus 4.5, Opus 4.6, Opus 4.7, Opus 4.8, Opus 5 | ✅ | ✅ |
-| Claude Sonnet 5.5, Opus 5.5 | ✅ | ❌ |
+| Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6, Opus 5.6 | ✅ | ❌ |
 | Amazon Nova, xAI Grok, OpenAI GPT-6 Astra | ❌ | ✅ |
 | OpenAI GPT-5.x, a custom Lambda hook | ❌ | ❌ |
 

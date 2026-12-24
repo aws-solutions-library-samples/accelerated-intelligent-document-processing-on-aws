@@ -27,6 +27,7 @@ from idp_common.config_scope import (
     resolve_allowed_config_versions,
     scope_allows,
 )
+from idp_common.cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -59,9 +60,7 @@ def _get_caller_info(event: Dict[str, Any]) -> Dict[str, Any]:
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username") or claims.get("sub") or ""
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.

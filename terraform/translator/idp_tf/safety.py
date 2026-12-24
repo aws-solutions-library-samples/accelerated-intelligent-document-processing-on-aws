@@ -57,6 +57,13 @@ STATEFUL_TYPES: dict[str, str] = {
         "the data source's ingestion jobs; a new one re-ingests every document"
     ),
     "AWS::OpenSearchServerless::Collection": "the vector index's documents",
+    "AWS::S3Vectors::VectorBucket": (
+        "the section search vectors (#2176): a replaced bucket loses its index"
+    ),
+    "AWS::S3Vectors::Index": (
+        "every stored section vector, which only reprocessing each document "
+        "writes again"
+    ),
     "AWS::SecretsManager::Secret": (
         "a value set after deployment (the external MCP agent credentials), or a "
         "client secret the MCP connector and Amazon Quick are configured with"

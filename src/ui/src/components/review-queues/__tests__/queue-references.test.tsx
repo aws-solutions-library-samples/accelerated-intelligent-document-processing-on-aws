@@ -9,7 +9,7 @@
  * outcome).
  */
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import { createIntl } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,11 +18,19 @@ vi.mock('../../../api/client-shim', () => ({
   generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }),
 }));
 
-import { referenceRevisionText, referenceRuleText } from '../QueueReferences';
+import { renderWithIntl } from '../../../test-utils/renderWithIntl';
+import { QueueReferencesTable, referenceRevisionText, referenceRuleText } from '../QueueReferences';
 import { getReviewQueueReferences } from '../reviewer-assignment';
 import useQueueReferences from '../use-queue-references';
 
-const reference = (profile: string, ruleId = 'rule') => ({ profile, revision: 1, published: true, ruleId, ruleLabel: null });
+const reference = (profile: string, ruleId = 'rule', reviewRoutingEnabled = true) => ({
+  profile,
+  revision: 1,
+  published: true,
+  ruleId,
+  ruleLabel: null,
+  reviewRoutingEnabled,
+});
 const page = (profiles: string[], nextToken: string | null = null) => ({
   data: { getReviewQueueReferences: { items: profiles.map((profile) => reference(profile)), nextToken } },
 });
@@ -180,5 +188,18 @@ describe('a reference in words', () => {
     expect(referenceRuleText(intl, { ruleId: 'big', ruleLabel: null })).toBe('big');
     expect(referenceRuleText(intl, { ruleId: 'big', ruleLabel: '' })).toBe('big');
     expect(referenceRuleText(intl, { ruleId: '', ruleLabel: null })).toBe('Default outcome');
+  });
+});
+
+describe('the references table', () => {
+  it('says, for each reference, whether Review Routing is on in its configuration', () => {
+    renderWithIntl(<QueueReferencesTable references={[reference('lending', 'big', true), reference('mortgage', 'small', false)]} />);
+
+    expect(screen.getByRole('columnheader', { name: 'Review Routing' })).toBeTruthy();
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/lending.*big.*On$/),
+      expect.stringMatching(/mortgage.*small.*Off: not evaluated$/),
+    ]);
   });
 });

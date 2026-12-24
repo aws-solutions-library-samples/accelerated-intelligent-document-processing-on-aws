@@ -361,6 +361,54 @@ def test_cfn_lint_lints_the_packaged_templates_it_can_find_and_nothing_else(
     assert "4 templates checked" in _text(pub)
 
 
+def test_a_headless_publish_for_a_commercial_region_lints_the_main_template(
+    monkeypatch, tmp_path
+):
+    """Every release Region publishes with --headless (issue #2296), so a
+    headless publish must lint the packaged main and nested templates as a
+    standard one does. It used to skip the main template, and lint an
+    idp-headless.yaml only if one was already on disk, which is the previous
+    Region's: the headless template is generated after this step."""
+    monkeypatch.chdir(tmp_path)
+    _packaged_template_tree(tmp_path)
+    _write(tmp_path, ".aws-sam/idp-headless.yaml", "Resources: {}\n")
+    shim = _SubprocessShim(lambda cmd: _Completed(returncode=0))
+    monkeypatch.setattr(publish_mod, "subprocess", shim)
+    monkeypatch.setattr(publish_mod, "shutil", _ShutilShim("/usr/local/bin/cfn-lint"))
+
+    pub = _publisher()
+    pub.region = "us-west-2"
+    pub.headless = True
+    assert pub._validate_cfn_lint() is True
+
+    linted = {cmd[1] for cmd in shim.calls}
+    assert ".aws-sam/idp-main.yaml" in linted
+    assert ".aws-sam/idp-headless.yaml" not in linted
+    assert os.path.join("nested", "api-resolvers", ".aws-sam", "packaged.yaml") in (
+        linted
+    )
+    assert "Skipping main template lint" not in _text(pub)
+
+
+def test_a_headless_publish_for_a_govcloud_region_still_skips_the_main_template(
+    monkeypatch, tmp_path
+):
+    """In a GovCloud Region the main template holds resource types that do not
+    exist there, so it is not linted; this is unchanged."""
+    monkeypatch.chdir(tmp_path)
+    _packaged_template_tree(tmp_path)
+    shim = _SubprocessShim(lambda cmd: _Completed(returncode=0))
+    monkeypatch.setattr(publish_mod, "subprocess", shim)
+    monkeypatch.setattr(publish_mod, "shutil", _ShutilShim("/usr/local/bin/cfn-lint"))
+
+    pub = _publisher()
+    pub.region = "us-gov-west-1"
+    pub.headless = True
+    assert pub._validate_cfn_lint() is True
+    assert ".aws-sam/idp-main.yaml" not in {cmd[1] for cmd in shim.calls}
+    assert "Skipping main template lint" in _text(pub)
+
+
 def test_cfn_lint_fails_when_the_linter_is_not_installed(monkeypatch, tmp_path):
     """A missing `cfn-lint` is a failure that says how to proceed, never a pass.
 
@@ -553,11 +601,14 @@ def test_a_nonzero_cfn_lint_exit_with_unclassifiable_output_is_reported_as_a_pas
 def test_headless_mode_skips_the_main_template_until_it_has_been_transformed(
     monkeypatch, tmp_path
 ):
-    """In headless mode the main template is linted only in its transformed form.
+    """A headless publish for a GovCloud Region lints the main template only in
+    its transformed form.
 
     The untransformed template still declares CloudFront/Cognito/UI resources
-    that the headless transformer strips, so linting it would report errors about
-    resources the release does not ship.
+    that do not exist in GovCloud and that the headless transformer strips. A
+    headless publish for a commercial Region lints the main template as a
+    standard one does (see
+    test_a_headless_publish_for_a_commercial_region_lints_the_main_template).
     """
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, ".aws-sam/idp-main.yaml", "Resources: {}\n")
@@ -567,6 +618,7 @@ def test_headless_mode_skips_the_main_template_until_it_has_been_transformed(
 
     pub = _publisher()
     pub.headless = True
+    pub.region = "us-gov-west-1"
     assert pub._validate_cfn_lint() is True
     assert shim.calls == []
     assert "headless transformation runs later" in _text(pub)
@@ -577,6 +629,7 @@ def test_headless_mode_skips_the_main_template_until_it_has_been_transformed(
     monkeypatch.setattr(publish_mod, "subprocess", shim)
     pub = _publisher()
     pub.headless = True
+    pub.region = "us-gov-west-1"
     assert pub._validate_cfn_lint() is True
     assert [cmd[1] for cmd in shim.calls] == [".aws-sam/idp-headless.yaml"]
 
@@ -601,29 +654,14 @@ def test_govcloud_mode_skips_the_main_template_but_still_lints_the_nested_ones(
     assert "GovCloud transformation runs later" in _text(pub)
 
 
-def test_the_headless_nested_skip_names_a_directory_that_no_longer_exists(
-    monkeypatch, tmp_path
-):
-    """DEFECT: the headless nested-stack skip list was not renamed with the stack.
+def test_a_headless_govcloud_publish_lints_every_nested_template(monkeypatch, tmp_path):
+    """No nested directory is skipped by name, in any publish.
 
-    publish.py:3307 reads `headless_skip_nested = {"appsync"} if self.headless
-    else set()`, and the comment two lines above it says the stack to skip is
-    "currently: nested/api-resolvers, which contains AWS::AppSync::*". The
-    comment and the value disagree: the directory was renamed from
-    `nested/appsync` to `nested/api-resolvers`, and the set still holds the old
-    leaf name. There is no `nested/appsync` in the repository, so the skip
-    matches nothing and `nested/api-resolvers` is linted in headless mode.
-
-    Observable consequence: whichever way round it should be, the code and its
-    own comment cannot both be right. If the skip is still needed, headless
-    publishes lint a template whose resources the transformer removes; if it is
-    not (AppSync having been removed from the product entirely), the set is dead
-    code that will silently start skipping a real directory if anything is ever
-    named `appsync` again.
-
-    This test pins the current behaviour — `nested/api-resolvers` IS linted in
-    headless mode — so that fixing it in either direction is a deliberate,
-    visible change.
+    The lint step used to skip a nested directory named ``appsync`` for a
+    headless publish to a GovCloud Region. The stack was renamed to
+    ``nested/api-resolvers`` and AWS AppSync was removed from the product, so the
+    skip matched nothing; it would have started skipping a real directory had one
+    been given that name again. A directory of that name is linted like any other.
     """
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, ".aws-sam/idp-headless.yaml", "Resources: {}\n")
@@ -635,14 +673,12 @@ def test_the_headless_nested_skip_names_a_directory_that_no_longer_exists(
 
     pub = _publisher()
     pub.headless = True
+    pub.region = "us-gov-west-1"
     pub._validate_cfn_lint()
 
     linted = [cmd[1] for cmd in shim.calls]
-    assert (
-        os.path.join("nested", "api-resolvers", ".aws-sam", "packaged.yaml") in linted
-    )
-    # The skip only bites on the old directory name.
-    assert os.path.join("nested", "appsync", ".aws-sam", "packaged.yaml") not in linted
+    for name in ("api-resolvers", "appsync"):
+        assert os.path.join("nested", name, ".aws-sam", "packaged.yaml") in linted
 
 
 def test_cfn_lint_is_skipped_entirely_when_linting_is_disabled(monkeypatch, tmp_path):

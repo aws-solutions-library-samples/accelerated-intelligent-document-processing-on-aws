@@ -6,7 +6,9 @@
 ``use_aws_blueprints`` in the document's configuration selects the mode, read at
 the revision the document is pinned to. A profile that selects Blueprint mode but
 has no blueprint project linked (a Bedrock Data Automation or a Textract Insights
-project; both are stored in the same attribute) runs in Pipeline mode instead.
+project; both are stored in the same attribute) runs in Pipeline mode instead, and
+fails at its first Pipeline step when it has no Pipeline classification prompt to
+run with (:func:`blueprint_fallback_error`).
 The mode value is still ``"bda"``, because it is a wire value other components read. The queue processor uses the answer to
 route the run and to map the run plan's start step; reprocess eligibility uses it
 to say which start steps exist for a document.
@@ -145,6 +147,73 @@ def bda_fallback_issue(version: str) -> ProcessingIssue:
             "the document to process it in Blueprint mode."
         ),
         details={"config_version": version},
+    )
+
+
+class BlueprintProjectNotLinkedError(ValueError):
+    """A Blueprint-mode document that fell back to Pipeline mode cannot be classified.
+
+    Raised by the first Pipeline-mode step that needs a classification prompt the
+    configuration does not have, in place of the classification step's generic
+    missing-prompt error, so the reason the document failed names its cause.
+    """
+
+
+#: Spelled the way the profile and the docs spell each service.
+_BLUEPRINT_SERVICE_NAMES = {
+    "bedrock-data-automation": "Bedrock Data Automation",
+    "textract-insights": "Amazon Textract Insights",
+}
+
+
+def _pipeline_can_classify(config: Any) -> bool:
+    """Whether Pipeline-mode classification has the prompts it needs.
+
+    Mirrors ``ClassificationService._stage_prompt``: every classification prompt
+    falls back to the shipped one when empty, except the combined call's page
+    prompts, which have no fallback. A Blueprint-mode profile is merged with
+    defaults that carry no classification block, so unless the profile itself
+    holds Pipeline prompts, a combined page-granularity reader has none.
+    ``test_blueprint_fallback.py`` holds this equal to the service's own answer.
+    """
+    cls = getattr(config, "classification", None)
+    if cls is None:
+        return False
+    if getattr(cls, "strategy", "combined") == "split_then_classify":
+        return True
+    combined = cls.combined
+    if combined.granularity == "packet":
+        return True
+    return bool(combined.page.system_prompt) and bool(combined.page.task_prompt)
+
+
+def blueprint_fallback_error(
+    config: Any, version: Optional[str]
+) -> Optional[BlueprintProjectNotLinkedError]:
+    """The error to fail a fallen-back Blueprint-mode document with, or ``None``.
+
+    Call it from a Pipeline-mode step. A configuration that sets
+    ``use_aws_blueprints`` reaches one only by falling back (no blueprint project
+    linked, see :func:`resolve_processing_mode`); when it also has no Pipeline
+    classification prompt the fallback cannot succeed, and the document should
+    fail with the profile, the service and the remedy (#2891). A profile that does
+    carry Pipeline prompts keeps falling back and completes, with the
+    ``routing_bda_project_not_linked`` warning on the document.
+    """
+    if config is None or getattr(config, "use_aws_blueprints", False) is not True:
+        return None
+    if _pipeline_can_classify(config):
+        return None
+    service = getattr(config, "blueprint_service", None) or "bedrock-data-automation"
+    service_name = _BLUEPRINT_SERVICE_NAMES.get(service, service)
+    profile = version or "default"
+    return BlueprintProjectNotLinkedError(
+        f"The configuration profile '{profile}' selects Blueprint mode on "
+        f"{service_name} (blueprint_service: {service}), but no blueprint project is "
+        "linked to it on this stack, and it has no Pipeline-mode classification "
+        "prompt to fall back to. Sync the profile's blueprints (Sync blueprints on "
+        "the Configuration page, or idp-cli config-sync-blueprints) and reprocess "
+        "the document."
     )
 
 

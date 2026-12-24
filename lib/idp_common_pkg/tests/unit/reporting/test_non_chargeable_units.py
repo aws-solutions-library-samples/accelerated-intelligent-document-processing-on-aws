@@ -214,9 +214,18 @@ DECLARED_ENTRY_COUNT = 4
 #: count: a Bedrock entry that omits a cache unit has to name the price-list
 #: model it was read against, so the shielded set is closed by construction and a
 #: number to keep in step would be redundant.
+#:
+#: 106 -> 110 when Claude Sonnet 5.6 and Claude Opus 5.6 added ``us.`` and
+#: ``global.`` Bedrock entries each. Audited: all four price ``inputTokens``,
+#: ``outputTokens``, ``cacheReadInputTokens`` and ``cacheWriteInputTokens`` and
+#: neither ``totalTokens`` nor ``requests``. There is no ``eu.`` or ``:1m`` entry to
+#: count, because Bedrock rejects both ids for these models (2026-12-21).
+#:
+#: 110 -> 111 when Claude Opus 5.5 gained its ``us-gov.`` entry (#2852). Audited: it
+#: prices the same four token units and neither ``totalTokens`` nor ``requests``.
 EXPECTED_SHIELDED_SITES = {
-    ("bedrock", "totalTokens"): 106,
-    ("bedrock", "requests"): 106,
+    ("bedrock", "totalTokens"): 111,
+    ("bedrock", "requests"): 111,
     ("lambda_hook", "totalTokens"): 2,
     ("lambda_hook", "requests"): 2,
 }

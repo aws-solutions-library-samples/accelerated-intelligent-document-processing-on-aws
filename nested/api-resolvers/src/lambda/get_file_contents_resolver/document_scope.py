@@ -149,6 +149,7 @@ from typing import Any, Mapping, Optional, Sequence
 import config_scope
 import key_scope
 import testrun_documents
+from cognito_groups import groups_from_claim
 from s3_targets import ResourceAccessDenied
 
 logger = logging.getLogger(__name__)
@@ -584,9 +585,7 @@ def resolve_caller_scope(
         )
         raise PermissionError(REFUSAL)
 
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if any(group in UNSCOPED_GROUPS for group in groups):
         return None
 

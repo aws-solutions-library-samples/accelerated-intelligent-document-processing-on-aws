@@ -34,6 +34,7 @@ just needs renaming.
 
 from __future__ import annotations
 
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,6 +121,8 @@ def _substitute_in_file(
 
 #: How the scaffold's own template.yaml names its image sources.
 _SCAFFOLD_SOURCE_PREFIX = "feature-platform/feature-template/"
+#: How a project outside the checkout names an image source in the checkout.
+CHECKOUT_SOURCE_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
 
 
 def _checkout_root(template_dir: Path) -> Path:
@@ -142,9 +145,10 @@ def _retarget_image_sources(
     ``ImageBootstrap``'s ``Stacks`` names the template the same way, and selects
     the images to copy by it, so it moves too. A project inside the checkout gets
     its own repository-relative paths, which ``idp-feature-cli publish`` builds
-    from. One outside it gets paths relative to the project directory, which no
-    build reads: ``idp-feature-cli publish`` builds images only for a project
-    inside a checkout, and refuses one outside it.
+    from. One outside it gets paths relative to the project directory, which is
+    how ``idp-feature-cli publish --platform-checkout`` names an out-of-tree
+    project's paths, and its first-party requirements are rewritten to the
+    ``${IDP_PLATFORM_CHECKOUT}`` form (:func:`_retarget_first_party_requirements`).
     """
     if not template_yaml.is_file():
         return
@@ -160,9 +164,41 @@ def _retarget_image_sources(
     # ImageBootstrap copies the images whose images.json `stacks` name this
     # template's repository-relative path, so its Stacks entry moves with it.
     text = text.replace(f"- {old}template.yaml", f"- {new}template.yaml")
-    template_yaml.write_text(
-        text.replace(f"source: {old}", f"source: {new}"), encoding="utf-8"
-    )
+    text = text.replace(f"source: {old}", f"source: {new}")
+    if not new:
+        # What remains checkout-relative is code the checkout owns (the upgrade
+        # neutraliser's src/lambda/upgrade_neutraliser), which an out-of-tree
+        # project names through the checkout placeholder, quoted because a ${...}
+        # value cannot stand unquoted in a YAML flow mapping.
+        text = re.sub(
+            r"source: (src/lambda/upgrade_neutraliser)(?=[,}\s])",
+            lambda m: f"source: '{CHECKOUT_SOURCE_PREFIX}{m.group(1)}'",
+            text,
+        )
+    template_yaml.write_text(text, encoding="utf-8")
+    if not new:
+        _retarget_first_party_requirements(project_dir)
+
+
+#: A requirements line naming a first-party package by a path into the checkout.
+_RELATIVE_FIRST_PARTY = re.compile(r"^(?:\.\./)+lib/(?P<rest>[^\s#]+)", re.MULTILINE)
+
+
+def _retarget_first_party_requirements(project_dir: Path) -> None:
+    """Rename the copied first-party requirements for a project outside the checkout.
+
+    The scaffold names ``idp_common_pkg`` as ``../../../lib/idp_common_pkg[cfn]``,
+    a path from its own place in the checkout, which means nothing from anywhere
+    else; ``${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]`` is the form the image
+    build reads for an out-of-tree project, and ``pip`` expands it too.
+    """
+    for path in sorted(project_dir.rglob("requirements*.txt")):
+        if "node_modules" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        new = _RELATIVE_FIRST_PARTY.sub(r"${IDP_PLATFORM_CHECKOUT}/lib/\g<rest>", text)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
 
 
 def _iter_text_files(project_dir: Path) -> Iterable[Path]:

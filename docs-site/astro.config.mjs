@@ -210,6 +210,7 @@ export default defineConfig({
             { label: "Agent Companion Chat", slug: "agent-companion-chat" },
             { label: "Code Intelligence", slug: "code-intelligence" },
             { label: "Knowledge Base", slug: "knowledge-base" },
+            { label: "Section Search", slug: "section-search" },
             { label: "Custom MCP Agent", slug: "custom-mcp-agent" },
             { label: "MCP Connector", slug: "mcp-connector" },
             { label: "MCP Server", slug: "mcp-server" },
@@ -279,6 +280,10 @@ export default defineConfig({
             {
               label: "Post-Processing Lambda Hook",
               slug: "post-processing-lambda-hook",
+            },
+            {
+              label: "Document Status Events",
+              slug: "document-status-events",
             },
             {
               label: "Lambda Hook Inference",

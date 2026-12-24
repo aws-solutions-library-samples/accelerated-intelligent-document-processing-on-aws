@@ -149,11 +149,15 @@ def test_every_template_variant_is_translated_and_validated(
     emitter never wrote. It translated cleanly and only ``validate`` saw it.
     """
     translated: list[tuple[str, str | None]] = []
+    translated_extensions: list[str] = []
     checked: list[tuple[str, str]] = []
 
-    def fake_translate(out, template="template.yaml", variant=None):
+    def fake_translate(out, template="template.yaml", variant=None, extension=False):
         out.mkdir(parents=True)
-        translated.append((template, variant))
+        if extension:
+            translated_extensions.append(template)
+        else:
+            translated.append((template, variant))
 
     def fake_check(binary, module, work, cache, plat, providers, variant):
         checked.append((str(binary), variant))
@@ -174,7 +178,9 @@ def test_every_template_variant_is_translated_and_validated(
     planned: list[tuple[str, tuple[str, ...]]] = []
     plan_passes = {"value": True}
 
-    def fake_plan_cases(module, probe):
+    def fake_plan_cases(module, probe, extension=False):
+        if extension:
+            return [tc.PlanCase("defaults", {})]
         names = ["defaults", "every_toggle_inverted"] + (["probe"] if probe else [])
         return [tc.PlanCase(n, {}) for n in names]
 
@@ -203,21 +209,31 @@ def test_every_template_variant_is_translated_and_validated(
     variants = tc.template_variants()
     assert {v for _, v in variants} >= {None, "headless", "govcloud"}
     assert translated == variants
-    labels = [tc.variant_label(t, v) for t, v in variants]
+    # Every in-tree extension too, as an extension.
+    extensions = tc.extension_templates()
+    assert "feature-platform/sample-feature/template.yaml" in extensions
+    assert translated_extensions == extensions
+    variant_labels = [tc.variant_label(t, v) for t, v in variants]
+    extension_labels = [tc.extension_label(t) for t in extensions]
+    labels = variant_labels + extension_labels
     binaries = ("terraform@1.7.5", "tofu@1.10.10")
     assert checked == [(b, label) for b in binaries for label in labels]
-    # Every binary checks the layout of every variant and every idp-cli root file.
+    # Every binary checks the layout of every module and every idp-cli root file.
     targets = labels + [f"idp-cli {name}" for name in tc.CLI_SAMPLE_DIRS]
     assert formatted == [(b, label) for b in binaries for label in targets]
     # Every variant is planned with the Terraform binary, the probe only on the
-    # standard one, and nothing is planned with OpenTofu.
+    # standard one, and nothing is planned with OpenTofu; every extension is
+    # planned under its own cases.
     assert sorted(planned) == sorted(
-        (
-            f"terraform@1.7.5-{label}",
-            ("defaults", "every_toggle_inverted")
-            + (("probe",) if label == labels[0] else ()),
-        )
-        for label in labels
+        [
+            (
+                f"terraform@1.7.5-{label}",
+                ("defaults", "every_toggle_inverted")
+                + (("probe",) if label == labels[0] else ()),
+            )
+            for label in variant_labels
+        ]
+        + [(f"terraform@1.7.5-{label}", ("defaults",)) for label in extension_labels]
     )
 
     # The govcloud variant is planned in its own partition.
@@ -362,8 +378,10 @@ def test_the_override_pins_every_provider_exactly() -> None:
 
 def _versions_tf_ranges() -> dict[str, SpecifierSet]:
     """``{provider source: range}`` from the generated ``versions.tf`` template,
-    and from the ``awscc`` block a module generated in a comparison mode declares
-    (``static_files.AWSCC_BLOCK``), which the binary tests still plan."""
+    from the ``awscc`` block a module generated in a comparison mode declares
+    (``static_files.AWSCC_BLOCK``), which the binary tests still plan, and from
+    the ``random`` block of a module that generates a secret's value
+    (``static_files.RANDOM_BLOCK``)."""
     text = STATIC_FILES.read_text()
     block = "\n".join(
         text[
@@ -371,7 +389,7 @@ def _versions_tf_ranges() -> dict[str, SpecifierSet]:
                 '"""\n', text.index(f"{name} = ") + 20
             )
         ]
-        for name in ("VERSIONS_TF", "AWSCC_BLOCK")
+        for name in ("VERSIONS_TF", "AWSCC_BLOCK", "RANDOM_BLOCK")
     )
     # Line by line rather than one pattern spanning lines: each version line
     # belongs to the source line before it, with only comments between.
@@ -460,6 +478,48 @@ def test_every_locked_binary_covers_every_locked_platform() -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest), (spec, digest)
 
 
+@pytest.mark.unit
+def test_the_lock_holds_exactly_the_keys_its_readers_know() -> None:
+    """The gate reads ``binaries`` and ``providers``; the publish's runner image
+    reads ``runner`` and ``providerArchives`` too (``idp_sdk._core.images.
+    terraform_tools``). A key neither knows is a pin nothing enforces."""
+    doc = json.loads(tc.LOCK_FILE.read_text())
+    assert set(doc) == {
+        "_comment",
+        "providers",
+        "runner",
+        "providerArchives",
+        "binaries",
+    }
+    assert set(doc["runner"]) == {"terraform"}
+    runner = f"terraform@{doc['runner']['terraform']}"
+    assert "linux_arm64" in doc["binaries"].get(runner, {}), runner
+    assert set(doc["providerArchives"]) == {
+        f"{source}@{version}" for source, version in doc["providers"].items()
+    }
+    for spec, entry in doc["providerArchives"].items():
+        assert set(entry) == {"linux_arm64"}, spec
+        assert re.fullmatch(r"[0-9a-f]{64}", entry["linux_arm64"]), spec
+
+
+@pytest.mark.unit
+def test_recording_a_binary_keeps_the_runner_keys(monkeypatch, tmp_path) -> None:
+    lock = tmp_path / "lock.json"
+    doc = json.loads(tc.LOCK_FILE.read_text())
+    lock.write_text(json.dumps(doc))
+    monkeypatch.setattr(tc, "LOCK_FILE", lock)
+    sums = {
+        f"terraform_9.9.9_{plat}.zip": f"{index:064x}"
+        for index, plat in enumerate(tc.LOCKED_PLATFORMS)
+    }
+    monkeypatch.setattr(tc, "published_sums", lambda binary: sums)
+    assert tc.update_lock(["terraform@9.9.9"]) == 0
+    written = json.loads(lock.read_text())
+    assert written["runner"] == doc["runner"]
+    assert written["providerArchives"] == doc["providerArchives"]
+    assert "terraform@9.9.9" in written["binaries"]
+
+
 def _stub_fmt(tmp_path: Path, rc: int) -> Path:
     """A ``terraform`` that records its argv and exits ``rc`` for ``fmt``."""
     exe = tmp_path / "stub-fmt"
@@ -531,3 +591,92 @@ def test_the_idp_cli_root_file_samples_are_rendered(tmp_path) -> None:
     assert {d.name for d in out.iterdir()} == set(tc.CLI_SAMPLE_DIRS)
     full = (out / "root-full" / "terraform.tfvars").read_text()
     assert "max_concurrent_workflows" in full and "secret" in full
+
+
+# ------------------------------------------------------------- extensions
+def _extension_module(tmp_path: Path, names: list[str], toggle: bool = False) -> Path:
+    module = tmp_path / "module-extension-x"
+    module.mkdir()
+    (module / "ssm_parameters.tf").write_text(
+        "".join(
+            f'data "aws_ssm_parameter" "ssm_idp_{n.lower()}" {{\n'
+            f'  name = "/idp/${{var.main_stack_name}}/{n}"\n}}\n'
+            for n in names
+        )
+    )
+    toggle_var = (
+        'variable "enable_x" {\n  type = string\n  default = "false"\n'
+        '  validation {\n    condition = contains(["true", "false"], var.enable_x)\n'
+        '    error_message = "x"\n  }\n}\n'
+        if toggle
+        else ""
+    )
+    (module / "variables.tf").write_text(
+        'variable "stack_name" {\n  type = string\n}\n'
+        'variable "main_stack_name" {\n  type = string\n}\n'
+        'variable "feature_bucket" {\n  type = string\n}\n' + toggle_var
+    )
+    (module / "idp-terraform.json").write_text(
+        json.dumps(
+            {
+                "parameters": {
+                    "MainStackName": {"variable": "main_stack_name", "required": True},
+                    "FeatureBucket": {"variable": "feature_bucket", "required": True},
+                }
+            }
+        )
+    )
+    return module
+
+
+@pytest.mark.unit
+def test_an_extension_plan_reads_each_host_value_from_a_sample(tmp_path) -> None:
+    module = _extension_module(
+        tmp_path, ["UserPoolId", "CustomerManagedEncryptionKeyArn"]
+    )
+    [case] = tc.plan_cases(module, probe=False, extension=True)
+    assert case.name == "defaults"
+    assert case.variables["main_stack_name"] == "idp-plan"
+    assert dict(case.data_overrides) == {
+        "ssm_idp_userpoolid": tc.PLAN_HOST_VALUE_SAMPLES["UserPoolId"],
+        "ssm_idp_customermanagedencryptionkeyarn": tc.PLAN_HOST_VALUE_SAMPLES[
+            "CustomerManagedEncryptionKeyArn"
+        ],
+    }
+    text = tc.render_plan_tests([case])
+    assert "override_data {" in text
+    assert "target = data.aws_ssm_parameter.ssm_idp_userpoolid" in text
+    assert '"us-east-1_EXAMPLE12"' in text
+
+
+@pytest.mark.unit
+def test_an_extension_with_toggles_is_also_planned_inverted(tmp_path) -> None:
+    module = _extension_module(tmp_path, ["UserPoolId"], toggle=True)
+    cases = tc.plan_cases(module, probe=False, extension=True)
+    assert [c.name for c in cases] == ["defaults", "every_toggle_inverted"]
+    assert cases[1].variables["enable_x"] == "true"
+
+
+@pytest.mark.unit
+def test_a_host_value_with_no_sample_fails_by_name(tmp_path) -> None:
+    module = _extension_module(tmp_path, ["UserPoolId", "SomethingNew"])
+    with pytest.raises(tc.GateError, match="SomethingNew"):
+        tc.plan_cases(module, probe=False, extension=True)
+
+
+@pytest.mark.unit
+def test_an_extension_module_reading_no_host_value_is_refused(tmp_path) -> None:
+    """Non-vacuity: a module translated without --extension would read none."""
+    module = _extension_module(tmp_path, [])
+    with pytest.raises(tc.GateError, match="reads no host value"):
+        tc.plan_cases(module, probe=False, extension=True)
+
+
+@pytest.mark.unit
+def test_every_host_value_has_a_sample() -> None:
+    """The samples cover the contract, so a new extension reading any contract
+    value is planned rather than refused."""
+    sys.path.insert(0, str(REPO_ROOT / "lib" / "idp_feature_sdk"))
+    from idp_feature_sdk.host_values import HOST_VALUE_NAMES
+
+    assert set(HOST_VALUE_NAMES) == set(tc.PLAN_HOST_VALUE_SAMPLES)

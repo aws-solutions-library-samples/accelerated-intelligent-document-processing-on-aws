@@ -114,7 +114,12 @@ message naming the reason. Nothing is dropped:
 * each role is an `AWS::IAM::Role` resource of the registering stack, checked with
   `cloudformation:ListStackResources` on the `stackId` the registration names. A role in a
   nested stack of the extension's stack is not found, so declare the calling roles in the
-  extension's top-level template;
+  extension's top-level template. An extension installed as a Terraform module has no
+  stack: on a host deployed with Terraform each role must instead have the name the
+  extension's own module generates for a role of its top-level template, under the
+  default name of the extension's install, and a host deployed with CloudFormation
+  rejects such a registration
+  (see [Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform));
 * the service roles requested are within the extension's catalog entry's
   `workflowServiceRoles`.
 

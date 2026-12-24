@@ -269,7 +269,8 @@ class TestSubmittedParameters:
             "AdminEmail": EMAIL,
             "CustomConfigPath": "s3://my-configs/lending/config.yaml",
         }
-        assert "CustomConfig = s3://my-configs/lending/config.yaml" in result.output
+        # The path is not echoed: deploy used to print it on a DEBUG line.
+        assert "DEBUG" not in result.output
 
     def test_named_options_and_free_form_parameters_are_merged(
         self, api_calls, cfn_template_file
@@ -2036,6 +2037,8 @@ class TestTheCommandSurface:
             "terraform_allow_replace_retained",
             "terraform_state",
             "terraform_label",
+            "terraform_plan_only",
+            "allow_stale_extensions",
         }
 
     def test_only_stack_name_is_required(self):

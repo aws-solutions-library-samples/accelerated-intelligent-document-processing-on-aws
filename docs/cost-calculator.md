@@ -39,7 +39,7 @@ follows the mode each document was processed under, not a deployment-time choice
 
 ### 3. Processing Infrastructure
 
-- **AWS Lambda**: Costs based on request count, duration, and memory usage.
+- **AWS Lambda**: Costs based on request count, duration, and memory usage. Every function in the solution runs on arm64, so the default pricing uses the arm64 `us-east-1` list prices: $0.0000133334 per GB-second (`lambda/duration`) and $0.20 per million requests (`lambda/requests`).
 - **AWS Step Functions**: Costs based on state transitions for workflow orchestration.
 - **Amazon SQS**: Costs based on message count for document queue management.
 
@@ -84,7 +84,7 @@ as long as it is running.
    - Select processing options based on document requirements
 
 3. **Implement prompt caching**:
-   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5) when it is read again within five minutes
+   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) when it is read again within five minutes
    - It can also cost more: a cached prefix that is not read again within that window is billed at about 25% more than with no cache point (on the prefix only, not the whole request), and a prefix below the model's minimum (1,024 tokens on Claude Sonnet 5) is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
    - Especially effective when using few-shot examples, as these can be cached across invocations
 
@@ -172,6 +172,13 @@ mode. Documents that earlier releases processed in Simple mode carry those calls
 under `Extraction-Escalation` instead, so a query over the `metering` table that
 groups escalation cost across releases should match both spellings, for example
 `context IN ('ExtractionEscalation', 'Extraction-Escalation')`.
+
+**The correction pass is a row of its own.** The calls of Advanced extraction's
+opt-in [correction pass](extraction-and-confidence.md) are metered under the
+context `ExtractionCorrection`, on the model it ran on
+(`extraction.agentic.correction_pass.model_id`, or the extraction model when that
+is empty), so its cost appears beside the Extraction row rather than inside it.
+The confidence re-score of the values it changed is metered under `Assessment`.
 
 #### Editing the pricing table
 
@@ -369,7 +376,9 @@ as means over the nineteen configurations of the grid
 ([§5.5](benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
 The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
 17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
-default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5;
+default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5 (both priced
+at the `global.` rates; Opus 5.5's `us.` rates are 10% higher since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812));
 GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
 band is not modelled
 ([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A

@@ -176,10 +176,13 @@ UPSTREAM_EXAMPLE = "examples/unified-processor"
 #: Which old deployment the run migrates. ``base`` is the example with every
 #: data-owning feature on and MCP off, which is what the command handles by
 #: itself. ``mcp`` also turns on upstream's MCP integration, and ``mcp-datasets``
-#: that and both Test Studio datasets. Each puts an ``aws_cloudformation_stack`` in
-#: the old state that ``plan`` refuses, and the run then performs the manual
-#: procedure in docs/terraform-migration.md ("Old deployments with a private
-#: network, MCP or test datasets") before ``plan`` (phase ``pre-plan-features``).
+#: that and both Test Studio datasets. Each puts an ``aws_cloudformation_stack``
+#: (and, for MCP, a Cognito resource server) in the old state that ``plan``
+#: refuses, and the run then performs the targeted destroy itself, the manual
+#: form of the procedure in docs/terraform-migration.md ("Old deployments with a
+#: private network, MCP or test datasets"), before ``plan`` (phase
+#: ``pre-plan-features``). It does not run ``remove-mcp``, which automates the MCP
+#: part, so that command has unit coverage only.
 #: ``mcp-datasets`` cannot pass at the pinned releases: upstream packages its
 #: dataset deployers without their dependencies (``cfnresponse``, read from
 #: modules/processing-environment-api/test-studio.tf), so their custom resources
@@ -681,8 +684,15 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
     anyway, one of the dataset or gateway stacks, or the MCP integration's own
     resource server. An empty plan is a problem too: the procedure would then have
     destroyed nothing."""
-    # The command's own list, so this check cannot drift from what `plan` recreates.
-    from idp_sdk._core.terraform_migrate import RECREATE_SAFE_TYPES  # noqa: TID251
+    # The command's own type lists, so the types this check allows cannot drift
+    # from what `plan` recreates or from what `remove-mcp` allows. It is a second
+    # implementation of that rule, wider by the dataset stacks
+    # (FEATURE_DESTROY_TARGETS), not mcp_destroy_problems itself.
+    from idp_sdk._core.terraform_migrate import (  # noqa: TID251
+        MCP_IN_FLIGHT_TYPES,
+        MCP_ONLY_TYPES,
+        RECREATE_SAFE_TYPES,
+    )
 
     mcp_module = FEATURE_DESTROY_TARGETS[0] + "."
     problems: List[str] = []
@@ -696,13 +706,17 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
             problems.append(f"{address}: {'/'.join(actions)}, not a delete")
             continue
         deleted += 1
+        if tf_type in MCP_IN_FLIGHT_TYPES and not address.startswith(mcp_module):
+            problems.append(
+                f"{address}: deletes a {tf_type} outside the MCP module while the "
+                "old deployment is still processing documents"
+            )
+            continue
         if tf_type in RECREATE_SAFE_TYPES:
             continue
-        if tf_type == "aws_cloudformation_stack" and (
-            address in FEATURE_DESTROY_TARGETS or address.startswith(mcp_module)
-        ):
+        if tf_type in MCP_ONLY_TYPES and address.startswith(mcp_module):
             continue
-        if tf_type == "aws_cognito_resource_server" and address.startswith(mcp_module):
+        if tf_type == "aws_cloudformation_stack" and address in FEATURE_DESTROY_TARGETS:
             continue
         problems.append(f"{address}: deletes a {tf_type}")
     if not deleted:
@@ -2378,9 +2392,10 @@ class Run:
         return problems
 
     def phase_pre_plan_features(self) -> str:
-        """The guide's MCP and test-dataset procedures: one targeted destroy of the
-        MCP integration and both dataset stacks in the old directory, checked as the
-        guide says to check it, then checks that it removed the gateway and the
+        """The manual form of the guide's MCP and test-dataset procedures (not the
+        ``remove-mcp`` command): one targeted destroy of the MCP integration and both
+        dataset stacks in the old directory, checked by a second implementation of
+        the rule ``remove-mcp`` applies (``feature_destroy_problems``), then checks that it removed the gateway and the
         resource server and left every dataset record and file as it was."""
         if self.s.variant not in MCP_VARIANTS:
             return f"nothing to do for the {self.s.variant} variant"
@@ -4084,7 +4099,13 @@ class Sweeper:
 
 
 #: How long the sweep waits for Lambda to release a run function's network
-#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default.
+#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default: the
+#: twenty minutes Lambda documents for releasing one, plus a margin. Unlike the
+#: integration run's teardowns, this one passes no ``deferred`` and so still fails
+#: on an interface left attached: this standalone driver has no record store and
+#: no later startup sweep to hand one to (record_lambda_enis_for_later and
+#: cleanup_stale_lambda_enis are codebuild_deployment's, and run only in the
+#: integration build), so such an interface stays a reported failure.
 ENI_SWEEP_WAIT_SECONDS = teardown_sweeps.DEFAULT_ENI_WAIT_SECONDS
 
 #: KMS key states in which deletion is already under way: a key in one of them

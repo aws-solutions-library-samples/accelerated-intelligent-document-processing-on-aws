@@ -59,12 +59,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 import boto3
 import yaml
 
-from idp_common.cfn import custom_resource, host_functions
+from idp_common.cfn import custom_resource, host_functions, registration
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -210,7 +210,9 @@ def _invoke_resolver(
     return json.loads(body) if body else {}
 
 
-def _register(ui_bundle_path: str, stack_id: str) -> None:
+def _register(
+    ui_bundle_path: str, stack_id: str, host_values: Optional[List[str]] = None
+) -> None:
     caller = boto3.client("sts").get_caller_identity()
     region = os.environ.get("AWS_REGION", "us-east-1")
     _invoke_resolver(
@@ -229,6 +231,15 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
                 "uiBundlePath": ui_bundle_path,
                 "featureApiEndpoint": _FEATURE_API_ENDPOINT or None,
                 "installedBy": caller.get("Arn", "unknown"),
+                **({"hostValues": host_values} if host_values else {}),
+                # The published artifact this stack was installed from, which
+                # an installer re-applies after a host update changes a value.
+                "artifact": registration.artifact(
+                    stack_id=stack_id,
+                    bucket=_FEATURE_BUCKET,
+                    prefix=_FEATURE_ARTIFACT_PREFIX,
+                    version=_FEATURE_VERSION,
+                ),
             }
         },
     )
@@ -406,7 +417,9 @@ def _install(request: custom_resource.Request) -> custom_resource.Created:
     """Copy the bundle and register the feature, every time. A Create while the
     feature's own stack is being updated means it was installed before: adopted."""
     bundle_path = _bundle_ui()
-    _register(bundle_path, request.stack_id)
+    _register(
+        bundle_path, request.stack_id, registration.host_values(request.properties)
+    )
     # The hook travels inside the preset (see _apply_config_preset), so
     # re-applying the preset is what re-registers it on every Create.
     _apply_config_preset()
@@ -421,7 +434,9 @@ def _install(request: custom_resource.Request) -> custom_resource.Created:
 
 def _reinstall(request: custom_resource.Request) -> custom_resource.Updated:
     bundle_path = _bundle_ui()
-    _register(bundle_path, request.stack_id)
+    _register(
+        bundle_path, request.stack_id, registration.host_values(request.properties)
+    )
     # The hook travels inside the preset (see _apply_config_preset), so
     # re-applying the preset is what re-registers it on every Create.
     _apply_config_preset()

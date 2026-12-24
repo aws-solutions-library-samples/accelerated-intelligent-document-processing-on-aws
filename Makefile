@@ -825,8 +825,8 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # and a probe a template rule must refuse. That evaluates what validate leaves
 # unknown: count/for_each, parameter-keyed lookups, variable validations and the
 # template's rules (rules.tf). A real `terraform plan` cannot run offline, because
-# the module's aws_caller_identity and aws_secretsmanager_random_password data
-# sources call AWS even with -refresh=false and every skip_* provider setting; a
+# the module's aws_caller_identity data source calls AWS
+# even with -refresh=false and every skip_* provider setting; a
 # mock plan does not run the real provider's own plan logic. OpenTofu is not
 # planned because its mocks fill computed attributes with random strings at plan
 # time, which the provider's validators reject. Nothing it runs reaches AWS, so
@@ -879,7 +879,7 @@ terraform-check: ## Translate template.yaml to Terraform offline, init + validat
 # binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
-	tests/test_forget_old.py
+	tests/test_forget_old.py tests/test_aws_mappers_storage.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
     scripts/tests/test_terraform_stale_dependency_cycle.py \
     scripts/tests/test_terraform_plan_check.py
@@ -1136,6 +1136,7 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/job_tracker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/section_vector_sweep && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
 	@# calls it now): the bounded scan wait (#1336) and
@@ -1339,8 +1340,10 @@ test-circuit-breaker: ## Run only circuit breaker tests
 # included) and build the jar, the same `mvn -B -q package` the workflows stack's
 # CodeBuild project runs during deployment. A failure here is a stack that rolls
 # back on create or update with EnableWorkflows=true, so both CIs run it on every
-# change, including Dependabot's Maven bumps. CI runs it in a JDK 21 Maven image;
-# without `mvn` on the PATH it falls back to the container form in
+# change, including Dependabot's Maven bumps. GitLab runs it in a JDK 21 Maven
+# image; GitHub runs it on the runner with Corretto 21 from actions/setup-java and
+# the runner's Maven, and checks for `mvn` first rather than reach the fallback
+# (#2939). Without `mvn` on the PATH it falls back to the container form in
 # nested/workflows/Makefile, which needs Docker. DMN_ENGINE_MAVEN_REPO points Maven
 # at a cached local repository (CI sets it).
 DMN_ENGINE_MAVEN_REPO ?=
@@ -1819,16 +1822,26 @@ endif
 # DEPLOY_ROLE_ARN (default: the role of your own session, which must trust itself)
 # with a session policy that denies cloudformation:*, after a probe proves the
 # deny bites; then re-plans under the same deny (must be empty), checks no label
-# stack exists, processes samples/lending_package.pdf, and fails if CloudTrail
-# recorded any CloudFormation or Cloud Control call by the deploy session or the
-# deployment's roles. A role-chained session lasts one hour, so the apply must
-# finish inside it. Needs cloudtrail:LookupEvents. Budget about an hour and three
-# quarters. STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
+# stack exists, processes samples/lending_package.pdf, installs, re-plans,
+# updates and uninstalls the sample extension with idp-feature-cli deploy
+# --terraform under the same deny, installs and uninstalls it with the extension
+# Terraform runner through the web UI's API, and fails if CloudTrail recorded any
+# CloudFormation or Cloud Control call by those sessions, the runner's roles or
+# the deployment's roles. A role-chained session lasts one hour, so the apply must
+# finish inside it. Needs cloudtrail:LookupEvents, a deploy role that may create
+# ECS clusters and task definitions, and a default VPC. Budget about two hours.
+# STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
+# A MODULE_URL naming the headless module (idp-terraform-headless-<version>.zip,
+# which every release publishes) tests that module the same way, without the
+# extension and runner phases: the headless module has no web UI, Cognito or
+# feature platform. That run is the headless module's apply test.
 #   make stacktest-terraform-no-cloudformation \
 #       MODULE_URL=https://.../idp-terraform-<version>.zip [STACK_NAME=nocfn1]
+#   make stacktest-terraform-no-cloudformation \
+#       MODULE_URL=https://.../idp-terraform-headless-<version>.zip
 _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
@@ -1841,11 +1854,48 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module (standard or headless) with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner (standard only), check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_no_cloudformation_test.py $(_TFNOCFN_ARGS)
+
+# The CloudFormation in-place upgrade with an extension installed: deploys the
+# newest published release's version-pinned idp-main_<version>.yaml (or
+# FROM_VERSION's), installs that release's published docs-by-status extension,
+# processes one document, creates an Admin and saves a profile, then checks that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension and rolls back, updates the
+# extension and then the main stack to TO_TEMPLATE_URL (the idp-main.yaml
+# `idp-cli publish` prints; the extension template beside it is used), runs the
+# integration suite's Step 3, and verifies the extension, the seed, the upgrade
+# shim and both neutralisers before deleting both stacks. ROLE_ARN and
+# PERMISSIONS_BOUNDARY_ARN are a CloudFormation service role and the boundary it
+# requires, for every stack. Budget about an hour and a half. Tears down
+# on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1 continues a stopped
+# or failed run from WORK_DIR. See docs/testing.md and
+# .claude/skills/release-validation/SKILL.md (tier N).
+#   make stacktest-cfn-upgrade STACK_NAME=cfnup1 \
+#       TO_TEMPLATE_URL=https://s3.<region>.amazonaws.com/<bucket>/<prefix>/idp-main.yaml
+_CFNUP_ARGS = --stack-name $(STACK_NAME) --to-template-url $(TO_TEMPLATE_URL) \
+	$(if $(FROM_VERSION),--from-version $(FROM_VERSION),) \
+	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	$(if $(REGION),--region $(REGION),) \
+	$(if $(WORK_DIR),--work-dir $(WORK_DIR),) \
+	$(if $(ROLE_ARN),--role-arn $(ROLE_ARN),) \
+	$(if $(PERMISSIONS_BOUNDARY_ARN),--permissions-boundary-arn $(PERMISSIONS_BOUNDARY_ARN),) \
+	$(if $(EXPECTED_ACCOUNT),--expected-account $(EXPECTED_ACCOUNT),) \
+	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
+
+stacktest-cfn-upgrade: ## Upgrade a live CloudFormation stack of the newest release, with an extension installed, to a build in the documented order, verify nothing was lost, tear it down (STACK_NAME= TO_TEMPLATE_URL= [FROM_VERSION=] [ROLE_ARN=])
+ifndef TO_TEMPLATE_URL
+	$(error TO_TEMPLATE_URL is not set: the idp-main.yaml to upgrade TO, which `idp-cli publish` prints. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/cfn_upgrade_test.py $(_CFNUP_ARGS)
 
 ##@ UI Development
 
@@ -2198,6 +2248,25 @@ PREMERGE_ARGS ?=
 premerge: ## Run the full CI gate set (SHARED_GATES) locally, before merging
 	@python3 scripts/premerge.py $(PREMERGE_ARGS)
 
+# The same gates, or one target, on the remote gate runner (a CodeBuild project in
+# a development account) instead of this machine: the working tree is uploaded, the
+# log streams here, result files land in test-reports/remote/<run id>/, and the exit
+# code is the gate's. A developer tool, not a CI gate. Configure once with
+# `python3 scripts/remote_gate.py configure --account <id> --region <region>`; see
+# scripts/sdlc/docs/REMOTE_GATE_RUNNER.md. REMOTE_GATE_ARGS passes client options
+# (--compute-type, --timeout-minutes, --env KEY=VALUE).
+REMOTE_GATE_ARGS ?=
+.PHONY: premerge-remote remote-gate
+premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
+
+# TARGET reaches the client through the environment rather than the command line,
+# so a value holding quotes (COVERAGE_ARGS='--only scripts') arrives intact.
+remote-gate: export REMOTE_GATE_TARGET = $(TARGET)
+remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
+	@test -n "$$REMOTE_GATE_TARGET" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS)
+
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."
 	@git add . && \
@@ -2428,7 +2497,9 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 # edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
 # one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
 # every edge. The -plan form runs no model and needs no credential; the other
-# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI, and spends
+# on them up to the script's dollar cap: 12 USD by default, 500 USD with SCOPE=all
+# (pass EXTRA_ARGS="--max-usd N" or "--full-max-usd N" to lower it).
 .PHONY: ai-edge-sweep ai-edge-sweep-plan
 
 ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
@@ -2530,18 +2601,19 @@ ai-ux-test-stories-report: ## Write report.html, a story run as one page to open
 
 # The screen review of the translated web UI (scripts/sdlc/ai_ux_translation_review.py)
 # in the Docker runner (scripts/ux_runner/run_in_docker.py translation): fr-CA, then the
-# pseudo-locale en-XA, each in its own confined browser, with a model that may only
+# pseudo-locale en-XA, and ko when LOCALE=ko names it, each in its own confined browser, with a model that may only
 # look (no click, no typing) under a spending cap (MAX_USD, default 40). STACK names
 # the stack; the UI is its web URL, or WEB_URL=, or BUILD_DIR=, and must hold the
 # locales (src/ui/src/i18n/README.md, "Reviewing translated screens"). GLOSSARY is the
-# fr-CA CSV (default src/ui/src/i18n/glossary.fr-CA.csv); LOCALE= reviews one locale.
+# one translated locale's CSV (default src/ui/src/i18n/glossary.fr-CA.csv; the others are read
+# from glossary.<locale>.csv beside it); LOCALE= reviews one locale.
 # BUILD_DIR and GLOSSARY reach the recipe through the environment, so a path with a
 # space arrives whole. Writes test-reports/ux-translation-review/<time>-review/ and
 # posts nothing. Needs host AWS credentials, UX_TEST_PERSONAS and
 # UX_TEST_AWS_ACCOUNT_ID, as ai-ux-test-local.
 .PHONY: ai-ux-translation-review
 
-ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
+ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale (LOCALE=ko for Korean) in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
 	@$(if $(STACK),,$(error set STACK=<stack name>, e.g. make ai-ux-translation-review STACK=idp-fr-test))
 	@$(PYTHON) scripts/ux_runner/run_in_docker.py translation --stack $(STACK) \
 		$(if $(WEB_URL),--web-url $(WEB_URL)) $(if $(BUILD_DIR),--build-dir "$$BUILD_DIR") \
@@ -2680,6 +2752,41 @@ seller-entitlement-service-activations: ## Show which buyer accounts activated /
 
 
 ##@ Benchmarking
+
+.PHONY: guidance-benchmarks
+# Re-measure the Benchmarks by Problem Set pages (docs/benchmark-guidance/) on a
+# deployed stack: every measured benchmark of benchmarks/matrices/guidance_ablations.yaml
+# (or GUIDANCE_ONLY, comma-separated IDs and page slugs) is run again on the release,
+# its results collected, the pages rendered, and a report printed of each Finding
+# against its re-measured results. The report informs the release validation report;
+# it is not a gate. Live Bedrock and Textract spend: estimate it first (see the
+# run-benchmarks skill).
+#
+# Usage:
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027"
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027" GUIDANCE_ONLY=EX-02,digitization
+#   Without GUIDANCE_CONFIRM=1 it prints the estimated spend per benchmark, from the
+#   committed results, and runs nothing; with it, it prints the estimate and runs.
+#   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs);
+#   a benchmark whose registry entry sets `concurrency: 1` (TU-06) runs alone afterwards.
+guidance-benchmarks: ## Re-measure the Benchmarks by Problem Set pages on a stack (Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY" [GUIDANCE_ONLY=...])
+ifndef STACK
+	$(error STACK is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef REGION
+	$(error REGION is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef RELEASE
+	$(error RELEASE is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef MEASURED
+	$(error MEASURED is not set, for example MEASURED="January 2027")
+endif
+	$(PYTHON) benchmarks/harness/guidance_release.py run --stack "$(STACK)" --region "$(REGION)" \
+		--release "$(RELEASE)" --measured "$(MEASURED)" --checkout "$(CURDIR)" \
+		$(if $(GUIDANCE_ONLY),--only "$(GUIDANCE_ONLY)") \
+		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL)) \
+		$(if $(filter 1 yes true,$(GUIDANCE_CONFIRM)),--confirm-spend)
 
 .PHONY: benchmark-release
 # The release-cycle benchmark is skill-driven (it needs judgment: cross-version config

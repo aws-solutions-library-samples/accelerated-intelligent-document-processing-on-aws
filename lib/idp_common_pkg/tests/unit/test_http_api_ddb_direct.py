@@ -211,6 +211,10 @@ def test_list_documents_invalid_hour(ddb_env):
 # (mod._DISPATCH[...]) to bypass the RBAC gate, exactly as the backend would
 # mutate the table, then assert the user-facing read ops.
 def _seed_discovery(mod, args):
+    # The row exists before any status write, as the upload resolvers create it.
+    table = mod._discovery_table()
+    if "Item" not in table.get_item(Key={"jobId": args["jobId"]}):
+        table.put_item(Item={"jobId": args["jobId"]})
     return mod._DISPATCH["updateDiscoveryJobStatus"]({"arguments": args})
 
 
@@ -263,10 +267,96 @@ def test_discovery_invalid_status_raises(ddb_env):
 
 def test_discovery_delete(ddb_env):
     mod, _ = ddb_env
-    _seed_discovery(mod, {"jobId": "j4", "status": "QUEUED"})
+    _seed_discovery(mod, {"jobId": "j4", "status": "COMPLETED"})
     assert mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j4"})) is True
     out = mod.dispatch("listDiscoveryJobs", _ev({}))
     assert out["DiscoveryJobs"] == []
+
+
+@pytest.mark.parametrize("status", ["QUEUED", "PENDING", "EMBEDDING", "ANALYZING"])
+def test_a_running_discovery_job_is_not_deleted(ddb_env, status):
+    mod, ddb = ddb_env
+    _seed_discovery(mod, {"jobId": "j5", "status": status})
+    with pytest.raises(ValueError) as excinfo:
+        mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j5"}))
+    assert str(excinfo.value) == mod.DISCOVERY_JOB_RUNNING_REFUSAL
+    item = ddb.Table("DiscoveryTable").get_item(Key={"jobId": "j5"})["Item"]
+    assert item["status"] == status
+
+
+def test_a_job_with_no_status_write_for_an_hour_can_be_deleted(ddb_env):
+    mod, ddb = ddb_env
+    ddb.Table("DiscoveryTable").put_item(
+        Item={
+            "jobId": "j6",
+            "status": "ANALYZING",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
+        }
+    )
+    assert mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j6"})) is True
+    assert "Item" not in ddb.Table("DiscoveryTable").get_item(Key={"jobId": "j6"})
+
+
+class _RowChangesBeforeDelete:
+    """A discovery table whose row changes between the read and the delete.
+
+    ``change`` runs on the real table just before the conditional delete, which is
+    the window two concurrent deletes (or a TTL expiry, or a restarted job) share.
+    """
+
+    def __init__(self, table, change):
+        self._table = table
+        self._change = change
+
+    def get_item(self, **kwargs):
+        return self._table.get_item(**kwargs)
+
+    def delete_item(self, **kwargs):
+        self._change(self._table)
+        return self._table.delete_item(**kwargs)
+
+
+def test_a_job_deleted_by_someone_else_in_between_reports_success(ddb_env, monkeypatch):
+    mod, ddb = ddb_env
+    _seed_discovery(mod, {"jobId": "j8", "status": "COMPLETED"})
+    table = ddb.Table("DiscoveryTable")
+    racing = _RowChangesBeforeDelete(
+        table, lambda t: t.delete_item(Key={"jobId": "j8"})
+    )
+    monkeypatch.setattr(mod, "_discovery_table", lambda: racing)
+    assert mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j8"})) is True
+    assert "Item" not in table.get_item(Key={"jobId": "j8"})
+
+
+def test_a_job_that_starts_again_in_between_is_still_refused(ddb_env, monkeypatch):
+    mod, ddb = ddb_env
+    _seed_discovery(mod, {"jobId": "j9", "status": "COMPLETED"})
+    table = ddb.Table("DiscoveryTable")
+
+    def restart(t):
+        t.update_item(
+            Key={"jobId": "j9"},
+            UpdateExpression="SET #s = :s",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":s": "ANALYZING"},
+        )
+
+    monkeypatch.setattr(
+        mod, "_discovery_table", lambda: _RowChangesBeforeDelete(table, restart)
+    )
+    with pytest.raises(ValueError) as excinfo:
+        mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j9"}))
+    assert str(excinfo.value) == mod.DISCOVERY_JOB_RUNNING_REFUSAL
+    assert table.get_item(Key={"jobId": "j9"})["Item"]["status"] == "ANALYZING"
+
+
+def test_a_status_write_after_delete_does_not_recreate_the_row(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery(mod, {"jobId": "j7", "status": "COMPLETED"})
+    assert mod.dispatch("deleteDiscoveryJob", _ev({"jobId": "j7"})) is True
+    args = {"jobId": "j7", "status": "COMPLETED"}
+    assert mod._DISPATCH["updateDiscoveryJobStatus"]({"arguments": args}) is None
+    assert "Item" not in ddb.Table("DiscoveryTable").get_item(Key={"jobId": "j7"})
 
 
 def _seed_discovery_rows(ddb):

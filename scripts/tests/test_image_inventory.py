@@ -786,6 +786,126 @@ def test_an_unreadable_container_resource_is_refused(
         image_inventory.build_inventory(tmp_path, [_FEATURE])
 
 
+_TASK = """\
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      IdpImage: {source: src/lambda/other, recipe: python-terraform}
+    Properties:
+      ContainerDefinitions:
+        - Name: sidecar
+          Image: public.ecr.aws/example/sidecar:1
+        - Name: runner
+          Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"
+"""
+
+
+def test_a_task_definition_container_is_an_image_user(tmp_path: Path) -> None:
+    """The built container may sit at any index; another container's image is not
+    the build's and is ignored."""
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, _SYNTHETIC + _TASK)
+    inventory = image_inventory.build_inventory(
+        tmp_path, [image_inventory.ROOT_TEMPLATE]
+    )
+    (runner,) = [i for i in inventory.images if i.key == "runner"]
+    assert (runner.scope, runner.recipe, runner.source, runner.users) == (
+        "root",
+        "python-terraform",
+        "src/lambda/other",
+        (f"{image_inventory.ROOT_TEMPLATE}#Task",),
+    )
+    (task,) = [c for c in inventory.containers if c.logical_id == "Task"]
+    assert (task.resource_type, task.image_form, task.image_repository) == (
+        "AWS::ECS::TaskDefinition",
+        "digest",
+        "ImageRepositoryUri",
+    )
+
+
+def test_a_task_definition_with_no_built_image_is_not_read(tmp_path: Path) -> None:
+    """No Metadata.IdpImage and no token: a task definition the build does not
+    touch, whatever its Image says."""
+    text = _SYNTHETIC + _TASK.replace(
+        "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+        "",
+    ).replace('!Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"', "busybox:1")
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, text)
+    inventory = image_inventory.build_inventory(
+        tmp_path, [image_inventory.ROOT_TEMPLATE]
+    )
+    assert "Task" not in {c.logical_id for c in inventory.containers}
+
+
+_TASK_RUNNER_IMAGE = 'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            "Image: public.ecr.aws/example/sidecar:1",
+            'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:other>"',
+            r"exactly one container definition.*2 do \(ContainerDefinitions \[0, 1\]\)",
+        ),
+        (_TASK_RUNNER_IMAGE, "Image: busybox:1", "exactly one container.*0 do"),
+        (
+            _TASK_RUNNER_IMAGE,
+            'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>-x"',
+            r"ContainerDefinitions\[1\]\.Image must be exactly",
+        ),
+        (
+            "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+            "",
+            "no Metadata.IdpImage",
+        ),
+        (
+            "IdpImage: {source: src/lambda/other, recipe: python-terraform}",
+            "IdpImage: {source: no/such/dir, recipe: python-terraform}",
+            "does not exist",
+        ),
+        (
+            "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>",
+            "${Other.RepositoryUri}@<IMAGE_DIGEST:runner>",
+            "pulls from",
+        ),
+        (
+            "      ContainerDefinitions:\n",
+            "      ContainerDefinitions: !If [C, [], []]\n      Unused:\n",
+            "must be a list",
+        ),
+    ],
+    ids=[
+        "two-tokens",
+        "no-token",
+        "not-digest-form",
+        "no-metadata",
+        "missing-source",
+        "other-repository",
+        "not-a-list",
+    ],
+)
+def test_an_unreadable_task_definition_is_refused(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    text = _SYNTHETIC + _TASK
+    assert old in text
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, text.replace(old, new, 1))
+    with pytest.raises(image_inventory.InventoryError, match=expected):
+        image_inventory.build_inventory(tmp_path, [image_inventory.ROOT_TEMPLATE])
+
+
+def test_the_publisher_stamps_a_token_inside_a_container_definition() -> None:
+    """The stamp is textual over the template, so a token in a nested list of
+    container definitions is replaced like one in a function's ImageUri."""
+    from idp_sdk._core.image_publish import stamp_image_digests, unresolved_tokens
+
+    digest = "sha256:" + "ab" * 32
+    stamped, used = stamp_image_digests(_TASK, {"runner": digest})
+    assert used == {"runner"}
+    assert f"${{ImageRepositoryUri}}@{digest}" in stamped
+    assert unresolved_tokens(stamped) == []
+
+
 _TOKEN = re.compile(r"<IMAGE_DIGEST:([a-z0-9][a-z0-9._-]*)>")
 
 
@@ -957,3 +1077,123 @@ def test_a_source_outside_the_checkout_is_refused(tmp_path: Path) -> None:
     _write(checkout, "template.yaml", text)
     with pytest.raises(image_inventory.InventoryError, match="inside the checkout"):
         image_inventory.build_inventory(checkout, ["template.yaml"])
+
+
+# --------------------------------------------------------------------------- #
+# An extension project outside the checkout
+# --------------------------------------------------------------------------- #
+
+
+def test_root_templates_says_an_out_of_tree_template_yaml_is_not_the_main_stack(
+    tmp_path: Path,
+) -> None:
+    """An out-of-tree project is read with its own directory as the root, where its
+    template.yaml would otherwise be taken for the main stack's."""
+    project = tmp_path / "my-ext"
+    _write(
+        project, "template.yaml", _feature_text("ImageRepository", "ImageRepository")
+    )
+    with pytest.raises(image_inventory.InventoryError, match="the root stack"):
+        image_inventory.build_inventory(project, ["template.yaml"])
+    images = image_inventory.build_inventory(
+        project, ["template.yaml"], root_templates=()
+    ).images
+    assert {i.scope for i in images if i.form == "digest"} == {"template.yaml"}
+
+
+def test_a_checkout_source_resolves_against_the_platform_root_only(
+    tmp_path: Path,
+) -> None:
+    checkout, project = tmp_path / "checkout", tmp_path / "my-ext"
+    (checkout / "src" / "lambda" / "shared").mkdir(parents=True)
+    text = _feature_text("ImageRepository", "ImageRepository").replace(
+        "source: src/lambda/a",
+        "source: '${IDP_PLATFORM_CHECKOUT}/src/lambda/shared'",
+    )
+    _write(project, "template.yaml", text)
+    inventory = image_inventory.build_inventory(
+        project, ["template.yaml"], root_templates=(), platform_root=checkout
+    )
+    assert "${IDP_PLATFORM_CHECKOUT}/src/lambda/shared" in {
+        i.source for i in inventory.images
+    }
+    # Without a platform root the same spelling names nothing.
+    with pytest.raises(image_inventory.InventoryError, match="does not exist"):
+        image_inventory.build_inventory(project, ["template.yaml"], root_templates=())
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["${IDP_PLATFORM_CHECKOUT}/src/lambda/gone", "${IDP_PLATFORM_CHECKOUT}/../out"],
+)
+def test_a_checkout_source_that_is_missing_or_leaves_the_checkout_is_refused(
+    tmp_path: Path, source: str
+) -> None:
+    checkout, project = tmp_path / "checkout", tmp_path / "my-ext"
+    checkout.mkdir()
+    (tmp_path / "out").mkdir()
+    text = _feature_text("ImageRepository", "ImageRepository").replace(
+        "source: src/lambda/a", f"source: '{source}'"
+    )
+    _write(project, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="does not exist"):
+        image_inventory.build_inventory(
+            project, ["template.yaml"], root_templates=(), platform_root=checkout
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Metadata.IdpImage.addFiles (python recipes)
+# --------------------------------------------------------------------------- #
+
+_ADDED = "addFiles: [{to: /opt/trust/t.json, context: trust/t.json}]"
+
+
+def _with_added(text: str, added: str, which: int = 2) -> str:
+    return text.replace(
+        "IdpImage: {source: src/lambda/a, recipe: python}",
+        f"IdpImage: {{source: src/lambda/a, recipe: python, {added}}}",
+        which,
+    )
+
+
+def test_added_files_are_read_in_order_and_kept_with_the_image(tmp_path: Path) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, _ADDED))
+    inventory = image_inventory.build_inventory(tmp_path, ["template.yaml"])
+    (image,) = [i for i in inventory.images if i.key == "a" and i.form == "digest"]
+    assert image.add_files == (("/opt/trust/t.json", "trust/t.json"),)
+
+
+def test_users_of_one_image_must_agree_on_its_added_files(tmp_path: Path) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, _ADDED, which=1))
+    with pytest.raises(image_inventory.InventoryError, match="disagree"):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+@pytest.mark.parametrize(
+    "added, message",
+    [
+        ("addFiles: {to: /x, context: y}", "is not a list"),
+        ("addFiles: [{to: relative, context: y}]", "absolute path"),
+        ("addFiles: [{to: /a/../b, context: y}]", "absolute path"),
+        ("addFiles: [{to: /x, context: y, extra: 1}]", "absolute path"),
+        ("addFiles: [{to: /x, context: a}, {to: /x, context: b}]", "two entries at /x"),
+    ],
+)
+def test_a_malformed_added_files_list_is_refused(
+    tmp_path: Path, added: str, message: str
+) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, added))
+    with pytest.raises(image_inventory.InventoryError, match=message):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+def test_a_dockerfile_image_lists_its_added_files_in_its_image_json(
+    tmp_path: Path,
+) -> None:
+    text = _with_added(_SYNTHETIC, _ADDED).replace(
+        "recipe: python, addFiles", "recipe: dockerfile, addFiles"
+    )
+    _write(tmp_path, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="image.json"):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])

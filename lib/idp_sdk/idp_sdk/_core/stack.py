@@ -20,6 +20,16 @@ import boto3
 
 from .s3_security import apply_enforce_ssl_only
 
+#: Retained roles that deleting the deployment removes, by the logical id in the
+#: main template of the nested stack that holds them. They carry ``DeletionPolicy:
+#: Retain`` for an update that removes their stack (#315) and ``Metadata:
+#: IdpDeleteWithDeployment: true``; ``scripts/tests/test_deleted_with_deployment.py``
+#: ties this map to those templates, and the Terraform translator reads the same
+#: key (``idp_tf.translate.DELETE_WITH_DEPLOYMENT``) to destroy them.
+DELETED_WITH_DEPLOYMENT: Dict[str, tuple] = {
+    "DOCUMENTKB": ("DataSourceSchedulerRole", "StartIngestionJobFunctionRole"),
+}
+
 logger = logging.getLogger(__name__)
 
 
@@ -126,6 +136,11 @@ class StackDeployer:
         """
         self.region = region
         self.cfn = boto3.client("cloudformation", region_name=region)
+        #: Retained roles a cleanup by this deployer deleted
+        #: (``_delete_own_retained_roles``). Accumulated: a delete with ``wait`` runs
+        #: the cleanup, and ``cleanup_retained_resources`` runs it again, when the
+        #: roles are already gone.
+        self._deleted_retained_roles: set = set()
 
     def deploy_stack(
         self,
@@ -1070,6 +1085,41 @@ class StackDeployer:
         if empty_buckets and bucket_info:
             self._empty_buckets(bucket_info)
 
+        # CloudFormation cannot delete a running Glue crawler, and the stack's
+        # crawler runs daily, so stop any that is running first (#2774). Never
+        # raises; what it could not do is logged and the delete goes ahead.
+        from idp_sdk._core.glue_crawlers import stop_stack_crawlers
+
+        stop_stack_crawlers(
+            self.cfn, boto3.client("glue", region_name=self.region), stack_name
+        )
+
+        # Bedrock cannot delete a knowledge base data source while an ingestion
+        # job runs, and the stack's schedule starts one every 30 minutes, so the
+        # schedules are disabled and running jobs stopped first. Never raises.
+        from idp_sdk._core.kb_ingestion import quiesce_stack
+
+        try:
+            scheduler = boto3.client("scheduler", region_name=self.region)
+            agent = boto3.client("bedrock-agent", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - an old botocore; the delete goes ahead
+            logger.warning(f"Knowledge base ingestion not quiesced: {e}")
+        else:
+            quiesce_stack(self.cfn, scheduler, agent, stack_name)
+
+        # The Textract Insights projects the stack's blueprint syncs created are
+        # recorded in its configuration table, which answers only while the stack
+        # stands, so they are read now and deleted once the stack is gone (#2978).
+        from idp_sdk._core import textract_insights_cleanup as ti_cleanup
+
+        ti_projects, ti_findings = ti_cleanup.read_owned_projects(
+            self.cfn,
+            lambda: boto3.client("dynamodb", region_name=self.region),
+            stack_name,
+        )
+        for finding in ti_findings:
+            logger.warning(finding)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
@@ -1093,6 +1143,44 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+
+                if ti_projects and result.get("status") == "DELETE_COMPLETE":
+                    try:
+                        # The client the blueprint sync uses: adaptive retries for
+                        # these tightly rate-limited operations, and a clear error
+                        # from a botocore that lacks them.
+                        from idp_common.blueprints.textract_insights import (
+                            textract_client,
+                        )
+
+                        textract = textract_client(region=self.region)
+                    except Exception as e:  # noqa: BLE001 - the stack is deleted
+                        logger.warning(
+                            f"Textract Insights cleanup skipped ({e}), so the "
+                            f"{len(ti_projects)} project(s) of {stack_name} and "
+                            "their blueprints are left in place: "
+                            + ", ".join(p.name for p in ti_projects)
+                        )
+                    else:
+                        ti_cleanup.delete_owned_projects(
+                            textract, stack_name, ti_projects
+                        )
+                elif ti_projects:
+                    # A failed delete may already have removed the table that
+                    # records them, so name them now or the record is lost.
+                    logger.warning(
+                        f"The delete ended {result.get('status')}, so the "
+                        f"{len(ti_projects)} Amazon Textract Insights project(s) of "
+                        f"{stack_name} and their blueprints are left in place: "
+                        + ", ".join(p.name for p in ti_projects)
+                    )
+            elif ti_projects:
+                logger.warning(
+                    f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
+                    f"Textract Insights project(s) of {stack_name} and their "
+                    "blueprints are left in place: "
+                    + ", ".join(p.name for p in ti_projects)
+                )
 
             return result
 
@@ -1763,6 +1851,15 @@ class StackDeployer:
 
         # Always clean up additional stack-specific resources
         self._cleanup_additional_resources(stack_identifier)
+        # A retained role that cleanup deleted is not left over (#2964).
+        retained["other"] = [
+            r
+            for r in retained["other"]
+            if not (
+                r.get("type") == "AWS::IAM::Role"
+                and r.get("physical_id") in self._deleted_retained_roles
+            )
+        ]
 
         # Extract stack name from identifier (handle both stack name and stack ARN/ID)
         # Stack ARN format: arn:aws:cloudformation:region:account:stack/stack-name/guid
@@ -2099,6 +2196,62 @@ class StackDeployer:
                     f"Failed to clean up CloudFront distribution {distribution_id}: {e}"
                 )
 
+    def _delete_own_retained_roles(self, stack_identifier: str) -> List[str]:
+        """Delete the retained roles a deleted deployment no longer needs.
+
+        The roles in :data:`DELETED_WITH_DEPLOYMENT` carry ``DeletionPolicy:
+        Retain`` so that an update which removes their nested stack does not fail
+        for a deployer that may not call ``iam:DeleteRole`` (#315), so
+        CloudFormation skips them on every delete as well. Once the deployment is
+        gone nothing assumes them (#2964). Ownership is read from the deleted
+        stacks' own resource lists, by logical id and the ``DELETE_SKIPPED``
+        status, never from a role name, and a role is deleted only when
+        CloudFormation recorded it so. A refusal is logged and the delete still
+        succeeds: the deployment itself is gone either way.
+
+        Returns:
+            The names of the roles deleted.
+        """
+        deleted: List[str] = []
+        try:
+            nested = {
+                r.get("LogicalResourceId"): r.get("PhysicalResourceId")
+                for page in self.cfn.get_paginator("list_stack_resources").paginate(
+                    StackName=stack_identifier
+                )
+                for r in page.get("StackResourceSummaries", [])
+                if r.get("ResourceType") == "AWS::CloudFormation::Stack"
+            }
+        except Exception as e:
+            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
+            return deleted
+        iam = boto3.client("iam", region_name=self.region)
+        for stack_logical_id, role_logical_ids in DELETED_WITH_DEPLOYMENT.items():
+            nested_id = nested.get(stack_logical_id)
+            if not nested_id:
+                continue
+            try:
+                roles = [
+                    r.get("PhysicalResourceId")
+                    for page in self.cfn.get_paginator("list_stack_resources").paginate(
+                        StackName=nested_id
+                    )
+                    for r in page.get("StackResourceSummaries", [])
+                    if r.get("LogicalResourceId") in role_logical_ids
+                    and r.get("ResourceType") == "AWS::IAM::Role"
+                    and r.get("ResourceStatus") == "DELETE_SKIPPED"
+                    and r.get("PhysicalResourceId")
+                ]
+            except Exception as e:
+                logger.warning(
+                    f"Could not list the resources of {stack_logical_id}: {e}"
+                )
+                continue
+            for role in roles:
+                if _delete_role(iam, role):
+                    deleted.append(role)
+        return deleted
+
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.
 
@@ -2294,6 +2447,15 @@ class StackDeployer:
                     f"Failed to delete stack-specific resource policies: {e}"
                 )
 
+            # The retained roles a delete of the whole deployment no longer
+            # keeps (#2964).
+            try:
+                self._deleted_retained_roles.update(
+                    self._delete_own_retained_roles(stack_identifier)
+                )
+            except Exception as e:
+                logger.warning(f"Failed to delete retained roles: {e}")
+
             # Clean up this stack's CloudFront distributions -- and only this
             # stack's. See _disable_or_delete_own_distributions for why the
             # account-wide comment match that used to live here was removed.
@@ -2386,6 +2548,48 @@ class StackDeployer:
 
         except Exception as e:
             logger.warning(f"Additional resource cleanup failed: {e}")
+
+
+def _delete_role(iam, role_name: str) -> bool:
+    """Delete an IAM role and what attaches to it; True when it was deleted.
+
+    A role that is already gone is not deleted again (False, nothing logged above
+    debug). Any refusal is logged with the role's name and is False.
+    """
+    try:
+        for page in iam.get_paginator("list_attached_role_policies").paginate(
+            RoleName=role_name
+        ):
+            for policy in page.get("AttachedPolicies", []):
+                iam.detach_role_policy(
+                    RoleName=role_name, PolicyArn=policy["PolicyArn"]
+                )
+        for page in iam.get_paginator("list_role_policies").paginate(
+            RoleName=role_name
+        ):
+            for policy_name in page.get("PolicyNames", []):
+                iam.delete_role_policy(RoleName=role_name, PolicyName=policy_name)
+        for page in iam.get_paginator("list_instance_profiles_for_role").paginate(
+            RoleName=role_name
+        ):
+            for profile in page.get("InstanceProfiles", []):
+                iam.remove_role_from_instance_profile(
+                    InstanceProfileName=profile["InstanceProfileName"],
+                    RoleName=role_name,
+                )
+        iam.delete_role(RoleName=role_name)
+    except Exception as e:
+        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+        if code == "NoSuchEntity":
+            logger.debug(f"Retained role {role_name} is already gone")
+            return False
+        logger.warning(
+            f"Could not delete the retained role {role_name} ({code or e}); delete "
+            "it yourself: nothing uses it once the deployment is deleted"
+        )
+        return False
+    logger.info(f"Deleted retained role: {role_name}")
+    return True
 
 
 def is_local_file_path(path: str) -> bool:
@@ -2574,24 +2778,12 @@ def upload_local_config(
 
             # Auto-detect pattern if not provided
             if not pattern:
-                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
-                # branches on. This used to sniff
-                # `classification.classificationMethod == "bda"` — a THIRD value
-                # that key never legitimately held (its enum was
-                # multimodalPageLevel/textbasedHolistic) and that nothing in the
-                # product wrote. It was removed in config format 0.8 and is
-                # migrated away on read, so a sniff for it now matches nothing.
-                # ⚠️ Read through `flag_is_true`, not plain truthiness: a
-                # YAML, DynamoDB or UI round-trip can deliver this flag as the
-                # string "false", which is truthy, and the wrong answer here
-                # merges a pipeline configuration onto the BDA defaults.
-                from idp_common.config.flags import blueprint_mode_value, flag_is_true
+                # The configuration's processing mode (`use_aws_blueprints`,
+                # formerly `use_bda`) selects the defaults; one reading of it in
+                # idp_common for every caller.
+                from idp_common.config.merge_utils import pattern_for_config
 
-                pattern = (
-                    "pattern-1"
-                    if flag_is_true(blueprint_mode_value(user_config))
-                    else "pattern-2"
-                )
+                pattern = pattern_for_config(user_config)
                 logger.info(f"Auto-detected pattern: {pattern}")
 
             logger.info(f"Merging user config with {pattern} system defaults...")

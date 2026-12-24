@@ -40,6 +40,7 @@ import yaml
 from rich.console import Console
 from rich.markup import escape
 
+from . import host_values
 from .bundle import BundleInfo, validate_bundle
 from .manifest import (
     CommandStep,
@@ -102,6 +103,10 @@ class PublishResult:
     latest_json_url: str
     launch_url: Optional[str] = None
     artifacts: List[Dict[str, Any]] = field(default_factory=list)
+    #: The Terraform module, with ``publish --terraform``: ``{"moduleUrl",
+    #: "sha256", "pointerUrl", "zipKey"}`` (``IDPClient.terraform.
+    #: publish_extension_module``).
+    terraform: Optional[Dict[str, str]] = None
 
 
 class FeaturePublisher:
@@ -234,8 +239,15 @@ class FeaturePublisher:
         register_with_simulator: Optional[str] = None,
         simulator_product_code: Optional[str] = None,
         image_request: Any = None,
+        terraform: bool = False,
     ) -> PublishResult:
         """Validate → build → upload → update latest.json.
+
+        With ``terraform`` the extension is also published as a Terraform module
+        (``idp_feature_sdk.terraform``): its source template is translated first,
+        so an extension the translator cannot express is refused before anything
+        is built or uploaded, and the baked template is translated again and the
+        module uploaded beside the other artifacts before ``latest.json`` moves.
 
         A template whose functions are container images gets them built, uploaded
         and stamped too (:meth:`_prepare_images`); ``image_request`` carries the
@@ -272,6 +284,9 @@ class FeaturePublisher:
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
         self._precheck_template(manifest, images, extension_base, feature_bucket)
+        checkout = (
+            self._precheck_terraform(manifest, image_request) if terraform else None
+        )
         bundle_info = self.build(manifest)
 
         s3 = self._s3_client(region)
@@ -281,6 +296,36 @@ class FeaturePublisher:
         expected_owner = default_bucket_owner(feature_bucket, region)
         if expected_owner:
             bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
+        else:
+            # A bucket the operator named: create it if missing (private and
+            # SSL-only, as a new default bucket is) before the first write,
+            # which is the remote arm64 builder's input staging when an image
+            # needs it (#2885). An existing one is used as it is. The default
+            # bucket was created by the CLI and is owner-checked below.
+            from .pack import ensure_artifacts_bucket
+
+            ensure_artifacts_bucket(
+                region=region,
+                console=self.console,
+                make_public=make_public,
+                bucket=feature_bucket,
+                s3_client=s3,
+            )
+        if make_public:
+            # --public: anonymous read on this extension's prefix and nothing
+            # wider, through the bucket policy; no object ACL, which buckets with
+            # S3's default Object Ownership refuse. Before the first write, so a
+            # bucket that cannot take the grant is refused with nothing uploaded
+            # (#2980).
+            from .pack import grant_public_read_on_prefix
+
+            if expected_owner:
+                # Never write a policy to a default-named bucket not this
+                # account's; the requests carry the owner too.
+                confirm_bucket_owner(s3, feature_bucket, expected_owner)
+            grant_public_read_on_prefix(
+                s3, feature_bucket, extension_base, console=self.console
+            )
 
         # 0. The container images, into the extension's own local layout. The
         #    remote arm64 builder, when an image needs it, stages in this bucket.
@@ -331,9 +376,40 @@ class FeaturePublisher:
             make_public=make_public,
             packaged_template_path=packaged_template,
             images=images,
+            terraform_checkout=checkout,
         )
+        published_module = None
+        if checkout is not None:
+            from idp_sdk import IDPClient
 
-        # 2. Flip latest.json
+            # Through this publish's own client, which carries the bucket's
+            # expected owner.
+            published_module = IDPClient(
+                region=region
+            ).terraform.publish_extension_module(
+                str(self._terraform_module_dir),
+                bucket=feature_bucket,
+                extension_base=extension_base,
+                feature_id=manifest.featureId,
+                version=manifest.version,
+                # The module sits under the extension's prefix, which the
+                # bucket policy already makes readable with --public; an object
+                # ACL would be refused by the bucket.
+                public=False,
+                s3_client=s3,
+            )
+            self.console.log(
+                f"[green]✓[/green] Terraform module {published_module['moduleUrl']} "
+                f"(sha256 {published_module['sha256'][:12]}…)"
+            )
+
+        # 2. Flip latest.json, once a public template is confirmed readable
+        #    anonymously: a grant that does not take effect (account-level Block
+        #    Public Access, say) is refused before customers are pointed at it.
+        if make_public:
+            self._verify_anonymous_read(
+                region, feature_bucket, f"{extension_base}/template.yaml"
+            )
         self._update_latest_json(
             s3=s3,
             bucket=feature_bucket,
@@ -343,16 +419,6 @@ class FeaturePublisher:
             make_public=make_public,
         )
 
-        # 2b. When publishing public, set public-read on EVERY object under the
-        #     extension base. The per-upload ACL (ExtraArgs in _upload) only
-        #     covers the publisher's OWN uploads (template/ui-bundle/manifest);
-        #     the Lambda + LAYER code zips under <version>/sam-objects/ are
-        #     uploaded by `sam package`, which takes no ACL flag — so without
-        #     this pass they stay private and a cross-account deploy fails with
-        #     S3 403 when Lambda fetches the layer/code zip. Mirrors the bundled
-        #     publisher (idp_sdk/_core/publish.py:set_public_acls).
-        if make_public:
-            self._set_public_acls(s3=s3, bucket=feature_bucket, prefix=extension_base)
         self.console.log(
             f"[green]✓[/green] Updated s3://{feature_bucket}/{latest_key} "
             f"→ {manifest.version}"
@@ -392,10 +458,50 @@ class FeaturePublisher:
             latest_json_url=latest_json_url,
             launch_url=launch_url,
             artifacts=artifacts,
+            terraform=published_module,
         )
 
     # ---------------------------------------------------------------------
     # Internal helpers
+    # ---------------------------------------------------------------------
+    @property
+    def _terraform_work(self) -> Path:
+        # Under .aws-sam, which every checkout ignores at any depth.
+        return self.project_dir / ".aws-sam" / "terraform"
+
+    @property
+    def _terraform_module_dir(self) -> Path:
+        return self._terraform_work / "module"
+
+    def _precheck_terraform(
+        self, manifest: FeatureManifest, image_request: Any
+    ) -> Path:
+        """Translate the source template offline, before anything is built or
+        uploaded, so an extension the translator cannot express (an unsupported
+        resource type, a reference outside the host-value pair) is refused with
+        the translator's message naming it. Returns the checkout used."""
+        from . import terraform as tf_module
+
+        # An extension that declares workflowServiceRoles is published like any
+        # other: a Terraform host checks its registration's roles by the
+        # deployment's name instead of by a stack ('Terraform hosts' in
+        # docs/feature-platform-developer-guide.md).
+        request = dict(image_request or {})
+        try:
+            checkout = tf_module.find_checkout(
+                self.project_dir, request.get("platform_checkout")
+            )
+            tf_module.translate(
+                checkout,
+                self.project_dir / manifest.template.path,
+                self._terraform_work / "precheck",
+                offline=True,
+            )
+        except tf_module.ExtensionTerraformError as exc:
+            raise RuntimeError(str(exc)) from None
+        self.console.log("[green]✓[/green] Template translates to a Terraform module")
+        return checkout
+
     # ---------------------------------------------------------------------
     def _prepare_images(
         self, manifest: FeatureManifest, image_request: Any = None
@@ -420,6 +526,8 @@ class FeaturePublisher:
                 mirror_flags=request.get("mirror_flags"),
                 remote_arm64_builder=request.get("remote_arm64_builder"),
                 jobs=request.get("jobs"),
+                platform_checkout=request.get("platform_checkout"),
+                extension_root=request.get("extension_root"),
                 log=lambda line: self.console.log(escape(line), highlight=False),
                 progress=self._print_remote_progress,
                 engine=self.image_engine,
@@ -502,25 +610,33 @@ class FeaturePublisher:
             self._s3 = boto3.client("s3", region_name=region)
         return self._s3
 
-    def _set_public_acls(self, *, s3: Any, bucket: str, prefix: str) -> None:
-        """Set `public-read` on every object under ``prefix`` (the extension
-        base, including the ``sam-objects/`` zips uploaded by ``sam package``).
+    def _anonymous_s3_client(self, region: str) -> Any:
+        """An unsigned S3 client: what a reader with no credentials gets."""
+        from botocore import UNSIGNED
+        from botocore.config import Config
 
-        Required for cross-account public distribution: the deploying account's
-        Lambda/CloudFormation fetches the layer + code zips over plain HTTPS, so
-        they must be world-readable. The per-upload ACL only covers the
-        publisher's own uploads. Mirrors ``set_public_acls`` in the bundled
-        publisher (idp_sdk/_core/publish.py).
+        return boto3.client(
+            "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+        )
+
+    def _verify_anonymous_read(self, region: str, bucket: str, key: str) -> None:
+        """Raise unless ``s3://bucket/key`` answers an unsigned HEAD.
+
+        A ``--public`` publish is for readers in other accounts, so its proof is
+        a request carrying no credentials at all.
         """
-        paginator = s3.get_paginator("list_objects_v2")
-        count = 0
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                s3.put_object_acl(Bucket=bucket, Key=obj["Key"], ACL="public-read")
-                count += 1
+        try:
+            self._anonymous_s3_client(region).head_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            raise RuntimeError(
+                f"--public: s3://{bucket}/{key} is not readable without "
+                f"credentials ({exc}), so latest.json was not moved to this "
+                "version. The bucket policy grant was written; the usual cause is "
+                "account-level S3 Block Public Access (BlockPublicPolicy or "
+                "RestrictPublicBuckets) overriding it."
+            ) from exc
         self.console.log(
-            f"[green]✓[/green] Set public-read on {count} object(s) under "
-            f"s3://{bucket}/{prefix}/"
+            f"[green]✓[/green] s3://{bucket}/{key} is readable without credentials"
         )
 
     def _sam_build_and_package(
@@ -603,13 +719,12 @@ class FeaturePublisher:
         make_public: bool,
         packaged_template_path: Optional[Path] = None,
         images: Any = None,
+        terraform_checkout: Optional[Path] = None,
     ) -> List[Dict[str, Any]]:
         artifacts: List[Dict[str, Any]] = []
 
         def _upload(local_path: Path, key: str, content_type: str) -> None:
             extra: Dict[str, Any] = {"ContentType": content_type}
-            if make_public:
-                extra["ACL"] = "public-read"
             s3.upload_file(
                 str(local_path),
                 bucket,
@@ -712,6 +827,21 @@ class FeaturePublisher:
                     f"[green]✓[/green] Image layout: {escape(result.summary())}"
                 )
             baked_template.write_text(baked_text, encoding="utf-8")
+            if terraform_checkout is not None:
+                # The module is translated from exactly the template published,
+                # before it is uploaded, so a template the translator refuses is
+                # never published without its module.
+                from . import terraform as tf_module
+
+                try:
+                    tf_module.translate(
+                        terraform_checkout,
+                        baked_template,
+                        self._terraform_module_dir,
+                        log=lambda line: self.console.log(escape(line)),
+                    )
+                except tf_module.ExtensionTerraformError as exc:
+                    raise RuntimeError(str(exc)) from None
             # Template is VERSION-FREE: at the extension base, not under <version>/.
             _upload(
                 baked_template,
@@ -729,6 +859,11 @@ class FeaturePublisher:
 
         # manifest.json — serialised, public form of feature.yaml the host reads.
         published = self._public_manifest(manifest)
+        published.update(
+            host_values.manifest_fields(
+                host_values.load_template(self.project_dir / manifest.template.path)
+            )
+        )
         mf_local = self.project_dir / ".idp-feature-sdk-manifest.json"
         mf_local.write_text(
             json.dumps(published, indent=2, sort_keys=True), encoding="utf-8"
@@ -808,8 +943,6 @@ class FeaturePublisher:
             "publishedAt": _now_iso(),
         }
         extra: Dict[str, Any] = {"ContentType": "application/json"}
-        if make_public:
-            extra["ACL"] = "public-read"
         s3.put_object(
             Bucket=bucket,
             Key=latest_key,
@@ -889,9 +1022,16 @@ class FeaturePublisher:
         """POST to the local marketplace-simulator's /admin to create a product
         + (optionally) a public offer. No-op if the simulator doesn't respond —
         we don't want publish to fail because the simulator is offline.
+
+        ``simulator_url`` may be a deployed simulator's IAM-authorized control
+        endpoint (a Lambda function URL with AuthType AWS_IAM); the request is then
+        SigV4-signed for service ``lambda`` with the caller's AWS credentials. Any
+        other URL (a local simulator) is called unsigned. See ``simulator_auth``.
         """
         import urllib.error
         import urllib.request
+
+        from . import simulator_auth
 
         body = json.dumps(
             {
@@ -907,12 +1047,19 @@ class FeaturePublisher:
             method="POST",
         )
         try:
+            region = simulator_auth.function_url_region(simulator_url)
+            if region:
+                simulator_auth.sign(req, region)
             with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - operator-supplied simulator URL in a publish-time CLI, not request input
                 resp.read()
             self.console.log(
                 f"[green]✓[/green] Registered product [bold]{product_code}[/bold] with simulator"
             )
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            simulator_auth.SimulatorAuthError,
+        ) as exc:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )

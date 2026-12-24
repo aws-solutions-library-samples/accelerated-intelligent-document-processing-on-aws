@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
@@ -80,9 +81,7 @@ def handler(event, context):
     identity = event.get("identity", {})
     username = identity.get("username", "")
     user_email = identity.get("claims", {}).get("email", "")
-    user_groups = identity.get("claims", {}).get("cognito:groups", [])
-    if isinstance(user_groups, str):
-        user_groups = [user_groups]
+    user_groups = groups_from_claim(identity.get("claims", {}).get("cognito:groups"))
     is_admin = "Admin" in user_groups
 
     # RBAC: HITL review operations are Admin+Reviewer, plus Annotator for test-set
@@ -212,7 +211,7 @@ def _finish_test_set_task(object_key, user_email):
 
     Its reviewed-section count shows the work in progress on HITL › Queue
     Management; once every section is reviewed the assignment ends and the document
-    leaves the Annotator's My Work › Tasks. Best-effort: the review itself succeeded.
+    leaves the Annotator's Home › Tasks. Best-effort: the review itself succeeded.
     """
     try:
         test_set_id, filename, _ = _test_set_of(object_key)
@@ -235,9 +234,9 @@ def _assert_test_set_assignee(event, object_key, user_email):
     Admins and Authors assign the work and are not held to it. Documents outside a
     test set are unaffected. Refusals leave as ``ValueError`` (400).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if {"Admin", "Author"} & set(groups):
         return
     test_set_id, filename, _ = _test_set_of(object_key)
@@ -292,8 +291,10 @@ def _assert_annotator_scope(event, groups, object_key, email):
       which is checked against the caller's allowedTestSets. A document with no test
       set is production HITL work and is refused.
     * A Reviewer who is not also Admin, Author or Annotator works production review
-      only: a document with a ``TestSetId`` is refused. Test-set documents are
-      worked by Annotators.
+      only: a document a Test Studio run submitted is refused, recognised as
+      ``document_scope.hides_test_run_document`` recognises it (``TestSetId``,
+      ``SubmissionSource`` or the run's folder). Test-set documents are worked by
+      Annotators.
 
     Only Admin and Author are exempt — the same set ``testset_scope`` treats as
     unscoped. Exempting Reviewer as well turned object scope *off* for anyone holding
@@ -308,10 +309,15 @@ def _assert_annotator_scope(event, groups, object_key, email):
     if not is_annotator and "Reviewer" not in groups:
         return
 
-    test_set_id, _filename, _doc = _test_set_of(object_key)
+    test_set_id, _filename, doc = _test_set_of(object_key)
 
     if not is_annotator:
-        if test_set_id:
+        if document_scope.hides_test_run_document(
+            groups,
+            object_key,
+            tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
+            item=doc or None,
+        ):
             logger.warning(
                 "Forbidden: reviewer %s may not work test-set document %s",
                 email,

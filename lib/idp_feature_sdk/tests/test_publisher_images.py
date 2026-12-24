@@ -518,3 +518,38 @@ def test_without_idp_sdk_publish_says_how_to_install_it(
         FeaturePublisher(demo_feature_project).publish(
             feature_bucket="unused", region="us-east-1"
         )
+
+
+def test_an_out_of_tree_extension_is_published_with_the_checkout_it_names(
+    tmp_path, demo_feature_project, feature_bucket, engine
+):
+    """A project in a repository of its own (the checkout beside it, not around it):
+    its paths are the project's own, and the published layout names no machine's
+    checkout."""
+    checkout = _checkout_project(tmp_path, demo_feature_project, _template())
+    checkout_root = checkout.parent.parent
+    project = tmp_path / "ext-repo" / "features" / "demo-feature"
+    shutil.copytree(checkout, project)
+    (project / "template.yaml").write_text(
+        _template()
+        .replace(f"source: {FEATURE_DIR}/api", "source: api")
+        .replace(f"- {TEMPLATE}", "- template.yaml")
+    )
+
+    FeaturePublisher(project).publish(
+        feature_bucket=feature_bucket,
+        region="us-east-1",
+        image_request={
+            "mirror_flags": {},
+            "remote_arm64_builder": None,
+            "platform_checkout": str(checkout_root),
+        },
+    )
+
+    objects = _objects(feature_bucket)
+    (api,) = json.loads(objects[f"{BASE}/{VERSION}/images/images.json"])["images"]
+    assert api["key"] == "demo-feature/api"
+    assert api["stacks"] == ["template.yaml"]
+    template = objects[f"{BASE}/template.yaml"].decode()
+    assert f"${{ImageRepository.RepositoryUri}}@{api['digest']}" in template
+    assert str(checkout_root) not in template and str(tmp_path) not in template

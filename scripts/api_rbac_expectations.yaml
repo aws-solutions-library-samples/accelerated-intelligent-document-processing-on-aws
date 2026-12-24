@@ -139,6 +139,25 @@
 #                  (unauth + disallowed roles); the allowed-role call is
 #                  skipped because it would do real work (start an LLM agent,
 #                  create a session, ...). Denial coverage is unaffected.
+#   strict_refusal: why an admitted non-admin cell cannot be exercised on a stack
+#                  that refuses an unscoped non-admin every profile (Strict
+#                  isolation, or tenants granted by IdpClaim or Api), even with the
+#                  harness's users scoped to every profile. Read by
+#                  scripts/test_api_rbac.py only, and only there: a refusal of such
+#                  a cell is reported as skipped with the reason, never as a pass.
+#                  admin_only        -> the operation is Admin-only there: it
+#                                       reads across every tenant, or refuses any
+#                                       caller with a configuration scope.
+#                  unrecorded_object -> the cell names an object the stack has no
+#                                       record of (its bogus id), and a scoped
+#                                       caller is refused an object whose
+#                                       configuration profile cannot be read.
+#                                       Any argument naming a document key, S3
+#                                       URI, test run or job that does not
+#                                       exist, on an op that checks the scope
+#                                       of what it names.
+#                  Not declared on a skip_allowed op, whose admitted cells are
+#                  never called, so a declaration there would change nothing.
 #   known_gap:     GAP-NN — enforcement intentionally weaker than ideal or a
 #                  tracked deficiency. Mismatches become WARN, not FAIL. Every
 #                  id must exist in the known_gaps register at the bottom;
@@ -154,6 +173,9 @@ anchors:
   ddb_direct: &ddb nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
+  # Every review_queues_resolver operation that names an objectKey refuses a Test
+  # Studio run's document to a caller without Test Studio before the item is looked
+  # up (_refuse_hidden_test_run_document in the handler).
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
   bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
@@ -178,6 +200,7 @@ operations:
   # is a separate question, tracked in the notes on issue #979 rather than
   # settled by this declaration.
   getDocument:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -213,6 +236,7 @@ operations:
       caller receives is the deployment's whole tally. ANY_GROUP, matching the list
       it is the header for.
   listDocumentsDateHour:
+    strict_refusal: admin_only
     groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
@@ -232,6 +256,7 @@ operations:
       operation: the timeline pages through listDocuments and
       listDocumentsByDateRange, so the floor costs the UI nothing.
   listDocumentsDateShard:
+    strict_refusal: admin_only
     groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
@@ -255,6 +280,7 @@ operations:
       startDateTime: "2020-01-01T00:00:00Z"
       endDateTime: "2020-01-02T00:00:00Z"
   getFileContents:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -326,6 +352,7 @@ operations:
       `args` bucket is substituted with the input bucket, which no axis
       partitions.
   getFilePresignedUrl:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     alias_of: getFileContents
@@ -346,6 +373,7 @@ operations:
       runtime bucket substitution as getFileContents, and the same per-document
       scope check — see its note.
   getFilePresignedUrls:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     alias_of: getFileContents
@@ -401,6 +429,7 @@ operations:
       bytes: the execution input and the step history, which name the document and
       the S3 location of its full state.
   listDocumentHistory:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -410,6 +439,7 @@ operations:
     note: >-
       ANY_GROUP, with the same document scope and Test Studio rule as listDocumentVersions (IDP-0015). It returns the document's history entries, which carry review notes, field values before and after an edit, and who acted; every group whose scope covers the document may read them, as it may read the document's results and versions. A hidden Test Studio run document is refused.
   listDocumentVersions:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -431,6 +461,7 @@ operations:
       Social Security Number), pay period dates". The object key is not prior
       knowledge either: listDocumentsDateShard hands one over.
   getDocumentVersion:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -438,6 +469,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", runId: "__x__" }
   compareDocumentVersions:
+    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -479,12 +511,14 @@ operations:
   # Documents — mutations (Admin + Author)
   # ==========================================================================
   deleteDocument:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/delete_document_resolver/index.py
     args: { objectKeys: ["__nope__"] }
   reprocessDocument:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     document_scope_checked: true
@@ -495,6 +529,7 @@ operations:
     note: >-
       Queues documents to run again from startStep (the beginning when omitted), leaving out skipSteps. Returns how many were queued and a result for each document; a document that cannot run as asked is REFUSED in its own result and does not fail the call. A document or a profile outside the caller's scope refuses the whole call with a 403.
   getReprocessOptions:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: read
     document_scope_checked: true
@@ -505,12 +540,14 @@ operations:
     note: >-
       For each document, its processing mode and the steps a reprocess can start at. It reads the tracking row and the configuration and changes nothing. The groups and the scope checks are reprocessDocument's, because the answer names the document's profile-dependent steps: a document outside the caller's scope refuses the call.
   abortWorkflow:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/abort_workflow_resolver/index.py
     args: { objectKeys: ["__nope__"] }
   copyToBaseline:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
@@ -603,7 +640,7 @@ operations:
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
     args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
     note: >-
-      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
+      Writing `default` or a stack-managed profile is Admin-only in-code (ConfigurationManager.profile_write_check), whatever the request's flags say, and the saveAsDefault flag is refused to an Author before that. A profile that does not exist yet (Save as Profile, or a save naming it) may be created by an Author within their configuration scope: an unscoped Author any new name, a scoped Author a name one of their pattern entries matches, never `default` or a stack-managed name; an Author's Save as only creates, and its `copyOf` source must be within the caller's scope. run_profile_create_suite in scripts/test_api_rbac.py drives those cases live. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing. Inside a profile an Author may write, the Admin-only settings (idp_common.config.admin_settings: routing, hitl, malware_scanning, model_routing, the preprocessing and postprocessing hooks, value_protection, every postHook list and every function or endpoint a step invokes) are refused to an Author with 403 when the save would change them, in every mode of the save.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -656,7 +693,7 @@ operations:
     enforced_in: *cfg
     args: { profileName: "__resolved-at-runtime__", revision: 999999 }
     note: >-
-      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration, and so is a restore that would change an Admin-only setting. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -855,6 +892,7 @@ operations:
     enforced_in: *ddb
     args: {}
   deleteDiscoveryJob:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     enforced_in: *ddb
@@ -869,12 +907,20 @@ operations:
     kind: mutation
     scope_checked: true
     scope_enforced_in: handle_upload_discovery_document
+    # Every key it issues sits under the uploader's Cognito sub
+    # (discovery-uploads/<sub>/...), which is what autoDetectSections and
+    # startMultiDocDiscovery check a key they read back against.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "x.pdf", contentType: "application/pdf" }
   autoDetectSections:
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
+    # Reads only a discovery-bucket key under one of the caller's own upload
+    # areas (discovery-uploads/<sub>/ or multi-doc-discovery/uploads/<sub>/),
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     # EMPTY rather than "__nope__", and the difference decides which control the
     # matrix measures. This op now calls s3_targets.assert_bucket_allowed, which
@@ -893,6 +939,10 @@ operations:
     kind: mutation
     document_scope_checked: true
     scope_checked: true
+    # A Discovery-bucket prefix job reads only a folder under one of the
+    # caller's own upload areas, and a zip job only the caller's own zip key,
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { configVersion: "__nope__" }
   uploadMultiDocDiscoveryZip:
@@ -902,7 +952,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
     note: >-
-      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
+      Discovery saves into the named profile, so an Author is refused on `default` and a stack-managed profile, and on a profile that does not exist unless their scope lets them create it (an Author's save there creates it). The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -931,6 +981,7 @@ operations:
     scope_enforced_in: _require_profile_in_scope
     args: { testRunId: "__nope__" }
   getTestRun:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: read
     scope_checked: true
@@ -943,18 +994,21 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_results_resolver/index.py
     args: {}
   getTestRunStatus:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: read
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_results_resolver/index.py
     args: { testRunId: "__x__" }
   compareTestRuns:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: read
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_results_resolver/index.py
     args: { testRunIds: ["__x__"] }
   deleteTests:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/delete_tests/index.py
@@ -964,6 +1018,7 @@ operations:
     # schema: deleteTests(testRunIds: [String!]!) — arg is testRunIds, not testIds
     args: { testRunIds: ["__x__"] }
   abortTestRuns:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/abort_test_runs/index.py
@@ -1233,6 +1288,7 @@ operations:
   # HITL review (Admin + Reviewer)
   # ==========================================================================
   updateDocumentSections:
+    strict_refusal: unrecorded_object
     # Re-groups a document's pages without reprocessing it, so the extracted values
     # survive. Admin/Reviewer/Annotator matches completeSectionReview, the sibling that
     # edits a section's content — processChanges stays narrower because it destroys and
@@ -1274,6 +1330,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", modifiedSections: [] }
   getProcessChangesPlan:
+    strict_refusal: unrecorded_object
     groups: [Admin, Reviewer]
     kind: read
     scope_checked: true
@@ -1283,6 +1340,7 @@ operations:
     note: >-
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
   saveDocumentSectionEdits:
+    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
@@ -1290,8 +1348,9 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
     note: >-
-      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history. A save that carries a baseline is refused for a Test Studio run's document, for every role and with copyToBaseline's text, because that baseline is the test set's ground truth.
   completeSectionReview:
+    strict_refusal: unrecorded_object
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a
     # production document it refuses a finished review (REVIEW_FINISHED) and, for a
@@ -1319,6 +1378,7 @@ operations:
       stopped admitting Annotator) and no refusal at all (an annotator completed a
       review on a document belonging to no test set of theirs).
   claimReview:
+    strict_refusal: unrecorded_object
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets.
     groups: [Admin, Reviewer, Annotator]
@@ -1340,6 +1400,7 @@ operations:
       one and a 403 from the group floor instead would mean the manifest no longer
       admits the role.
   releaseReview:
+    strict_refusal: unrecorded_object
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets.
     groups: [Admin, Reviewer, Annotator]
@@ -1359,6 +1420,7 @@ operations:
       _assert_annotator_scope runs before release_review, and `__x__` names no
       document, so the refusal is the per-object one.
   skipAllSectionsReview:
+    strict_refusal: unrecorded_object
     groups: [Admin, Reviewer]
     kind: mutation
     scope_checked: true
@@ -1389,7 +1451,9 @@ operations:
       by-profile request is refused unless the profile is in the caller's
       allowedConfigVersions, before any document is read (_enforce_scope); a
       selected-documents request reports an out-of-scope or unknown key as the
-      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows). The matrix
+      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows), and a Test
+      Studio run's document, recognised by document_scope.is_test_run_document_key,
+      as TEST_STUDIO_EXCLUDED for every role. The matrix
       args are a dry run of a nonexistent key, which writes nothing.
   sendToReview:
     groups: [Admin, Reviewer]
@@ -1403,7 +1467,9 @@ operations:
       queue, the work Reviewers do, so it is limited to Admin and Reviewer. Each
       document is checked against the caller's allowedConfigVersions by its own
       profile; an out-of-scope or unknown key is the in-band outcome NOT_PERMITTED,
-      so the matrix's nonexistent key writes nothing.
+      so the matrix's nonexistent key writes nothing. A Test Studio run's document
+      (document_scope.is_test_run_document_key) is TEST_STUDIO_EXCLUDED for every
+      role.
   getBulkReviewJob:
     groups: [Admin, Reviewer]
     kind: read
@@ -1448,6 +1514,7 @@ operations:
       deletes only jobs they requested (RequesterKey from verified claims); another
       user's job reads as not found, and an active job is refused.
   saveSectionReviewEdits:
+    strict_refusal: unrecorded_object
     groups: [Admin, Reviewer]
     kind: mutation
     scope_checked: true
@@ -1468,6 +1535,7 @@ operations:
   # Agents & chat
   # ==========================================================================
   submitAgentQuery:
+    strict_refusal: admin_only
     groups: [Admin, Author, Viewer]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/agent_request_handler/index.py
@@ -1586,8 +1654,9 @@ operations:
     note: server-side _caller_in_groups check matches the schema directive
       (Reviewer excluded, closes former GAP-03); allowed-role call skipped
       (would start a live agent session). A message with method quick_start is
-      Admin only (_QUICK_START_ROLES), because Quick Start creates a
-      configuration profile, which only an Admin may create, and refused from
+      Admin only (_QUICK_START_ROLES), because Quick Start creates and
+      activates a configuration profile, which through Quick Start only an Admin
+      may do, and refused from
       everyone on a stack deployed with EnableQuickStartWidget=false.
   sendChatDocumentMessage:
     groups: ANY_GROUP
@@ -1632,7 +1701,11 @@ operations:
       holding none of Admin, Author and Annotator, an answer citing a document a
       Test Studio run submitted is withheld and that reference removed, and the
       session is not continued; a citation that cannot be checked withholds it
-      too. Unit-tested, not asserted live (the allowed-role call is skipped).
+      too. For a caller with a configuration scope, an answer citing a
+      document outside the scope, with no profile recorded or not tracked is
+      withheld the same way, and a scope that cannot be evaluated refuses the
+      request before the knowledge base is queried. Unit-tested, not asserted
+      live (the allowed-role call is skipped).
 
   # ==========================================================================
   # Inbox (idp_common.notifications) — self-scoped by verified identity
@@ -1754,7 +1827,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__" }
     note: >-
-      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404.
+      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404. Before the item is looked up, a caller without Test Studio is refused a Test Studio run's document (_refuse_hidden_test_run_document in the handler), as on every operation of this resolver that names a document.
   getReviewCompletionPlan:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1815,7 +1888,9 @@ operations:
       Returns protected values (PII tokens restored) for the review screen. On top
       of the group floor above, the resolver requires the PiiRevealer group, which
       is a capability group and therefore never part of any group floor, then the
-      document in the caller's scope, then a profile with value_protection
+      document in the caller's scope and, for a caller without Test Studio, not a
+      Test Studio run's (document_scope.assert_not_hidden_test_run_document), then a
+      profile with value_protection
       enabled. The provider it invokes must be tagged idp:feature-id and records
       every call.
   protectReviewEdits:
@@ -1923,9 +1998,9 @@ operations:
     groups: [Admin]
     kind: read
     enforced_in: *rq
-    args: {}
+    args: { items: [{ objectKey: "__x__", cycleId: "000000000000000000000" }] }
     note: >-
-      Lists the emails of the Cognito Annotator group's members, the only users HITL work can be assigned to; Reviewers claim their own work and are never assigned it. Admin only.
+      Lists the emails of the Cognito Annotator group's members, the only users HITL work can be assigned to; Reviewers claim their own work and are never assigned it. With items (the Assign dialog's selection, at most 100), only the Annotators every item can be assigned to: listed on its queue, with a configuration scope admitting its profile, judged as reassignReviewItem judges an assignee (which still refuses anyone else with ASSIGNEE_NOT_ELIGIBLE). Driven with a nonexistent item, so an Admin gets a benign 404 (ITEM_NOT_FOUND). Admin only.
   listReviewQueues:
     groups: [Admin]
     kind: read
@@ -2062,7 +2137,10 @@ operations:
       own-record-only IS record ownership: the schema declares no arguments and the
       handler resolves the row from the verified `sub` and `email` claims, so there
       is no arbitrary-user read path. It was previously unflagged, which understated
-      by one the count of ANY operations carrying a per-caller narrowing.
+      by one the count of ANY operations carrying a per-caller narrowing. It also
+      reports the caller's configuration scope as the server resolves it
+      (`configScopeDenied`, through `resolve_allowed_config_versions`, the lookup every
+      scope check runs), which reads only the caller's own row, so it adds no read path.
 
   # ==========================================================================
   # Fine-tuning
@@ -2272,6 +2350,41 @@ operations:
     args: { featureId: "__nope__" }
     note: schema directive switched from the silently-ignored @aws_auth to
       @aws_cognito_user_pools(cognito_groups:[Admin]). Formerly GAP-06.
+  # The three extension Terraform fields are served by one Lambda,
+  # ExtensionTerraformFunction, created only on a Terraform host; on a
+  # CloudFormation stack their map entry is empty and they answer 404 for
+  # everyone, which the dynamic test reads as the feature being absent.
+  getExtensionTerraformConfiguration:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only, like getFeatureLaunchUrl, which it replaces on a Terraform host:
+      it returns the root configuration that installs, updates or uninstalls an
+      extension, which names the host's buckets and the published module. It
+      applies nothing.
+  startExtensionTerraformRun:
+    groups: [Admin]
+    kind: mutation
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only: it starts an ECS task that creates, changes or deletes an
+      extension's resources in this account with the runner's role. The caller
+      names only the extension and the action; the module comes from the catalog
+      and is checked against its sha256.
+  getExtensionTerraformRun:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__" }
+    note: >-
+      Admin only: a run's status and its Terraform log, which names the
+      extension's resources and the host values it read.
   # ==========================================================================
   # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
   # ==========================================================================
@@ -2863,12 +2976,18 @@ mcp_tools:
     groups: [Admin, Author, Reviewer, Viewer]
     write: false
     unscoped_only: false
+    scope_checked: true
     scope_filtered: true
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_status.py
     note: >-
-      Counts and lists only the batch's documents inside the caller's scope. A
-      batch with none in scope is answered exactly as a batch that does not exist.
+      For a batch, counts and lists only the batch's documents inside the
+      caller's scope, leaving out a Test Studio run's documents for a Viewer or
+      Reviewer, as getDocument withholds them. A batch with none visible is
+      answered exactly as a batch that does not exist. For documents named by id
+      (document_ids), one outside the scope, or a Test Studio run's document for
+      a Viewer or Reviewer, refuses the whole request, as get_results does for a
+      named document.
       The four document roles, not ANY_GROUP: Annotator reaches documents only
       through test-set labelling, whose per-object control MCP does not have.
   get_results:
@@ -2880,8 +2999,9 @@ mcp_tools:
     equivalent_op: getDocument
     enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_results.py
     note: >-
-      Single-document mode refuses a document outside the caller's scope; batch
-      mode pages over the in-scope documents only.
+      Single-document mode refuses a document outside the caller's scope, and a
+      Test Studio run's document to a Viewer or Reviewer, as getDocument does;
+      batch mode pages over the documents the caller may see only.
   process:
     groups: [Admin, Author]
     write: true

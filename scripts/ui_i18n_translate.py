@@ -101,7 +101,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOL = "ui-i18n-translate"
 
 #: The register asked of Translate for a locale that has one, and required in its answer.
-FORMALITY = {"fr-CA": "FORMAL"}
+#: Korean is among the languages Translate offers formality for.
+FORMALITY = {"fr-CA": "FORMAL", "ko": "FORMAL"}
 
 #: Translate's standard rate for text, in US dollars per character (15 per million).
 PRICE_PER_CHARACTER_USD = 15 / 1_000_000

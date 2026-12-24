@@ -23,6 +23,7 @@ from chat_session_owner import (
     holds_data_results,
     holds_session_row,
 )
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 
@@ -106,9 +107,9 @@ def _caller_in_groups(event, allowed):
     invocations (the backend publish path) have no identity and are gated by
     IAM, so only real UI callers are group-checked.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 
@@ -131,9 +132,7 @@ def _forwarded_identity(event):
     identity = event.get("identity")
     if identity is None:
         return None
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
     # The sub is what the session and its conversation memory belong to.
     email = str((identity.get("claims") or {}).get("email") or "")
     return {

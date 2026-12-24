@@ -194,6 +194,19 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ),
     ),
     HookableSetting(
+        "extraction.agentic.correction_pass.model_id",
+        "extraction.model_lambda_hook_arn",
+        "Extraction (correction pass)",
+        ("ExtractionCorrection",),
+        note=(
+            "The opt-in correction pass after a sharded section's merge runs the "
+            "agentic extraction agent once more. Set it to LambdaHook, or leave it "
+            "empty to use extraction.model; either way a LambdaHook agent reads "
+            "extraction.model_lambda_hook_arn. A Bedrock model id here is called "
+            "on Bedrock."
+        ),
+    ),
+    HookableSetting(
         "extraction.confidence.model",
         "extraction.confidence.model_lambda_hook_arn",
         "Assessment",
@@ -316,8 +329,11 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ("discovery/embedding",),
         note=(
             "An 'embed' request (protocolVersion 2) per document. The reflection "
-            "report reads the same hook field when analysis_model_id is LambdaHook, "
-            "so one function serving both reads the request's operation."
+            "report would read the same hook field when analysis_model_id is "
+            "LambdaHook, but that value is refused (multi_doc_analysis_hook_refusal), "
+            "so a job started through startMultiDocDiscovery sends only embed "
+            "requests; the reflection's hook branch remains for a profile stored or "
+            "written past those checks."
         ),
     ),
 )
@@ -371,6 +387,11 @@ SCHEMA_KEYS_NOT_A_MODEL_CALL: dict[str, str] = {
         "the name of the Stickler model class the evaluator builds for a "
         "document class, not a Bedrock model"
     ),
+    "x-aws-idp-decision-model-description": (
+        "a class's text for the decision-model section labeler's choice "
+        "criterion, not a model; the decision model it is sent to is named by "
+        "section_classification.decision_model"
+    ),
 }
 
 _AGENT_REASON = (
@@ -398,8 +419,11 @@ UNCOVERED_MODEL_SETTINGS: dict[str, UncoveredModelSetting] = {
             "discovery.multi_document.analysis_model_id",
             "the per-cluster analysis agent reads this setting and is "
             + _AGENT_REASON
-            + "; only the single-call reflection report honours "
-            "discovery.multi_document.model_lambda_hook_arn",
+            + "; the setting therefore cannot be LambdaHook "
+            "(multi_doc_analysis_hook_refusal), so a job started through "
+            "startMultiDocDiscovery keeps the reflection report, the one call here "
+            "that could take the hook, off it; the reflection's hook branch remains "
+            "for a profile stored or written past those checks",
         ),
         UncoveredModelSetting(
             "extraction.agentic.review_agent_model", _REVIEW_AGENT_REASON
@@ -502,6 +526,14 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "SageMaker classification backend",
             "calls a SageMaker endpoint the deployment owns, named by "
             "SAGEMAKER_ENDPOINT_NAME, not Bedrock",
+        ),
+        ModelFeature(
+            "section_vectors",
+            "Section search embeddings (classification.section_vectors, #2176)",
+            "the stack pins one embedding model for its section vector index, "
+            "because vectors from different models cannot be compared; no "
+            "profile setting chooses the model, so there is no hook ARN to send "
+            "the call to",
         ),
         ModelFeature(
             "feature_platform_extensions",
@@ -610,6 +642,13 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         ("classification.split_then_classify.section_classification.embeddings.model",),
     ),
     ModelClientSite(
+        f"{_C}/section_vectors/__init__.py",
+        "SectionEmbedder.bedrock",
+        "BedrockClient",
+        1,
+        ("section_vectors",),
+    ),
+    ModelClientSite(
         f"{_C}/classification/service.py",
         "ClassificationService.__init__",
         "client:sagemaker-runtime",
@@ -687,6 +726,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),
@@ -701,6 +741,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),
@@ -866,6 +907,31 @@ def _get(config: Any, path: str) -> Any:
         else:
             value = getattr(value, part, None)
     return value
+
+
+#: The setting whose value cannot be ``LambdaHook`` (#2778), and the refusal.
+MULTI_DOC_ANALYSIS_MODEL_SETTING = "discovery.multi_document.analysis_model_id"
+MULTI_DOC_ANALYSIS_HOOK_MESSAGE = (
+    f"{MULTI_DOC_ANALYSIS_MODEL_SETTING} cannot be {LAMBDA_HOOK_MODEL}: the "
+    "multi-document discovery cluster analysis agent calls Bedrock and has no "
+    f"{LAMBDA_HOOK_MODEL} path, so every cluster analysis would fail. Choose a "
+    "Bedrock model for it. The embedding model "
+    f"(discovery.multi_document.embedding_model_id) can be {LAMBDA_HOOK_MODEL}."
+)
+
+
+def multi_doc_analysis_hook_refusal(config: Any) -> str | None:
+    """The refusal when ``config`` sets the multi-document analysis model to the hook.
+
+    ``config`` is an ``IDPConfig``, its dict form, or a partial dict such as the
+    delta a save carries. The per-cluster analysis agent is a Strands agent built
+    with ``create_strands_bedrock_model``, so ``LambdaHook`` there is sent to
+    Bedrock as a model id and fails (see this setting's entry in
+    ``UNCOVERED_MODEL_SETTINGS``). None when the value is anything else.
+    """
+    if _get(config, MULTI_DOC_ANALYSIS_MODEL_SETTING) == LAMBDA_HOOK_MODEL:
+        return MULTI_DOC_ANALYSIS_HOOK_MESSAGE
+    return None
 
 
 def profile_uses_lambda_hook(config: Any) -> bool:

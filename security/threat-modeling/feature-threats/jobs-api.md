@@ -4,16 +4,16 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.2 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 1.3 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | Jobs REST API (`EnableJobsApi=true`) |
 | **Classification** | Internal |
 
-> **New document.** The Jobs API had **no threat coverage**. It is significant
-> because it is a **second authentication realm**: a separate Cognito user pool
-> with OAuth `client_credentials` clients that are *not* subject to the 4-group
-> RBAC model the rest of the threat model assumes.
+> **A second authentication realm.** The Jobs API authenticates against a
+> separate Cognito user pool with OAuth `client_credentials` clients that are
+> *not* subject to the Cognito group RBAC model the rest of the threat model
+> assumes, which is why it is modelled on its own.
 
 ## 1. Feature Overview
 
@@ -47,6 +47,11 @@ flowchart TD
 **Required parameters**: `EnableJobsApi=true` requires VPC parameters
 (`JobsApiRequiresVPC` rule) and an `ApiGatewayVpcEndpointId`.
 
+The method-level scopes are declared in `template.yaml`: `POST /jobs` requires
+`idp-api/jobs.write` and `GET /jobs/{job_id}` requires `idp-api/jobs.read`
+(`AuthorizationScopes` on each method), while the default `ApiAppClient` is
+allowed both. The `--headless` template transform keeps the Jobs API.
+
 ## 3. Threat Analysis
 
 ### JOB.T01: Jobs API Clients Bypass the Cognito Group RBAC Model
@@ -71,15 +76,15 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | JOB.T02 |
 | **Category** | STRIDE: Elevation of Privilege (detection gap) |
-| **Description** | `make api-test` / `make api-test-static` derive their operation universe from the UI dispatcher (`FIELD_FUNCTION_MAP` ∪ `ddb_direct._HANDLED` ∪ `FIELD_ALIASES`) and drive `POST /op/{field}`. The Jobs API's `/jobs` routes are **not** in that universe, so no automated test asserts their authorization behavior. A regression that widened a Jobs API route's access, or dropped a scope requirement, would not fail the security gate. |
+| **Description** | `make api-test` / `make api-test-static` derive their operation universe from the UI dispatcher (`FIELD_FUNCTION_MAP` ∪ `ddb_direct._HANDLED` ∪ `FIELD_ALIASES`) and drive `POST /op/{field}`. The Jobs API's `/jobs` routes are **not** in that universe, so neither the static scan nor the live group and scope matrix asserts their authorization behavior. A regression that dropped a route's method-level scope requirement, or that let one app client read another's job, would not fail either of them. |
 | **Attack Vector** | Not directly attackable — this is a **detection** gap that allows another defect to ship undetected. |
 | **Impact** | An authorization regression on the Jobs API reaches production without a failing test, unlike the equivalent regression on the UI API. |
 | **Likelihood** | Low |
 | **Severity** | Medium |
-| **Affected Components** | `scripts/test_api_rbac.py`, `scripts/sdlc/scan_api_rbac.py`, `scripts/api_rbac_expectations.yaml` |
-| **Mitigations** | The Jobs API surface is **small and static** (two `/jobs` routes, against the UI API's full operation set), so the review burden is low and drift is unlikely. Authorization is enforced by the API Gateway Cognito authorizer plus scope configuration in the template — declarative IaC rather than per-resolver imperative code, which is the class of defect the UI harness exists to catch (AUTH.T08). The `jobsapi` deploy-variant probe (`make stacktest-jobsapi`, and the weekly variant-probe schedule) confirms the Jobs API deploys with its endpoint; it does not call the API. The handler's per-principal read scoping is unit-tested. |
-| **Residual risk / recommendation** | Add a small scope-negative test (a `jobs.read`-only token attempting a write route must be refused, and an unauthenticated request must 401) to the Jobs API stack test. Low cost, closes the gate asymmetry. |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Affected Components** | `scripts/test_api_rbac.py`, `scripts/sdlc/scan_api_rbac.py`, `scripts/api_rbac_expectations.yaml`, `scripts/sdlc/jobs_api_probe.py` |
+| **Mitigations** | The Jobs API surface is **small and static** (two `/jobs` routes, against the UI API's full operation set), so the review burden is low and drift is unlikely. Authorization is enforced by the API Gateway Cognito authorizer plus method-level `AuthorizationScopes` in the template — declarative IaC rather than per-resolver imperative code, which is the class of defect the UI harness exists to catch (AUTH.T08). **A live call of the API (v0.7.0).** The `jobsapi` deploy-variant probe (`make stacktest-jobsapi`, and the weekly variant-probe schedule while that schedule is active) deploys a short-lived Lambda into the stack's private subnets, calls the private API from there with a client-credentials token for the stack's `ApiAppClient`, and checks the create, get, unknown-job, non-zip, server-error and no-token answers: a request with no token must be refused 401 by the Cognito authorizer, the creating client must read its own job, and a server error must be the fixed message with a request id and none of the underlying error. The handler's per-principal read scoping (another client's job answers 404) is unit-tested. |
+| **Residual risk / recommendation** | What is now tested live is **authentication** (a missing token is refused) and the owner's own read; what is **not** tested is the scope and ownership half of authorization. The probe's token carries both scopes, so no test presents a `jobs.read`-only token to `POST /jobs` or a `jobs.write`-only token to `GET /jobs/{job_id}`, and none presents a second client's token, a token from the Web UI's user pool, or an expired token; dropping a method's `AuthorizationScopes` would therefore pass every gate. The probe runs by hand or on the weekly schedule, not on a merge request, so a regression it does catch surfaces up to a week later. Recommend adding a read-only and a write-only client (or one per scope) to the probe and asserting each is refused on the other route, and a second client asserting the 404 on another client's job. |
+| **Evidence** | `scripts/sdlc/tests/test_jobs_api_probe.py::test_an_unauthenticated_call_must_be_refused`; `scripts/sdlc/tests/test_jobs_api_probe.py::test_the_documented_answers_pass`; `src/lambda/api_handler/test_index.py::TestGetJob::test_get_job_different_principal_returns_404`; `make stacktest-jobsapi`; UNVERIFIED: the probe's offline tests check its request list and its verdicts, not a deployed API; nothing in this review ran the probe against a stack, and no test covers the method-level scopes |
 
 ### JOB.T03: Static Client Secret with No Rotation Mechanism
 
@@ -106,14 +111,14 @@ flowchart TD
 | **Scope separation** | `idp-api/jobs.read` vs `idp-api/jobs.write` | JOB.T01 |
 | **Off by default** | `EnableJobsApi=false`; VPC parameters required when enabled (`JobsApiRequiresVPC`) | JOB.T01 |
 | **Short-lived access tokens** | Cognito `client_credentials` token TTL | JOB.T03 |
-| **Deploy-variant stack test** | `make stacktest-jobsapi` confirms the Jobs API deploys; it does not exercise authorization | JOB.T02 |
+| **Deploy-variant stack test** | `make stacktest-jobsapi` (and the weekly variant probe) calls the private API from inside its VPC with a client-credentials token: create, get, unknown job, non-zip, server error and no token (401). It does not test the method-level scopes or another client's token | JOB.T02 (partial) |
 | **Audit logging** | CloudTrail; the handler logs each job it creates or reads and each principal mismatch | All |
-| **Error disclosure** | A failed AWS call or an unexpected error answers with a fixed message and the Lambda request id, and the full error goes to the function's log only; a library `ValueError` keeps its 400 status with a fixed message, and only the handler's own validation text is returned (`src/lambda/api_handler/test_index.py::TestErrorResponsesCarryNoServiceDetail`) | JOB.T01 |
+| **Error disclosure** | A failed AWS call or an unexpected error answers with a fixed message and the Lambda request id, and the full error goes to the function's log only, on both routes (from v0.7.0 a failed DynamoDB read in `GET /jobs/{job_id}` is answered with the same 500 rather than API Gateway's 502); a library `ValueError` keeps its 400 status with a fixed message, and only the handler's own validation text is returned (`src/lambda/api_handler/test_index.py::TestErrorResponsesCarryNoServiceDetail`) | JOB.T01 |
 
 ## 5. Open Items
 
 | Item | Threat | Status |
 |------|--------|--------|
 | Jobs API submissions are not config-version scoped | JOB.T01 | **Accepted by design** — document explicitly so UI RBAC is not assumed to apply |
-| No scope-negative test in the automated gate | JOB.T02 | **Open** — small addition to the Jobs API stack test |
+| No scope-negative or cross-client test of the Jobs API | JOB.T02 | **Partially Mitigated** — the stack test now calls the API and asserts the no-token 401; a read-only and a write-only client, and a second client, remain to be added |
 | Client secret rotation not automated or documented | JOB.T03 | **Open** — recommend Secrets Manager + per-integration clients |

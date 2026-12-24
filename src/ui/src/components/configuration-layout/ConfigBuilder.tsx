@@ -209,6 +209,12 @@ const _CLAUDE_EFFORT_TOKENS = [
   // 400, which is why the comment above excludes it by name. Default 'medium' per
   // the model card, and unlike Opus 5.5 thinking can still be disabled here.
   'claude-haiku-5-5',
+  // Sonnet 5.6 and Opus 5.6, redundant by substring and listed for the same reason
+  // as the 5.5 entries. All five levels accepted (verified live on Converse, us.
+  // profiles, us-east-1, 2026-12-21); card default 'medium'. Thinking cannot be
+  // disabled on either, so effort is their only thinking control.
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
 ];
 function modelSupportsReasoningEffort(modelId: unknown): boolean {
   if (typeof modelId !== 'string' || !modelId) {

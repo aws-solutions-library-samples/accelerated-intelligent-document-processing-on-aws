@@ -437,6 +437,12 @@ FIELD_ALIASES: Dict[str, str] = {
     "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
+    # getExtensionTerraformConfiguration (ExtensionTerraformFunction, feature
+    # platform, Terraform host only). The function dispatches on fieldName and
+    # repeats the Admin check; on a CloudFormation stack the map entry is an empty
+    # ARN and the three fields are not routable.
+    "startExtensionTerraformRun": "getExtensionTerraformConfiguration",
+    "getExtensionTerraformRun": "getExtensionTerraformConfiguration",
     # listWorkflows (WorkflowsApiFunction, nested/workflows). The Workflow API
     # dispatches on fieldName and repeats each operation's group check itself
     # (idp_common.workflows.api.build_operations). Not routable when

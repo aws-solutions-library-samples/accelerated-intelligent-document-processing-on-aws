@@ -13,9 +13,9 @@ from .base import (
     BATCH_NOT_FOUND,
     NO_CALLER,
     IDPTool,
-    config_version_lookup,
     document_id_from_ref,
     tool_error_text,
+    tracking_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,16 +80,28 @@ class GetResultsTool(IDPTool):
 
             client = IDPClient(stack_name=self.stack_name)
 
-            scoped = caller is not None and caller.scope is not None
+            scoped = caller.scope is not None
+            withholds = mcp_access.withholds_test_run_documents(caller)
 
             if document_id and not batch_id:
+                # One tracking-row read serves both checks below.
+                rows = tracking_rows() if scoped or withholds else None
                 if scoped:
                     # Refused with document_scope's one message, the same for a
                     # document outside the scope and for one that does not exist.
                     mcp_access.require_document_keys_in_scope(
                         caller,
                         [document_id_from_ref(document_id)],
-                        config_version_of=config_version_lookup(),
+                        config_version_of=rows.config_version_of,
+                    )
+                if withholds:
+                    # A Test Studio run's document, refused as getDocument refuses
+                    # it to a caller with no Test Studio role.
+                    mcp_access.require_document_keys_not_withheld(
+                        caller,
+                        [document_id_from_ref(document_id)],
+                        tracking_table=rows.table,
+                        item_of=rows.row,
                     )
                 logger.info(
                     f"Retrieving results for document: {document_id}, "
@@ -121,7 +133,7 @@ class GetResultsTool(IDPTool):
                 f"section: {section_id}, limit: {limit}"
             )
 
-            if scoped:
+            if scoped or withholds:
                 return self._scoped_batch_results(
                     client, caller, batch_id, section_id, limit, next_token
                 )
@@ -169,22 +181,29 @@ class GetResultsTool(IDPTool):
     def _scoped_batch_results(
         self, client, caller, batch_id, section_id, limit, next_token
     ) -> Dict[str, Any]:
-        """Batch results over the documents in ``caller``'s scope only.
+        """Batch results over the documents ``caller`` may see only.
 
-        Pagination, counts and the page size all run over the in-scope documents,
-        so neither ``total_in_batch`` nor a short page says how many documents of
-        the batch the caller cannot see. A batch with none in scope is reported as
-        not found, as a batch that does not exist is.
+        Those are the documents in the caller's scope, less a Test Studio run's
+        documents for a caller with no Test Studio role. Pagination, counts and the
+        page size all run over them, so neither ``total_in_batch`` nor a short page
+        says how many documents of the batch the caller cannot see. A batch with
+        none visible is reported as not found, as a batch that does not exist is.
         """
         import base64
 
         from idp_sdk.exceptions import IDPResourceNotFoundError
 
+        # One tracking-row read per document serves both checks.
+        rows = tracking_rows()
         keys = mcp_access.document_keys_in_scope(
             caller,
             client.batch.get_document_ids(batch_id=batch_id),
-            config_version_of=config_version_lookup(),
+            config_version_of=rows.config_version_of,
         )
+        if keys and mcp_access.withholds_test_run_documents(caller):
+            keys = mcp_access.document_keys_not_withheld(
+                caller, keys, tracking_table=rows.table, item_of=rows.row
+            )
         if not keys:
             raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))
         offset = 0

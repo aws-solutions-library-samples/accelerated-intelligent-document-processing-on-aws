@@ -141,6 +141,8 @@ Keep your test set after you go live. Re-run it whenever you change the configur
 upgrade, and you will see a regression in your scores before you see it in your data. Run
 the same comparison twice before you act on a difference of a few points, because model
 output varies slightly from run to run.
+[Measure, Tune, Re-measure](../measure-tune-remeasure.md) walks through the loop in
+order, including how to tell whether a difference between two runs is real.
 
 ## Accelerator-provided benchmarks
 

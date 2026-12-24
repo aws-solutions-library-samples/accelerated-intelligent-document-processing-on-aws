@@ -29,8 +29,12 @@ resource is then classified against the current templates:
     refuses. The rename work owns making it ``renamed``; the neutraliser covers it
     either way, so the target list does not change when that lands.
 ``kept``
-    the current templates declare it with the same zip backing function, so it
-    receives no Delete. No resource is in this class today.
+    in every release that declares it, its backing functions are the current ones
+    with the package type each has now (a zip function still a zip, or an image
+    function, as every one is from 0.7.0, still an image), so the update keeps its
+    ``ServiceToken`` and it receives no Delete. A resource that is kept in some
+    releases and not others is ``token-changes``, and only the backers of the
+    releases that change it are targets.
 
 Every backing function of a custom resource in the first three classes is a
 **target**, named ``<nested-stack path>/<function logical id>`` (bare for the root
@@ -488,24 +492,51 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
+def building_release(root: Path = REPO_ROOT) -> str | None:
+    """The ``X.Y.Z`` release the tree builds, from ``VERSION``, or None without one.
+
+    A ``.dev`` or ``rc`` stamp counts as its release. This release is the current
+    side of an upgrade, never a source of one: release preparation gives it a
+    CHANGELOG heading before its tag exists, and after the tag the tree still builds
+    it until ``VERSION`` moves to the next development version.
+    """
+    path = root / "VERSION"
+    if not path.is_file():
+        return None
+    match = re.match(r"\d+\.\d+\.\d+", path.read_text(encoding="utf-8").strip())
+    return match.group(0) if match else None
+
+
 def release_tags(root: Path = REPO_ROOT) -> list[str]:
-    """Every ``vX.Y.Z`` tag at or after ``SUPPORTED_FROM``, oldest first."""
+    """Every ``vX.Y.Z`` tag at or after ``SUPPORTED_FROM``, oldest first, apart from
+    the release the tree builds (``building_release``)."""
+    building = building_release(root)
     versions = []
     for tag in git_revisions.git(root, "tag", "--list", "v*").split():
-        if _RELEASE_TAG.match(tag) and version_key(tag[1:]) >= version_key(
-            SUPPORTED_FROM
-        ):
+        if not _RELEASE_TAG.match(tag) or tag[1:] == building:
+            continue
+        if version_key(tag[1:]) >= version_key(SUPPORTED_FROM):
             versions.append(tag[1:])
     return sorted(versions, key=version_key)
 
 
 def released_changelog_versions(root: Path = REPO_ROOT) -> list[str]:
-    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``."""
+    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``.
+
+    The release the tree builds (``building_release``) is the current side of an
+    upgrade, not one anyone upgrades from, so its heading is not counted, as
+    ``release_tags`` does not count its tag. It becomes a source release when
+    ``VERSION`` moves to the next development version.
+    """
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    building = building_release(root)
     found = set()
     for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE):
-        if version_key(match.group(1)) >= version_key(SUPPORTED_FROM):
-            found.add(match.group(1))
+        version = match.group(1)
+        if version == building:
+            continue
+        if version_key(version) >= version_key(SUPPORTED_FROM):
+            found.add(version)
     return sorted(found, key=version_key)
 
 
@@ -657,6 +688,9 @@ class Classification:
     unscoped_build_projects: list[str] = field(default_factory=list)
     #: the ``/aws/codebuild/...`` name patterns of ``legacy_build_projects``
     legacy_build_log_groups: list[str] = field(default_factory=list)
+    #: ``old custom-resource identity -> sorted backing identities of the releases
+    #: whose upgrade sends it a Delete`` (empty for ``kept``): what must be targets
+    changed_backers: dict[str, list[str]] = field(default_factory=dict)
 
 
 def old_function_identity(entry: dict[str, Any], current: Tree) -> str:
@@ -695,6 +729,11 @@ def classify(
     neutralise: list[dict[str, Any]] | None = None,
 ) -> Classification:
     backers: dict[str, set[str]] = {}
+    #: ``custom resource -> [(its backers, each one's (package type, fixed
+    #: FunctionName)) in each release]``
+    declared: dict[
+        str, list[tuple[frozenset[str], dict[str, tuple[str, str | None]]]]
+    ] = {}
     releases: dict[str, list[str]] = {}
     functions: dict[str, dict[str, Any]] = {}
     old_buckets: dict[str, str] = {}
@@ -708,11 +747,24 @@ def classify(
         for cr, body in record["customResources"].items():
             backers.setdefault(cr, set()).update(body["backers"])
             releases.setdefault(cr, []).append(version)
+            declared.setdefault(cr, []).append(
+                (
+                    frozenset(body["backers"]),
+                    {
+                        b: (
+                            str(record["backingFunctions"][b]["package"]),
+                            record["backingFunctions"][b].get("functionName"),
+                        )
+                        for b in body["backers"]
+                    },
+                )
+            )
         functions.update(record["backingFunctions"])
         old_buckets.update(record.get("rootBuckets") or {})
         nested.update(record.get("nestedStacks") or [])
     current_zip = sorted(i for i, f in current.functions.items() if f.package == "Zip")
     classes: dict[str, str] = {}
+    changed: dict[str, list[str]] = {}
     targets: set[str] = set()
     for cr, old in sorted(backers.items()):
         if cr in renames:
@@ -720,10 +772,30 @@ def classify(
         elif cr not in current.custom_resources:
             cls = "removed"
         else:
+            # Per release: an upgrade from a release whose backers are the current
+            # ones, each with the package type and the fixed FunctionName it has
+            # now, keeps every function and so the ServiceToken. A zip function is
+            # kept as a zip; an image function (every one from 0.7.0) is updated in
+            # place under the same ARN. A changed FunctionName replaces the
+            # function, so its ARN and the ServiceToken change (#2898).
             now = set(current.custom_resources[cr])
-            same_zip = now == old and all(b in current_zip for b in old)
-            cls = "kept" if same_zip else "token-changes"
+            changes = [
+                ids
+                for ids, shapes in declared[cr]
+                if not (
+                    ids == now
+                    and all(
+                        b in current.functions
+                        and (current.functions[b].package, current.functions[b].name)
+                        == shapes[b]
+                        for b in ids
+                    )
+                )
+            ]
+            cls = "token-changes" if changes else "kept"
+            old = set().union(*changes) if changes else set()
         classes[cr] = cls
+        changed[cr] = sorted(old) if cls != "kept" else []
         if cls != "kept":
             targets.update(old)
     # Released functions, plus the old functions of the renamed resources no release
@@ -769,6 +841,7 @@ def classify(
         legacy_build_projects=legacy_projects,
         unscoped_build_projects=unscoped_projects,
         legacy_build_log_groups=build_log_group_names(snapshot, legacy_projects),
+        changed_backers=changed,
     )
 
 

@@ -345,12 +345,14 @@ model only appears there if it has been swept, and the table records when:
 | **Claude Sonnet 5** (default) | ✅ | ✅ **2026-11-07 and 2026-11-09, v0.6.14** (`coresynth` 133 runs, plus `cost`, `advverify`, `astravalue`, `astracap`) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall **0.9531** over 73,820 cells (v0.6.16) — all of the shortfall simple-mode truncation on the 17-page document (7 of 13 runs return 43–201 of 800 rows, each `COMPLETED` and flagged), 1.0000 in advanced mode. Its `pricing.yaml` rows carried Sonnet 4.6's rates, 1.5× its published price, until [#1830](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1830); the guide's v0.6.16 figures are at the published rates, the v0.6.14 figures it quotes for comparison are re-priced to them, and Sonnet 5 figures from earlier editions are as priced then |
 | Sonnet 5 `:1m` | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth`, 133 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | recall 0.9520, cell accuracy 0.9998 over 73,584 cells (v0.6.16) — the same simple-mode truncation as Sonnet 5 (7 of 13 runs short). Its pricing history is Sonnet 5's. The 1M window rescued no request on this corpus |
 | **Claude Opus 5** | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 at recall **1.0000** and cell accuracy **1.0000** over the full 83,790 cells, $107.68 over the grid (v0.6.16) — and dominated by Opus 5.5, which reaches the same cell accuracy for 19% less |
-| **Claude Opus 5.5** | ✅ (`extraction_model` sweep + the `opus55value` pair) | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed at cell accuracy **1.0000** over 83,718 cells and recall 0.9973 (one Bedrock-LLM OCR run lost a section to a Bedrock content-filter refusal) for **$87.51** (v0.6.16) — the cheapest arm at ceiling cell accuracy on an essentially full denominator (Claude Sonnet 5.5 is also at 1.0000, on the 72,930 cells of the rows it returned), 19% below Opus 5 and 64% above the shipped default. In the dedicated pair it is 16% cheaper than Opus 5 on identical denominators, 14% in simple mode and 20% in advanced. ⚠️ **The `forcing` axis has no measurement for it**: it rejects a forced `toolChoice` (`tool_choice: type "tool" and "any" are not supported for this model`), so its `force-on` cells run the prose path with `forced_tool_attempted=0`. Thinking cannot be disabled, and its default effort is `medium` where Opus 5's is `high` (per the model card; a default is not observable from a response, so this is cited rather than measured). That default does not apply to these figures: every v0.6.16 benchmark cell, like the shipped extraction default, sends `low` |
+| **Claude Opus 5.5** | ✅ (`extraction_model` sweep + the `opus55value` pair) | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed at cell accuracy **1.0000** over 83,718 cells and recall 0.9973 (one Bedrock-LLM OCR run lost a section to a Bedrock content-filter refusal) for **$87.51** (v0.6.16) — the cheapest arm at ceiling cell accuracy on an essentially full denominator (Claude Sonnet 5.5 is also at 1.0000, on the 72,930 cells of the rows it returned), 19% below Opus 5 and 64% above the shipped default. Those costs were priced while its `us.` row carried the `global.` rates, 1/1.1 of the rates it carries since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812); the Opus 5 `us.` row carried the `global.` rates as well, so the 19% compares the two at the same band, and a new run of Opus 5.5 is priced 10% higher per token. In the dedicated pair it is 16% cheaper than Opus 5 on identical denominators, 14% in simple mode and 20% in advanced. ⚠️ **The `forcing` axis has no measurement for it**: it rejects a forced `toolChoice` (`tool_choice: type "tool" and "any" are not supported for this model`), so its `force-on` cells run the prose path with `forced_tool_attempted=0`. Thinking cannot be disabled, and its default effort is `medium` where Opus 5's is `high` (per the model card; a default is not observable from a response, so this is cited rather than measured). That default does not apply to these figures: every v0.6.16 benchmark cell, like the shipped extraction default, sends `low` |
 | **OpenAI GPT-6 Astra** | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `astravalue` 100, `astracap` 12) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall 0.9999 and the lowest cell accuracy of the grid, **0.9737** over 83,780 cells (v0.6.16) — all of it the `enforce-off` cell, where with validation off it emits amounts as strings; $141.45, a **lower bound** (long-context band above 272,000 input tokens). On the 26-page `dense_250` in simple mode it returns no usable row key on 10 of 10 runs, with nothing reporting a problem — [guide §5.2](./config-guidance.md#52-is-a-premium-model-worth-it) |
 | `global.openai.gpt-6-astra` | ❌ deliberately; measured in `astravalue` only | ✅ 2026-11-07, v0.6.14 (20 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | same weights, cheaper: $20.65 against `us.`'s $26.69 over about 13,000 cells (v0.6.16), most of the gap the `us.` arm's first repeats ($16.51 against $17.57 on the warm ones); same simple-mode failure on `dense_250` |
 | Claude Haiku 4.5 (classification only) | ❌ not on the axis (see below) | 2026-09-12, **v0.6.8** (133 runs) — not re-measured | reproducible on demand with `--set classification_model=haiku45` |
 | **Claude Haiku 5.5** | ✅ (`extraction_model` **and** `classification_model` sweeps) | ✅ **2026-11-09, v0.6.14** (extraction sweep 133 runs, classification sweep 133 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | **Extraction:** 133 of 133 completed, recall 0.9665, cell accuracy 0.9997 over 78,056 cells (v0.6.16) — accuracy parity with the default on the rows it returns, a milder form of the same simple-mode truncation on the 17-page document, and two runs that returned no rows at all. **Classification:** 133 of 133 sections correct, indistinguishable from the Nova 2 Lite default (131 of 133). ⚠️ **Cost cannot be quoted**: Anthropic prices it in two prompt-length bands (5× on every token type above 100,000 input tokens) while `pricing.yaml` holds one flat rate, and its agentic shard budget is 578,400 tokens, so every dollar figure for it is a lower bound and no ratio is published. It accepts `reasoning_effort` (default `medium` per the model card) and a forced `toolChoice`; its prompt-cache minimum is 512 tokens; images cost high-resolution tokens (~4,770 for a 2550×3301 page) |
 | **Claude Sonnet 5.5** | ✅ | ✅ **2026-11-09, v0.6.14** (`coresynth`, 133 runs; first measured v0.6.12) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall **0.8980** (v0.6.16) — **14 of its runs return 2–20 rows of a 400-row list**, all in simple mode, 1 of them with no completeness issue ([#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)); 1.0000 on every other document, including the 800-row one. Do not use it for lists of a few hundred rows. Its per-token input and output rates are **identical** to Sonnet 5's published price ($2.20/$11.00 per 1M, `us.`/`eu.`) with cache reads at half, so the guide's grid figures for the two ($55.51 against $53.39) are close for that reason. It **rejects** a forced `toolChoice` (a `forcing` A/B is invalid on it), its default window is 1M with no `:1m` id (a 578,400-token agentic shard budget against Sonnet 5's 18,400), and its prompt-cache minimum is 512 tokens |
+| Claude Sonnet 5.6 | ✅ (added to the `extraction_model` sweep in December 2026) | ❌ not yet measured | the next release's model sweep is its first measurement; quote no accuracy, completeness or cost figure for it until then. Its per-token rates in `pricing.yaml` equal Sonnet 5.5's. It **rejects** a forced `toolChoice` (a `forcing` A/B is invalid on it), its thinking **cannot be disabled**, it accepts all five `reasoning_effort` levels, and its default window is 1M with no `:1m` id |
+| Claude Opus 5.6 | ✅ (added to the `extraction_model` sweep in December 2026) | ❌ not yet measured | the next release's model sweep is its first measurement; quote no figure for it until then. It shares Sonnet 5.6's four behaviours above (no benchmark cell disables thinking on any model, so that one does not separate it from the 5.5 rows). `pricing.yaml` prices its `us.` id at the same rates as the Opus 5.5 `us.` row, so a new cost report compares the two at one band; the Opus 5.5 figures in the row above were priced at the `global.` band and so are not comparable with one |
 | xAI Grok 4.6 | ❌ | — | not yet measured — see `docs/grok-models.md` for its documented capabilities |
 
 The classification-model axis (Nova 2 Lite default · Sonnet 5 · Haiku 5.5) and the
@@ -535,6 +537,15 @@ the price list says nothing about. The rate card alone predicts about −20%; an
 beyond that is the token claim, and anything short of it is worth explaining before it
 is published.
 
+Those rates are the `global.` band, and the figures below were priced at it for both
+models, because both `us.` rows carried it when they were measured. Both `us.` rows now
+carry the regional band, 1.1× the global one ($4.40/$22.00 for Opus 5.5 since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+$5.50/$27.50 for Opus 5 since
+[#2852](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2852)),
+so a new run of this pair prices them at one band again and keeps the 0.8× ratio; its
+absolute costs are 10% above the figures below.
+
 | Doc | Size | What it isolates |
 |---|---|---|
 | `small_narrow` | 3 pages, ~35K | **Control.** Both models are already at ceiling, so a cost delta here is the rate card and nothing else |
@@ -663,3 +674,104 @@ the `benchmarks/results/{vPREV,vVERSION}/corefast/` data dirs, and the updated
 > The step-by-step mechanics (and the cross-version config-compatibility handling the
 > harness performs) are documented in the `run-benchmarks` skill and
 > `benchmarks/matrices/METHODOLOGY.md`.
+
+## Re-measuring Benchmarks by Problem Set each release
+
+[Benchmarks by Problem Set](../benchmark-guidance/index.md) recommends configurations as
+Configuration Guidance does, so both are re-measured on the same release. One command
+re-runs its benchmarks on a deployed stack, collects their results files and renders
+the pages:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<release> MEASURED="<Month YYYY>"
+```
+
+It first prints the estimated spend of each benchmark, priced from its committed
+results, and runs nothing until it is given `GUIDANCE_CONFIRM=1`.
+`GUIDANCE_ONLY=<IDs or page slugs>` limits it to some benchmarks. Each benchmark is run
+as Test Studio runs, three per value, as before; a run that is lost or fails its
+benchmark's failure limit is started again once.
+
+Each **Finding** is pinned to the results it was written for: its release, month and a
+fingerprint (a SHA-256 over the results file's cells, sample sizes and billed usage),
+shown on the page beside the word Finding. A re-run updates every table and chart and
+keeps the Finding's old pin, so the page says the Finding has not yet been re-confirmed
+on the new results. The command then prints a comparison: for each benchmark, whether
+its results moved, the figures its Finding quotes, and every pair of values whose
+"measurable difference" verdict (more than twice the combined standard error) changed.
+A maintainer re-reads each moved Finding against its page and re-pins it, rewriting it
+where it no longer holds (`benchmarks/harness/guidance_release.py confirm`). The
+comparison is part of the release validation report rather than a gate: a moved Finding
+fails nothing. The `run-benchmarks` and `release-validation` skills hold the procedure.
+
+## Discovery output quality
+
+[Multi-document discovery](../discovery.md#multi-document-collection-discovery) groups a
+collection of documents into clusters and proposes a class name and a JSON Schema for
+each. This benchmark asks how close what it proposes comes to a class set that is known.
+
+**Method.** `benchmarks/harness/discovery_bench.py` builds a collection from three
+pre-deployed test sets whose class of every document is known: four documents of each of
+the nine OmniAI-OCR-Benchmark formats (by each document's ground-truth class), four
+RealKIE-FCC-Verified invoices and four Fake-W2 forms, 11 classes and 44 documents in
+all, taken in name order so that the same stack gives the same collection. Each file is
+renamed to a hash, so no file name tells the agent its class. It runs discovery
+locally, with the shipped defaults (Cohere Embed v4 embeddings of each first page,
+KMeans with the cluster count chosen by silhouette, Claude Sonnet 4.6 for the analysis
+and the reflection, `min_cluster_size` 2), and scores discovery's own output:
+
+- **Clustering:** how many classes it proposed against the 11 true ones; purity (the
+  share of documents in a cluster whose most common true class is theirs); the adjusted
+  Rand index against the true classes (1 is perfect, 0 is chance); how many true classes
+  it split across clusters or merged into one; and how many documents it left as noise.
+- **Classes recovered:** a true class counts as recovered when one cluster holds at
+  least half of its documents and that class is the cluster's most common.
+- **Names:** for each recovered class, whether the proposed name holds one of the
+  class's keywords (`KEYWORDS` in the script), so `BankCheck` agrees with the bank-check
+  class and `BankStatement` does not agree with the credit-card statement class.
+- **Fields:** for each recovered class, the share of the preset schema's leaf fields
+  whose normalized name equals, contains or is contained in a proposed leaf field name
+  (four characters or more). Leaf fields are found by following nested properties,
+  array items and `$ref` references into the schema's `$defs`, on both sides. This is a
+  lexical lower bound: a field the agent named with a synonym does not count.
+- **Cost and time:** the agent's and the reflection's Bedrock tokens, priced from
+  `config_library/pricing.yaml`, and the wall-clock time of the run. The 44 embedding
+  calls are counted but not priced.
+
+**Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
+`benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
+collection and clustered and named it the same way both times (the first run's output is `first-run.json` beside it,
+with its field recall omitted as not comparable); the figures are from the second run, the one the field
+match above was applied to. Discovery proposed 12
+classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
+classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from
+the true set is a split: the four glossaries became two clusters of two, `Glossary` and
+`InvestmentGlossary`. Ten of the 11 recovered classes had a name that agrees; the
+credit-card statements were named `BankStatement`. The lexical field match found 77% of
+the preset schemas' leaf fields on average, from 40% on the real-estate reports to 100%
+on the credit-card statements. The run took 194 seconds and $1.19 of Claude Sonnet 4.6
+(175,002 input and 37,038 output tokens).
+
+**What it does not show.** These 11 classes look different from one another, so the
+result says little about classes that look alike, such as two kinds of bank form; two
+runs of four documents per class cannot give a spread; and the field figure counts
+names, not whether the proposed fields extract the right values. Run it on your own collection
+before you rely on discovered classes, and review every proposed schema.
+
+## Configurations measured for GitHub issue #1842
+
+[Issue #1842](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1842)
+listed the configurations customers ask about that had no measurement. Where each
+stands:
+
+| Configuration | Where it is measured, or why it is not |
+|---|---|
+| Latency percentiles and throughput | TU-06, [Latency and throughput](../benchmark-guidance/token-use.md#latency-and-throughput): p50 and p95 seconds per document and pages per minute for the baseline setup |
+| Blueprint mode accuracy and cost | EX-16, [Blueprint mode](../benchmark-guidance/extraction.md#blueprint-mode): Bedrock Data Automation and Textract Insights against Pipeline mode |
+| Discovery output quality | [Discovery output quality](#discovery-output-quality) above |
+| Classification granularity and strategy | SC-11 and SC-13 on [Splitting and Section Classification](../benchmark-guidance/splitting-and-classification.md) |
+| Reasoning effort | EX-03, [Reasoning effort](../benchmark-guidance/extraction.md#reasoning-effort) |
+| Grok 4.6 as an extraction model | EX-02, [Extraction model](../benchmark-guidance/extraction.md#extraction-model) |
+| Few-shot examples | Out of scope for now: listed as planned (SC-06 and EX-05) on the problem-set pages, with no run yet |
+| A second synthetic document class and a multi-class synthetic packet | Out of scope: the problem-set pages measure multi-class packets on DocSplit-Poly-Seq, real packets with known sections, instead of a synthetic packet |
+| Claude Sonnet 4.6 as a selectable extraction model | Out of scope: Configuration Guidance measures it as the cross-release control model; the problem-set pages measure the models the presets use now |

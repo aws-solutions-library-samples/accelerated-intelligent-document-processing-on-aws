@@ -212,15 +212,12 @@ def test_every_changing_export_is_one_a_template_declares() -> None:
 
 
 def _latest_released_version() -> str:
-    """The newest ``## [x.y.z]`` section of CHANGELOG.md: the release an upgrade
-    starts from. Derived, so the export rule below follows each release instead of
-    holding a later release's list to this one's changes."""
-    import re
+    """The release an upgrade starts from (``release_history``). Derived, so the
+    export rule below follows each release instead of holding a later release's
+    list to this one's changes."""
+    import release_history
 
-    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE)
-    assert match, "CHANGELOG.md has no released section"
-    return match.group(1)
+    return release_history.latest_released_version(REPO_ROOT)
 
 
 #: The release an upgrade starts from, read from its git tag.
@@ -516,8 +513,8 @@ def test_the_key_checks_witness_is_encrypted_with_the_supplied_key(resources) ->
     """On an upgrade the renamed key check is created, so it has no previous value;
     it reads the key the stack was created with from KeyWitnessLogicalId's table.
     That table must be encrypted with the supplied key, through the check, here and
-    in the release an upgrade starts from (where the check had its old name), so its
-    key is the value the stack was created with."""
+    in the release an upgrade starts from (through the check under whichever name that
+    release gave it), so its key is the value the stack was created with."""
     props = resources["CustomerManagedKmsKeyCheckG2"]["Properties"]
     witness = props["KeyWitnessLogicalId"]
     table = resources[witness]
@@ -535,9 +532,17 @@ def test_the_key_checks_witness_is_encrypted_with_the_supplied_key(resources) ->
         pytest.skip(f"no {PREVIOUS_RELEASE_TAG} tag in this clone")
     before = previous["Resources"][witness]
     assert "Condition" not in before
-    assert _supplied_key_branch(before) == {
-        "Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"
-    }
+    # The check had its old name until 0.7.0, which renamed it.
+    old_check = next(
+        (
+            name
+            for name in ("CustomerManagedKmsKeyCheckG2", "CustomerManagedKmsKeyCheck")
+            if name in previous["Resources"]
+        ),
+        None,
+    )
+    assert old_check, f"{PREVIOUS_RELEASE_TAG} declares no customer-managed key check"
+    assert _supplied_key_branch(before) == {"Fn::GetAtt": f"{old_check}.KeyArn"}
 
 
 def test_the_role_may_read_only_the_witness_table(resources) -> None:

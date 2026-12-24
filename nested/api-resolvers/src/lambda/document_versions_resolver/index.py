@@ -52,6 +52,7 @@ from idp_common import (
     page_tokens,
     testrun_documents,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.document_versions import (
     delete_run_artifacts,
@@ -76,9 +77,9 @@ input_bucket = os.environ.get("INPUT_BUCKET")
 
 
 def _caller_groups(event) -> List[str]:
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return list(groups)
 
 

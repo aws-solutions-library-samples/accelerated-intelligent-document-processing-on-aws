@@ -198,13 +198,13 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
 
                 <FormField
                   label="Image Path (x-aws-idp-image-path)"
-                  description="S3 URI (s3://bucket/path) or local path to example image. Supports directories for multiple images. If the path cannot be read, the example is still sent as text."
+                  description="S3 URI in the Configuration bucket (s3://configuration-bucket/path), or a key or folder in that bucket. Supports folders for multiple images. Images in other buckets are not read; if the path cannot be read, the example is still sent as text."
                   stretch
                 >
                   <Input
                     value={readField(example, 'imagePath')}
                     onChange={({ detail }) => handleUpdateExample(index, 'imagePath', detail.value)}
-                    placeholder="s3://my-bucket/examples/invoice-1.png or config_library/examples/"
+                    placeholder="s3://configuration-bucket/examples/invoice-1.png or config_library/examples/"
                   />
                 </FormField>
 

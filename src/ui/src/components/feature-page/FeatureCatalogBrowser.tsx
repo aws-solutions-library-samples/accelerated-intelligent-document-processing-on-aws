@@ -3,11 +3,77 @@
 
 import React, { useMemo } from 'react';
 import { Badge, Box, Container, Header, Link, SpaceBetween, Spinner } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import useCatalogFeatures from '../../hooks/use-catalog-features';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { featureDetailHref } from '../../routes/constants';
+
+const messages = defineMessages<{
+  updateAvailable: NoMessageValues;
+  installed: NoMessageValues;
+  notInRegion: NoMessageValues;
+  subscriptionRequired: NoMessageValues;
+  availableToInstall: NoMessageValues;
+  title: NoMessageValues;
+  description: NoMessageValues;
+  empty: NoMessageValues;
+  availableIn: { readonly regions: string };
+  notPublished: NoMessageValues;
+}>({
+  updateAvailable: {
+    id: 'featurePage.catalog.updateAvailable',
+    defaultMessage: 'Update available',
+    description: 'Badge beside an installed extension, on the Extensions catalog page, whose catalog has a newer version.',
+  },
+  installed: {
+    id: 'featurePage.catalog.installed',
+    defaultMessage: 'Installed',
+    description: 'Badge beside an installed, up-to-date extension on the Extensions catalog page.',
+  },
+  notInRegion: {
+    id: 'featurePage.catalog.notInRegion',
+    defaultMessage: 'Not available in this Region',
+    description: 'Badge beside an extension on the Extensions catalog page that is not published for the AWS Region of this deployment.',
+  },
+  subscriptionRequired: {
+    id: 'featurePage.catalog.subscriptionRequired',
+    defaultMessage: 'Subscription required',
+    description: 'Badge beside an AWS Marketplace extension that is not installed, on the Extensions catalog page.',
+  },
+  availableToInstall: {
+    id: 'featurePage.catalog.availableToInstall',
+    defaultMessage: 'Available to install',
+    description: 'Badge beside an open-source extension that is not installed, on the Extensions catalog page.',
+  },
+  title: {
+    id: 'featurePage.catalog.title',
+    defaultMessage: 'Extensions catalog',
+    description: 'Heading of the page that lists every extension, installed and available.',
+  },
+  description: {
+    id: 'featurePage.catalog.description',
+    defaultMessage: 'Installable add-ons that extend the IDP Accelerator. Open an extension to install or update it.',
+    description: 'Description under the heading of the Extensions catalog page. IDP Accelerator is the product name.',
+  },
+  empty: {
+    id: 'featurePage.catalog.empty',
+    defaultMessage: 'No extensions are available in this deployment.',
+    description: 'Shown on the Extensions catalog page when it lists no extension.',
+  },
+  availableIn: {
+    id: 'featurePage.catalog.availableIn',
+    defaultMessage: 'Available in {regions}. Deploy the accelerator in one of those Regions to install it.',
+    description:
+      'Note under an extension on the Extensions catalog page that is not published for this Region. {regions} is a comma-separated list of AWS Region codes, such as us-east-1, us-west-2.',
+  },
+  notPublished: {
+    id: 'featurePage.catalog.notPublished',
+    defaultMessage: 'This extension is not published for installation in this Region.',
+    description: 'Note under an extension on the Extensions catalog page that is not published for any Region this page knows of.',
+  },
+});
 
 interface BrowserEntry {
   featureId: string;
@@ -68,15 +134,31 @@ function mergeCatalog(installed: InstalledFeature[], catalog: CatalogFeature[]):
 
 function statusBadge(entry: BrowserEntry): React.ReactNode {
   if (entry.installed) {
-    return entry.installed.updateAvailable ? <Badge color="blue">Update available</Badge> : <Badge color="green">Installed</Badge>;
+    return entry.installed.updateAvailable ? (
+      <Badge color="blue">
+        <FormattedMessage {...messages.updateAvailable} />
+      </Badge>
+    ) : (
+      <Badge color="green">
+        <FormattedMessage {...messages.installed} />
+      </Badge>
+    );
   }
   if (!entry.availableInRegion) {
-    return <Badge color="red">Not available in this Region</Badge>;
+    return (
+      <Badge color="red">
+        <FormattedMessage {...messages.notInRegion} />
+      </Badge>
+    );
   }
   return entry.source === 'marketplace' ? (
-    <Badge color="grey">Subscription required</Badge>
+    <Badge color="grey">
+      <FormattedMessage {...messages.subscriptionRequired} />
+    </Badge>
   ) : (
-    <Badge color="blue">Available to install</Badge>
+    <Badge color="blue">
+      <FormattedMessage {...messages.availableToInstall} />
+    </Badge>
   );
 }
 
@@ -92,6 +174,7 @@ const FeatureCatalogBrowser = (): React.JSX.Element => {
   const { features: installed, loading: installedLoading } = useInstalledFeatures();
 
   const entries = useMemo(() => mergeCatalog(installed, catalog), [installed, catalog]);
+  const intl = useIntl();
 
   if (catalogLoading || installedLoading) {
     return (
@@ -104,13 +187,15 @@ const FeatureCatalogBrowser = (): React.JSX.Element => {
   return (
     <Container
       header={
-        <Header variant="h1" description="Installable add-ons that extend the IDP Accelerator. Open an extension to install or update it.">
-          Extensions catalog
+        <Header variant="h1" description={intl.formatMessage(messages.description)}>
+          <FormattedMessage {...messages.title} />
         </Header>
       }
     >
       {entries.length === 0 ? (
-        <Box color="text-body-secondary">No extensions are available in this deployment.</Box>
+        <Box color="text-body-secondary">
+          <FormattedMessage {...messages.empty} />
+        </Box>
       ) : (
         <SpaceBetween size="l">
           {entries.map((e) => (
@@ -125,9 +210,11 @@ const FeatureCatalogBrowser = (): React.JSX.Element => {
                 {e.description && <Box color="text-body-secondary">{e.description}</Box>}
                 {!e.availableInRegion && (
                   <Box color="text-status-inactive" fontSize="body-s">
-                    {e.availableRegions.length > 0
-                      ? `Available in ${e.availableRegions.join(', ')}. Deploy the accelerator in one of those Regions to install it.`
-                      : 'This extension is not published for installation in this Region.'}
+                    {e.availableRegions.length > 0 ? (
+                      <FormattedMessage {...messages.availableIn} values={{ regions: e.availableRegions.join(', ') }} />
+                    ) : (
+                      <FormattedMessage {...messages.notPublished} />
+                    )}
                   </Box>
                 )}
               </SpaceBetween>

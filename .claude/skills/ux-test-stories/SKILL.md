@@ -500,7 +500,17 @@ changes neither stops at the precheck in about a minute. It replies once in the
 code-review note's thread, an MR gets at most `mr_runs` runs, counted from the logs of
 its earlier story jobs whether they posted or not, and past that one reply points at
 `make ai-ux-test-stories-local MR=<iid>`. The `ai_ux_test_stories_nightly` shards run
-the nightly set against `idp-ux-nightly` after the deploy, and
+the nightly set, tier `p0`, against `idp-ux-nightly` after the deploy, and once a week
+the full set: on the UTC weekday `UX_TEST_STORIES_FULL_SET_WEEKDAY` names (`sat` in
+the job, read from the pipeline's creation time so every shard agrees; empty on the
+schedule turns it off), the same job passes `--full-set-weekday` and every tier runs,
+`p0` and `p1`, into the same digest, with each shard keeping to the catalogue's
+`full_set_deadline_minutes` instead of `deadline_minutes`. Each shard's dollar cap is
+derived from the flows it planned, each flow's `flow_usd` and one `extended_flow_usd`
+re-run, under the catalogue's `job_usd` ceiling, so a shard can run every flow it
+planned and still re-run one. A `p1` flow is observed only on that night, too seldom
+for the digest's comparison, so read its line in the weekly digest: it is listed, and
+never reported as a regression. The digest job
 `ai_ux_test_stories_digest` writes a digest and, in the scheduled pipeline, compares the
 night with the scheduled nights before it and posts it to Slack when
 `UX_TEST_STORIES_SLACK_WEBHOOK_URL` is set: a Workflow Builder webhook of its own, never
@@ -623,8 +633,9 @@ must hold (see [The review stack](#the-review-stack-once-by-its-operator)), and
 sign-in.
 
 **When it runs.** `tier = "p0"` is the nightly set, and `p1` stories join it once
-they have run stable; an MR can select a story of either tier, and on a tie the
-`p0` story ranks first. `since` is the release segment that first shipped the
+they have run stable; every tier runs on the weekly full-set night, so a `p1` story
+runs once a week; an MR can select a story of either tier, and on a tie the `p0`
+story ranks first. `since` is the release segment that first shipped the
 behaviour (`0.6.12`, never `0.6.12.dev1`): a stack whose version is older runs the
 story as `not_run (since)`, and a ratchet refuses a `since` above the release
 segment of `VERSION`, so a story for an `[Unreleased]` entry takes develop's current

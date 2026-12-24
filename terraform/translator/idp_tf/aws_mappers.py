@@ -386,6 +386,22 @@ ROLE_SLEEP_SUFFIX = "_iam_wait"
 ROLE_SLEEP_LIFECYCLE = "lifecycle {\n  create_before_destroy = true\n}"
 
 
+#: How long a role's dependants wait after the role and its policies are created.
+#: Measured in December 2026 (74 trials in us-west-2 and us-east-1, a fresh role
+#: passed to Lambda's CreateFunction by a principal with a plain and with a
+#: tag-conditioned ``iam:PassRole``): the first accepted call came 7.5 s after the
+#: role was created at the earliest, 9.0 s at the median, 9.9 s at the 95th
+#: percentile and 10.0 s at the latest, and an earlier tag-conditioned probe saw
+#: 14.2 s. Until then Lambda refuses the call (the role "cannot be assumed",
+#: and for the tag-conditioned principal also a PassRole denial, which the
+#: provider does not retry), so 10 s left no margin and 20 s clears every
+#: measurement. Changing it updates every role's wait in place on the next apply
+#: after an upgrade, which takes no time and replaces nothing (measured with
+#: hashicorp/time 0.9.0, the lowest version the module accepts, and 0.14.2,
+#: and pinned by test_upgrade_safety); a wait sleeps again only when replaced.
+ROLE_SLEEP_DURATION = "20s"
+
+
 def role_sleep_label(role_label: str) -> str:
     """The label of the IAM-propagation sleep of the role labelled ``role_label``."""
     return f"{role_label}{ROLE_SLEEP_SUFFIX}"
@@ -692,7 +708,7 @@ class IamRoleMapper:
                     if plan.condition
                     else []
                 )
-                + ['create_duration = "10s"']
+                + [f'create_duration = "{ROLE_SLEEP_DURATION}"']
                 + ([trigger] if trigger else [])
                 + ["depends_on = " + hcl.lst(sleep_deps), ROLE_SLEEP_LIFECYCLE],
             )
@@ -1024,7 +1040,9 @@ class PerTargetPolicyMapper:
                 plan.extra_deps.append(f"{tf_type}.{plan.name}_{prop.lower()}_{i}")
         if self.tf_type.startswith("aws_iam_"):
             # A new IAM grant takes seconds to propagate; a dependant (often a
-            # custom resource) that uses it at once is otherwise refused.
+            # custom resource) that uses it at once is otherwise refused. It waits
+            # as long as a role does (ROLE_SLEEP_DURATION, and the measurement
+            # recorded there).
             plan.extra_deps.append(f"time_sleep.{plan.name}_iam")
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
@@ -1067,7 +1085,10 @@ class PerTargetPolicyMapper:
                 hcl.block(
                     f'resource "time_sleep" "{plan.name}_iam"',
                     head
-                    + ['create_duration = "15s"', "depends_on = " + hcl.lst(created)],
+                    + [
+                        f'create_duration = "{ROLE_SLEEP_DURATION}"',
+                        "depends_on = " + hcl.lst(created),
+                    ],
                 )
             )
         return "\n".join(out)

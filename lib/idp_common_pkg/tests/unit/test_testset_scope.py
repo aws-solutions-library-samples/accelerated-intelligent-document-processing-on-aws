@@ -303,3 +303,122 @@ class TestReviewerIsNotATestSetRole:
             TestSetAccessDenied, match="not assigned to test set 'ts-b'"
         ):
             assert_can_access_test_set(event, "ts-b", users_table)
+
+
+class _PagedUsersTable:
+    """A UsersTable double serving ``pages`` from ``EmailIndex``, in the order given.
+
+    moto returns one fixed order for rows sharing an index key, so the order-dependence
+    these tests are about cannot be shown with it.
+    """
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.queries = []
+
+    def query(self, **kwargs):
+        self.queries.append(kwargs)
+        index = (kwargs.get("ExclusiveStartKey") or {}).get("page", 0)
+        response = {"Items": list(self.pages[index])}
+        if index + 1 < len(self.pages):
+            response["LastEvaluatedKey"] = {"page": index + 1}
+        return response
+
+
+def _row(user_id, allowed=None, sub=None):
+    row = {"PK": f"USER#{user_id}", "SK": f"USER#{user_id}", "email": "ann@example.com"}
+    if allowed is not None:
+        row["allowedTestSets"] = allowed
+    if sub:
+        row["cognitoSub"] = sub
+    return row
+
+
+_MINE = _row("u-mine", ["ts-mine"], sub="sub-mine")
+_OTHER = _row("u-other", ["ts-other"], sub="sub-other")
+_UNCLAIMED = _row("u-unclaimed", ["ts-unclaimed"])
+
+
+class TestAnAddressHeldBySeveralRecords:
+    """Cognito does not make ``email`` unique, so an ``EmailIndex`` page can hold one
+    row per account sharing an address. The row chosen must not depend on the order
+    DynamoDB returns them in, and must be the row the configuration-profile scope is
+    read from."""
+
+    @pytest.mark.parametrize(
+        "page", [[_OTHER, _MINE], [_MINE, _OTHER]], ids=["other-first", "mine-first"]
+    )
+    def test_the_row_recording_the_callers_sub_wins_in_either_order(self, page):
+        table = _PagedUsersTable([page])
+        assert get_allowed_test_sets(
+            "ann@example.com", table, caller_sub="sub-mine"
+        ) == ["ts-mine"]
+
+    @pytest.mark.parametrize(
+        "page",
+        [[_OTHER, _UNCLAIMED], [_UNCLAIMED, _OTHER]],
+        ids=["other-first", "unclaimed-first"],
+    )
+    def test_a_row_recording_no_sub_beats_one_recording_another(self, page):
+        table = _PagedUsersTable([page])
+        assert get_allowed_test_sets(
+            "ann@example.com", table, caller_sub="sub-mine"
+        ) == ["ts-unclaimed"]
+
+    def test_every_page_is_read_before_a_row_is_chosen(self):
+        table = _PagedUsersTable([[_OTHER], [_MINE]])
+        assert get_allowed_test_sets(
+            "ann@example.com", table, caller_sub="sub-mine"
+        ) == ["ts-mine"]
+        assert len(table.queries) == 2
+        assert table.queries[1]["ExclusiveStartKey"] == {"page": 1}
+
+    def test_the_sub_is_read_from_the_verified_claims(self, monkeypatch):
+        seen = {}
+
+        def lookup(email, users_table=None, caller_sub=""):
+            seen["sub"] = caller_sub
+            return ["ts-a"]
+
+        monkeypatch.setattr(testset_scope, "get_allowed_test_sets", lookup)
+        event = _event(["Annotator"], "ann@example.com")
+        event["identity"]["claims"]["sub"] = "sub-mine"
+        assert_can_access_test_set(event, "ts-a", object())
+        assert seen["sub"] == "sub-mine"
+
+    def test_the_cache_is_keyed_on_both_identifiers(self):
+        """Two accounts sharing an address must not be served each other's row."""
+        table = _PagedUsersTable([[_MINE, _OTHER]])
+        assert get_allowed_test_sets(
+            "ann@example.com", table, caller_sub="sub-mine"
+        ) == ["ts-mine"]
+        assert get_allowed_test_sets(
+            "ann@example.com", table, caller_sub="sub-other"
+        ) == ["ts-other"]
+
+    @pytest.mark.parametrize(
+        "items,sub",
+        [
+            ([_OTHER, _MINE, _UNCLAIMED], "sub-mine"),
+            ([_UNCLAIMED, _OTHER], "sub-mine"),
+            ([_OTHER, _UNCLAIMED], ""),
+            ([_OTHER], "sub-mine"),
+            ([], "sub-mine"),
+        ],
+    )
+    def test_the_choice_is_the_one_the_profile_scope_makes(self, items, sub):
+        """``_choose_email_row`` is restated from ``config_scope._row_by_email``
+        (the object-read resolver vendors this module with no ``idp_common``), so
+        the two are compared on the same inputs, in every order."""
+        import itertools
+
+        from boto3.dynamodb.conditions import Key
+
+        from idp_common import config_scope
+
+        for ordering in itertools.permutations(items) if items else [()]:
+            page = list(ordering)
+            host = config_scope._row_by_email(
+                _PagedUsersTable([page]), "ann@example.com", Key, sub
+            )
+            assert testset_scope._choose_email_row(page, sub) == host

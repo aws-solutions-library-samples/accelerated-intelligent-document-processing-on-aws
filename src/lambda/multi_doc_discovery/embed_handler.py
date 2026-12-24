@@ -53,15 +53,16 @@ def handler(event, context):
 
     logger.info(f"Generating embeddings for {len(s3_keys)} documents, job {job_id}")
 
+    # Load multi_document config. Refuses a profile that became hook-only after
+    # the job started, before any status update or model call (#2777).
+    config = _get_multi_doc_config(config_version)
+
     # Notify UI: EMBEDDING status with total document count
     update_status(
         job_id, "EMBEDDING",
         current_step="Generating embeddings",
         total_documents=len(s3_keys),
     )
-
-    # Load multi_document config
-    config = _get_multi_doc_config(config_version)
 
     # Initialize embedding service
     # With embedding_model_id LambdaHook, each page image is staged for the hook
@@ -123,7 +124,32 @@ def handler(event, context):
 
 
 def _get_multi_doc_config(config_version):
-    """Load multi_document discovery config from DynamoDB merged with system defaults."""
+    """Load multi_document discovery config from DynamoDB merged with system defaults.
+
+    Raises ``HookOnlyFeatureRefused`` when the job's profile, or the active one,
+    is hook-only (``model_routing.require_lambda_hook``). Multi-document
+    discovery as a whole is turned off for such a profile, because its analysis
+    agent has no hook path, so the embedding calls are not made either, even when
+    ``embedding_model_id`` is ``LambdaHook``. ``startMultiDocDiscovery`` refuses
+    such a profile before the job starts; this covers a profile made hook-only
+    while the job runs (#2777), as the analysis step does.
+
+    The state comes from the shared check
+    (``hook_only.refuse_if_job_profile_is_hook_only``), so a failed read is
+    handled as on every other route: the last state read for the profile is
+    used, and with none known this raises ``HookOnlyPolicyUnconfirmed``, which
+    the state machine retries before failing the job. Only when the
+    configuration cannot be read but the profile is known not to be hook-only
+    does the step continue on the defaults (``{}``).
+    """
+    from idp_common.config.hook_only import (
+        HookOnlyFeatureRefused,
+        refuse_if_job_profile_is_hook_only,
+        requires_lambda_hook,
+    )
+
+    refuse_if_job_profile_is_hook_only("multi_document_discovery", config_version)
+
     try:
         config_reader = ConfigurationReader()
         full_config = config_reader.get_merged_configuration(
@@ -131,7 +157,12 @@ def _get_multi_doc_config(config_version):
         )
         multi_doc_config = full_config.get("discovery", {}).get("multi_document", {})
         logger.info(f"Loaded multi_document config: embedding_model_id={multi_doc_config.get('embedding_model_id')}")
-        return multi_doc_config
     except Exception as e:
-        logger.warning(f"Failed to load config, using defaults: {e}")
+        logger.warning(
+            f"Failed to load config, using defaults (the profile is known not to "
+            f"be hook-only): {e}"
+        )
         return {}
+    if requires_lambda_hook(full_config):
+        raise HookOnlyFeatureRefused("multi_document_discovery")
+    return multi_doc_config

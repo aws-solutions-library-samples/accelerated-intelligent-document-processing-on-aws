@@ -334,6 +334,15 @@ type User @aws_cognito_user_pools {
   # The tenants this user may choose between, when the identity provider's claim
   # grants two or more and TenantSelection is UserSelect. Absent otherwise.
   eligibleTenants: [String]
+  # Whether the user holds the Annotator role: the Annotator persona, or membership
+  # of the Annotator group whatever their persona (the highest role they hold).
+  # Returned by listUsers only, and absent when the group could not be read.
+  isAnnotator: Boolean
+  # Returned by getMyProfile only: true when the server resolves the caller's
+  # configuration scope to one no profile matches, as it does for an unscoped
+  # non-admin under TenantIsolationMode=Strict or an external tenant grant, or when
+  # the scope cannot be evaluated. allowedConfigVersions is the stored scope.
+  configScopeDenied: Boolean
 }
 
 type UserList @aws_cognito_user_pools {
@@ -1716,7 +1725,7 @@ input TestSetQueueSettingsInput {
   releaseReasons: [String!]
 }
 
-# A Test Studio document assigned to the caller (My Work › Tasks).
+# A Test Studio document assigned to the caller (Home › Tasks).
 type TestSetTask @aws_cognito_user_pools {
   testSetId: String!
   objectKey: String!
@@ -1811,6 +1820,9 @@ type QueueReference @aws_cognito_user_pools {
   published: Boolean!
   ruleId: String!
   ruleLabel: String
+  # Whether Review Routing (hitl.enabled) is on in that configuration. When it is
+  # off, the rule is not evaluated and sends no document to the queue.
+  reviewRoutingEnabled: Boolean!
 }
 
 # A page covers a number of configuration profiles, so it can hold no reference
@@ -2396,6 +2408,12 @@ type MyReviewQueues @aws_cognito_user_pools {
   reviewRoutingEnabled: Boolean
 }
 
+# One review queue item at its current review cycle.
+input ReviewItemRefInput {
+  objectKey: String!
+  cycleId: String!
+}
+
 # Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
 # or PROFILE (profile + submittedFrom/submittedTo, UTC ISO-8601, at most 365 days).
 input BulkSkipAllReviewsInput {
@@ -2615,6 +2633,11 @@ type InboxMessage @aws_cognito_user_pools {
   read: Boolean!
   readAt: AWSDateTime
   metadata: AWSJSON
+  # The web UI's catalog entry that words this message in the reader's language,
+  # and its arguments; title and body are the same text in English. Null for a
+  # message stored without one.
+  messageKey: String
+  messageArgs: AWSJSON
 }
 
 type InboxMessagePage @aws_cognito_user_pools {
@@ -3104,7 +3127,7 @@ type Mutation {
   releaseTestSetDocument(testSetId: String!, objectKey: String!, reason: String!, reviewNote: String): TestSetDocumentReleaseResult
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # An Annotator listed on a set's queue takes one of its unassigned, unreviewed
-  # documents: it is assigned to them and appears in My Work › Tasks.
+  # documents: it is assigned to them and appears in Home › Tasks.
   claimTestSetDocument(testSetId: String!, objectKey: String!): TestSetDocumentAssignment
     @aws_cognito_user_pools(cognito_groups: ["Annotator"])
   releaseReview(objectKey: String!): Document
@@ -3386,6 +3409,16 @@ type Mutation {
   calling this. Returns the updated FeatureEntitlement, or null when
   EnableFeaturePlatform=false (no resolver attached)."""
   unsubscribeFeature(featureId: String!): FeatureEntitlement
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  """Admin-only, Terraform host with the extension Terraform runner on: start an
+  ECS task that installs, updates or uninstalls an extension's published
+  Terraform module in this account (`action` is `install`, `update` or
+  `uninstall`). The module comes from this host's catalog and is checked against
+  its sha256; the caller names only the extension and the action. Refused with
+  409 Conflict while another run for the extension is in progress. Returns null
+  when EnableFeaturePlatform=false (no resolver attached)."""
+  startExtensionTerraformRun(featureId: String!, action: String!): ExtensionTerraformRun
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
 
   # -----------------------------------------------------------------------
@@ -3838,7 +3871,9 @@ type Query @aws_cognito_user_pools @aws_iam {
       cognito_groups: ["Admin"]
     )
   # Emails of the Cognito Annotator group's members: who HITL work can be assigned to.
-  listAnnotators: [String!]
+  # With items (at most 100), only the Annotators every item can be assigned to: on
+  # the item's queue, with a configuration scope that admits its profile.
+  listAnnotators(items: [ReviewItemRefInput!]): [String!]
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )
@@ -3908,12 +3943,12 @@ type Query @aws_cognito_user_pools @aws_iam {
   getAnnotationQueue(testSetId: String!, limit: Int, includeCompleted: Boolean, objectKey: String, mineOnly: Boolean): AnnotationQueue
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # The Test Studio documents assigned to the caller, across every set (one Query
-  # on the assignee key), for My Work › Tasks.
+  # on the assignee key), for Home › Tasks.
   listMyTestSetTasks: [TestSetTask!]
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # Test Studio queues, from DynamoDB only (no S3 reads): every set for an Admin
   # (HITL › Queue Management), only the sets whose queue lists them for an Annotator
-  # (My Work › Queues).
+  # (Home › Queues).
   listTestSetQueues: [TestSetQueueSummary!]
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator"])
   listBucketFiles(bucketType: String!, filePattern: String!, modifiedAfter: String): [String]
@@ -3989,6 +4024,17 @@ type Query @aws_cognito_user_pools @aws_iam {
   """Admin-only: get a CloudFormation Console quick-create URL for installing or updating a feature.
   Returns null when EnableFeaturePlatform=false (no resolver attached)."""
   getFeatureLaunchUrl(featureId: String!, version: String): FeatureLaunchUrl @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  """Admin-only, Terraform host: the Terraform root configuration and commands
+  that install, update or uninstall an extension from the customer's own
+  pipeline (`action` is `install`, `update` or `uninstall`). Nothing is applied.
+  Returns null when EnableFeaturePlatform=false (no resolver attached)."""
+  getExtensionTerraformConfiguration(featureId: String!, action: String!): ExtensionTerraformConfiguration @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  """Admin-only, Terraform host: one run of the extension Terraform runner (the
+  latest for the extension when `runId` is omitted), with the next page of its
+  log from `logToken`. Returns null when there is no such run."""
+  getExtensionTerraformRun(featureId: String!, runId: String, logToken: String): ExtensionTerraformRun @aws_cognito_user_pools(cognito_groups: ["Admin"])
 
   # -----------------------------------------------------------------------
   # Workflows (optional) — queries. Served by the Workflow API Lambda
@@ -4194,6 +4240,16 @@ type InstalledFeature @aws_iam @aws_cognito_user_pools {
   iconUrl: String
   installedAt: AWSDateTime!
   installedBy: String
+  # "cloudformation" or "terraform": what installed the extension (the
+  # registration's artifact.deployer). Null for a registration before the field.
+  deployer: String
+  # Names of the host values the extension reads (UserPoolId, ...), as it
+  # registered them. Null for an extension that did not say (published before 0.7.0).
+  hostValues: [String!]
+  # How the extension reads them: its HostValueSource stack parameter, "ssm"
+  # (Parameter Store, resolved at deploy time only) or "exports". Null when the
+  # extension does not declare it.
+  hostValueSource: String
 }
 
 """A feature published to the feature bucket (available in the catalog), whether
@@ -4243,6 +4299,12 @@ type CatalogFeature @aws_cognito_user_pools {
   # (not region-scoped — they ship with the host). Used to tell the admin where
   # the extension IS available when it isn't available here.
   availableRegions: [String]
+  # How this host installs the feature: "cloudformation" (a console link) or
+  # "terraform" (a Terraform module, on a host deployed with Terraform).
+  installTool: String
+  # On a Terraform host: why this release cannot be installed there (it
+  # publishes no Terraform module), or null.
+  terraformUnavailable: String
 }
 
 """Subscription / entitlement state for a feature."""
@@ -4292,6 +4354,56 @@ type FeatureLaunchUrl {
   templateUrl: String!        # S3 https URL (or simulator URL) of the feature template
   stackName: String!          # Suggested stackName (e.g. idp-feature-docs-by-status)
   parameters: AWSJSON!        # Prefilled parameter values (JSON-encoded map)
+  # "cloudformation" or "terraform". On a Terraform host launchUrl is empty and
+  # the UI installs through getExtensionTerraformConfiguration instead.
+  deploymentTool: String
+  # True on a Terraform host whose extension Terraform runner is on.
+  terraformRunnerEnabled: Boolean
+  # On a Terraform host: why it cannot install this release (no Terraform
+  # module), or null.
+  terraformUnavailable: String
+  # The idp-feature-cli deploy command that installs or updates it, with every
+  # value given.
+  cliCommand: String
+}
+
+"""One file of an extension's Terraform root configuration."""
+type ExtensionTerraformFile {
+  name: String!
+  content: String!
+}
+
+"""The Terraform root configuration and commands for one extension action on a
+Terraform host (getExtensionTerraformConfiguration)."""
+type ExtensionTerraformConfiguration {
+  featureId: String!
+  action: String!             # install | update | uninstall
+  deploymentTool: String!     # terraform | cloudformation
+  runnerEnabled: Boolean!
+  version: String
+  stackName: String!          # <host>-feature-<featureId>
+  moduleUrl: String
+  moduleSha256: String
+  files: [ExtensionTerraformFile!]!
+  commands: String!
+  backendNote: String!
+  cliCommand: String!
+  activeRun: ExtensionTerraformRun
+}
+
+"""One run of the extension Terraform runner (an ECS task)."""
+type ExtensionTerraformRun {
+  featureId: String!
+  runId: String!
+  action: String!
+  status: String!             # PENDING | RUNNING | SUCCEEDED | FAILED
+  version: String
+  startedAt: AWSDateTime
+  finishedAt: AWSDateTime
+  startedBy: String
+  message: String
+  logLines: [String!]
+  nextLogToken: String
 }
 
 """Input passed by the feature stack's RegisterFeature custom resource."""

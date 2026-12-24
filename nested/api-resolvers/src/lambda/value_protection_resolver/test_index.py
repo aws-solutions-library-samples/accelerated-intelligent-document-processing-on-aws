@@ -45,6 +45,17 @@ class _Lambda:
         return out
 
 
+class _Tracking:
+    """A tracking table holding the rows a case puts in ``items``, keyed by PK."""
+
+    def __init__(self):
+        self.items = {}
+
+    def get_item(self, Key, **_kwargs):
+        item = self.items.get(Key["PK"])
+        return {"Item": item} if item is not None else {}
+
+
 @pytest.fixture
 def wired(monkeypatch):
     """Scope allowed, document tracked under profile p1, provider configured."""
@@ -60,7 +71,8 @@ def wired(monkeypatch):
     monkeypatch.setattr(
         index.document_scope, "tracked_config_version", lambda table, key: "p1"
     )
-    monkeypatch.setattr(index, "_tracking_table", lambda: object())
+    state["tracking"] = _Tracking()
+    monkeypatch.setattr(index, "_tracking_table", lambda: state["tracking"])
     monkeypatch.setattr(index, "get_config", lambda version, as_model: state["config"])
     fake = _Lambda(
         {"status": "ok", "content": {"name": "Jane"}, "pageImages": {"1": "https://x"}}
@@ -149,6 +161,45 @@ def test_reveal_sends_the_content_and_returns_the_providers_answer(wired):
         "caller": {"sub": "s-1", "username": "alice"},
     }
     assert wired["scope_checked"] == ["doc.pdf"]
+
+
+#: A Test Studio run's document, by each of the three markers that recognise one.
+_RUN_DOCUMENTS = {
+    "test-set-id": ("doc.pdf", {"doc#doc.pdf": {"TestSetId": "ts-1"}}),
+    "submission-source": (
+        "doc.pdf",
+        {"doc#doc.pdf": {"SubmissionSource": "test-studio"}},
+    ),
+    "run-folder": (
+        "run-7/doc.pdf",
+        {"doc#run-7/doc.pdf": {}, "testrun#run-7": {"PK": "testrun#run-7"}},
+    ),
+}
+
+
+@pytest.mark.parametrize("field", ["revealProtectedValues", "protectReviewEdits"])
+@pytest.mark.parametrize("marker", sorted(_RUN_DOCUMENTS))
+def test_a_reviewer_is_refused_a_test_studio_run_document(wired, field, marker):
+    """Refused as every other read of such a document refuses a caller without Test
+    Studio, before the profile is read or the provider called."""
+    key, rows = _RUN_DOCUMENTS[marker]
+    wired["tracking"].items.update(rows)
+    event = _event(
+        field, ["Reviewer", "PiiRevealer"], objectKey=key, content="{}", edits="[]"
+    )
+    with pytest.raises(PermissionError, match="^Unauthorized: you are not permitted"):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
+
+
+@pytest.mark.parametrize("role", ["Admin", "Author"])
+def test_a_test_studio_role_reveals_a_test_studio_run_document(wired, role):
+    key, rows = _RUN_DOCUMENTS["submission-source"]
+    wired["tracking"].items.update(rows)
+    event = _event(
+        "revealProtectedValues", [role, "PiiRevealer"], objectKey=key, content="{}"
+    )
+    assert index.lambda_handler(event, None)["status"] == "ok"
 
 
 def test_a_profile_without_value_protection_reveals_nothing(wired):

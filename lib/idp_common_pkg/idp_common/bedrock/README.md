@@ -122,14 +122,14 @@ input type. Cohere v4 keeps the caller's `input_type` for images.
 
 ## Prompt Caching with CachePoint
 
-Prompt caching in Amazon Bedrock bills a repeated prompt prefix at a reduced cache-read rate. On most Claude models a read is 0.1× the input price (0.05× on Sonnet 5.5 and Opus 5.5) and a write 1.25×, so a prefix written and not read again within five minutes costs more than no caching, and a prefix below the model's minimum is never cached (see the minimum-token note below and `docs/benchmarking/studies/prompt-caching.md`). No benchmark in this repository has measured its effect on latency. The Bedrock client provides built-in support for this via the `<<CACHEPOINT>>` tag.
+Prompt caching in Amazon Bedrock bills a repeated prompt prefix at a reduced cache-read rate. On most Claude models a read is 0.1× the input price (0.05× on Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) and a write 1.25×, so a prefix written and not read again within five minutes costs more than no caching, and a prefix below the model's minimum is never cached (see the minimum-token note below and `docs/benchmarking/studies/prompt-caching.md`). No benchmark in this repository has measured its effect on latency. The Bedrock client provides built-in support for this via the `<<CACHEPOINT>>` tag.
 
 ### Supported Models
 
 CachePoint functionality is only available for specific Bedrock model IDs.
 `CACHEPOINT_SUPPORTED_MODELS` in `client.py` is the authoritative list; it
-currently covers the Claude Haiku 4.5 / Haiku 5.5 / Sonnet 4.x-5 / Sonnet 5.5 /
-Opus 4.x-5 / Opus 5.5 families (including the `:1m` variants) and the Nova
+currently covers the Claude Haiku 4.5 / Haiku 5.5 / Sonnet 4.x-5 / Sonnet 5.5 / Sonnet 5.6 /
+Opus 4.x-5 / Opus 5.5 / Opus 5.6 families (including the `:1m` variants of the models that have one) and the Nova
 models — for example:
 
 - `us.anthropic.claude-haiku-4-5-20251001-v1:0`
@@ -292,6 +292,65 @@ logging.getLogger('idp_common.bedrock.client').setLevel(logging.DEBUG)
 
 ### Example CachePoint Processing
 See notebook [Bedrock Client Prompt Cache Testing Notebook](../../../../notebooks/misc/bedrock_client_cachepoint_test.ipynb)
+
+## Claude Sonnet 5.6 and Claude Opus 5.6
+
+Both models reach the ordinary Converse path, so no routing code is involved. The
+ids are `us.anthropic.claude-sonnet-5-6`, `global.anthropic.claude-sonnet-5-6`,
+`us.anthropic.claude-opus-5-6` and `global.anthropic.claude-opus-5-6`. Every answer
+below was measured on Converse in us-east-1 on 2026-12-21 and agrees with the two
+Bedrock model cards, and the two models gave the same answer to every capability
+probe in the table. They differ in when a reasoning block appears and in Opus
+5.6's data-retention requirement, both described below.
+
+| Property | Answer | Where it is encoded |
+|---|---|---|
+| `temperature`, `top_p`, `top_k` | rejected, so the client strips them | `_CLAUDE_4_7_BASE_NAMES` |
+| `output_config.effort` | `low`/`medium`/`high`/`xhigh`/`max` accepted; card default `medium` | `_CLAUDE_EFFORT_BASE_NAMES` |
+| Turning thinking off | impossible: `{"type": "disabled"}` and Sonnet 5.5's `{"type": "between_tools"}` are both rejected | `_THINKING_ALWAYS_ON_BASE_NAMES` |
+| Forced `toolChoice` (`any`/`tool`) | rejected; `auto` works | `FORCED_TOOL_CHOICE_UNSUPPORTED` |
+| Structured outputs (`outputConfig.textFormat`) | supported | `STRUCTURED_OUTPUT_BASE_NAMES` |
+| Explicit `cachePoint` | supported; minimum prefix 512 tokens | `CACHEPOINT_SUPPORTED_MODELS`, `prompt_cache.py` |
+| Image tier | high resolution (one 2550x3301 page = 4,774 input tokens) | `model_utils._HIGH_RES_MODEL_PATTERN` |
+| Context / output | 1M default window with no `:1m` id; 128,000 output tokens | `model_config_limits.yaml` |
+| Service tier | Standard only; priority and flex are refused | not gated in the client |
+
+**Responses carry a `reasoningContent` block before the text.** In the calls made,
+Sonnet 5.6 returned one even with no effort set, Opus 5.6 returned one at `xhigh` and
+`max` but not below, and both returned one in every call at `max`. Whether a block
+appears depends on the prompt, so treat its presence as normal on either model.
+`extract_text_from_response` concatenates the `text` blocks and skips the
+reasoning block, which was checked live through `BedrockClient.invoke_model` on all
+four ids.
+
+**Three things differ from the nearest sibling, and each would fail if inherited.**
+Sonnet 5.6 cannot turn thinking off, while Sonnet 5.5 can with `between_tools`. Opus
+5.6 has no `:1m` id and states its real 1M window on the base id, while Opus 5.5 has a
+200K sizing budget plus a `:1m` twin. And because `claude-sonnet-5` and
+`claude-opus-5` are substrings of the 5.6 ids, every exact-match set above names the
+5.6 models explicitly.
+
+**Errors are generic.** Rejections of sampling parameters, forcing and thinking
+payloads all return `The provided request is not valid`, so the message cannot tell
+the cause apart. The gates above are the only record of the answer.
+
+**There is no `eu.` or `ca.` profile.** EU stacks use the `global.` ids. Canada stacks
+use `us.` or `global.`: the `us.` profile is active in ca-central-1 and routes partly
+to it.
+
+**Opus 5.6 needs a Bedrock data-retention mode.** Its model card says to set the
+account's data-retention mode with the Data Retention API before using it. In the test
+account, Opus 5.6 calls failed from eu-central-1 and ca-central-1, where the mode was
+`inherit`, and succeeded from us-east-1 and us-west-2, where it was
+`provider_data_share`. Sonnet 5.6 succeeded in all four. The cause is inferred from
+that pattern and the card, not proven, and the failure is the same generic
+`ValidationException`, so check `aws bedrock get-account-data-retention --region
+<region>` first when Opus 5.6 is refused.
+
+GovCloud: both model cards list geo inference in us-gov-east-1 and us-gov-west-1, and
+the price list prices both there, but no GovCloud id is offered here because it has
+not been verified with GovCloud credentials. Opus 5.6 in GovCloud is limited to
+zero-data-retention customers eligible for Enterprise Frontier Safeguards.
 
 ## OpenAI GPT-5.x Models (bedrock-mantle Responses API)
 
@@ -756,6 +815,7 @@ resolve to one entry.) This one **does** need a denylist, because of two models:
 |---|---|
 | Claude Opus 5.5 (`anthropic.claude-opus-5-5`) | carries a `toolConfig` and answers `toolChoice: auto` with a `toolUse` block, but rejects `{"any": {}}` and `{"tool": {...}}`: `tool_choice: type "tool" and "any" are not supported for this model.` |
 | Claude Sonnet 5.5 (`anthropic.claude-sonnet-5-5`) | the identical behaviour and the identical error, verified live on Converse (`us.anthropic.claude-sonnet-5-5`, us-east-1, 2026-10-14). |
+| Claude Sonnet 5.6 (`anthropic.claude-sonnet-5-6`) and Claude Opus 5.6 (`anthropic.claude-opus-5-6`) | the same behaviour, verified live on Converse (us. profiles, us-east-1, 2026-12-21); both model cards allow `tool_choice` `auto` and `none` only. The rejection now comes back as the generic `The provided request is not valid`, not the message above. |
 
 ⚠️ **The answer is not a property of the family, and Sonnet 5.5 is what proves it.**
 Claude **Sonnet 5** accepts both forcing modes, so the Sonnet family spans both

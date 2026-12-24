@@ -132,11 +132,11 @@ def test_token_aware_sizes_by_column_count_not_value_length():
     assert compute_token_aware_batch_size(NOVA_PRO, with_nested, "ocr_only", 25) == 12
 
 
-def _scalar_heavy_section(n_rows: int) -> tuple[dict, dict]:
+def _scalar_heavy_section(n_rows: int, n_scalars: int = 60) -> tuple[dict, dict]:
     """A section whose scalars, which ride every slice unsliced, carry more output
     than the half of a 10,000-token cap the safety fraction leaves free once each
     leaf also emits a bounding box: 60 x 40 x 3 = 7,200 tokens."""
-    scalars = {f"Field{i}": f"value {i}" for i in range(60)}
+    scalars = {f"Field{i}": f"value {i}" for i in range(n_scalars)}
     return {"transactions": _rows(n_rows), **scalars}, scalars
 
 
@@ -195,9 +195,11 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
     model's calls too, and they are sized for the ESCALATION model's cap, not the
     primary's. Nova Pro as the escalation model keeps the cap small enough for the
     reserve to bind; Claude 3 Haiku as the primary has a smaller cap that, with the
-    same reserve, leaves room for only one row, so sizing the escalation batch off
-    the primary model would show up as one-row escalation calls."""
-    data, scalars = _scalar_heavy_section(12)
+    same reserve, leaves room for only two rows, so sizing the escalation batch off
+    the primary model would show up as two-row escalation calls. (50 scalars, not
+    60: with 60 the Haiku primary has no room for one row, and the section is then
+    scored in separate scopes, which is covered in test_fixed_part_scopes.py.)"""
+    data, scalars = _scalar_heavy_section(12, n_scalars=50)
     svc = LadderService("transactions", NOVA_PRO, primary_max_rows=0)
     assess_results_batched(
         svc,
@@ -215,7 +217,7 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
     expected = compute_token_aware_batch_size(
         NOVA_PRO, data["transactions"], "llm_grounded", 25, fixed_results=scalars
     )
-    assert expected == 5
+    assert expected == 10  # min(5,000, 10,000 - 6,000 - 1,500) // 240
     assert (
         compute_token_aware_batch_size(
             CLAUDE3_HAIKU,
@@ -224,7 +226,7 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
             25,
             fixed_results=scalars,
         )
-        == 1
+        == 2  # (8,192 - 6,000 - 1,500) // 240
     )
     assert svc.escalation_calls and max(svc.escalation_calls) == expected
 

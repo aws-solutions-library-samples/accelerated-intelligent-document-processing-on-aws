@@ -62,7 +62,7 @@ variables:
   # provides.
   - uv pip install -c "$LOCK_CONSTRAINTS"
                    -e "lib/idp_common_pkg[test,evaluation,agents]"
-                   -e "lib/idp_sdk[test]"
+                   -e "lib/idp_sdk[terraform]"
                    -e "lib/idp_cli_pkg[test]"
                    -e "lib/idp_feature_sdk[test]"
   # Fail the build if any first-party package came from an index, not source.

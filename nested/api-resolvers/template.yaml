@@ -3,6 +3,13 @@ Transform: AWS::Serverless-2016-10-31
 Description: AWS GenAI IDP Accelerator - API Resolvers Nested Stack - Lambda Functions and HTTP API dispatcher
 
 Parameters:
+  SectionVectorIndexArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The parent's S3 Vectors index of section embeddings (#2176), or empty when the
+      parent was deployed without SectionVectorSearch.
+
   # Background worker ARNs (for resolver invocations)
   AgentChatProcessorFunctionArn:
     Type: String
@@ -88,6 +95,23 @@ Parameters:
     Default: "Manual"
     AllowedValues: ["Manual", "IdpClaim", "Api"]
     Description: Parent's TenantGrantSource. IdpClaim and Api deny unscoped non-Admin callers.
+
+  # Contract revision 3 (idp_feature_sdk.host_values.CLIENT_VALUE_NAMES): the client
+  # values this stack publishes under /idp/<StackName>/ for idp-cli and the SDK.
+  # "true" when the parent enables the Feature Platform, which publishes the rest
+  # of the contract and ContractRevision.
+  PublishClientValues:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Publish the contract revision 3 client values under /idp/<StackName>/.
+
+  AllowedSignUpEmailDomain:
+    Type: String
+    Default: ""
+    Description: >-
+      Parent's AllowedSignUpEmailDomain, published as a client value for
+      idp-cli tenancy verify (left out when empty).
   
   # S3 Buckets
   InputBucketName:
@@ -399,6 +423,13 @@ Parameters:
     Type: String
     Default: ""
     Description: ARN of the unsubscribeFeature resolver (feature platform).
+  ExtensionTerraformFunctionArn:
+    Type: String
+    Default: ""
+    Description: >-
+      ARN of the extension Terraform resolver (feature platform, Terraform host
+      only): getExtensionTerraformConfiguration, startExtensionTerraformRun and
+      getExtensionTerraformRun.
   # The Workflow API Lambda (WorkflowsApiFunction in nested/workflows), passed
   # from the main template. Empty when EnableWorkflows=false: the workflow
   # operations are then mapped to an empty ARN, which the dispatcher treats as
@@ -474,6 +505,7 @@ Mappings:
         #set($context.responseOverride.header.Location = "/$context.stage/index.html$qs")
 
 Conditions:
+  HasSectionVectorIndex: !Not [!Equals [!Ref SectionVectorIndexArn, ""]]
   DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
   UseEgressSubnets: !And
     - !Condition DeployInVPC
@@ -482,6 +514,12 @@ Conditions:
     - !Condition UseEgressSubnets
     - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
+  PublishClientValuesCondition: !Equals [!Ref PublishClientValues, "true"]
+  # A Parameter Store value cannot be empty, so an empty domain list is published
+  # as no parameter; a reader of revision 3 reads the absence as empty.
+  PublishAllowedSignUpEmailDomain: !And
+    - !Condition PublishClientValuesCondition
+    - !Not [!Equals [!Ref AllowedSignUpEmailDomain, ""]]
   HasS3EndpointUrl: !Not [!Equals [!Ref S3EndpointUrl, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasGuardrail: !Equals [!Ref HasGuardrailConfig, "true"]
@@ -505,6 +543,7 @@ Conditions:
   HasGetFeatureLaunchUrlFunction: !Not [!Equals [!Ref GetFeatureLaunchUrlFunctionArn, ""]]
   HasSubscribeFeatureFunction: !Not [!Equals [!Ref SubscribeFeatureFunctionArn, ""]]
   HasUnsubscribeFeatureFunction: !Not [!Equals [!Ref UnsubscribeFeatureFunctionArn, ""]]
+  HasExtensionTerraformFunction: !Not [!Equals [!Ref ExtensionTerraformFunctionArn, ""]]
   # True when this REST API should also serve the Web UI SPA via S3 proxy
   # (WebUIHosting=APIGateway).
   ServeWebUICondition: !Equals [!Ref ServeWebUI, "true"]
@@ -1813,7 +1852,9 @@ Resources:
               Action:
                 - s3:PutObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
-            # Claim-released notices fan out by group.
+            # Claim-released notices fan out by group, and every job page first re-reads
+            # the requester's groups (ListUsers, AdminListGroupsForUser) to stop a
+            # job whose requester lost the role. Scoped to the stack's user pool.
             - Effect: Allow
               Action:
                 - cognito-idp:ListUsersInGroup
@@ -2173,6 +2214,7 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [HasSectionVectorIndex, !Ref SectionVectorIndexArn, !Ref AWS::NoValue]
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
@@ -2184,6 +2226,17 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DeleteDocumentResolverFunctionLogGroup
       Policies:
+        # Deleting a document deletes its section vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
+        - !If
+          - HasSectionVectorIndex
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
+                Resource: !Ref SectionVectorIndexArn
+          - !Ref AWS::NoValue
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.
@@ -3150,12 +3203,30 @@ Resources:
         LogGroup: !Ref GetStepFunctionExecutionResolverFunctionLogGroup
       Policies:
         - Statement:
+            # Also covers a DISTRIBUTED Map's child executions, whose ARN is
+            # `execution:<state machine>/<Map Run label>:<id>`: the wildcard spans the
+            # `/<label>` part, so the resolver reads a section child's history here.
             - Effect: Allow
               Action:
                 - states:DescribeExecution
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${StackName}-*:*"
+            # The child executions of the Map Runs in this state machine's histories
+            # (#2498), read with ListExecutions(mapRunArn=...). The service
+            # authorization reference lists two resource types for ListExecutions,
+            # `maprun` and `statemachine`, without saying which one a mapRunArn
+            # request is checked against, so both are granted, each for the
+            # document-processing state machine only: its Map Runs
+            # (`mapRun:<name>/<label>:<id>`) and the state machine itself.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Ref StateMachineArn
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${DocumentStateMachineName}/*"
+                  - DocumentStateMachineName: !Select [6, !Split [":", !Ref StateMachineArn]]
             - Effect: Allow
               Action:
                 - ssm:GetParameter
@@ -3585,8 +3656,12 @@ Resources:
           # Records which user each knowledge base session belongs to.
           CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
-          # Read to tell whether a cited document was submitted by a Test Studio run.
+          # Read for each cited document's configuration profile and to tell
+          # whether a Test Studio run submitted it.
           TRACKING_TABLE: !Ref TrackingTableName
+          # The caller's allowedConfigVersions, which decides the cited documents
+          # an answer may draw on.
+          USERS_TABLE_NAME: !Ref UsersTableName
           # Read to tell whether the active profile is hook-only, which turns the
           # query off (model_routing.require_lambda_hook).
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
@@ -3599,6 +3674,17 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref QueryKnowledgeBaseResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which decides the cited documents an answer may draw on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         # Read only: the active profile, for model_routing.require_lambda_hook.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
@@ -4570,6 +4656,9 @@ Resources:
           # Each test set is a queue: its documents' summaries and assignments live
           # in HITLTable (TSDOC#<testSetId>), the labels stay in S3.
           HITL_TABLE_NAME: !Ref HITLTableName
+          # saveTestSetDocumentSection and saveTestSetDocumentSectionDraft hold labels to
+          # their class schema, read from the profile the labels were written under.
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
@@ -4580,6 +4669,9 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
+        # Read only: the class schema a saved label is checked against.
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
         - S3ReadPolicy:
             BucketName: !Ref InputBucketName
         - S3CrudPolicy:
@@ -4630,11 +4722,14 @@ Resources:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
         # An assignee must be in the Cognito Annotator group (looked up by email).
+        # ListUsersInGroup is the Inbox's group expansion, which a function with
+        # USER_POOL_ID can reach (scripts/tests/test_cognito_grants.py).
         - Statement:
             - Effect: Allow
               Action:
                 - cognito-idp:ListUsers
                 - cognito-idp:AdminListGroupsForUser
+                - cognito-idp:ListUsersInGroup
               Resource: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
         # Test Studio document summaries and assignments (TSDOC# items) in
         # HITLTable; OwnerIndex lists an Annotator's assigned documents.
@@ -5166,6 +5261,7 @@ Resources:
             "getFeatureLaunchUrl": "${GetFeatureLaunchUrlFunctionArn}",
             "subscribeFeature": "${SubscribeFeatureFunctionArn}",
             "unsubscribeFeature": "${UnsubscribeFeatureFunctionArn}",
+            "getExtensionTerraformConfiguration": "${ExtensionTerraformFunctionArn}",
             "listWorkflows": "${WorkflowsApiFunctionArn}"
           }
         # CircuitBreakerResolverFunction is conditional (only created when the
@@ -5309,6 +5405,7 @@ Resources:
                 - !If [HasGetFeatureLaunchUrlFunction, !Ref GetFeatureLaunchUrlFunctionArn, !Ref AWS::NoValue]
                 - !If [HasSubscribeFeatureFunction, !Ref SubscribeFeatureFunctionArn, !Ref AWS::NoValue]
                 - !If [HasUnsubscribeFeatureFunction, !Ref UnsubscribeFeatureFunctionArn, !Ref AWS::NoValue]
+                - !If [HasExtensionTerraformFunction, !Ref ExtensionTerraformFunctionArn, !Ref AWS::NoValue]
                 - !If [HasWorkflowsApiFunction, !Ref WorkflowsApiFunctionArn, !Ref AWS::NoValue]
         # Read the field->ARN map from SSM at cold start.
         - Statement:
@@ -6022,10 +6119,137 @@ Resources:
         - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApiWafLogGroup}"
 
 
+  ###########################################################################
+  # Client values of host-value contract revision 3 (issue 2963): what idp-cli
+  # and the SDK read to run the config, Test Studio, chat, attributes and tenancy
+  # commands without CloudFormation (idp_sdk._core.stack_info). Not host values:
+  # an extension does not read them and they have no export. Published here, not
+  # in the Feature Platform stack, because most come from this stack and that
+  # stack cannot depend on it without a cycle; the Feature Platform stack
+  # publishes ContractRevision. Each carries the value of the output or parameter
+  # the CloudFormation path reads (scripts/tests/test_stack_info_contract.py).
+  # Append-only within contract version 1.
+  ###########################################################################
+
+  HostClientTestRunnerFunctionNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestRunnerFunctionName'
+      Type: String
+      Description: Client value TestRunnerFunctionName for idp-cli and the SDK (the function process --test-set and Test Studio start a test run with).
+      Value: !Ref TestRunnerFunction
+
+  HostClientTestSetResolverFunctionNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestSetResolverFunctionName'
+      Type: String
+      Description: Client value TestSetResolverFunctionName for idp-cli and the SDK (the function process --test-set registers a test set with).
+      Value: !Ref TestSetResolverFunction
+
+  HostClientTestResultsResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TestResultsResolverFunctionArn'
+      Type: String
+      Description: Client value TestResultsResolverFunctionArn for idp-cli and the SDK (the TestResultsResolverFunctionArn output).
+      Value: !GetAtt TestResultsResolverFunction.Arn
+
+  HostClientAbortTestRunsResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/AbortTestRunsResolverFunctionArn'
+      Type: String
+      Description: Client value AbortTestRunsResolverFunctionArn for idp-cli and the SDK (the AbortTestRunsResolverFunctionArn output).
+      Value: !GetAtt AbortTestRunsResolverFunction.Arn
+
+  HostClientReprocessDocumentResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReprocessDocumentResolverFunctionArn'
+      Type: String
+      Description: Client value ReprocessDocumentResolverFunctionArn for idp-cli and the SDK (the ReprocessDocumentResolverFunctionArn output).
+      Value: !GetAtt ReprocessDocumentResolverFunction.Arn
+
+  HostClientReviewQueuesResolverFunctionArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReviewQueuesResolverFunctionArn'
+      Type: String
+      Description: Client value ReviewQueuesResolverFunctionArn for idp-cli and the SDK (the ReviewQueuesResolverFunctionArn output).
+      Value: !GetAtt ReviewQueuesResolverFunction.Arn
+
+  HostClientHttpApiEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/HttpApiEndpoint'
+      Type: String
+      Description: Client value HttpApiEndpoint for idp-cli and the SDK (the HttpApiEndpoint output).
+      Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api"
+
+  HostClientIdHelperChatMemoryTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/IdHelperChatMemoryTableName'
+      Type: String
+      Description: Client value IdHelperChatMemoryTableName for idp-cli and the SDK (the parent's IdHelperChatMemoryTable).
+      Value: !Ref IdHelperChatMemoryTableName
+
+  HostClientReportingDatabaseNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/ReportingDatabaseName'
+      Type: String
+      Description: Client value ReportingDatabaseName for idp-cli and the SDK (the parent's ReportingDatabase output).
+      Value: !Ref ReportingDatabaseName
+
+  HostClientTenantIsolationModeParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TenantIsolationMode'
+      Type: String
+      Description: Client value TenantIsolationMode for idp-cli and the SDK (the parent's TenantIsolationMode parameter).
+      Value: !Ref TenantIsolationMode
+
+  HostClientTenantGrantSourceParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/TenantGrantSource'
+      Type: String
+      Description: Client value TenantGrantSource for idp-cli and the SDK (the parent's TenantGrantSource parameter).
+      Value: !Ref TenantGrantSource
+
+  HostClientAllowedSignUpEmailDomainParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishAllowedSignUpEmailDomain
+    Properties:
+      Name: !Sub '/idp/${StackName}/AllowedSignUpEmailDomain'
+      Type: String
+      Description: Client value AllowedSignUpEmailDomain for idp-cli and the SDK (the parent's AllowedSignUpEmailDomain parameter).
+      Value: !Ref AllowedSignUpEmailDomain
+
 Outputs:
   HttpApiEndpoint:
     Description: Base URL of the REST API transport (stage 'api')
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api"
+
+  HttpApiFieldFunctionMapParameterName:
+    Description: >-
+      Name of the SSM parameter holding the REST API's resolver routing map, which
+      the main stack publishes to extensions as the host value
+      HttpApiFieldFunctionMapParameterName.
+    Value: !Ref HttpApiFieldFunctionMapParam
 
   TestResultsResolverFunctionArn:
     Description: ARN of the Test Results Resolver Lambda function

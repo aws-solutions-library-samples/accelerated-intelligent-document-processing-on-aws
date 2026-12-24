@@ -41,8 +41,12 @@ the end-to-end authoring walkthrough see the
   `idp-cli publish`. The other commands do not need it. It is not a declared
   dependency, because it must come from the checkout, never by name from a
   package index.
-- **Docker with buildx**, and the extension project inside the checkout, when the
-  template's functions are container images.
+- **Docker with buildx**, and a checkout of the accelerator, when the template's
+  functions are container images: the checkout the project is inside, or, for a
+  project kept in a repository of its own, the one `--platform-checkout` (or
+  `IDP_PLATFORM_CHECKOUT`) names. See [Out-of-tree
+  extensions](../../docs/feature-platform-developer-guide.md#out-of-tree-extensions-a-repository-of-their-own)
+  for how such a project names its paths.
 
 ## Install (editable)
 
@@ -56,7 +60,8 @@ pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 ## CLI
 
 ```bash
-# Validate a feature project in-place
+# Validate a feature project in-place: feature.yaml against its schema, and
+# template.yaml against the host-value contract (idp_feature_sdk.host_values)
 idp-feature-cli validate ./my-feature
 
 # Build artifacts into ./my-feature/dist/
@@ -66,6 +71,7 @@ idp-feature-cli build ./my-feature
 # --bucket-basename is a basename — the region is appended automatically (so
 # `idp-marketplace-dev` in us-east-1 becomes `idp-marketplace-dev-us-east-1`),
 # matching `idp-cli publish`. Omit it to use the per-account default bucket.
+# A named bucket that does not exist yet is created first, private and SSL-only.
 idp-feature-cli publish ./my-feature \
     --bucket-basename idp-marketplace-dev \
     --region us-east-1
@@ -76,6 +82,12 @@ idp-feature-cli publish ./my-feature \
     --region us-east-1 \
     --register-with-simulator http://127.0.0.1:8080 \
     --simulator-product-code prod-docs-by-status
+# A deployed simulator whose /admin routes are served only by an IAM-authorized
+# control endpoint (a Lambda function URL): pass that URL instead, and the call
+# is SigV4-signed for service `lambda` with your AWS credentials
+# (idp_feature_sdk.simulator_auth). `deploy --from-code` reads the same endpoint
+# from IDP_SIMULATOR_CONTROL_ENDPOINT, else from the host's
+# FeaturePlatformSimulatorControlEndpoint parameter.
 
 # Install one feature into a RUNNING host stack (per-extension analogue of
 # `idp-cli deploy`). Two modes, mirroring `idp-cli deploy`:
@@ -95,9 +107,47 @@ idp-feature-cli deploy \
     --template-url https://<bucket>.s3.<region>.amazonaws.com/extensions/<id>/template.yaml \
     --host-stack-name IDP-FeaturePlatform
 
+# Either mode takes the template's parameters as `idp-cli deploy` does; on an
+# update, every parameter not given keeps its value:
+#     --parameters "CoreWorkflowsIamApiUrl=https://api.example.com,CoreWorkflowsIamApiId=abc"
+
 # Inspect the manifest schema
 idp-feature-cli show-schema
 ```
+
+`deploy` decides where the extension reads the host's values
+(`idp_feature_sdk.host_values.choose_source`): it reads
+`/idp/<host>/ContractVersion` with `ssm:GetParameter`, so the identity running it
+needs that grant on `arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/*`
+even against a host of 0.6.18, and also when `--role-arn` passes a CloudFormation
+service role, which does not make this read. Without the grant it stops before
+creating anything, naming the permission, the ARN and the identity
+(`host_values.access_denied_message`); it does not fall back to exports, which a
+Terraform host does not have. It also reads the template's parameters (locally
+with `--from-code`, with `cloudformation:ValidateTemplate` with `--template-url`).
+It passes `HostValueSource=ssm` to a host that publishes the values, `exports` to a
+CloudFormation host that does not, and refuses a Terraform host that does not.
+CloudFormation then resolves the values with `ssm:GetParameters`, as the service
+role when one is passed and otherwise as the identity. The full list is under
+"Permissions to install an extension" in
+[the developer guide](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension).
+
+`deploy --parameters` and `deploy-pack --parameters` are parsed by
+`idp_feature_sdk/parameters.py`, the byte-identical copy of `idp-cli`'s parser.
+What is done with the values is `idp_feature_sdk.stack_parameters`: each key is
+checked against the template (`check_requested`, which lists the valid keys in its
+refusal), a `--parameters` value wins over the command's own option for the same
+key, and on an update `stack_parameters` submits `UsePreviousValue` for every
+current parameter not given, as `idp-cli deploy` does. `deploy-pack` alone passes
+`follow_changed_defaults` to `pack.create_or_update_stack`, so that a wrapper value
+still at the running wrapper's default follows a changed default (the
+publish-baked bucket, prefix and `FeatureVersion`); it reads those defaults with
+`cloudformation:GetTemplateSummary` and refuses the update if it cannot, and it
+passes `keep_on_update=["HostStackName"]` so an update keeps the host name the
+stack has. With `--terraform` the values go to
+`IDPClient.terraform.deploy_extension(extra_parameters=...)`, and the root
+configuration keeps them in `idp-cli-parameters.json` for the next deploy. See
+[Template parameters](../../docs/feature-platform-developer-guide.md#template-parameters---parameters).
 
 ### `deploy` vs `publish` vs `deploy-pack`
 
@@ -171,14 +221,28 @@ omit `--bucket-basename`) is hardened by `ensure_artifacts_bucket`:
 | Control | New bucket | Pre-existing bucket |
 |---|---|---|
 | `EnforceSSLOnly` bucket policy (deny `s3:*` when `aws:SecureTransport` is false) | Applied; failure is fatal | Applied best-effort — a `PutBucketPolicy` denial warns and continues |
-| S3 Block Public Access (all four flags) | Enabled | **Left untouched** |
-| `PackPublicArtifactsRead` public-read on `extensions/*` + `host/*` | Only with `--public` | Only with `--public` |
+| S3 Block Public Access (all four flags) | Enabled; with `--public`, `BlockPublicPolicy` and `RestrictPublicBuckets` off | **Left untouched**, except that `--public` on the default bucket turns those two off |
+| `PackPublicArtifactsRead` public read on `host/*` (default bucket only) | Only with `--public` | Only with `--public`; an existing statement is kept as it is |
+| Public read on the extension's `[<prefix>/]extensions/<featureId>/*` (`IdpPublicRead<hash>`) | Only with `--public`, written by the publish | Only with `--public`; refused, before any upload, when the bucket's BPA blocks public policies |
+
+The prefix grant persists until its statement is removed from the bucket policy: a
+later publish without `--public` does not withdraw it, so that version is readable
+too. On the default bucket, a `PackPublicArtifactsRead` statement an earlier release
+wrote with `extensions/*` also has to go before any extension there is private. `publish`, `publish-pack` and `deploy-pack` with `--public` write no object ACL (`seller-service publish-endpoint`'s activation pointer still does): buckets with S3's default Object Ownership
+(`BucketOwnerEnforced`) refuse them, so every grant is a bucket-policy statement, one
+per published prefix (`grant_public_read_on_prefix`). After uploading, the publish
+requests the template with no credentials and does not move `latest.json` if that
+is refused. `deploy-pack --from-code --public` grants the host accelerator's
+`--host-artifacts-prefix` the same way, on any bucket, after `idp-cli publish` has
+written it, and checks `idp-main.yaml` without credentials.
 
 Two deliberate asymmetries:
 
-- **Block Public Access is never changed on a bucket the CLI didn't create.**
-  Relaxing it could silently revert a manual security remediation, so a
-  pre-existing bucket keeps whatever BPA settings its operator set.
+- **Block Public Access is never changed on a `--bucket-basename` bucket the CLI
+  didn't create.** Relaxing it could silently revert a manual security remediation
+  and would give effect to any other public statement in its policy, so such a
+  bucket keeps whatever BPA settings its operator set, and `--public` on one that
+  blocks public policies is refused with the settings named.
 - **`EnforceSSLOnly` *is* applied to pre-existing buckets**, because it only
   ever *tightens* access. It's merged additively: your own statements survive,
   and a stale `EnforceSSLOnly` is replaced rather than duplicated, so

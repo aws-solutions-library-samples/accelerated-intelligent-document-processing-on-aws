@@ -49,6 +49,7 @@ from idp_common.config.hook_only import (
     refuse_if_active_profile_is_hook_only,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
+from idp_common.cognito_groups import groups_from_claim
 
 # Import Bedrock error handling
 try:
@@ -116,9 +117,9 @@ def _caller_in_groups(event, allowed):
     invocations that carry none are IAM-gated backend calls and are handled by
     ``_enforce_agent_chat_groups`` rather than here.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

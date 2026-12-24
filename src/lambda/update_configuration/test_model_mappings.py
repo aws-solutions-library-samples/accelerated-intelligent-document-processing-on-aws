@@ -251,3 +251,44 @@ def test_a_list_with_no_us_or_eu_id_is_still_a_model_picklist(
     assert everywhere in offered, (
         f"a global. id is callable from {region_type} and must survive the filter"
     )
+
+
+_CLAUDE_5_6 = ("claude-sonnet-5-6", "claude-opus-5-6")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", _CLAUDE_5_6)
+@pytest.mark.parametrize(
+    ("region_type", "us_offered"), [("us", True), ("eu", False), ("ca", True)]
+)
+def test_claude_5_6_is_offered_where_bedrock_serves_it(
+    model: str, region_type: str, us_offered: bool
+):
+    """Claude Sonnet 5.6 and Opus 5.6 have us. and global. profiles and no eu. or ca.
+    one (list-inference-profiles, 2026-12-21; the us. profile is ACTIVE in
+    ca-central-1 and routes to it). So the global. id survives every filter, and the
+    us. id is dropped only for an EU stack. A CA_UNAVAILABLE_MODELS entry would hide
+    the us. id from Canada, where it is callable."""
+    us_id, global_id = f"us.anthropic.{model}", f"global.anthropic.{model}"
+    schema = {"properties": {"model": {"type": "string", "enum": [us_id, global_id]}}}
+
+    offered = index.filter_models_by_region(schema, region_type)
+    offered = offered["properties"]["model"]["enum"]
+    assert (us_id in offered) is us_offered, region_type
+    assert global_id in offered, region_type
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", _CLAUDE_5_6)
+def test_claude_5_6_has_no_mapping_row(model: str):
+    """No eu. profile exists to be a twin, and a us. -> global. row would silently
+    move an EU stack's stored us. choice onto a profile that routes requests
+    outside the EU (data residency; see the comment in MODEL_MAPPINGS). So the
+    absence is the decision, and a stored id is returned unchanged in every
+    direction."""
+    for prefix in ("us", "global"):
+        model_id = f"{prefix}.anthropic.{model}"
+        assert model_id not in MAPPINGS
+        assert model_id not in MAPPINGS.values()
+        for target in ("eu", "us", "ca"):
+            assert index.get_model_mapping(model_id, target) == model_id

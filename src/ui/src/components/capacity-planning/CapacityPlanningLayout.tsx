@@ -518,7 +518,7 @@ const CapacityPlanningLayout = () => {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.classificationTokens += Number(tokenCount) || 0;
           data.classificationRequests += estimateRequestsFromTokens(tokenCount, 'Classification');
-        } else if (key.startsWith('Extraction/')) {
+        } else if (key.startsWith('Extraction/') || key.startsWith('ExtractionCorrection/')) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.extractionTokens += Number(tokenCount) || 0;
           data.extractionRequests += estimateRequestsFromTokens(tokenCount, 'Extraction');

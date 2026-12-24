@@ -171,3 +171,76 @@ def test_a_refused_hook_only_save_keeps_its_reason(processor):
 
     assert processor._job_error_message(refusal, "job-1") == str(refusal)
     assert processor._job_error_message(wrapped, "job-1") == str(refusal)
+
+
+def _hook_only_refusals():
+    from idp_common.config.hook_only import (
+        HookOnlyFeatureRefused,
+        HookOnlyPolicyUnconfirmed,
+    )
+
+    return [
+        HookOnlyFeatureRefused(None),
+        HookOnlyFeatureRefused(None, message="This agent is turned off because ..."),
+        HookOnlyPolicyUnconfirmed(None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "refusal", _hook_only_refusals(), ids=["agent", "model", "unconfirmed"]
+)
+def test_a_hook_only_refusal_keeps_its_own_message(processor, refusal):
+    """The model-routing policy's refusal (#2779) is written for the person who
+    ran discovery: it says the profile is hook-only, or that the policy could not
+    be confirmed and to retry. Both are ``ValueError`` subclasses, so an
+    exact-type test sent them to the generic hint."""
+    wrapped = Exception(f"Failed to process document doc.pdf: {refusal}")
+    wrapped.__cause__ = refusal
+
+    for error in (refusal, wrapped):
+        message = processor._job_error_message(error, "job-2")
+        assert message == str(refusal)
+        assert not message.startswith("Discovery failed.")
+
+
+def test_an_unconfirmed_policy_is_stored_saying_to_retry(processor):
+    """The retryable refusal is the one a user can act on by retrying, and the
+    job status has no retryable flag, so the stored text says it."""
+    from idp_common.config.hook_only import HookOnlyPolicyUnconfirmed
+
+    refusal = HookOnlyPolicyUnconfirmed(None)
+    wrapped = Exception("Failed to process document doc.pdf")
+    wrapped.__context__ = refusal
+
+    message = processor._job_error_message(wrapped, "job-3")
+    assert message == str(refusal)
+    assert message.rstrip(".").endswith("retry")
+
+
+def test_a_failed_job_under_a_hook_only_refusal_records_the_refusal(
+    processor, monkeypatch
+):
+    """Through the SQS handler: the FAILED status carries the refusal's message."""
+    from idp_common.config.hook_only import HookOnlyFeatureRefused
+
+    recorded = []
+    monkeypatch.setattr(
+        processor, "update_job_status", lambda *a, **k: recorded.append((a, k))
+    )
+    refusal = HookOnlyFeatureRefused(None)
+
+    def refuse(*_a, **_k):
+        try:
+            raise refusal
+        except HookOnlyFeatureRefused as e:
+            raise Exception(f"Failed to process document doc.pdf: {e}") from e
+
+    monkeypatch.setattr(processor, "process_discovery_job", refuse)
+    body = {"jobId": "job-4", "documentKey": "doc.pdf", "bucket": "b", "version": "v"}
+    out = processor.handler(
+        {"Records": [{"messageId": "m1", "body": json.dumps(body)}]}, None
+    )
+
+    assert out["batchItemFailures"] == [{"itemIdentifier": "m1"}]
+    failed = [k for a, k in recorded if a[:2] == ("job-4", "FAILED")]
+    assert failed == [{"error_message": str(refusal)}]

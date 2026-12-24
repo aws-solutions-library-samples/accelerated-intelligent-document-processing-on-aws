@@ -93,8 +93,16 @@ and entry for a save with no base check (the legacy section review).
    baseline to `baseline_base_hash` when one is given; otherwise `StaleEditError`
    (`STALE_EDIT: …`), and nothing is written. With no baseline hash, the baseline is
    written over the object read in the same call.
-2. The changes are diffed over `inference_result`, and the other top-level keys
-   compared (`other_changed_keys`). With no change, nothing is written.
+2. The changes are diffed over `inference_result` (`diff_fields`), and the other
+   top-level keys compared (`other_changed_keys`). With no change, nothing is
+   written. `diff_fields` is `idp_common.field_diff.diff_field_values`, the diff the
+   Test Studio label edit history uses too: paths are the confidence curve's, and a
+   list's rows are matched by content (the unchanged head and tail, then a longest
+   common subsequence, by position beyond `MAX_ALIGNMENT_CELLS` comparisons), so a
+   row removed or added is one change at the row's path carrying the whole row, and
+   only a row paired with a differing one is diffed value by value. `server_edit` and
+   a queue review's finalize (`review_queues.finalize`) record their entries with the
+   same diff.
 3. The result is written with `IfMatch` on the stored ETag, then the baseline at the
    same key in the evaluation baseline bucket (`IfMatch`, or `IfNoneMatch="*"` when
    there is none), each with the same entry. A conditional failure is a

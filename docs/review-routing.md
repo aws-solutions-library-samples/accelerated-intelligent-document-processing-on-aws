@@ -82,7 +82,7 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 
 | What must be true | Logged when it is not |
 |---|---|
-| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue | `test_studio` |
+| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue. A run's document is recognised as everywhere else: by `TestSetId`, by a `SubmissionSource` of `test-studio`, or by a first folder of its key that names a test run (see [Test Studio run documents](./rbac.md#test-studio-run-documents)) | `test_studio` |
 | The stack has review queues. A [headless deployment](./headless-deployment.md) has none | `no_review_store` |
 | **Review Routing** is on in the document's configuration profile: `hitl.enabled: true` (see [The Review Routing switch](#the-review-routing-switch)) | `hitl_off` |
 | The **Default** review queue is enabled (**Review Studio › Review Management**). While it is disabled, no document is held, whichever queue a routing rule names | `default_queue_off` |
@@ -321,8 +321,10 @@ A test is written in the cell syntax of DMN decision tables (S-FEEL unary tests)
 How values are compared:
 
 - **Numbers** are compared exactly. An extracted value that is text holding a
-  number (`"1250.00"`) is read as that number. A value that is not a number does
-  not satisfy a numeric test, and is not an error.
+  number (`"1250.00"`) is read as that number. A decimal value is read as it is
+  written, so an extracted `field_value` of `0.8` does not satisfy `> 0.8` and does satisfy
+  `>= 0.8`. A value that is not a number does not satisfy a numeric test, and is
+  not an error.
 - **Text** is compared as it is: `"invoice"` does not match `Invoice`.
 - **Dates** are written `date("YYYY-MM-DD")` and compare with a value in ISO form
   (`2026-03-31`, or the date part of `2026-03-31T10:15:00Z`).
@@ -597,8 +599,10 @@ On the table:
 
 **Only Admins can change routing rules.** Authors and Viewers see the table
 read-only, and can open a routing rule to read it. An Author's save that would
-change the `routing` section is refused, and the same Author can still save every
-other section. A configuration uploaded with the CLI or the SDK is not
+change the `routing` section is refused, and so is one that would change the `hitl`
+section or another Admin-only setting (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings));
+the same Author can still save every other section. A configuration uploaded with the CLI or the SDK is not
 role-checked; it is authorised by the caller's AWS credentials, as every upload is.
 
 The checks that run on save are the same on every path: the table's

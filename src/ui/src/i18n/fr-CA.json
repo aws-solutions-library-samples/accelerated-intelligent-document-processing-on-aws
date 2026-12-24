@@ -251,6 +251,10 @@
     "message": "Préparation des documents",
     "sourceHash": "60467322e15e60c1"
   },
+  "agentChat.quickStartUpload.policyUnconfirmed": {
+    "message": "La découverte n’a pas démarré, car les paramètres du profil de configuration n’ont pas pu être confirmés pour l’instant. Réessayez dans un moment.",
+    "sourceHash": "764c56f35e21b175"
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "message": "Échec du téléversement",
     "sourceHash": "6efc5d27f30b20c1"
@@ -2635,6 +2639,26 @@
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "« {name} » fait partie de votre périmètre par son nom exact, ce qui ne vous permet pas de le créer. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.noTenantReason": {
+    "message": "Vous ne pouvez pas créer de profil : cette pile garde les locataires séparés, et votre compte ne correspond à aucun profil, soit parce qu’il n’a ni locataire ni périmètre de configuration, soit parce que son périmètre n’a pas pu être vérifié. Rechargez la page pour vérifier de nouveau, ou demandez à un administrateur de vous accorder un périmètre.",
+    "sourceHash": "c9ec2a8d4f7e4d13"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "Vous pouvez créer des profils nommés {patterns}.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "rendre ce profil de configuration actif",
     "sourceHash": "1372e66e224e14da"
@@ -3235,6 +3259,10 @@
     "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
   },
+  "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
+    "message": "Dans le compartiment de découverte, seuls vos propres téléversements peuvent être lus : utilisez un dossier sous {folder}.",
+    "sourceHash": "fecd061b37210fe5"
+  },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",
     "sourceHash": "7eb879e423e0868d"
@@ -3340,8 +3368,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
@@ -5031,6 +5059,26 @@
     "message": "Aperçu du document",
     "sourceHash": "7009e4afe3c497d5"
   },
+  "documents.formField.addField": {
+    "message": "Ajouter un champ",
+    "sourceHash": "5f42d901b61b789b"
+  },
+  "documents.formField.addFieldAriaLabel": {
+    "message": "Ajouter un champ à {label}",
+    "sourceHash": "da0880a7ee259119"
+  },
+  "documents.formField.addItem": {
+    "message": "Ajouter un article",
+    "sourceHash": "d1a0b329a72b8f16"
+  },
+  "documents.formField.addItemAriaLabel": {
+    "message": "Ajouter un article à {label}",
+    "sourceHash": "602f6f26649087de"
+  },
+  "documents.formField.addItemAtMax": {
+    "message": "Le schéma de la classe permet au plus {max, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "94daa17c0901b5de"
+  },
   "documents.formField.baselineEdited": {
     "message": "✏️ Référence d’évaluation modifiée",
     "sourceHash": "b2c1b67dbf3108a7"
@@ -5079,6 +5127,14 @@
     "message": "Attendu (référence d’évaluation) :",
     "sourceHash": "cb08332d333819a7"
   },
+  "documents.formField.fillFields": {
+    "message": "Ajouter ses champs",
+    "sourceHash": "1f187f6d2a3c44fa"
+  },
+  "documents.formField.fillFieldsAriaLabel": {
+    "message": "Ajouter les champs de {label}",
+    "sourceHash": "91e8056e6300691d"
+  },
   "documents.formField.groupScore": {
     "message": "Score du groupe : {score}",
     "sourceHash": "fe2d8494b3c6e12c"
@@ -5114,6 +5170,14 @@
   "documents.formField.nullPlaceholder": {
     "message": "null (entrez une valeur pour la modifier)",
     "sourceHash": "d461eeb90c2e4bb1"
+  },
+  "documents.formField.removeItemAriaLabel": {
+    "message": "Retirer l’article {index} de {label}",
+    "sourceHash": "e3f7bac586f1138d"
+  },
+  "documents.formField.removeItemAtMin": {
+    "message": "Le schéma de la classe exige au moins {min, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "f37d1b193f666f07"
   },
   "documents.formField.rootHeading": {
     "message": "Données du document",
@@ -5530,6 +5594,10 @@
   "documents.pageImage.alt": {
     "message": "Page {page}",
     "sourceHash": "7b2478a95138b0b2"
+  },
+  "documents.pageImage.earlierRunImageRemoved": {
+    "message": "L’image de page de cette version précédente n’est plus disponible. Si le document a été traité dans le mode « Tokenize and restore » de l’extension PII Anonymization, l’image a été supprimée lorsque le document a été jetonisé de nouveau. Les résultats actuels ne sont pas touchés.",
+    "sourceHash": "836a54dc81f1e2a1"
   },
   "documents.pageImage.loadFailed": {
     "message": "Les images de page pour ce document n’ont pas pu être chargées.",
@@ -6223,6 +6291,10 @@
     "message": "Évaluation : champs sans score",
     "sourceHash": "93922ae2dbdba52d"
   },
+  "documents.processingIssue.code.assessmentGeometryDeadlineReached": {
+    "message": "Évaluation : échéance atteinte (géométrie)",
+    "sourceHash": "c610444c389bbe1f"
+  },
   "documents.processingIssue.code.assessmentGeometryIncomplete": {
     "message": "Évaluation : géométrie incomplète",
     "sourceHash": "6b6cd17b32f0e3c7"
@@ -6287,6 +6359,10 @@
     "message": "Classe non configurée pour l’extraction",
     "sourceHash": "169db143524d7d62"
   },
+  "documents.processingIssue.code.extractionDuplicateCheckIncomplete": {
+    "message": "Vérification des doublons incomplète",
+    "sourceHash": "0258a1dda5f27945"
+  },
   "documents.processingIssue.code.extractionFailed": {
     "message": "échec de l’extraction",
     "sourceHash": "9e45a16f005eab3f"
@@ -6334,6 +6410,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "message": "Extraction clairsemée",
     "sourceHash": "18a1fd596267647e"
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "Lignes possiblement en double",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "Délai d’extraction atteint",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "Listes d’extraction inachevées",
+    "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "échec de la validation de l’extraction",
@@ -8687,6 +8775,26 @@
     "message": "Cette section n’a aucun inference_result.",
     "sourceHash": "ff9aea79ae537fdc"
   },
+  "editScreen.sectionEditor.problem.maxItems": {
+    "message": "{path} peut contenir au plus {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "45f7f7b1d53ca4e8"
+  },
+  "editScreen.sectionEditor.problem.minItems": {
+    "message": "{path} doit contenir au moins {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "c43fc21dd56811de"
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "message": "{count, plural, one {# autre problème} other {# autres problèmes}}",
+    "sourceHash": "73aac22169798024"
+  },
+  "editScreen.sectionEditor.problem.required": {
+    "message": "il manque à {path} le champ obligatoire {field}",
+    "sourceHash": "95a91cd2c31cc19f"
+  },
+  "editScreen.sectionEditor.problem.requiredRoot": {
+    "message": "il manque à la section le champ obligatoire {field}",
+    "sourceHash": "dd58a0173a8b177f"
+  },
   "editScreen.sectionEditor.renderingPages": {
     "message": "Rendu des pages du document…",
     "sourceHash": "281db6f7ee4f65d1"
@@ -8714,6 +8822,22 @@
   "editScreen.sectionEditor.showEvaluation": {
     "message": "Afficher l’évaluation",
     "sourceHash": "8d44747ec2f460f3"
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ s’affichent lorsque Afficher les champs est réglé sur Tous les champs.",
+    "sourceHash": "378ff837bb370350"
+  },
+  "editScreen.sectionEditor.structureInvalid": {
+    "message": "Non enregistré : ces étiquettes ne respectent plus le schéma {documentClass} : {problems}. Annulez ces modifications, puis enregistrez de nouveau.",
+    "sourceHash": "6b67ebcbdc7b8ef4"
+  },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe sous une forme que ces commandes peuvent lire.",
+    "sourceHash": "4e7f5242e29ae61c"
+  },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "message": "Le schéma {documentClass} renvoie à {refs}, qu’il ne définit pas; les champs à cet endroit n’offrent donc ni Ajouter un article ni Ajouter un champ, et Enregistrer ne les vérifie pas. Un administrateur peut corriger la classe dans la configuration.",
+    "sourceHash": "928e6d3cdfbfa720"
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "Vous avez des modifications de vérité terrain non enregistrées. Voulez-vous les abandonner et changer de section?",
@@ -8851,9 +8975,17 @@
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "5a300e6a35dfe8dc"
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "92fb988ac944c422"
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "32de7303c33243f8"
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "e57f01c1fc0cb5b4"
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "message": "Cette section n’a pas de classe de document, il n’y a donc aucun schéma selon lequel extraire — c’est pourquoi elle n’a pas de champs. Définissez d’abord sa classe dans Modifier le regroupement de pages; réextraire avant cela ne produira rien.",
@@ -9079,6 +9211,242 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.catalog.availableIn": {
+    "message": "Disponible dans {regions}. Déployez l’accélérateur dans l’une de ces régions pour l’installer.",
+    "sourceHash": "1a664ed4ab93480b"
+  },
+  "featurePage.catalog.availableToInstall": {
+    "message": "Disponible pour installation",
+    "sourceHash": "887cf5fe4b28e3a4"
+  },
+  "featurePage.catalog.description": {
+    "message": "Modules complémentaires installables qui enrichissent IDP Accelerator. Ouvrez une extension pour l’installer ou la mettre à jour.",
+    "sourceHash": "288174e9c13cf79e"
+  },
+  "featurePage.catalog.empty": {
+    "message": "Aucune extension n’est disponible dans ce déploiement.",
+    "sourceHash": "14aa054f0d18dd37"
+  },
+  "featurePage.catalog.installed": {
+    "message": "Installée",
+    "sourceHash": "f8b32f4e92bd84ce"
+  },
+  "featurePage.catalog.notInRegion": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.catalog.notPublished": {
+    "message": "Cette extension n’est pas publiée pour installation dans cette région.",
+    "sourceHash": "91fef375dd588e52"
+  },
+  "featurePage.catalog.subscriptionRequired": {
+    "message": "Abonnement requis",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.catalog.title": {
+    "message": "Catalogue des extensions",
+    "sourceHash": "8177bc79567033f0"
+  },
+  "featurePage.catalog.updateAvailable": {
+    "message": "Mise à jour disponible",
+    "sourceHash": "ff8b555d818f0b25"
+  },
+  "featurePage.cloudformation.cliDescription": {
+    "message": "La même action avec idp-feature-cli, avec toutes les valeurs que cet hôte connaît. Exécutez-la avec des identifiants AWS de ce compte qui permettent de créer l’extension, y compris ses rôles IAM. Si le modèle de l’extension a un paramètre sans valeur par défaut, ajoutez-le avec --parameters Name=value, sinon CloudFormation refuse de créer la pile.",
+    "sourceHash": "0cc3bdca088119cb"
+  },
+  "featurePage.cloudformation.cliHeader": {
+    "message": "Depuis un terminal",
+    "sourceHash": "1a41f9b71a0199dd"
+  },
+  "featurePage.cloudformation.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.cloudformation.consoleButton": {
+    "message": "{action, select, install {Créer la pile dans la console} other {Mettre à jour la pile dans la console}}",
+    "sourceHash": "687c86ecc8648e9e"
+  },
+  "featurePage.cloudformation.consoleDescription": {
+    "message": "Ouvre la console CloudFormation dans un nouvel onglet, avec le modèle et ses paramètres préremplis. Vérifiez-les et confirmez dans la console. La console utilise vos propres autorisations AWS, qui doivent permettre de créer tout ce que l’extension crée, y compris ses rôles IAM.",
+    "sourceHash": "41718dfcf7bfa62e"
+  },
+  "featurePage.cloudformation.consoleHeader": {
+    "message": "Dans la console CloudFormation",
+    "sourceHash": "c820034ec5a0f894"
+  },
+  "featurePage.cloudformation.copyCliCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.cloudformation.installButton": {
+    "message": "Installer",
+    "sourceHash": "569ca49f4aaf7846"
+  },
+  "featurePage.cloudformation.installHelp": {
+    "message": "Le bouton ouvre une boîte de dialogue qui présente les façons d’installer l’extension comme pile CloudFormation : dans la console CloudFormation, préremplie avec son modèle et ses paramètres, et avec une commande depuis un terminal lorsque cet hôte en fournit une. L’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "5731e2988f88ddb7"
+  },
+  "featurePage.cloudformation.intro": {
+    "message": "{action, select, install {{name} est installée comme pile CloudFormation distincte.} other {{name} est mise à jour par la mise à jour de sa pile CloudFormation.}} {cli, select, yes {Choisissez comment : dans la console CloudFormation, ou avec une commande depuis un terminal. Dans les deux cas, l’extension} other {Faites-le dans la console CloudFormation. L’extension}} s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "9c75a363691e5a7e"
+  },
+  "featurePage.cloudformation.title": {
+    "message": "{action, select, install {Installer {name}} other {Mettre à jour {name}}}",
+    "sourceHash": "b232289b7bd28bc9"
+  },
+  "featurePage.entitlement.mismatch": {
+    "message": "Cette extension vérifie son abonnement auprès de {declared}, mais le catalogue de cette pile l’inscrit comme {inCatalog}. L’hôte suit l’extension; mettez à jour l’entrée du catalogue (licenseMode) pour qu’elle concorde.",
+    "sourceHash": "fe84015239149fdb"
+  },
+  "featurePage.entitlement.mismatchLiveVsSimulated": {
+    "message": "Cette extension exige un véritable abonnement AWS Marketplace, mais le catalogue de cette pile l’inscrit pour le développement avec simulateur. L’hôte vérifie le véritable AWS Marketplace pour suivre l’extension; mettez à jour l’entrée du catalogue (licenseMode) pour qu’elle concorde.",
+    "sourceHash": "2e33d3b829705b59"
+  },
+  "featurePage.entitlement.reasonAdvisory": {
+    "message": "La vérification de l’abonnement AWS Marketplace n’a pas pu être effectuée; l’accès a donc été autorisé plutôt que de bloquer un abonnement que vous détenez peut-être. Soit il manque à l’hôte l’autorisation aws-marketplace:SearchAgreements, soit il appelle l’Agreement API dans une région qui ne l’héberge pas (MarketplaceAgreementRegion doit être us-east-1). Les journaux CloudWatch du résolveur indiquent laquelle de ces causes s’applique.",
+    "sourceHash": "5d20801fb7a6f05d"
+  },
+  "featurePage.entitlement.reasonAuto": {
+    "message": "Les vérifications d’abonnement sont désactivées pour ce déploiement (FeaturePlatformSubscriptionMode=auto); chaque extension est donc traitée comme si elle était abonnée.",
+    "sourceHash": "d6084361ce1c211f"
+  },
+  "featurePage.entitlement.reasonOther": {
+    "message": "L’état de l’abonnement de cette extension n’a pas été vérifié.",
+    "sourceHash": "3fbfdbf062bbda31"
+  },
+  "featurePage.entitlement.reasonSimulated": {
+    "message": "Ce déploiement est dirigé vers un simulateur de marketplace ou un point de terminaison de droits d’accès personnalisé (FeaturePlatformSimulatorEndpoint), et non vers le véritable AWS Marketplace; l’abonnement affiché ici est donc simulé. C’est normal en développement, mais pas en production.",
+    "sourceHash": "db977b48097e9ae1"
+  },
+  "featurePage.entitlement.sourceAdvisory": {
+    "message": "non confirmé",
+    "sourceHash": "c78a686d7cf52249"
+  },
+  "featurePage.entitlement.sourceAuto": {
+    "message": "vérifications désactivées",
+    "sourceHash": "b2c699852056d1c0"
+  },
+  "featurePage.entitlement.sourceMarketplaceLive": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.entitlement.sourceNone": {
+    "message": "non vérifié",
+    "sourceHash": "62849b956e0e29ae"
+  },
+  "featurePage.entitlement.sourceOss": {
+    "message": "code source ouvert",
+    "sourceHash": "1ae64990e804a162"
+  },
+  "featurePage.entitlement.sourceSimulated": {
+    "message": "simulateur de Marketplace",
+    "sourceHash": "f2f27fcb127caed1"
+  },
+  "featurePage.entitlement.sourceUnknown": {
+    "message": "inconnu",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.entitlement.unknownAuthority": {
+    "message": "une autorité inconnue",
+    "sourceHash": "8ea24e1dd7337718"
+  },
+  "featurePage.entitlement.unknownMode": {
+    "message": "inconnu",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.help.awsMarketplace": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.help.docsDeveloperGuide": {
+    "message": "Guide du développeur — créer une extension",
+    "sourceHash": "d492d9d018066fa6"
+  },
+  "featurePage.help.docsFeaturePlatform": {
+    "message": "Feature Platform",
+    "sourceHash": "9460740ace605fda"
+  },
+  "featurePage.help.installedVersion": {
+    "message": "Version installée : v{version}",
+    "sourceHash": "7b91d5fb19189fd3"
+  },
+  "featurePage.help.intro": {
+    "message": "Les extensions sont des modules complémentaires installables qui enrichissent IDP Accelerator. Chacune s’exécute dans sa propre pile CloudFormation dans ce compte et apparaît ici une fois installée.",
+    "sourceHash": "fcd3b8433a0b3178"
+  },
+  "featurePage.help.kindMarketplace": {
+    "message": "<b>AWS Marketplace</b> — extensions payantes offertes au moyen d’un abonnement AWS Marketplace. Abonnez-vous sur la fiche, puis installez l’extension dans cette pile.",
+    "sourceHash": "ddd82720f77b5538"
+  },
+  "featurePage.help.kindOss": {
+    "message": "<b>Code source ouvert</b> — fournies avec l’accélérateur et installables directement, sans frais supplémentaires au-delà des ressources AWS qu’elles créent.",
+    "sourceHash": "619863257bdd4fb0"
+  },
+  "featurePage.help.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.help.lifecycle": {
+    "message": "Cycle de vie",
+    "sourceHash": "46459b1fa9194f6a"
+  },
+  "featurePage.help.navigationNote": {
+    "message": "La plupart des extensions apparaissent dans la navigation; ouvrez <b>Parcourir le catalogue</b> pour voir le catalogue complet, y compris les exemples de référence qui n’ont pas d’entrée de navigation avant d’être installés. Depuis la page d’une extension, un administrateur peut s’y abonner, l’installer ou la mettre à jour, ou ouvrir sa documentation. Les extensions Marketplace sont publiées par région — une extension qui n’est pas offerte dans la région de cette pile l’indique sur sa page au lieu de proposer une installation.",
+    "sourceHash": "8724b9381f286a4d"
+  },
+  "featurePage.help.notInRegion": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.help.notInstalled": {
+    "message": "Non installée",
+    "sourceHash": "d177cdc09a4ea3f3"
+  },
+  "featurePage.help.openSource": {
+    "message": "Code source ouvert",
+    "sourceHash": "67a0d2e0dab41fca"
+  },
+  "featurePage.help.ready": {
+    "message": "Prête",
+    "sourceHash": "5fa7aac5375c5815"
+  },
+  "featurePage.help.requiresSubscription": {
+    "message": "Nécessite un abonnement AWS Marketplace.",
+    "sourceHash": "5ee699c1f3e41693"
+  },
+  "featurePage.help.selectedExtension": {
+    "message": "Extension sélectionnée",
+    "sourceHash": "810f2ed9cbf53a27"
+  },
+  "featurePage.help.stepInstall": {
+    "message": "<b>Installer</b> — lancer la pile CloudFormation de l’extension dans ce compte. L’extension s’enregistre auprès de cette interface une fois déployée.",
+    "sourceHash": "8bb4da968a675587"
+  },
+  "featurePage.help.stepReady": {
+    "message": "<b>Prête</b> — installée et à jour; la page de l’extension est en service.",
+    "sourceHash": "775f7e8f554d5c2f"
+  },
+  "featurePage.help.stepSubscribe": {
+    "message": "<b>S’abonner</b> — pour une extension Marketplace, souscrivez un abonnement AWS Marketplace avant l’installation. Vous acceptez les prix, les conditions de licence du vendeur et l’AWS Customer Agreement sur la fiche.",
+    "sourceHash": "73fb9817807aa0a0"
+  },
+  "featurePage.help.stepUpdate": {
+    "message": "<b>Mettre à jour</b> — une version plus récente est disponible. La mise à jour relance la même pile CloudFormation; l’extension est donc mise à niveau sur place plutôt qu’installée une deuxième fois.",
+    "sourceHash": "1dbb3ba3503cdbbe"
+  },
+  "featurePage.help.title": {
+    "message": "Extensions",
+    "sourceHash": "fe3436af86b47d22"
+  },
+  "featurePage.help.twoKinds": {
+    "message": "Deux types",
+    "sourceHash": "57eac63037ad1487"
+  },
+  "featurePage.help.updateAvailable": {
+    "message": "Mise à jour disponible",
+    "sourceHash": "ff8b555d818f0b25"
+  },
   "featurePage.landing.update": {
     "message": "Mettre à jour",
     "sourceHash": "c1c1009d3f37ec05"
@@ -9086,6 +9454,502 @@
   "featurePage.landing.updateAvailable": {
     "message": "Mise à jour disponible : v{version}",
     "sourceHash": "72a02a8c458a40f4"
+  },
+  "featurePage.landing.updateWithTerraform": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.loader.loadError": {
+    "message": "Échec du chargement de la fonctionnalité",
+    "sourceHash": "869fd7db29a218fd"
+  },
+  "featurePage.loader.loading": {
+    "message": "Chargement de la fonctionnalité…",
+    "sourceHash": "a23040cf90828426"
+  },
+  "featurePage.state.activeHeader": {
+    "message": "Abonnement actif ({source})",
+    "sourceHash": "52f7f8d1a1410c7c"
+  },
+  "featurePage.state.activeHeaderExpires": {
+    "message": "Abonnement actif ({source}) · expire le {expires}",
+    "sourceHash": "70ffff35e9c0cb58"
+  },
+  "featurePage.state.activeIcon": {
+    "message": "Abonnement actif",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.afterSubscribing": {
+    "message": "Une fois l’abonnement actif, un administrateur peut installer l’extension dans cette pile IDP.",
+    "sourceHash": "08916d4621c4ed9a"
+  },
+  "featurePage.state.askAdminToUpdate": {
+    "message": "Demandez à votre administrateur d’installer la mise à jour.",
+    "sourceHash": "2eb84598441be8d4"
+  },
+  "featurePage.state.awaitingBodyActive": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> est actif, mais la pile de la fonctionnalité n’a pas encore été installée dans cette pile IDP. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "f2e4cc8e69f3bbeb"
+  },
+  "featurePage.state.awaitingBodyOss": {
+    "message": "<b>{name}</b> est disponible, mais n’a pas encore été installée dans cette pile IDP. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "9fff469260b7363f"
+  },
+  "featurePage.state.awaitingBodyUnverified": {
+    "message": "<b>{name}</b> n’a pas encore été installée dans cette pile IDP, et l’hôte n’a pas pu confirmer d’abonnement AWS Marketplace pour celle-ci. Demandez à un administrateur IDP de l’installer.",
+    "sourceHash": "d1f72a5c53290e7c"
+  },
+  "featurePage.state.awaitingHeader": {
+    "message": "En attente d’installation",
+    "sourceHash": "a1c381eaca153490"
+  },
+  "featurePage.state.cancelError": {
+    "message": "Échec de l’annulation de l’abonnement",
+    "sourceHash": "2b41749fceaabee9"
+  },
+  "featurePage.state.cancelSubscription": {
+    "message": "Annuler l’abonnement",
+    "sourceHash": "882e0c8305ed02a4"
+  },
+  "featurePage.state.checkingSubscription": {
+    "message": "Vérification de l’abonnement…",
+    "sourceHash": "dae829dc2e42f25c"
+  },
+  "featurePage.state.expiredBody": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> a expiré. La fonctionnalité est affichée en lecture seule. Renouvelez-le sur AWS Marketplace pour rétablir l’accès complet.",
+    "sourceHash": "92607ef14f4891b0"
+  },
+  "featurePage.state.expiredHeader": {
+    "message": "Abonnement expiré",
+    "sourceHash": "cb2e30cd114e6786"
+  },
+  "featurePage.state.infoIcon": {
+    "message": "Information",
+    "sourceHash": "170322a32f3c35b2"
+  },
+  "featurePage.state.installBodyActive": {
+    "message": "Votre abonnement AWS Marketplace à <b>{name}</b> est actif. Installez la pile de la fonctionnalité dans ce compte pour commencer à l’utiliser.",
+    "sourceHash": "6c8fa46cad98488e"
+  },
+  "featurePage.state.installBodyOss": {
+    "message": "<b>{name}</b> est disponible pour installation. Installez la pile de la fonctionnalité dans ce compte pour commencer à l’utiliser.",
+    "sourceHash": "b8d0d2b07924737c"
+  },
+  "featurePage.state.installBodyUnverified": {
+    "message": "L’hôte n’a pas pu confirmer d’abonnement AWS Marketplace pour <b>{name}</b>, mais autorise quand même l’installation. L’extension effectue sa propre vérification d’abonnement à l’exécution; elle pourrait donc refuser de fonctionner tant que vous ne vous serez pas abonné.",
+    "sourceHash": "e4bd8e64e051e533"
+  },
+  "featurePage.state.installDescriptionActive": {
+    "message": "Votre abonnement est actif. Installez la pile de la fonctionnalité pour la débloquer.",
+    "sourceHash": "444e63e3409b2265"
+  },
+  "featurePage.state.installDescriptionOss": {
+    "message": "Installez cette extension pour l’ajouter à votre pile IDP.",
+    "sourceHash": "94059474fa3b6104"
+  },
+  "featurePage.state.installDescriptionUnverified": {
+    "message": "Votre abonnement n’a pas pu être confirmé. Vous pouvez quand même installer la pile de la fonctionnalité.",
+    "sourceHash": "2cb4a8f11bfca276"
+  },
+  "featurePage.state.installableIn": {
+    "message": "Elle peut être installée dans <b>{regions}</b>. Pour l’utiliser, déployez IDP Accelerator dans l’une de ces régions.",
+    "sourceHash": "3238ff91f239281a"
+  },
+  "featurePage.state.launchError": {
+    "message": "Échec de la création de l’URL de lancement",
+    "sourceHash": "18e391bf502bed25"
+  },
+  "featurePage.state.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.state.listingHint": {
+    "message": "Cliquez sur <b>Voir sur AWS Marketplace</b> pour accepter les prix, le CLUF du vendeur et l’AWS Customer Agreement. Un véritable abonnement AWS Marketplace ne peut être créé que là.",
+    "sourceHash": "af2f130aec2960e8"
+  },
+  "featurePage.state.manageSubscription": {
+    "message": "Gérer l’abonnement",
+    "sourceHash": "9041c6aa2c3d4670"
+  },
+  "featurePage.state.noListingUrl": {
+    "message": "Cette pile n’a aucune URL de fiche AWS Marketplace enregistrée pour <b>{name}</b>; il n’y a donc aucun lien à proposer ici. Ajoutez <b>marketplaceListingUrl</b> à son entrée dans <b>config_library/extensions-marketplace.yaml</b> et republiez.",
+    "sourceHash": "daa09d629b67ee38"
+  },
+  "featurePage.state.noRegions": {
+    "message": "Aucune région n’est actuellement publiée pour cette extension.",
+    "sourceHash": "341b5e8d4183b417"
+  },
+  "featurePage.state.noSubscriptionYet": {
+    "message": "Vous n’avez pas encore d’abonnement actif à <b>{name}</b>.",
+    "sourceHash": "6902f87ec0d1152c"
+  },
+  "featurePage.state.notInRegionHeader": {
+    "message": "Non disponible dans cette région",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.state.notInRegionNamed": {
+    "message": "<b>{name}</b> n’est pas disponible dans {region}.",
+    "sourceHash": "1ac8ae3f03b2763d"
+  },
+  "featurePage.state.notInRegionUnnamed": {
+    "message": "<b>{name}</b> n’est pas disponible dans cette région.",
+    "sourceHash": "90ccba9b22b1906c"
+  },
+  "featurePage.state.notInstalledDescription": {
+    "message": "Cette fonctionnalité n’a pas encore été installée.",
+    "sourceHash": "fae1c92054a2b937"
+  },
+  "featurePage.state.opensInNewTab": {
+    "message": "S’ouvre dans un nouvel onglet",
+    "sourceHash": "369d2f944cfd922a"
+  },
+  "featurePage.state.readyToInstall": {
+    "message": "Prête à installer",
+    "sourceHash": "bda18b9e55aad1b4"
+  },
+  "featurePage.state.renew": {
+    "message": "Renouveler",
+    "sourceHash": "90c1689b0b74f032"
+  },
+  "featurePage.state.subscribe": {
+    "message": "S’abonner",
+    "sourceHash": "cc0e38da9c41790b"
+  },
+  "featurePage.state.subscribeError": {
+    "message": "Échec de l’abonnement",
+    "sourceHash": "9308a6ca999cbf95"
+  },
+  "featurePage.state.subscribeHint": {
+    "message": "Cliquez sur <b>S’abonner</b> pour ouvrir la fiche AWS Marketplace dans un nouvel onglet, où vous acceptez les prix, le CLUF du vendeur et l’AWS Customer Agreement.",
+    "sourceHash": "b1f1b7a0d12a22f9"
+  },
+  "featurePage.state.subscriptionActive": {
+    "message": "Abonnement actif",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.subscriptionNotVerified": {
+    "message": "Abonnement non vérifié",
+    "sourceHash": "2a66196fea3b9110"
+  },
+  "featurePage.state.subscriptionRequiredDescription": {
+    "message": "Cette fonctionnalité nécessite un abonnement AWS Marketplace actif.",
+    "sourceHash": "7b4ef6b7a67b59d5"
+  },
+  "featurePage.state.subscriptionRequiredHeader": {
+    "message": "Abonnement requis",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.state.unverifiedBody": {
+    "message": "L’accès à <b>{name}</b> est autorisé sans abonnement AWS Marketplace confirmé.",
+    "sourceHash": "a775b2a66ce2bf97"
+  },
+  "featurePage.state.unverifiedHeader": {
+    "message": "Accès autorisé sans abonnement vérifié · source : {source}",
+    "sourceHash": "79ed2f349db8d5ac"
+  },
+  "featurePage.state.upToDate": {
+    "message": "v{version} — à jour",
+    "sourceHash": "dd3fa90087edf230"
+  },
+  "featurePage.state.upToDateIcon": {
+    "message": "Active",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "featurePage.state.updateBody": {
+    "message": "Vous utilisez la version <b>v{installed}</b>. La version <b>v{latest}</b> est disponible.",
+    "sourceHash": "40c1a0a9d685cdce"
+  },
+  "featurePage.state.updateButton": {
+    "message": "Mettre à jour",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.state.updateHeader": {
+    "message": "Mise à jour disponible : v{version}",
+    "sourceHash": "72a02a8c458a40f4"
+  },
+  "featurePage.state.viewOnMarketplace": {
+    "message": "Voir sur AWS Marketplace",
+    "sourceHash": "57d7060c44608c51"
+  },
+  "featurePage.state.viewSubscriptionOnMarketplace": {
+    "message": "Voir l’abonnement sur AWS Marketplace",
+    "sourceHash": "93ce1db0b468e144"
+  },
+  "featurePage.state.warningIcon": {
+    "message": "Avertissement",
+    "sourceHash": "e981ddae45d8f4ca"
+  },
+  "featurePage.terraform.actionLabel": {
+    "message": "Action",
+    "sourceHash": "64cff1319d2fd2cb"
+  },
+  "featurePage.terraform.actionName": {
+    "message": "{action, select, install {Installation} update {Mise à jour} other {Désinstallation}}",
+    "sourceHash": "7ebb339410649d58"
+  },
+  "featurePage.terraform.backendHeader": {
+    "message": "État Terraform",
+    "sourceHash": "86f1c102b88577b8"
+  },
+  "featurePage.terraform.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "featurePage.terraform.cliDescription": {
+    "message": "La même action depuis un terminal, avec idp-feature-cli, qui écrit ces fichiers et exécute Terraform pour vous.",
+    "sourceHash": "b40243432ae64e25"
+  },
+  "featurePage.terraform.cliHeader": {
+    "message": "Équivalent en ligne de commande",
+    "sourceHash": "8a2d209b5800d2e5"
+  },
+  "featurePage.terraform.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.terraform.commandsDescription": {
+    "message": "Exécutez-les dans le répertoire qui contient les fichiers.",
+    "sourceHash": "a04f37b9428922b1"
+  },
+  "featurePage.terraform.commandsHeader": {
+    "message": "Commandes",
+    "sourceHash": "b269dc4e81a528a4"
+  },
+  "featurePage.terraform.configIntro": {
+    "message": "{action, select, install {Cet hôte est déployé avec Terraform : l’extension {name} est donc installée comme module Terraform.} update {Cet hôte est déployé avec Terraform : l’extension {name} est donc mise à jour comme module Terraform.} other {Cet hôte est déployé avec Terraform : l’extension {name} est donc désinstallée par la destruction de son module Terraform.}} Rien dans cet onglet ne modifie votre compte AWS : appliquez la configuration ci-dessous à partir de votre propre pipeline Terraform.",
+    "sourceHash": "42cc5b2740dc482c"
+  },
+  "featurePage.terraform.configTab": {
+    "message": "Configuration Terraform",
+    "sourceHash": "2abd6860367afc52"
+  },
+  "featurePage.terraform.confirmApply": {
+    "message": "Le lancement de l’exécution applique des modifications aux ressources de ce compte AWS.",
+    "sourceHash": "e93ba2cbe173f4ca"
+  },
+  "featurePage.terraform.confirmButton": {
+    "message": "{action, select, install {Lancer l’installation} update {Lancer la mise à jour} other {Désinstaller}}",
+    "sourceHash": "13fe36a49ac5c412"
+  },
+  "featurePage.terraform.confirmDestroy": {
+    "message": "Le lancement de l’exécution détruit les ressources de cette extension dans ce compte AWS, et tout ce qui y est stocké peut être perdu. Cette opération est irréversible.",
+    "sourceHash": "926e3c2ff6618ede"
+  },
+  "featurePage.terraform.confirmHeader": {
+    "message": "{action, select, install {Installer {name} dans ce compte?} update {Mettre à jour {name} dans ce compte?} other {Désinstaller {name} de ce compte?}}",
+    "sourceHash": "bd624e986bc5e286"
+  },
+  "featurePage.terraform.confirmTypeLabel": {
+    "message": "Pour confirmer, saisissez l’identifiant de l’extension, {featureId}.",
+    "sourceHash": "3e8fe8a010c78621"
+  },
+  "featurePage.terraform.confirmTypeMismatch": {
+    "message": "Le texte ne correspond pas à l’identifiant de l’extension.",
+    "sourceHash": "4ff0c9e829ec7ac4"
+  },
+  "featurePage.terraform.conflictBody": {
+    "message": "Aucune nouvelle exécution n’a été lancée, car une autre exécution de cette extension n’est pas terminée. Sa progression est affichée ci-dessous.",
+    "sourceHash": "25f04094712b5e04"
+  },
+  "featurePage.terraform.conflictHeader": {
+    "message": "Une exécution est déjà en cours",
+    "sourceHash": "cd96c5b33e42063d"
+  },
+  "featurePage.terraform.copied": {
+    "message": "Copié",
+    "sourceHash": "8d525e5f158b9afe"
+  },
+  "featurePage.terraform.copy": {
+    "message": "Copier",
+    "sourceHash": "e21f935f11d7e966"
+  },
+  "featurePage.terraform.copyCliCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.terraform.copyCommands": {
+    "message": "Copier les commandes",
+    "sourceHash": "c474bcaac0adb3d6"
+  },
+  "featurePage.terraform.copyFailed": {
+    "message": "Impossible de copier",
+    "sourceHash": "d5cb934f8035e733"
+  },
+  "featurePage.terraform.copyFile": {
+    "message": "Copier {file}",
+    "sourceHash": "d1c4eddecd3b36d3"
+  },
+  "featurePage.terraform.deploymentName": {
+    "message": "Nom du déploiement",
+    "sourceHash": "e01636273fd0e5f5"
+  },
+  "featurePage.terraform.detailsHeader": {
+    "message": "Module",
+    "sourceHash": "f148224ae44fb843"
+  },
+  "featurePage.terraform.download": {
+    "message": "Télécharger",
+    "sourceHash": "d6eafe8235910042"
+  },
+  "featurePage.terraform.downloadAll": {
+    "message": "Télécharger tous les fichiers",
+    "sourceHash": "21bcf9c7d4f1b5ee"
+  },
+  "featurePage.terraform.downloadFile": {
+    "message": "Télécharger {file}",
+    "sourceHash": "e34a9798b5c342ef"
+  },
+  "featurePage.terraform.extensionLabel": {
+    "message": "Extension",
+    "sourceHash": "395aeb955e2ed7fc"
+  },
+  "featurePage.terraform.failedBody": {
+    "message": "Le journal ci-dessus en donne la raison. Vous pouvez aussi appliquer la configuration à partir de votre propre pipeline.",
+    "sourceHash": "e120f19a082830c8"
+  },
+  "featurePage.terraform.failedHeader": {
+    "message": "L’exécution a échoué",
+    "sourceHash": "8bf8a07ead651105"
+  },
+  "featurePage.terraform.filesDescription": {
+    "message": "Enregistrez ces fichiers dans un répertoire distinct : ensemble, ils forment la configuration racine Terraform de cette action.",
+    "sourceHash": "b9dd5719400dbc65"
+  },
+  "featurePage.terraform.filesHeader": {
+    "message": "Fichiers",
+    "sourceHash": "abc7e9892806b047"
+  },
+  "featurePage.terraform.finishedAt": {
+    "message": "Fin",
+    "sourceHash": "7804f7a79a9eee32"
+  },
+  "featurePage.terraform.installButton": {
+    "message": "Installer avec Terraform",
+    "sourceHash": "d0e8f9cca5f22963"
+  },
+  "featurePage.terraform.installError": {
+    "message": "Impossible de préparer l’installation",
+    "sourceHash": "a39d76ca64b53069"
+  },
+  "featurePage.terraform.installHelp": {
+    "message": "Le bouton affiche la configuration Terraform qui installe l’extension, que vous appliquez à partir de votre propre pipeline. Lorsque cet hôte exécute lui-même Terraform, vous pouvez aussi y lancer l’installation. L’extension s’inscrit auprès de cette interface Web une fois déployée.",
+    "sourceHash": "d46176c5a32ed06d"
+  },
+  "featurePage.terraform.loadError": {
+    "message": "Impossible de charger la configuration Terraform",
+    "sourceHash": "6578fe4f8bb32567"
+  },
+  "featurePage.terraform.loading": {
+    "message": "Chargement de la configuration Terraform",
+    "sourceHash": "7188eefafa40a0c3"
+  },
+  "featurePage.terraform.logAriaLabel": {
+    "message": "Journal d’exécution",
+    "sourceHash": "22ae6e9aa73ddd8e"
+  },
+  "featurePage.terraform.logEmpty": {
+    "message": "Aucune sortie de journal pour l’instant.",
+    "sourceHash": "f164850854d0d838"
+  },
+  "featurePage.terraform.logHeader": {
+    "message": "Journal",
+    "sourceHash": "21e49eb2b299c9f7"
+  },
+  "featurePage.terraform.moduleSha256": {
+    "message": "SHA-256 du module",
+    "sourceHash": "d5f8cb09b725f6ac"
+  },
+  "featurePage.terraform.moduleSource": {
+    "message": "Source du module",
+    "sourceHash": "18bac6bc92bca249"
+  },
+  "featurePage.terraform.noFiles": {
+    "message": "Le serveur n’a renvoyé aucun fichier pour cette action. Utilisez les commandes et l’équivalent en ligne de commande ci-dessous.",
+    "sourceHash": "f5738b8bc07a2ccf"
+  },
+  "featurePage.terraform.readError": {
+    "message": "Impossible de lire la progression de l’exécution : {error}. Nouvelle tentative en cours.",
+    "sourceHash": "905232ac95018177"
+  },
+  "featurePage.terraform.readErrorHeader": {
+    "message": "Progression non mise à jour",
+    "sourceHash": "1f1d955dd35f6d52"
+  },
+  "featurePage.terraform.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "featurePage.terraform.runId": {
+    "message": "Identifiant de l’exécution",
+    "sourceHash": "26d3e7aaace43436"
+  },
+  "featurePage.terraform.runIntro": {
+    "message": "{action, select, install {Installez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} update {Mettez à jour {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} other {Désinstallez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.}}",
+    "sourceHash": "769cd6682541d185"
+  },
+  "featurePage.terraform.runTab": {
+    "message": "Exécuter dans ce compte",
+    "sourceHash": "4eada516225a1301"
+  },
+  "featurePage.terraform.runnerOff": {
+    "message": "L’exécuteur Terraform des extensions est désactivé sur cet hôte : la configuration ne peut donc être appliquée qu’à partir de votre propre pipeline.",
+    "sourceHash": "b26167103aa6214f"
+  },
+  "featurePage.terraform.runningNote": {
+    "message": "La fermeture de cette fenêtre n’arrête pas l’exécution. Rouvrez-la pour suivre l’exécution.",
+    "sourceHash": "161f49c61f9f6a68"
+  },
+  "featurePage.terraform.startAnother": {
+    "message": "Lancer une autre exécution",
+    "sourceHash": "a3dbfd9d6e85f1b7"
+  },
+  "featurePage.terraform.startButton": {
+    "message": "{action, select, install {Installer dans ce compte} update {Mettre à jour dans ce compte} other {Désinstaller de ce compte}}",
+    "sourceHash": "71db7a97375a4cde"
+  },
+  "featurePage.terraform.startError": {
+    "message": "Impossible de lancer l’exécution",
+    "sourceHash": "dd9cac14d44bc1ad"
+  },
+  "featurePage.terraform.startedAt": {
+    "message": "Début",
+    "sourceHash": "ecbc89cd37a03734"
+  },
+  "featurePage.terraform.startedBy": {
+    "message": "Lancée par",
+    "sourceHash": "0eb0a4c8e7d79d1d"
+  },
+  "featurePage.terraform.status": {
+    "message": "{status, select, PENDING {En attente} RUNNING {En cours} SUCCEEDED {Réussie} FAILED {Échouée} other {{status}}}",
+    "sourceHash": "03c47ddceafd139f"
+  },
+  "featurePage.terraform.statusLabel": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "featurePage.terraform.succeeded": {
+    "message": "{action, select, install {L’extension {name} est installée.} update {L’extension {name} est mise à jour.} other {L’extension {name} est désinstallée.}} La liste des extensions a été actualisée.",
+    "sourceHash": "30d539b0b564e921"
+  },
+  "featurePage.terraform.title": {
+    "message": "{action, select, install {Installer {name} avec Terraform} update {Mettre à jour {name} avec Terraform} other {Désinstaller {name} avec Terraform}}",
+    "sourceHash": "7a5d2f68ef8c28de"
+  },
+  "featurePage.terraform.unavailableHeader": {
+    "message": "Pas encore disponible pour les déploiements Terraform",
+    "sourceHash": "ab22a1f2e657abcd"
+  },
+  "featurePage.terraform.uninstall": {
+    "message": "Désinstaller",
+    "sourceHash": "fe199528850a4e24"
+  },
+  "featurePage.terraform.updateButton": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.terraform.version": {
+    "message": "Version",
+    "sourceHash": "dd167905de0defca"
   },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
@@ -10275,6 +11139,126 @@
     "message": "{count, plural, one {# message marqué comme non lu} other {# messages marqués comme non lus}}",
     "sourceHash": "a4a819a18a7aa08e"
   },
+  "inbox.serverMessage.bulkJob.cancelled.title": {
+    "message": "Exécution groupée de « Ignorer toutes les révisions » annulée (documents ignorés : {skipped} sur {total})",
+    "sourceHash": "780aeb998408b143"
+  },
+  "inbox.serverMessage.bulkJob.counts": {
+    "message": "Ignorés : {skipped}, traités : {processed}{trouble, plural, =0 {} one {, à vérifier : #} other {, à vérifier : #}}.",
+    "sourceHash": "22eb2731bb1bf404"
+  },
+  "inbox.serverMessage.bulkJob.countsError": {
+    "message": "Ignorés : {skipped}, traités : {processed}{trouble, plural, =0 {} one {, à vérifier : #} other {, à vérifier : #}}. Erreur : {error}",
+    "sourceHash": "0f7e10042bc3955c"
+  },
+  "inbox.serverMessage.bulkJob.failed.title": {
+    "message": "Échec de l’exécution groupée de « Ignorer toutes les révisions »",
+    "sourceHash": "e54316cedbf66e75"
+  },
+  "inbox.serverMessage.bulkJob.finished.title": {
+    "message": "Exécution groupée de « Ignorer toutes les révisions » terminée (documents ignorés : {skipped} sur {total})",
+    "sourceHash": "28a7702ac344b396"
+  },
+  "inbox.serverMessage.claimExpired.body": {
+    "message": "Votre réclamation a expiré et l’élément est de retour dans sa file d’attente. Votre brouillon est conservé.",
+    "sourceHash": "4e235d0b912b278b"
+  },
+  "inbox.serverMessage.claimExpired.title": {
+    "message": "{item} : réclamation expirée",
+    "sourceHash": "a5293bf2bb1e5e8c"
+  },
+  "inbox.serverMessage.claimExpiring.body": {
+    "message": "Votre réclamation de cet élément expire bientôt. Continuez à travailler sur l’élément pour la prolonger.",
+    "sourceHash": "74f3fc642be9be3d"
+  },
+  "inbox.serverMessage.claimExpiring.title": {
+    "message": "{item} : réclamation bientôt expirée",
+    "sourceHash": "1b6455bf8fa6ec99"
+  },
+  "inbox.serverMessage.claimReleased.ended": {
+    "message": "L’élément que vous aviez réclamé ne vous est plus attribué. Votre brouillon est conservé.",
+    "sourceHash": "52380c6233628763"
+  },
+  "inbox.serverMessage.claimReleased.forceRelease": {
+    "message": "Un administrateur a libéré l’élément que vous aviez réclamé. Votre brouillon est conservé.",
+    "sourceHash": "18d91c5e5792e44d"
+  },
+  "inbox.serverMessage.claimReleased.move": {
+    "message": "Un administrateur a déplacé l’élément vers une autre file d’attente. Votre brouillon est conservé.",
+    "sourceHash": "e6bc01c5c4ecf0fc"
+  },
+  "inbox.serverMessage.claimReleased.reassign": {
+    "message": "Un administrateur a attribué l’élément à un autre réviseur. Votre brouillon est conservé.",
+    "sourceHash": "1cd611467cfdf5f8"
+  },
+  "inbox.serverMessage.claimReleased.reprocessed": {
+    "message": "Le document a été retraité, sa révision a donc été retirée. Votre brouillon est conservé.",
+    "sourceHash": "f4c840313cdcb42b"
+  },
+  "inbox.serverMessage.claimReleased.skipped": {
+    "message": "La révision a été ignorée; le document se termine avec ses résultats automatiques.",
+    "sourceHash": "66e50e450f9de905"
+  },
+  "inbox.serverMessage.claimReleased.takeOver": {
+    "message": "Un administrateur a repris l’élément pour le terminer. Votre brouillon reste avec lui.",
+    "sourceHash": "cc75ffdc2038d995"
+  },
+  "inbox.serverMessage.claimReleased.title": {
+    "message": "{item} : élément libéré",
+    "sourceHash": "e21fd8dfdc6c03a9"
+  },
+  "inbox.serverMessage.itemReassigned.body": {
+    "message": "Un administrateur vous a attribué **{item}** dans la file d’attente **{queue}**.",
+    "sourceHash": "c460a15760781aa2"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "message": "L’identifiant MCP {name} ({clientId}) expire le {expiresAt}. Renouvelez-le à la page Configuration MCP pour que ses appelants continuent de fonctionner.",
+    "sourceHash": "4fae5d13dd4c7f48"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "message": "L’identifiant MCP {name} expire bientôt",
+    "sourceHash": "7ed34829d3b53477"
+  },
+  "inbox.serverMessage.queueItemsWaiting.body": {
+    "message": "Des documents attendent une révision dans **{queue}** ({profile}).",
+    "sourceHash": "38773fe832f9d878"
+  },
+  "inbox.serverMessage.queueItemsWaiting.title": {
+    "message": "{queue} : documents en attente",
+    "sourceHash": "3546a4627f93db18"
+  },
+  "inbox.serverMessage.stillToComplete.title": {
+    "message": "{item} : encore à terminer",
+    "sourceHash": "7a91c85836c9b91f"
+  },
+  "inbox.serverMessage.taskReminder.case": {
+    "message": "**{item}** dans la file d’attente **{queue}** vous a été attribué et est toujours ouvert. Répondez-y à partir de Accueil › Tâches.",
+    "sourceHash": "b5c2c3847a66b09a"
+  },
+  "inbox.serverMessage.taskReminder.document": {
+    "message": "**{item}** dans la file d’attente **{queue}** vous a été attribué et est toujours ouvert. Annotez-le et terminez-le à partir de Accueil › Tâches.",
+    "sourceHash": "0d159b05334371fd"
+  },
+  "inbox.serverMessage.testSet.assigned": {
+    "message": "{assignedBy} vous a attribué **{item}** dans le jeu de tests **{testSet}**. Annotez-le à partir de Accueil › Tâches.",
+    "sourceHash": "d0ec78a2a3e0826f"
+  },
+  "inbox.serverMessage.testSet.assignedByAdmin": {
+    "message": "Un administrateur vous a attribué **{item}** dans le jeu de tests **{testSet}**. Annotez-le à partir de Accueil › Tâches.",
+    "sourceHash": "560b8c9af4141a11"
+  },
+  "inbox.serverMessage.testSet.reminder": {
+    "message": "**{item}** dans le jeu de tests **{testSet}** vous a été attribué et est toujours ouvert. Annotez-le et terminez-le à partir de Accueil › Tâches.",
+    "sourceHash": "085ee81cda0555ea"
+  },
+  "inbox.serverMessage.testSet.unassigned.body": {
+    "message": "**{item}** dans le jeu de tests **{testSet}** ne vous est plus attribué.",
+    "sourceHash": "bfc21c7114da8162"
+  },
+  "inbox.serverMessage.testSet.unassigned.title": {
+    "message": "{item} : n’est plus attribué",
+    "sourceHash": "bbe07e6073ef01b1"
+  },
   "inbox.severity.error": {
     "message": "Erreur",
     "sourceHash": "54a0e8c17ebb21a1"
@@ -10966,6 +11950,62 @@
   "navigation.testStudio.sets": {
     "message": "Jeux de tests",
     "sourceHash": "559683ef410c3f27"
+  },
+  "navigation.updateStack.acknowledge": {
+    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau, ou la mise à jour peut échouer.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau, ou la mise à jour peut échouer.}}",
+    "sourceHash": "d4d77ee555e4d348"
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "message": "Mettre à jour dans la console quand même.",
+    "sourceHash": "be1c9bdfecba829d"
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "message": "Indique les extensions que cette mise à jour touche :",
+    "sourceHash": "1a20a15d3ae05d1e"
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "message": "Vérification des extensions installées",
+    "sourceHash": "d4c3f1c170ca17a7"
+  },
+  "navigation.updateStack.commandCopied": {
+    "message": "Commande copiée",
+    "sourceHash": "e5c02424e511e1ef"
+  },
+  "navigation.updateStack.copyCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "9a01feecae675f2f"
+  },
+  "navigation.updateStack.copyFailed": {
+    "message": "Impossible de copier la commande",
+    "sourceHash": "a70ef9447420334c"
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "message": "Met à jour la pile et applique de nouveau les extensions :",
+    "sourceHash": "16177f3f02016bf5"
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "message": "Après une mise à jour dans la console, applique de nouveau les extensions qui conservent une ancienne valeur :",
+    "sourceHash": "7fa3e8b825e012ab"
+  },
+  "navigation.updateStack.staleBody": {
+    "message": "Une mise à jour effectuée dans la console n’applique pas de nouveau {count, plural, one {cette extension} other {ces extensions}}. Une extension en mode Parameter Store conserve l’ancienne valeur de tout ce que la mise à jour change. Une extension qui importe les exportations de la pile principale fait échouer une telle mise à jour.",
+    "sourceHash": "1f8d0458ed73075d"
+  },
+  "navigation.updateStack.staleHeader": {
+    "message": "Extensions qui lisent des valeurs de l’hôte",
+    "sourceHash": "35d61e236953fe1b"
+  },
+  "navigation.updateStack.staleItem": {
+    "message": "<strong>{name}</strong> : {values}",
+    "sourceHash": "a378bd38265cb18e"
+  },
+  "navigation.updateStack.unknownBody": {
+    "message": "Il est impossible de savoir si cette mise à jour touche une extension installée. Cette commande indique les extensions qu’elle touche :",
+    "sourceHash": "29640b19a126e49a"
+  },
+  "navigation.updateStack.unknownHeader": {
+    "message": "Impossible de lire les extensions installées",
+    "sourceHash": "cdec8255ef9d708e"
   },
   "policySchema.specificity.alertBody": {
     "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",
@@ -13011,6 +14051,10 @@
     "message": "Motifs d’acceptation",
     "sourceHash": "61ec0167e1cccd8c"
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "message": "Ajouter des annotateurs",
+    "sourceHash": "46bf8a11293c577c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "Aucun utilisateur annotateur. Ajoutez-en un dans Gestion des utilisateurs.",
     "sourceHash": "bb213baf6f350657"
@@ -13031,9 +14075,13 @@
     "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent toutes les files d’attente de production sans y être inscrits et réclament leurs propres éléments.",
     "sourceHash": "ef683b9bf9fe1546"
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "message": "Retirer {email}",
+    "sourceHash": "560a98e82618ee86"
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent chaque jeu de tests admis par la portée de leur profil de configuration sans y être inscrits et réclament leurs propres éléments.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Seuls les annotateurs inscrits ici traitent une file d’attente de Test Studio; les réviseurs ne traitent que les files d’attente de production.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "Annuler",
@@ -13152,8 +14200,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "Un nombre entier. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "Un nombre entier de 0 à 100. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "Les nombres les plus élevés sont traités en premier.",
@@ -13164,8 +14212,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "Entrez un nombre entier.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "Entrez un nombre entier de 0 à 100.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "Le questionnaire n’a pas été enregistré : {reason}",
@@ -13440,8 +14488,8 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; aucun document n’est donc retenu pour révision. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
-    "sourceHash": "dc481ed3f228330e"
+    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; les documents traités avec ce profil ne sont donc pas retenus pour révision. Ceux des autres profils où il est activé le sont toujours. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
+    "sourceHash": "46e115f4496fff25"
   },
   "reviewQueues.queuesPage.rowActions": {
     "message": "Actions pour {name}",
@@ -13622,6 +14670,18 @@
   "reviewQueues.references.revisionColumn": {
     "message": "Révision",
     "sourceHash": "2e516d68f42f3e35"
+  },
+  "reviewQueues.references.routingColumn": {
+    "message": "Acheminement des révisions",
+    "sourceHash": "667356267cbd69cd"
+  },
+  "reviewQueues.references.routingOff": {
+    "message": "Désactivé : non évaluée",
+    "sourceHash": "fe7afd89c6230fd8"
+  },
+  "reviewQueues.references.routingOn": {
+    "message": "Activé",
+    "sourceHash": "130011756125313c"
   },
   "reviewQueues.references.ruleColumn": {
     "message": "Règle d’acheminement",
@@ -13882,6 +14942,10 @@
   "reviewQueues.supervisorActions.moved": {
     "message": "{count, plural, one {# élément déplacé} other {# éléments déplacés}} vers {queue}.",
     "sourceHash": "d621596223723da7"
+  },
+  "reviewQueues.supervisorActions.noEligibleAnnotator": {
+    "message": "Aucun annotateur ne peut se voir attribuer {count, plural, one {cet élément} other {ces éléments}}. Un annotateur doit figurer sous Annotateurs éligibles dans les paramètres de la file d’attente et avoir, dans Gestion des utilisateurs, une portée de configuration qui inclut le profil de configuration de l’élément.",
+    "sourceHash": "6b8caa3509f25f41"
   },
   "reviewQueues.supervisorActions.noOtherQueue": {
     "message": "Il n’y a pas d’autre file d’attente",
@@ -15515,9 +16579,69 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "Description pour le modèle de décision (facultative)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "message": "Cet attribut renvoie à {refs}, qui {count, plural, one {n’est pas résolu} other {ne sont pas résolus}} ici : aucune définition de cette classe et aucune classe de la configuration ne porte ce nom, ou la référence ne pointe pas vers les définitions de cette classe (#/$defs/…). L’éditeur et l’extraction ne peuvent pas savoir ce qu’il contient.",
+    "sourceHash": "2894ee37671b34fd"
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "message": "La classe {className} renvoie à {ref} à l’emplacement {location}, mais aucune définition de cette classe et aucune classe de la configuration ne porte ce nom; la configuration ne peut donc pas être enregistrée. Faites-le pointer vers une classe qui existe, ou retirez la référence.",
+    "sourceHash": "bf7f95e6340c2a47"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "Clé de ligne (facultatif)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "Aucune clé de ligne",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
+    "sourceHash": "1f21d922fff60d89"
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "Une clé de ligne ne peut pas être combinée avec les sections multi-instance : celles-ci placent la classe dans une liste d’instances, de sorte que ses listes ne sont plus de premier niveau et que la clé de ligne serait ignorée.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "Une clé de ligne est définie à l’intérieur de « {field} ». Une clé de ligne n’est lue que sur une liste de premier niveau d’une classe de document; sur une liste imbriquée, elle serait ignorée. Déplacez-la ou retirez-la.",
+    "sourceHash": "004c2b51af870455"
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "La clé de ligne est définie sur « {field} », dont les lignes ne sont pas des objets avec des champs. Retirez la clé de ligne ou faites de chaque ligne un objet.",
+    "sourceHash": "dccea071f9031c14"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
+    "sourceHash": "b9f19fdae68c7555"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",
@@ -16250,6 +17374,78 @@
   "topNavigation.user.withRole": {
     "message": "{user} ({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.delete.ariaLabel": {
+    "message": "Supprimer {email}",
+    "sourceHash": "058a32c42077013a"
+  },
+  "userManagement.delete.body": {
+    "message": "Supprimer le compte {email}? Cette personne ne pourra plus se connecter. Cette action est irréversible.",
+    "sourceHash": "832ed38065c102cf"
+  },
+  "userManagement.delete.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "userManagement.delete.confirm": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.title": {
+    "message": "Supprimer l’utilisateur",
+    "sourceHash": "58363fd94240d677"
+  },
+  "userManagement.removeToken": {
+    "message": "Retirer {name}",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "message": "Choisir d’autres profils",
+    "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "Modifier la portée",
+    "sourceHash": "8dc9ea93c1124281"
+  },
+  "userManagement.testSets.createDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",
+    "sourceHash": "437053088b0fd6fb"
+  },
+  "userManagement.testSets.editDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir dans le Studio de test. Vider ce champ retire l’accès à chaque jeu; cela ne donne pas accès à tous les jeux.",
+    "sourceHash": "fc0a3e9ec322790d"
+  },
+  "userManagement.testSets.empty": {
+    "message": "Aucun jeu de tests trouvé",
+    "sourceHash": "1787d63b6fa462b6"
+  },
+  "userManagement.testSets.label": {
+    "message": "Jeux de tests attribués",
+    "sourceHash": "eea7ac3d81e34911"
+  },
+  "userManagement.testSets.labelOptional": {
+    "message": "Jeux de tests attribués <em>- facultatif</em>",
+    "sourceHash": "c1ae32029c2d9b3c"
+  },
+  "userManagement.testSets.noneCell": {
+    "message": "Aucun (files d’attente de production seulement)",
+    "sourceHash": "3038e2acdd09dd57"
+  },
+  "userManagement.testSets.noneNote": {
+    "message": "Sans jeu de tests, cet annotateur ne peut ouvrir aucun jeu de tests et traite uniquement les files d’attente de révision de production qui l’inscrivent parmi les Annotateurs admissibles.",
+    "sourceHash": "e74bb209166d2e63"
+  },
+  "userManagement.testSets.placeholder": {
+    "message": "Choisir des jeux de tests",
+    "sourceHash": "fce54699a43d8aaa"
   },
   "welcome.page.description": {
     "message": "Obtenez une configuration fonctionnelle en quelques minutes — ou sautez directement dans la console.",

@@ -58,7 +58,7 @@ deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 37 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 38 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -180,10 +180,12 @@ per-stage progress lines. See
 to 30 days.
 
 Automated testing exists at several tiers and is described in full in
-[Testing](./testing.md). An end-to-end integration suite lives in
-`lib/idp_common_pkg/tests/integration/` behind the `@pytest.mark.integration` marker and
-runs via `make -C lib/idp_common_pkg test-integration`; because it deploys real AWS resources it runs in the
-GitLab `integration_tests` stage rather than on GitHub pull requests. Repeatable accuracy,
+[Testing](./testing.md). Tests that call real AWS services carry the `@pytest.mark.integration` marker and
+run with `make test-integration-all`. They call models and OCR directly and deploy
+nothing, and they run nightly in their own GitLab job rather than on pull requests
+([Testing](./testing.md#the-integration-marked-tier-runs-nightly-on-gitlab-and-on-no-merge-request)).
+The suite that deploys a whole stack and processes documents through it is a
+separate one, the [integration smoke suite](./testing.md#5-integration-smoke-suite-ci-only). Repeatable accuracy,
 latency, token and cost measurement across a matrix of document sizes and configurations
 is in `benchmarks/`, with sample documents in `samples/`.
 
@@ -227,7 +229,7 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 37 resource policies deny requests where
+**Data protection in transit.** 38 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
 thirteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
 further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
@@ -274,7 +276,7 @@ only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-246 operations. 236 of them require Cognito group membership and 2
+249 operations. 239 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
@@ -365,7 +367,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 158 IAM policy statements are written against `Resource: "*"` — 58 in
+extensions and the example IAM roles, 168 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -479,7 +481,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 392 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 401 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
@@ -494,7 +496,7 @@ from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
 optional stacks, the `feature-platform/` extensions and the workflows stack
-(`EnableWorkflows`), raises the total to twenty-eight tables. Eleven of the twelve optional
+(`EnableWorkflows`), raises the total to twenty-nine tables. Twelve of the thirteen optional
 tables have point-in-time recovery enabled; the exception is the PII Anonymization
 extension's token vault, which maps tokens back to the values they replaced and has none so
 that an expired value cannot be restored from a backup.

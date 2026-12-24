@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Test Studio
 
-The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI.
+The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI. To use it to tune a configuration on your own documents, follow [Measure, Tune, Re-measure](measure-tune-remeasure.md).
 
 ## What to expect
 
@@ -788,7 +788,8 @@ way records `testSetDraftVersion` when a transition was open, so its result can 
 "current labels, draft toward v2" rather than nothing.
 
 To score exactly the labels a published version preserved, pick that version under
-**Test set version** on the run form. The run records it as `testSetVersion`, and the
+**Test set version** on the run form, or pass `--test-set-version` to `idp-cli process
+--test-set` (`test_set_version=` to the SDK's `batch.process`). The run records it as `testSetVersion`, and the
 file copier stages that version's snapshot (`{testSetId}/versions/{n}/baseline/`)
 rather than the live baselines. This is the counterpart of pinning a configuration
 revision, and for the same reason: two runs are comparable only when both name what
@@ -1106,8 +1107,10 @@ behavior, and the same audit trail as production review.
 `Annotator` is a least-privilege role for exactly this job — typically someone
 onboarded for a single labeling effort, often external. An annotator is scoped by
 **`allowedTestSets`**: the test set(s) they may read and annotate. They cannot
-list other test sets, run configurations, publish versions, or review production
-documents.
+list other test sets, run configurations or publish versions. They review production
+documents only in the Production review queues that list them in **Eligible
+Annotators**, which `allowedTestSets` does not affect (see
+[Review Queues](review-queues.md#annotator-guide)).
 
 Create one from **User Management**: set the persona to `Annotator` and assign the
 test set(s), then share the queue link
@@ -1116,10 +1119,18 @@ test set(s), then share the queue link
 **Copy queue link** button on the queue itself, or open the queue for any set via
 **Actions → Edit ground truth**, which goes there through the review-effort dialog.
 
-An annotator must be assigned at least one test set — an account with none is
-denied every set by the scope check, so the create form refuses to submit without
-one. Assignments can be changed later from **Edit scope** without recreating the
-account.
+Test sets are optional for an annotator. An account with none is denied every test
+set by the scope check, so it has no Test Studio work, and works only the Production
+review queues that list it; the form says so while no set is selected. Assignments
+can be changed later from **Edit scope** without recreating the account, and
+clearing them removes access to every set rather than granting all of them.
+
+A user can hold `Annotator` alongside a higher role, for example a Reviewer who is
+also in the Annotator group through the Cognito console or an identity provider
+claim. User Management lists such a user under the higher role, and still shows
+their test sets in the **Test Set Scope** column and in **Edit scope**, because the
+scope check applies `allowedTestSets` to anyone in the Annotator group. Admin and
+Author are never test-set scoped, so the field is not offered for them.
 
 ### What an annotator sees
 
@@ -1214,6 +1225,73 @@ Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who h
 none of those roles is not shown the documents a test run submits, their evaluation
 reports or their ground truth, in the Document List or anywhere else in the API (see
 [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
+### Adding and removing list items and fields
+
+Ground truth often needs more than corrected values: a line item or transaction the
+extraction missed, a row it invented, or a field it did not return at all. While a
+document is yours to edit, the **Visual Editor** tab offers three controls for these, each
+driven by the section's class schema in the configuration the labels were written
+under:
+
+- **Add item**, under every list whose items the schema describes (an invoice's line
+  items, a statement's transactions), adds an empty item with every field the schema
+  gives its items. Fill in the values; an item you leave empty is saved with every value
+  `null`, which evaluation reads as a row with nothing in it.
+- A **remove** button beside each item of such a list removes that item. Its confidence
+  and bounding box go with it, so the items after it keep their own.
+- **Add field**, under the section's fields and under each group of fields, lists the
+  fields the schema declares that the extraction left out, and adds the one you choose,
+  empty. A group or list the extraction returned as `null`, such as an address it did
+  not find, shows **Add its fields** or **Add item** in place of its input, which fills
+  it in from the schema the same way.
+
+A value you type into one of these is yours, so it shows no model confidence, and text
+you type into one of their number or true/false fields, or into any such field that
+was empty, is saved as a number or a boolean where it reads as one.
+
+The schema's bounds apply: **Add item** is unavailable once a list holds its
+`maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
+and **Process Changes** also refuse labels that break the schema's list sizes or
+required fields, which the **JSON Editor** tab can still do, and name the first five
+problems with a count of the rest; problems the labels already had when you opened them
+do not block a save. The server applies the same rule when a section's labels are saved
+as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
+`saveTestSetDocumentSection`), against the stored labels and the section's
+current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
+labels, else the set's profile, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+not checked where the class schema or the stored labels cannot be read, or where that
+profile is not one you may read: the set's own profile always is, another profile must
+be in your configuration scope, and the active one is used only for an account with no
+scope.
+Labels uploaded in a zip and the completion of a review copy (`completeSectionReview`)
+are not checked on the server.
+
+The controls are hidden in three cases, and in the first and last a note says why. While
+a **Show Fields** filter is on, because an item added there would be hidden as it is
+added; a document with confidence alerts opens filtered to them, so choose **All
+fields** to add or remove items. While real values of a tokenized document are shown.
+And where the section's class schema cannot be read: the configuration the labels were
+written under is still loading, is not one your account may read, or does not define the
+class in a form the controls can read, such as a class from before the JSON Schema
+configuration format. A section whose extraction returned no fields still offers **Add
+field** (or **Add its fields**), so its labels can be written from the schema.
+Where the class schema refers (`$ref`) to a definition it does not have, a warning names
+the reference: the fields there offer no **Add item** or **Add field**, and the save check
+does not look at them, until an Admin corrects the class.
+
+The changes are saved like any other edit: **Save** keeps them in the draft and
+**Process Changes** writes them as reviewed ground truth, with each changed value in the
+label's edit history under your name. A test run evaluates the labels as saved, so an
+added item is a row the extraction is expected to find, and a removed one is not.
+The label's edit history matches a list's items by their content, so removing or adding
+an item records that one item, with its values, and an edit inside an item records the
+values that changed.
+
+These controls are in Test Studio annotation only. A Production review, and the direct
+edit of a processed document, correct the values a run extracted and keep their
+existing controls; their **JSON Editor** tab still edits the whole result.
 
 ### Working the queue collaboratively
 

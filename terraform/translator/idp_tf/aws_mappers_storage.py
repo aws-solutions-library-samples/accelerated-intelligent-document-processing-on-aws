@@ -9,6 +9,7 @@ force a replacement. The hashicorp/aws resources normalise all of these.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from . import hcl
@@ -333,6 +334,183 @@ def _only(value: Any, allowed: set[str], where: str) -> None:
         raise TranslationError(f"{where}: unmapped property {sorted(extra)}")
 
 
+SSE_KEYS = {"SSEEnabled", "SSEType", "KMSMasterKeyId"}
+#: Every combination of the conditions is checked, so their number is bounded.
+MAX_SSE_CONDITIONS = 8
+
+
+def _literal_bool(v: Any) -> bool | None:
+    """A literal ``SSEEnabled`` leaf as a bool (unset is false), else None."""
+    if v == NO_VALUE:
+        return False
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.lower() in ("true", "false"):
+        return v.lower() == "true"
+    return None
+
+
+def _if_args(v: Any, where: str) -> tuple[str, Any, Any] | None:
+    """``(condition, then, else)`` of an ``Fn::If``, or None for any other value."""
+    if not (isinstance(v, dict) and set(v) == {"Fn::If"}):
+        return None
+    arg = v["Fn::If"]
+    if not (isinstance(arg, list) and len(arg) == 3 and isinstance(arg[0], str)):
+        raise TranslationError(f"{where}: malformed Fn::If {v!r}")
+    return arg[0], arg[1], arg[2]
+
+
+def _if_conditions(v: Any, where: str) -> set[str]:
+    """Every condition an ``Fn::If`` tree branches on."""
+    parts = _if_args(v, where)
+    if parts is None:
+        return set()
+    cond, a, b = parts
+    return {cond} | _if_conditions(a, where) | _if_conditions(b, where)
+
+
+def _if_select(v: Any, env: dict[str, bool], where: str) -> Any:
+    """The leaf an ``Fn::If`` tree resolves to under one condition assignment."""
+    parts = _if_args(v, where)
+    if parts is None:
+        return v
+    cond, a, b = parts
+    return _if_select(a if env[cond] else b, env, where)
+
+
+def _condition_choice(tr: Translator, name: str) -> tuple[str, bool]:
+    """``(expression, negated)``: the choice a condition makes.
+
+    A template cannot negate inside ``Fn::If``, so it often defines a condition
+    and its complement (``HasKey`` and ``NoKey``), or names one condition from
+    another. Unwrapping ``Fn::Not`` and ``Condition`` references makes those the
+    same choice, so a combination no deployment can reach is never checked.
+    Conditions that differ in any other way are treated as independent.
+    """
+    definition = tr.conditions[name]
+    negated = False
+    seen = {name}
+    while isinstance(definition, dict) and len(definition) == 1:
+        if "Fn::Not" in definition:
+            arg = definition["Fn::Not"]
+            if not (isinstance(arg, list) and len(arg) == 1):
+                break
+            negated = not negated
+            definition = arg[0]
+        elif "Condition" in definition:
+            other = definition["Condition"]
+            if not isinstance(other, str) or other in seen:
+                break
+            seen.add(other)
+            tr.cond_ref(other)  # refuses an unknown condition by name
+            definition = tr.conditions[other]
+        else:
+            break
+    return json.dumps(definition, sort_keys=True), negated
+
+
+def _sse_enabled(tr: Translator, v: Any, where: str) -> str:
+    """``SSEEnabled`` as a bool expression. Unset (``AWS::NoValue``) is false,
+    CloudFormation's default, because the provider requires the argument."""
+    parts = _if_args(v, where)
+    if parts is not None:
+        cond, a, b = parts
+        a_expr, b_expr = _sse_enabled(tr, a, where), _sse_enabled(tr, b, where)
+        return f"({tr.cond_ref(cond)} ? {a_expr} : {b_expr})"
+    if v == NO_VALUE:
+        return "false"
+    if isinstance(v, str) and v not in ("true", "false"):
+        # Terraform converts only lowercase "true"/"false" to a bool, so a
+        # string the key check reads as a bool is written as that bool.
+        literal = _literal_bool(v)
+        if literal is not None:
+            return "true" if literal else "false"
+    return tr.expr(v)
+
+
+def _dynamodb_sse(tr: Translator, sse: Any, where: str) -> str:
+    """``SSESpecification`` as the provider's ``server_side_encryption`` block.
+
+    CloudFormation selects one of three keys, and the provider expresses each
+    in the block, so the block is always written:
+
+    * AWS-owned key: ``SSEEnabled`` false or unset. ``enabled = false``, which
+      the provider sends as ``Enabled=false`` and does not diff against a table
+      that reports no encryption description.
+    * AWS-managed key: ``SSEEnabled`` true with no ``KMSMasterKeyId``.
+      ``enabled = true`` with ``kms_key_arn`` unset.
+    * Customer-managed key: ``SSEEnabled`` true with ``KMSMasterKeyId``.
+      ``enabled = true`` with the key's ARN.
+
+    Any of the three properties may be an ``Fn::If`` (with ``AWS::NoValue``
+    branches), which renders as a conditional expression per argument. The
+    provider derives ``SSEType`` itself (KMS whenever encryption is enabled), so
+    ``SSEType`` is checked rather than rendered: every branch must be ``KMS`` or
+    unset. A branch that names a key must have a literal true ``SSEEnabled``
+    (a parameter or ``Condition`` there is refused too), because the provider
+    drops the key without a word whenever encryption is off.
+    """
+    if is_intrinsic(sse) or not isinstance(sse, dict):
+        raise TranslationError(
+            f"{where}: {sse!r} must be a literal object; make its properties "
+            "conditional instead (SSEEnabled, SSEType, KMSMasterKeyId)"
+        )
+    extra = set(sse) - SSE_KEYS
+    if extra:
+        raise TranslationError(f"{where}: unmapped property {sorted(extra)}")
+    enabled = sse.get("SSEEnabled", NO_VALUE)
+    sse_type = sse.get("SSEType", NO_VALUE)
+    key = sse.get("KMSMasterKeyId", NO_VALUE)
+    conds = sorted(
+        _if_conditions(enabled, where)
+        | _if_conditions(sse_type, where)
+        | _if_conditions(key, where)
+    )
+    for c in conds:
+        tr.cond_ref(c)  # refuses an unknown condition by name
+    choices = {c: _condition_choice(tr, c) for c in conds}
+    bases = sorted({base for base, _ in choices.values()})
+    if len(bases) > MAX_SSE_CONDITIONS:
+        raise TranslationError(
+            f"{where}: branches on {len(bases)} independent conditions; at most "
+            f"{MAX_SSE_CONDITIONS} are supported"
+        )
+    for bits in range(2 ** len(bases)):
+        value = {b: bool(bits >> i & 1) for i, b in enumerate(bases)}
+        env = {c: value[base] != negated for c, (base, negated) in choices.items()}
+        branch = ", ".join(f"{c}={env[c]}" for c in conds) or "unconditional"
+        t = _if_select(sse_type, env, where)
+        if t != NO_VALUE and t != "KMS":
+            raise TranslationError(
+                f"{where}: SSEType {t!r} ({branch}) is not mapped; only KMS or "
+                "unset is supported"
+            )
+        e = _if_select(enabled, env, where)
+        k = _if_select(key, env, where)
+        if k == NO_VALUE:
+            continue
+        on = _literal_bool(e)
+        if on is None:
+            raise TranslationError(
+                f"{where}: KMSMasterKeyId is set while SSEEnabled is {e!r} "
+                f"({branch}); with a key, SSEEnabled must be literal true in that "
+                "branch (an Fn::If of literals is fine), because the provider "
+                "ignores the key whenever encryption is off"
+            )
+        if not on:
+            raise TranslationError(
+                f"{where}: KMSMasterKeyId is set while SSEEnabled is off "
+                f"({branch}); the provider would ignore the key. Conditions are "
+                "compared by definition, so if that combination cannot occur, "
+                "write the correlated condition as an Fn::Not or Condition of "
+                "the other"
+            )
+    body = [f"enabled = {_sse_enabled(tr, enabled, where)}"]
+    if "KMSMasterKeyId" in sse:
+        body.append(f"kms_key_arn = {_kms_arn(tr, key)}")
+    return hcl.block("server_side_encryption", body).rstrip()
+
+
 class DynamoDbTableMapper:
     tf_type = "aws_dynamodb_table"
     ref_attr = "name"
@@ -440,14 +618,7 @@ class DynamoDbTableMapper:
             lines.append(hcl.block("point_in_time_recovery", body).rstrip())
         sse = props.pop("SSESpecification", None)
         if sse is not None:
-            extra = set(sse) - {"SSEEnabled", "SSEType", "KMSMasterKeyId"}
-            if extra or sse.get("SSEType", "KMS") != "KMS":
-                # The provider sends SSEType KMS whenever encryption is enabled.
-                raise TranslationError(f"{where}.SSESpecification: {sse}")
-            body = [f"enabled = {tr.expr(sse.get('SSEEnabled', False))}"]
-            if "KMSMasterKeyId" in sse:
-                body.append(f"kms_key_arn = {_kms_arn(tr, sse['KMSMasterKeyId'])}")
-            lines.append(hcl.block("server_side_encryption", body).rstrip())
+            lines.append(_dynamodb_sse(tr, sse, f"{where}.SSESpecification"))
         stream = props.pop("StreamSpecification", None)
         if stream is not None:
             _only(stream, {"StreamViewType"}, where)

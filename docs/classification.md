@@ -327,6 +327,7 @@ stored values.
 | `split_then_classify.section_classification` | *Section classification*; its `method` is *Section classification method*, with `llm` shown as *LLM* |
 | `…granularity` | *Granularity*: `page` is *Page - one call per page, in parallel (default)*, `packet` is *Packet - one call for the whole document* |
 | `…page`, `…packet` | *Page settings*, *Packet settings* |
+| `…packet.schema_enforcement` | *Schema enforcement*: `none` is *None - prompt only (default)*, `tool` is *Forced tool*, `native` is *Structured outputs (Claude only)* |
 | `…llm` | *Inference settings* |
 | `…llm.model` | *Model ID* |
 | `…modality.text`, `…modality.images` | *Send page text*, *Send page images*: empty is *Infer from the task prompt (default)*, `true` is *Yes*, `false` is *No* |
@@ -795,7 +796,7 @@ classifications:
    > **`temperature=0` is not universal.** `idp_common` strips
    > `temperature`/`top_p`/`top_k` before the request for every model in
    > `_CLAUDE_4_7_BASE_NAMES` in `idp_common/bedrock/client.py` (Claude Opus
-   > 4.7/4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5 and Haiku 5.5), because the
+   > 4.7/4.8, Opus 5, Opus 5.5, Opus 5.6, Sonnet 5, Sonnet 5.5, Sonnet 5.6 and Haiku 5.5), because the
    > models in it that were probed reject sampling parameters with an HTTP 400.
    > Not every rejection is on record for every parameter: none is recorded for
    > Opus 4.8, and for Opus 5.5 only `temperature` and `top_p` are (see the
@@ -1031,6 +1032,78 @@ appears in the logs routinely, lower `window_pages` or set `image.target_width` 
 The number of calls over N pages is 1 when `window_pages` is 0 or N fits in one
 window, and otherwise `ceil((N - window_pages) / (window_pages - overlap_pages))
 + 1`.
+
+##### Schema enforcement for packet calls
+
+A packet call asks for a `segments` JSON object in its prompt and parses the
+reply. A reply that does not parse costs one re-prompt, and a second unreadable
+reply fails the window, which on an unwindowed packet is the whole document.
+`packet.schema_enforcement` puts the shape of that reply on the request instead.
+It is set per call, on `classification.combined.packet` and on
+`classification.split_then_classify.splitting.llm.packet`, and it is shown as
+**Schema enforcement** in the call's **Packet settings** on the Configuration
+page.
+
+| Value | What the request carries | Models |
+|---|---|---|
+| `none` (default) | Nothing beyond the prompt; the request is the same as before the setting existed | All |
+| `tool` | The segments schema as a Converse tool the model is forced to call | Models that accept a forced `toolChoice`; not Claude Opus 5.5 or 5.6, Claude Sonnet 5.5 or 5.6, a LambdaHook or a GPT-5.x model |
+| `native` | The segments schema as a Bedrock structured-outputs JSON Schema, so the reply always matches it | Claude models whose model card lists structured outputs; not Nova, Grok, Astra, a LambdaHook or a GPT-5.x model |
+
+The schema is built from your configuration. For the combined call it lists
+your classes as the allowed values of `type`, each segment's
+`ordinal_start_page` and `ordinal_end_page` as integers, a `reason`, and the
+confidence the call's `confidence.mode` asks for: `candidates` (drawn from the
+same class list) in `topk` mode and `confidence` in `verbalized` mode. All of
+them are required. For the splitting call it lists the two page numbers and a
+`boundary_reason` only, because that call never reports a class. The prompt is
+not changed.
+
+The reply still goes through every check a prose reply gets. A segment outside
+the pages shown is dropped, a page the reply leaves out joins its neighbour and
+is reported, and class validation still runs. A schema guarantees the reply's
+shape, not that its ranges cover the packet.
+
+When the chosen value cannot apply, the call runs as it would under `none` and
+the classification log says why. That happens when the model or route cannot
+take the request (the table above), and when Bedrock rejects the schema with a
+`ValidationException`. In that case the request is sent again once without the
+schema, and the rejection is remembered for that model until the function's
+container is recycled. A content-filter block, an input that is too long and an
+image rejection are not retried this way, because the request would be refused
+the same way without the schema. A model that accepts the forced tool and
+answers in prose anyway, and a structured reply that stopped at `max_tokens`,
+are parsed as text, as under `none`.
+
+**Measured effect.** Measured on 2026-12-23 with the `lending-package-sample`
+classes, combined packet classification, text and images, Claude Haiku 4.5 and
+Textract page text, on two sample packets: `lending_package.pdf` (6 pages, 6
+documents; 5 runs per value) and `lending_package-long.pdf` (27 pages in two
+windows; 3 runs per value).
+
+| | `none` | `tool` | `native` |
+|---|---|---|---|
+| Replies that needed a re-prompt, and windows that failed | 0 | 0 | 0 |
+| Pages left in no section | 0 | 0 | 0 |
+| 6-page packet: sections exactly right | 5 of 5 | 5 of 5 | 5 of 5 |
+| 27-page packet: sections found (every run identical) | 12 | 12 | 14 |
+| Input tokens, change from `none` (6-page / 27-page) | - | +7.6% / +3.0% | +4.8% / +1.9% |
+| Output tokens, change from `none` (6-page / 27-page) | - | -0.8% / +4.9% | -15.7% / -8.3% |
+| Median seconds per packet (6-page / 27-page) | 9.7 / 21.4 | 9.8 / 23.0 | 9.2 / 21.3 |
+
+No reply failed to parse under any value, so these packets cannot show the
+failure the setting exists to remove; they show what it costs when nothing
+fails. The 27-page packet holds three pairs of identical single-page documents
+(two payslips, two checks, two insurance applications). Under `none` and `tool`
+every pair was returned as one two-page section; under `native` the payslips and
+the checks were split and the insurance applications were not. That is one
+packet at temperature 0, so it is a single observation repeated, not evidence
+that `native` finds boundaries better.
+
+Keep `none` unless your own packets show malformed replies: check the
+classification log for "could not be parsed as JSON" and "held no usable
+segment" re-prompts, which are the failures this setting removes. Then compare
+the modes on a sample of those packets before you change it.
 
 ##### Limitations of packet-level classification
 
@@ -1792,6 +1865,11 @@ multimodal embeddings model, and sends every section it is not sure of to the
 together, so there is no separate labelling step to replace), and is never used
 without the LLM fallback.
 
+The embeddings this method computes are used only to label the section and are not
+kept. To store an embedding of every classified section, whatever the strategy and
+method, so the Analytics agent can search them, see
+[Section Search](section-search.md) (`classification.section_vectors`).
+
 ```yaml
 classification:
   strategy: split_then_classify
@@ -2099,7 +2177,7 @@ Few-shot examples make the cacheable prefix larger. The `<<CACHEPOINT>>` delimit
 - **Static portion** (before CACHEPOINT): Class definitions, few-shot examples, instructions
 - **Dynamic portion** (after CACHEPOINT): The specific document being processed
 
-This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
+This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
 
 Example task prompt with CachePoint for few-shot examples:
 
@@ -3027,9 +3105,8 @@ Use `notebooks/examples/step2_classification_with_regex.ipynb` to:
 ### Error Handling
 
 The regex system includes robust error handling:
-- **Invalid Patterns**: Compilation errors are logged, system falls back to LLM
-- **Runtime Failures**: Pattern matching errors default to LLM classification  
-- **Graceful Degradation**: Service continues working with invalid regex
+- **Checked when saved**: saving a profile refuses a document name or page-content pattern that is longer than 1,000 characters or that Python's `re` module cannot compile (an unbalanced group, a repetition count above the engine's limit, groups nested too deeply), and the message names the class, policy class or page type that holds it. `idp-cli config-upload` checks a file the same way before it stores it, reading the target profile and the default profile from the stack so a pattern either already stores on the same entry is not reported. `idp-cli config-validate` has no stack, so it reports every pattern in the file that is too long or does not compile, including one a stored profile already holds. This applies to classes, [policy classes](rule-validation.md#policy-classes) and page types under `x-aws-idp-page-types`, and to the legacy spellings of these keys. A pattern is not refused when the profile being saved, the default profile, or the profile a Create profile copies already stores it on the same class, policy class or page type (matched by name) under the same key, because the web UI resends every entry on each save; so a profile saved before this check can still be edited. The same value on another entry is refused, and Save as default copies the source profile's patterns into the default profile as they are. The length limit bounds a pattern's size, not how long it takes to match. A configuration loaded at stack deployment (`CustomConfigPath`) or applied by an extension's preset is not checked this way. The length limit applies to an edit through the Configuration page, the API or `idp-cli`; the writers that store discovered or generated classes refuse only a pattern that does not compile, and classes discovery drops such a pattern from the class it writes, and logs it, rather than failing the run
+- **Invalid stored patterns**: a pattern already stored that does not compile is ignored and logged as an error in the function's log, so only that class, policy class or page type is treated as having no pattern; the profile still loads and documents still process. A class without a usable pattern falls back to LLM classification
 - **Comprehensive Logging**: Detailed logs for debugging pattern issues
 
 ### Configuration Examples

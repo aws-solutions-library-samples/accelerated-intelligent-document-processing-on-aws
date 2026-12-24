@@ -175,7 +175,8 @@ def _get_multi_doc_config(config_version):
     job starts; this covers a profile made hook-only while the job runs (#2739).
 
     The profile's hook-only state also comes from the shared check
-    (``hook_only.profile_hook_only_state``), as on every other route, so a failed
+    (``hook_only.refuse_if_job_profile_is_hook_only``, which the embedding step
+    uses too), as on every other route, so a failed
     read is handled the same way everywhere (see "Hook-only profiles" in
     ``docs/lambda-hook-inference.md``): the last state read for the profile is
     used, however old, and with none known this raises ``HookOnlyPolicyUnconfirmed``,
@@ -189,36 +190,12 @@ def _get_multi_doc_config(config_version):
     job would neither retry nor fail.
     """
     from idp_common.config.hook_only import (
-        ACTIVE_PROFILE_UNKNOWN,
-        DEFAULT_PROFILE_MISSING,
-        HOOK_ONLY_OFF,
-        POLICY_UNCONFIRMED,
-        REQUIRE_LAMBDA_HOOK_SETTING,
         HookOnlyFeatureRefused,
-        HookOnlyPolicyUnconfirmed,
-        refuse_if_active_profile_is_hook_only,
+        refuse_if_job_profile_is_hook_only,
         requires_lambda_hook,
     )
 
-    feature = "multi_document_discovery"
-    state = _profile_hook_only_state(config_version)
-    if state == POLICY_UNCONFIRMED:
-        raise HookOnlyPolicyUnconfirmed(feature)
-    if state == ACTIVE_PROFILE_UNKNOWN:
-        raise HookOnlyFeatureRefused(feature, pointer_missing=True)
-    if state == DEFAULT_PROFILE_MISSING:
-        raise HookOnlyFeatureRefused(feature, default_missing=True)
-    if state != HOOK_ONLY_OFF:
-        raise HookOnlyFeatureRefused(
-            feature,
-            message=(
-                f"Multi-document discovery did not run for configuration profile "
-                f"'{config_version or 'active'}': it is hook-only "
-                f"({REQUIRE_LAMBDA_HOOK_SETTING}: true) and this feature's model "
-                "calls cannot go through a LambdaHook."
-            ),
-        )
-    refuse_if_active_profile_is_hook_only(feature)
+    refuse_if_job_profile_is_hook_only("multi_document_discovery", config_version)
 
     try:
         config_reader = ConfigurationReader()
@@ -236,23 +213,3 @@ def _get_multi_doc_config(config_version):
     if requires_lambda_hook(full_config):
         raise HookOnlyFeatureRefused("multi_document_discovery")
     return multi_doc_config
-
-
-def _profile_hook_only_state(config_version):
-    """The hook-only state of the job's profile, or of the active one when the job
-    names none, through the shared check. With no configuration table there is no
-    profile to read, as on the other routes, so the answer is ``HOOK_ONLY_OFF``."""
-    from idp_common.config.configuration_manager import ConfigurationManager
-    from idp_common.config.hook_only import (
-        HOOK_ONLY_OFF,
-        active_profile_hook_only_state,
-        profile_hook_only_state,
-    )
-
-    if not config_version:
-        return active_profile_hook_only_state()
-    try:
-        manager = ConfigurationManager()
-    except ValueError:  # no configuration table name: no profile to read
-        return HOOK_ONLY_OFF
-    return profile_hook_only_state(manager, config_version)

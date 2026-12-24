@@ -311,9 +311,9 @@ const messages = defineMessages<{
   reviewRoutingOff: {
     id: 'reviewQueues.queuesPage.reviewRoutingOff',
     defaultMessage:
-      "Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
+      "Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
     description:
-      'Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page.',
+      'Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. The queues also hold documents of other profiles, which have a switch of their own. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page.',
   },
   defaultQueueOff: {
     id: 'reviewQueues.queuesPage.defaultQueueOff',

@@ -437,6 +437,17 @@ Resources:
                   - cloudformation:ValidateTemplate
                   - cloudformation:ListStacks
                 Resource: '*'
+              # `idp-cli upgrade check`, which the weekly CloudFormation-upgrade
+              # run (scripts/sdlc/cfn_upgrade_test.py) runs before and after its
+              # update, lists the importers of each export the release changes, so
+              # that it can name an extension stack that must be updated first.
+              # ListImports supports no resource-level permission; it returns stack
+              # names only. Without it the check reports that it could not list
+              # them and the run records that in its summary.
+              - Effect: Allow
+                Action:
+                  - cloudformation:ListImports
+                Resource: '*'
               # A template that declares the SAM transform is processed through a
               # change set, and CloudFormation authorises that change set against
               # the transform's own AWS-owned ARN as well as the stack. The feature
@@ -448,6 +459,22 @@ Resources:
                   - cloudformation:CreateChangeSet
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
+        - PolicyName: HostValueReadAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # idp-feature-cli deploy reads the host's published value set,
+              # /idp/<host>/ContractVersion, with the installing identity before it
+              # creates the feature stack, and refuses an unreadable set rather
+              # than installing against the wrong source. The variant probes
+              # install extensions onto their own idp-* hosts, so this role is that
+              # identity (the piitok probe, 2026-12-22). Read only, and only under
+              # the hosts this pipeline deploys.
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp/idp-*'
         - PolicyName: LimitedIAMAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -478,6 +505,9 @@ Resources:
                       - !Sub 'lambda.${AWS::URLSuffix}'
                       - !Sub 'states.${AWS::URLSuffix}'
                       - !Sub 'bedrock.${AWS::URLSuffix}'
+                      # UpdateSchedule passes the knowledge base schedule's role
+                      # again (kb_ingestion.disable_schedules, below).
+                      - !Sub 'scheduler.${AWS::URLSuffix}'
               # Service-linked roles
               - Effect: Allow
                 Action:
@@ -527,6 +557,15 @@ Resources:
                   - glue:GetCrawler
                   - glue:StopCrawler
                 Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-*'
+              # Scheduler: `idp-cli delete` disables the knowledge base's ingestion
+              # schedules before the delete, since Bedrock cannot delete a data
+              # source while a job runs (idp_sdk._core.kb_ingestion). Read and
+              # update only, on the schedules of idp- stacks.
+              - Effect: Allow
+                Action:
+                  - scheduler:GetSchedule
+                  - scheduler:UpdateSchedule
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/idp-*'
               # DynamoDB
               - Effect: Allow
                 Action:
@@ -582,6 +621,20 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:idp-*'
                   - !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:idp-*:*'
+              # The child executions of a DISTRIBUTED Map, which the failure
+              # snapshot (get_workflow_failure_details) and the load probe read to
+              # name a failed section's state and error. The service authorization
+              # reference lists both the mapRun and the stateMachine resource types
+              # for ListExecutions without saying which a mapRunArn request is
+              # checked against, so both are covered: the state machine by
+              # stateMachine:idp-* above, and its Map Runs here, which neither ARN
+              # above matches. A child's own ARN is
+              # execution:<state machine>/<label>:<id>, so GetExecutionHistory on
+              # it is already granted by execution:idp-*:* above.
+              - Effect: Allow
+                Action:
+                  - states:ListExecutions
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:idp-*-DocumentProcessingWorkflow/*'
               # AppSync - cleanup of PRE-MIGRATION leftovers only.
               # No current template creates an AppSync API: the UI now calls an
               # API Gateway REST API (the APIRESOLVERSTACK nested stack), and zero
@@ -1167,16 +1220,18 @@ Resources:
             Action:
               - 's3:ListAllMyBuckets'
             Resource: '*'
-          # The two prefixes the harness owns and prunes itself: retention
+          # The three prefixes the harness owns and prunes itself: retention
           # markers (deleted when their stack is reaped, so a dead marker cannot
-          # hold a retention slot) and expired diagnostics bundles.
+          # hold a retention slot), expired diagnostics bundles, and the records
+          # of Lambda ENIs a teardown handed to a later run (deleted once every
+          # recorded interface is gone).
           #
           # Warning: Whether this is the effective permission depends on a parameter.
           # The `S3Access` policy on this same role grants `s3:*` on the
           # hardcoded `genaiic-sdlc-sourcecode-<account>-<region>`, which AT THE
           # DEFAULT `BucketNamePrefix` is this same bucket - so on a default
           # deployment delete is permitted there regardless of what this says,
-          # and these two prefixes are not a confinement. Override
+          # and these three prefixes are not a confinement. Override
           # `BucketNamePrefix` and they become the only delete grant, i.e. a
           # real one. Either way this is the only place recording WHICH objects
           # the harness deletes, and it is what the delete path would rely on if
@@ -1187,6 +1242,7 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-retained/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-diagnostics/*'
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-lambda-enis/*'
 
   CodeBuildLogsPolicy:
     Type: 'AWS::IAM::Policy'

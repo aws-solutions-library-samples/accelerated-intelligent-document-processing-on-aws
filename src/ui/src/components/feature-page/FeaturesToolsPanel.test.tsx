@@ -14,6 +14,7 @@ import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
 import FeaturesToolsPanel from './FeaturesToolsPanel';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
@@ -86,11 +87,13 @@ function mockInstalled(entry?: Partial<InstalledFeature>) {
 
 function renderPanel() {
   return render(
-    <MemoryRouter initialEntries={[`/features/${FEATURE_ID}`]}>
-      <Routes>
-        <Route path="/features/:featureId" element={<FeaturesToolsPanel />} />
-      </Routes>
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter initialEntries={[`/features/${FEATURE_ID}`]}>
+        <Routes>
+          <Route path="/features/:featureId" element={<FeaturesToolsPanel />} />
+        </Routes>
+      </MemoryRouter>
+    </IntlProvider>,
   );
 }
 
@@ -191,11 +194,13 @@ describe('FeaturesToolsPanel overview', () => {
   it('renders the overview even with no feature selected', () => {
     // /features (catalog browser) mounts the same panel with no :featureId.
     render(
-      <MemoryRouter initialEntries={['/features']}>
-        <Routes>
-          <Route path="/features" element={<FeaturesToolsPanel />} />
-        </Routes>
-      </MemoryRouter>,
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter initialEntries={['/features']}>
+          <Routes>
+            <Route path="/features" element={<FeaturesToolsPanel />} />
+          </Routes>
+        </MemoryRouter>
+      </IntlProvider>,
     );
 
     expect(screen.getByText(/Extensions are installable add-ons/i)).toBeInTheDocument();

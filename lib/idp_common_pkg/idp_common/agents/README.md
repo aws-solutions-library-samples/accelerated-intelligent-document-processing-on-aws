@@ -487,6 +487,19 @@ data are bounded in code rather than by the prompt:
   limit the caller needs, and a statement the rewrite cannot read are refused, and
   nothing runs. An unrestricted caller's statement is sent as written. The result
   reports the agent's own query, not the rewritten one.
+- **`search_document_sections`** exists only on a stack with section search
+  (`SECTION_VECTOR_INDEX_ARN`, see `idp_common/section_vectors/README.md`), and is
+  added to the tool list and the system prompt (`SECTION_SEARCH_PROMPT`) only
+  there. It embeds the search text with the stack's pinned model and queries the
+  section vector index, filtered to that model's unexpired vectors. It applies the
+  caller's limits itself, in `analytics/tools/section_search_tool.py`: it refuses
+  with no recorded caller (`reporting_limits()`), filters the query on a
+  literal-only `allowedConfigVersions` scope (a pattern scope is applied to each
+  hit's profile instead), and passes every hit through `authorize_document` before
+  returning it, so the profile on the document's tracking row and the Test Studio
+  rule decide, and a hit whose document no longer exists is dropped for a scoped
+  caller. It returns document ids, section ids, classes, pages and similarities,
+  never page content.
 - **`get_database_overview` and `get_table_info` describe the active profile's
   tables, whoever the caller is.** `analytics/schema_provider.py` reads the
   configuration with `get_config(as_model=True)` and no version, which is the active
@@ -506,15 +519,45 @@ data are bounded in code rather than by the prompt:
   backslash in `SHOW`/`DESCRIBE` (run on Athena's Hive engine).
 
 - **`execute_python`** runs the agent's code only if `analytics/sandbox_code_checks.py`
-  accepts it: the code must parse, import only `IMPORTABLE_MODULES` (data, charting
-  and standard-library computation), avoid `DYNAMIC_NAMES`, attributes starting with
-  `_` and attributes named like a refused module (`MODULE_ATTRIBUTES`), carry no `://`
-  literal, and call `read_*`, `PATH_OPENERS` and `PATH_WRITERS` only directly, without
-  unpacked arguments, and with a literal file name in the working directory (a writer
-  may also target an empty `io.BytesIO()`/`StringIO()`). Refused code is returned to the agent
-  as `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
+  accepts it. What is accepted is listed: imports of `IMPORTABLE_MODULES` (data,
+  charting and standard-library computation) and of the dotted paths in
+  `IMPORTABLE_SUBMODULES`; attribute chains from an imported module only through
+  `MODULE_NAMESPACES`, `CLASS_NAMESPACES` and `OBJECT_NAMESPACES` (colormaps and
+  SciPy distributions; an
+  imported module may be used only to reach an attribute, never as a value, its
+  attributes cannot be assigned, and a name in `SUBMODULE_NAMES` reached through a
+  module or bound by `from ... import` may only be called); `READERS` among the `read_*` functions; and, for `agg`,
+  `aggregate`, `apply`, `transform` and `aggfunc=`, a callable or a name in
+  `AGGREGATION_NAMES`. Readers, `PATH_OPENERS` and `PATH_WRITERS` must be called
+  directly, without unpacked arguments, with a file name in the working directory
+  ending in one of `FILE_SUFFIXES`, written as a literal or a name bound only to such
+  literals (a reader may also read an `io.StringIO(...)`, and a writer may target an
+  empty `io.BytesIO()`/`StringIO()` or a `pd.ExcelWriter` on such a file name). On
+  receivers known only at run time the check refuses by name: attributes starting
+  with `_` other than `__name__`, `REFUSED_MODULE_NAMES` (every standard-library module outside the import
+  list, `io`, and third-party and package-internal names), `REFUSED_NAMES`,
+  `REFUSED_NAME_PREFIXES` and `REFUSED_NAME_PARTS`, and the built-ins in
+  `DYNAMIC_NAMES`. It also refuses `**` keyword unpacking, `REFUSED_KEYWORDS`,
+  `allow_pickle` other than `False`, string literals holding `://`, a
+  double-underscore name or a refused format field, `DataFrame.query` with anything
+  but a plain literal expression, matplotlib setting keys that are computed or in
+  `REFUSED_SETTINGS`, and pandas options other than full `display.`, `mode.` and
+  `future.` keys. Refused code is returned to the agent as
+  `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
   not a boundary; it is checked after the optional description is prepended, so the
   text checked is the text that runs.
+  `test_sandbox_code_checks.py::test_no_route_from_an_importable_module_is_accepted`
+  walks the module attributes and submodules reachable from each importable module
+  and fails on any module the check accepts as a value and on any route it accepts to
+  a process, native, import, lookup, deserialisation or file function;
+  `test_every_submodule_of_an_importable_package_is_refused_as_a_value` requires
+  every submodule of the installed packages that the namespace lists do not name to
+  be refused as a value and unnavigable, and `TestEveryListEntryIsEnforced`
+  checks each list member on its own. The walk follows modules, not classes or
+  instances, and covers the library versions the tests install: the standard
+  library and the pandas, numpy, SciPy, matplotlib and seaborn versions the `[test]`
+  extra installs. A library version in the
+  sandbox that adds a route under a new name is covered only once that name is added.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
 refused statement corpus), `test_query_scope.py` (each query form run in SQLite
@@ -604,6 +647,39 @@ The processors that run agents need `USERS_TABLE_NAME` and read access to
 `UsersTable` and its `EmailIndex` for the scope lookup (`AgentChatProcessorFunction`,
 `ChatStreamProcessorFunction`, `AgentProcessorFunction`).
 
+#### Recording the caller outside the host's processors
+
+Any other code that runs these tools, such as an extension's backend, records the
+caller itself, or every call is refused:
+
+```python
+from idp_common.agents.common.caller_context import caller_scope
+
+claims = event["requestContext"]["authorizer"]["jwt"]["claims"]  # HTTP API
+with caller_scope(claims):
+    result = agent(prompt)
+```
+
+The groups are read with `document_scope.caller_groups`, which accepts the HTTP API
+JWT authorizer's bracketed `"[Admin Reviewer]"` string as well as a list and the
+REST API's comma-joined string (the parser is `idp_common.cognito_groups`, shared
+with `api_adapter`). Background or scheduled work has no request claims and must
+resolve the claims of the user who owns the work, at least `email` or `sub` plus
+`cognito:groups`; empty claims leave the scope impossible to look up, so every call
+is refused.
+
+The function needs `kms:Decrypt` on the stack's customer managed key (host value
+`CustomerManagedEncryptionKeyArn`), which encrypts the tables below,
+`dynamodb:GetItem` on the users table and `dynamodb:Query` on its `EmailIndex`
+(`USERS_TABLE_NAME`), and `dynamodb:GetItem` and `dynamodb:Scan` on the
+configuration table (`CONFIGURATION_TABLE_NAME`): the scan is
+`ConfigurationManager.list_config_versions`, which resolving the active profile
+falls back to when the active-profile pointer is absent or cannot be read. For a caller without
+Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
+(`dynamodb:Query`, `TRACKING_TABLE_NAME`) and the newest execution of the index
+backfill state machine (`states:ListExecutions`,
+`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
+
 ### Quick Start runs outside the orchestrator
 
 The web UI's Quick Start panel sends its messages with `method: "quick_start"`.
@@ -616,7 +692,7 @@ Analytics' `submitAgentQuery` and its processor refuse it, so the panel is its o
 entry point. Its tools (`quick_start/tools/bootstrap_tools.py`)
 write the Configuration table and, when the Test Set Generator extension is
 installed, enqueue generation on that extension's queue. Because it creates a
-configuration profile, which only an Admin may create, a `quick_start` turn is
+configuration profile and can activate it, a `quick_start` turn is
 Admin only: the `agent_chat_resolver` refuses it from any other group with a 403,
 and the processor's `_enforce_agent_chat_groups` refuses it again from the groups
 either chat route forwards (`_QUICK_START_ROLES`). On a stack deployed with

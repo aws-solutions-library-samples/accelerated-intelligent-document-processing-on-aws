@@ -45,7 +45,7 @@ _LIMIT_BEFORE = re.compile(
     r"less than|below|under|at least|at most|up to|no (?:more|less) than|"
     r"not (?:more|less) than|not exceeding|"
     r"(?:minimum|maximum|limit|threshold|cap)(?: of)?)"
-    rf"\s*(?:of\s*)?\(?\s*(?:{_CURRENCY}\s?)?$",
+    rf"\s*(?:of\s*)?(?:\(\s*)?(?:{_CURRENCY}\s?)?$",
     re.I,
 )
 _LIMIT_AFTER = re.compile(
@@ -78,17 +78,71 @@ _DATE_BOUNDARY_BEFORE = re.compile(
     re.I,
 )
 
-_ACCOUNTS = (
+#: Account numbers found by one pattern each, in the order they are reported.
+#: Masked numbers ("xxxx-xxxx-1234", "**** 1234") are found by
+#: :func:`_masked_numbers` between the second and third of these.
+_ACCOUNTS_BEFORE_MASKED = (
     re.compile(r"(?<!\w)\d{8,}(?!\w)"),
     re.compile(r"(?<!\d)\d{4}(?: \d{4}){2,}(?!\d)"),
-    re.compile(r"(?<!\w)(?:[x*•#]{2,}[-\s]?)+\d{2,6}(?!\d)", re.I),
-    re.compile(r"\bending (?:in|with) \d{3,}\b", re.I),
 )
+_ACCOUNTS_AFTER_MASKED = (re.compile(r"\bending (?:in|with) \d{3,}\b", re.I),)
+
+# A masked number is one or more groups of at least two mask characters, each
+# group optionally followed by a separator, then two to six digits; it starts
+# at a mask character not preceded by a word character. Written as one pattern,
+# (?<!\w)(?:[x*•#]{2,}[-\s]?)+\d{2,6}(?!\d), that reading is ambiguous (a run
+# of mask characters splits into groups in many ways), so its cost grew faster
+# than the text. _MASK_REGION reads each maximal run of mask characters and
+# separators once, and _masked_numbers finds the earliest start in it the
+# single pattern would have used, which keeps the cost linear.
+_MASK_REGION = re.compile(r"[x*•#]+(?:[-\s][x*•#]+)*", re.I)
+_MASK_GROUP = re.compile(r"[x*•#]+", re.I)
+_MASK_TAIL = re.compile(r"[-\s]?\d{2,6}(?!\d)")
+_WORD_CHAR = re.compile(r"\w")
+
+
+def _masked_numbers(text: str) -> list[str]:
+    """Every masked number in ``text``, in time linear in its length."""
+    found: list[str] = []
+    for region in _MASK_REGION.finditer(text):
+        tail = _MASK_TAIL.match(text, region.end())
+        if not tail:
+            continue
+        groups = [
+            (m.start(), m.end())
+            for m in _MASK_GROUP.finditer(text, region.start(), region.end())
+        ]
+        # Every group after the one a match starts in needs two characters.
+        first = len(groups) - 1
+        while first > 0 and groups[first][1] - groups[first][0] >= 2:
+            first -= 1
+        if groups[first][1] - groups[first][0] < 2 and first < len(groups) - 1:
+            first += 1
+        start = next(
+            (
+                p
+                for g_start, g_end in groups[first:]
+                for p in range(g_start, g_end - 1)
+                if p == 0 or not _WORD_CHAR.match(text, p - 1)
+            ),
+            None,
+        )
+        if start is not None:
+            found.append(text[start : tail.end()])
+    return found
+
+
 _HYPHENATED_NUMBER = re.compile(r"(?<!\d)\d{2,6}(?:-\d{2,6}){2,}(?!\d)")
+# Each run of spaces is read by one \s*: the optional label and the colon carry
+# their own trailing \s*. The identifier's first character is checked before the
+# lookahead that looks for a digit in it, so a reference word followed by a
+# hyphen fails at once instead of scanning the rest of the word run. Both keep
+# the cost linear in the text's length.
 _REFERENCE = re.compile(
     r"\b(?:account|acct|invoice|inv|claim|member|reference|ref|check|cheque|"
     r"receipt|transaction|order|loan|confirmation|case|ticket)\b\.?\s*"
-    r"(?:number|no\.?|num|id|#)?\s*[:#]?\s*(?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,}\b",
+    r"(?:(?:number|no\.?|num|id|#)\s*)?(?:[:#]\s*)?"
+    r"(?=[a-z0-9])(?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,}\b",
     re.I,
 )
 _PERSON = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Mx|Dr)\.?\s+[A-Z][a-z]+")
@@ -156,7 +210,10 @@ def _text_triggers(text: str) -> list[Trigger]:
         ):
             found.append(Trigger("DATE", match[0]))
 
-    for pattern in _ACCOUNTS:
+    for pattern in _ACCOUNTS_BEFORE_MASKED:
+        found.extend(Trigger("ACCOUNT", m[0]) for m in pattern.finditer(text))
+    found.extend(Trigger("ACCOUNT", masked) for masked in _masked_numbers(text))
+    for pattern in _ACCOUNTS_AFTER_MASKED:
         found.extend(Trigger("ACCOUNT", m[0]) for m in pattern.finditer(text))
     found.extend(
         Trigger("ACCOUNT", m[0])

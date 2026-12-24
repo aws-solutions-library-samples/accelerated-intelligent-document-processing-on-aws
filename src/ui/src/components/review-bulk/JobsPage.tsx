@@ -317,7 +317,17 @@ interface JobsTablePreferences {
 }
 
 /** The columns shown until the user changes them in the table's settings. */
-export const DEFAULT_VISIBLE_JOB_COLUMNS = ['jobId', 'type', 'requestedBy', 'created', 'finished', 'actions'];
+export const DEFAULT_VISIBLE_JOB_COLUMNS = [
+  'jobId',
+  'type',
+  'status',
+  'requestedBy',
+  'created',
+  'finished',
+  'processed',
+  'skipped',
+  'actions',
+];
 
 export const DEFAULT_JOBS_PREFERENCES: JobsTablePreferences = {
   pageSize: 20,

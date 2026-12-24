@@ -15,6 +15,7 @@
  */
 
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -34,6 +35,8 @@ vi.mock('../../../contexts/settings', () => ({ default: () => stable.settings })
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => stable.versions }));
 
 import UserManagementLayout from '../UserManagementLayout';
+
+const intl = { wrapper: ({ children }: { children: React.ReactNode }) => <IntlProvider locale="en">{children}</IntlProvider> };
 
 const USERS = [
   {
@@ -76,19 +79,19 @@ describe('UserManagementLayout under an external grant source', () => {
   });
 
   it('shows the deny marker as "No tenant granted"', async () => {
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     expect(await screen.findByText('No tenant granted')).toBeInTheDocument();
     expect(screen.queryByText('!no-tenant-granted')).not.toBeInTheDocument();
   });
 
   it('shows a granted tenant and where it came from', async () => {
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     expect(await screen.findByText('Tenant: acme')).toBeInTheDocument();
     expect(screen.getAllByText(/via identity provider/).length).toBeGreaterThan(0);
   });
 
   it('makes the configuration scope read-only and sends no configuration axis', async () => {
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     await screen.findByText('Tenant: acme');
     await waitFor(() => expect(callsFor('listTenants').length).toBeGreaterThan(0));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit scope' }))[1]);
@@ -100,7 +103,7 @@ describe('UserManagementLayout under an external grant source', () => {
 
   it('keeps the scope read-only when the grant source is not reported', async () => {
     grantSource = undefined as unknown as string;
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     await screen.findByText('granted@example.com');
     await waitFor(() => expect(callsFor('listTenants').length).toBeGreaterThan(0));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit scope' }))[1]);
@@ -114,7 +117,7 @@ describe('UserManagementLayout under an external grant source', () => {
     const pending = new Promise(() => {});
     const base = mockGraphql.getMockImplementation()!;
     mockGraphql.mockImplementation((args: { query: string }) => (args.query.includes('listTenants') ? pending : base(args)));
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     await screen.findByText('granted@example.com');
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit scope' }))[1]);
     expect((await screen.findAllByText(/Checking who grants tenants on this stack/)).length).toBeGreaterThan(0);
@@ -123,7 +126,7 @@ describe('UserManagementLayout under an external grant source', () => {
 
   it('shows the real scope, not a stale tenant, once the stack is back on Manual', async () => {
     grantSource = 'Manual';
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     await screen.findByText('granted@example.com');
     await waitFor(() => expect(callsFor('listTenants').length).toBeGreaterThan(0));
     expect(await screen.findByText('acme-*')).toBeInTheDocument();
@@ -132,7 +135,7 @@ describe('UserManagementLayout under an external grant source', () => {
 
   it('keeps the configuration axis under Manual', async () => {
     grantSource = 'Manual';
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     await screen.findByText('granted@example.com');
     await waitFor(() => expect(callsFor('listTenants').length).toBeGreaterThan(0));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit scope' }))[1]);

@@ -155,14 +155,25 @@ extension_points:
       Selecting "LambdaHook" as a step's model makes the accelerator invoke a
       customer Lambda function with a Bedrock Converse-compatible request instead
       of calling Bedrock, so a model on Amazon SageMaker, on ECS or EC2, or behind
-      an external API can serve that step. Page images are uploaded to S3 and
-      passed by reference. The repository carries sample hooks for third-party OCR
-      services.
+      an external API can serve that step. Page images and documents are uploaded to
+      S3 and passed by reference. Besides OCR, classification, extraction, assessment
+      and summarization, the hook can serve Chat with Document, evaluation's LLM
+      method, rule validation, class discovery, auto-split and other discovery steps,
+      agentic extraction (each agent turn as a Converse request with tools) and
+      embedding requests; the hook guide lists the model calls that cannot use a hook
+      yet. A configuration profile with model_routing.require_lambda_hook refuses to
+      save any setting that would call another model, and the features that would
+      reach Bedrock directly are turned off while it is active. The repository carries
+      sample hooks for third-party OCR services and proxies that forward Converse and
+      embedding requests to Bedrock.
     evidence:
       - docs/lambda-hook-inference.md
       - docs/lambda-hook-inference.md#supported-steps
       - docs/lambda-hook-inference.md#error-handling
       - docs/lambda-hook-inference.md#limitations
+      - docs/lambda-hook-inference.md#hook-only-profiles
+      - docs/lambda-hook-inference.md#converse-requests-with-tools
+      - docs/lambda-hook-inference.md#embedding-requests
       - lib/idp_common_pkg/idp_common/bedrock/client.py
     when_to_use: >-
       A required model is not on Amazon Bedrock, or a step must call a customer's
@@ -171,7 +182,13 @@ extension_points:
       - The function name must start with GENAIIDP- (case-sensitive); the stack's IAM grant is scoped to that prefix.
       - >-
         OCR (Bedrock backend), classification, extraction and assessment hooks run
-        in pipeline mode only; a summarization hook runs in both modes.
+        in pipeline mode only; summarization, chat, evaluation, rule validation and
+        discovery hooks run in both modes.
+      - >-
+        A hook that receives documents needs s3:GetObject on the working and
+        discovery buckets' temp/lambdahook/ prefix and kms:Decrypt on the stack's key.
+        Agentic and embedding requests use protocol version 2, and the reply must
+        echo it.
       - >-
         Invoked synchronously; the client waits up to 840 seconds per invocation
         (read_timeout 840) inside a calling Lambda capped at 900 seconds.
@@ -503,14 +520,25 @@ extension_points:
       extensions: each is its own CloudFormation stack in the same account that
       registers a UI page, optional pipeline hooks and an optional configuration
       preset with the host, and can be installed and removed without rebuilding
-      the host. The idp_feature_sdk package provides idp-feature-cli to scaffold,
-      validate, build and publish an extension. Paid extensions delivered through
-      AWS Marketplace are supported by the framework; as of v0.6.15 none is published.
+      the host. The host publishes each value an extension reads (its User Pool,
+      bucket names, key, web URL and release) in Parameter Store under
+      /idp/<StackName>/, and an extension reads them from there or from the host's
+      exports (its HostValueSource parameter). On a Terraform deployment an extension
+      installs as a Terraform module with its own state instead of a stack. The
+      idp_feature_sdk package provides idp-feature-cli to scaffold, validate, build
+      and publish an extension, including one kept in a repository of its own whose
+      functions are container images, which it builds with the accelerator's image
+      engine. Paid extensions delivered through AWS Marketplace are supported by the
+      framework; as of v0.6.15 none is published.
     evidence:
       - docs/feature-platform.md
       - docs/feature-platform-developer-guide.md
       - docs/feature-platform-developer-guide.md#optional-side-navigation-entries
       - docs/feature-platform.md#an-extension-as-the-home-page
+      - docs/feature-platform.md#extensions-on-a-terraform-host
+      - docs/feature-platform-developer-guide.md#2-implement-the-host-contract
+      - docs/feature-platform-developer-guide.md#out-of-tree-extensions-a-repository-of-their-own
+      - docs/migration-v0618-to-v070.md#extensions-read-host-values-from-parameter-store
       - lib/idp_feature_sdk/README.md
       - feature-platform/feature-template
     status: preview
@@ -532,6 +560,17 @@ extension_points:
         side-navigation entries, supply the help panel and be deep-linked below
         #/features/<featureId>/; LandingFeatureGroups reduces the navigation for the
         listed groups without changing what they may open.
+      - >-
+        A host update can change a value an extension read from Parameter Store
+        without CloudFormation refusing it; idp-cli deploy re-applies the affected
+        extensions, and after a console update idp-cli upgrade reapply-extensions
+        does. Uninstall extensions before deleting the host, which they no longer
+        hold through an import.
+      - >-
+        Upgrading a host to 0.7.0 updates each installed extension first and the
+        host second. Publishing an extension whose functions are container images
+        needs an accelerator checkout (inside it, or named with --platform-checkout)
+        and Docker with buildx.
     effort: L
     upgrade_risk: high
     modes: [bda, pipeline]

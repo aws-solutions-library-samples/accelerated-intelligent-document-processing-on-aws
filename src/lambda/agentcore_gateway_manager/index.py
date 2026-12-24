@@ -122,7 +122,7 @@ IDP_TOOLS_SCHEMA = [
     },
     {
         "name": "reprocess",
-        "description": "Process documents again, starting at a pipeline step. The run produces the output of that step and of every later step again; what earlier steps produced is kept. Returns each document's result: queued, or refused with the reason.",
+        "description": "Process documents again, starting at a pipeline step. The run produces the output of that step and of every later step again; what earlier steps produced is kept. Returns each document's result: queued, or refused with the reason. A reprocess creates no batch: document_ids in the answer lists the documents it queued, and the status tool takes them as its document_ids to report their progress. batch_id in the answer is the batch named in the request, or null.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -165,13 +165,17 @@ IDP_TOOLS_SCHEMA = [
     },
     {
         "name": "status",
-        "description": "Get processing status for a batch of documents. Returns progress, timing, and error information. all_complete is true once nothing is queued or running; documents held for human review are counted in status.awaiting_review and have no final result until a reviewer completes or rejects them.",
+        "description": "Get processing status for a batch of documents, or for documents named by id. Provide either batch_id or document_ids. Returns progress, timing, and error information. all_complete is true once nothing is queued or running; documents held for human review are counted in status.awaiting_review and have no final result until a reviewer completes or rejects them.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "batch_id": {
                     "type": "string",
-                    "description": "Batch identifier (e.g., 'mcp-batch-20250124-143000')"
+                    "description": "Batch identifier (e.g., 'mcp-batch-20250124-143000'), as process returned it. Provide either batch_id or document_ids."
+                },
+                "document_ids": {
+                    "type": "string",
+                    "description": "Comma-separated list of document IDs (their object keys), for documents that belong to no batch, such as the document_ids a reprocess returned. A document id is not a batch id. Provide either batch_id or document_ids."
                 },
                 "options": {
                     "type": "object",
@@ -192,7 +196,7 @@ IDP_TOOLS_SCHEMA = [
                     "description": "AWS region (optional)"
                 }
             },
-            "required": ["batch_id"]
+            "required": []
         }
     },
     {

@@ -61,8 +61,9 @@ if (_GATE_DIR / "first_party_provenance.py").is_file():
 #:
 #: `feature_version_guard` is the same shape: byte-identical copies beside the three
 #: indexes whose removal operations it guards (test_feature_version_guard.py).
-#: Not every lambda ships every helper.
-PER_LAMBDA_HELPERS = ("log_sanitizer", "feature_version_guard")
+#: Not every lambda ships every helper. `cognito_groups` is the group-claim parser,
+#: copied beside the three indexes that read the claim (test_cognito_groups_vendored.py).
+PER_LAMBDA_HELPERS = ("log_sanitizer", "feature_version_guard", "cognito_groups")
 
 
 def _load_module(module_dir: Path, module_alias: str):

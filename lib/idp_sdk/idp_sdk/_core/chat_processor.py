@@ -27,6 +27,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: What ``_setup_env`` reads, by the logical id or output the CloudFormation path
+#: reads it from -> the contract name that carries the same value (revision 3 for
+#: IdHelperChatMemoryTableName and ReportingDatabaseName, revision 1 for the rest).
+CHAT_CONTRACT = {
+    "ConfigurationTable": "ConfigurationTableName",
+    "TrackingTable": "TrackingTableName",
+    "IdHelperChatMemoryTable": "IdHelperChatMemoryTableName",
+    "S3ReportingBucketName": "ReportingBucketName",
+    "ReportingDatabase": "ReportingDatabaseName",
+}
+
 #: Owner of the conversation memory the SDK's local chat writes and reads.
 SDK_MEMORY_OWNER = "sdk-local"
 
@@ -58,24 +69,40 @@ class ChatProcessor:
 
         info = StackInfo(self.stack_name, self.region)
         resources = info.get_resources()
-        outputs = info._get_stack_outputs()
 
-        # Discover DynamoDB tables by logical ID
-        table_map = {}
-        paginator = info.cfn.get_paginator("list_stack_resources")
-        for page in paginator.paginate(StackName=self.stack_name):
-            for r in page.get("StackResourceSummaries", []):
-                lid = r.get("LogicalResourceId", "")
-                pid = r.get("PhysicalResourceId", "")
-                if lid in (
+        # From the host's Parameter Store contract when it publishes all of these
+        # (revision 3), otherwise from the stack's resources and outputs, whole.
+        contract = info.contract_values(CHAT_CONTRACT.values(), optional=())
+        if contract is not None:
+            table_map = {
+                lid: contract[CHAT_CONTRACT[lid]]
+                for lid in (
                     "ConfigurationTable",
                     "TrackingTable",
                     "IdHelperChatMemoryTable",
-                ):
-                    table_map[lid] = pid
+                )
+            }
+            reporting_bucket = contract[CHAT_CONTRACT["S3ReportingBucketName"]]
+            reporting_db = contract[CHAT_CONTRACT["ReportingDatabase"]]
+        else:
+            outputs = info._get_stack_outputs()
 
-        reporting_bucket = outputs.get("S3ReportingBucketName", "")
-        reporting_db = outputs.get("ReportingDatabase", "")
+            # Discover DynamoDB tables by logical ID
+            table_map = {}
+            paginator = info.cfn.get_paginator("list_stack_resources")
+            for page in paginator.paginate(StackName=self.stack_name):
+                for r in page.get("StackResourceSummaries", []):
+                    lid = r.get("LogicalResourceId", "")
+                    pid = r.get("PhysicalResourceId", "")
+                    if lid in (
+                        "ConfigurationTable",
+                        "TrackingTable",
+                        "IdHelperChatMemoryTable",
+                    ):
+                        table_map[lid] = pid
+
+            reporting_bucket = outputs.get("S3ReportingBucketName", "")
+            reporting_db = outputs.get("ReportingDatabase", "")
         # The Region the stack was just found in (the client `info` used), so the
         # agents' clients reach the same stack rather than a hard-coded Region's.
         resolved_region = resolve_region(self.region)

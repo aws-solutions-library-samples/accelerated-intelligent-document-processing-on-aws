@@ -30,6 +30,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
@@ -501,14 +502,264 @@ def _protect_image(
     return f"s3://{bucket}/{review_key}"
 
 
+#: Time kept back from the Lambda timeout for removing a failed document's page
+#: artifacts: the tokenizer stops this long before the deadline.
+CLEANUP_RESERVE_MS = 90_000
+
+
+class TokenizerOutOfTime(RuntimeError):
+    """The tokenizer stopped before the Lambda timeout to clean up."""
+
+
+#: The page fields that name an artifact the OCR step wrote to the Output bucket.
+_PAGE_ARTIFACT_FIELDS = (
+    "raw_text_uri",
+    "text_confidence_uri",
+    "ocr_page_data_uri",
+    "parsed_text_uri",
+    "image_uri",
+    "review_image_uri",
+)
+
+
+#: The most keys one ``DeleteObjects`` call takes.
+_DELETE_BATCH = 1000
+#: Where the host stores a compressed document: ``compressed_documents/<id>/<file>``.
+_COMPRESSED_KEY = re.compile(r"^compressed_documents/(?P<id>.+)/[^/]+$")
+
+
+def _versions_under(
+    s3: Any, bucket: str, prefix: str, since: Optional[datetime] = None
+) -> List[Dict[str, str]]:
+    """The versions and delete markers under ``prefix``, as ``Key``/``VersionId``.
+
+    With ``since``, only the current versions and the versions written at or after
+    it: the earlier noncurrent versions belong to earlier runs, whose manifests pin
+    them for ``download_version``, and the delete markers a reprocess wrote are
+    kept, so a key whose current version is removed stays deleted rather than
+    showing an earlier run's object again. A current version is removed whatever
+    its age, so a wrong start time can only keep an earlier run's history, never a
+    readable artifact. Only the pages this run had not yet rewritten still have
+    earlier versions here: a rewrite (``_put_replacing``) deletes every earlier
+    version of the artifact it writes.
+    """
+    found: List[Dict[str, str]] = []
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
+    while True:
+        page = s3.list_object_versions(**kwargs)
+        entries = list(page.get("Versions") or [])
+        if since is None:
+            entries += list(page.get("DeleteMarkers") or [])
+        for entry in entries:
+            modified = entry.get("LastModified")
+            if (
+                since is not None
+                and not entry.get("IsLatest")
+                and isinstance(modified, datetime)
+                and modified < since
+            ):
+                continue
+            found.append({"Key": entry["Key"], "VersionId": entry["VersionId"]})
+        if not page.get("IsTruncated"):
+            return found
+        kwargs["KeyMarker"] = page.get("NextKeyMarker")
+        kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+
+#: Allowance for the difference between the clock that stamped the run's start and
+#: S3's: a version written this long before the start still counts as this run's.
+_CLOCK_ALLOWANCE = timedelta(seconds=60)
+
+
+def run_started_at(document: Optional[Dict[str, Any]]) -> Optional[datetime]:
+    """When this run of the document started (``start_time``), less an allowance.
+
+    The host's ``idp_common.document_versions.run_started_at`` reads the same field
+    to tell this run's outputs from earlier ones, truncated to the second; this one
+    takes 60 seconds off instead, so a clock difference between the Lambda that
+    stamped the time and S3 can only count more versions as this run's, which the
+    cleanup then removes. The tokenizer does not install ``idp_common``, so the
+    host function cannot be imported here. None when the document carries no
+    readable start time; the cleanup then removes every version, which is the safe
+    direction.
+    """
+    raw = (document or {}).get("start_time")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        started = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return started - _CLOCK_ALLOWANCE
+
+
+def page_artifact_keys(document: Dict[str, Any], output_bucket: str) -> List[str]:
+    """The Output-bucket keys of every page artifact the document names.
+
+    Each page's rawText, textConfidence, pageData, result and image, and the
+    review image written beside the image. Only keys in the Output bucket under a
+    ``pages/`` path are returned, which is where the OCR step writes them.
+    """
+    keys: List[str] = []
+    for page in (document.get("pages") or {}).values():
+        if not isinstance(page, dict):
+            continue
+        uris = [str(page.get(f) or "") for f in _PAGE_ARTIFACT_FIELDS]
+        image = str(page.get("image_uri") or "")
+        if image:
+            uris.append(image.rsplit("/", 1)[0] + "/" + REVIEW_IMAGE_NAME)
+        for uri in uris:
+            if not uri:
+                continue
+            bucket, key = _split(uri)
+            if bucket == output_bucket and "/pages/" in f"/{key}" and key not in keys:
+                keys.append(key)
+    return keys
+
+
+def remove_page_artifacts(
+    s3: Any,
+    buckets: Buckets,
+    document: Optional[Dict[str, Any]],
+    input_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete every version of a failed document's page artifacts in Output.
+
+    The objects are the versions under ``<input key>/pages/``, which is where the
+    OCR step writes every page artifact, and of each page artifact the document
+    names elsewhere under a ``pages/`` path (``page_artifact_keys``): the current
+    versions and those this run wrote, from its ``start_time`` on, so an earlier
+    run's noncurrent versions, which its manifest pins for ``download_version``,
+    are kept; every version and delete marker when the document has no start
+    time. The pages are listed with one paged
+    ``ListObjectVersions`` and deleted with ``DeleteObjects``, a thousand at a time,
+    so a long document costs a few calls rather than several per page. Called when
+    tokenizing fails, so no untokenized page text or image of the document stays in
+    the shared Output bucket. Nothing is kept, because nothing is needed to retry:
+    reprocessing the document runs OCR again from its input file, and the tokenizer
+    then runs on fresh artifacts. Never raises: what cannot be listed or deleted is
+    logged and returned, and the caller re-raises the failure that stopped the
+    tokenizer.
+    """
+    document = document or {}
+    since = run_started_at(document)
+    input_key = input_key or str(document.get("input_key") or document.get("id") or "")
+    prefix = f"{input_key}/pages/" if input_key else ""
+    failed: List[str] = []
+    targets: List[Dict[str, str]] = []
+    seen: set = set()
+
+    def collect(list_prefix: str, exact: Optional[str] = None) -> None:
+        try:
+            for entry in _versions_under(s3, buckets.output, list_prefix, since):
+                ident = (entry["Key"], entry["VersionId"])
+                if (exact is None or entry["Key"] == exact) and ident not in seen:
+                    seen.add(ident)
+                    targets.append(entry)
+        except Exception as exc:  # noqa: BLE001 - the other keys are still removed
+            logger.error("Could not list %s for removal: %s", list_prefix, exc)
+            failed.append(list_prefix)
+
+    if prefix:
+        collect(prefix)
+    for key in page_artifact_keys(document, buckets.output):
+        if not prefix or not key.startswith(prefix):
+            collect(key, exact=key)
+    removed = 0
+    for index in range(0, len(targets), _DELETE_BATCH):
+        batch = targets[index : index + _DELETE_BATCH]
+        try:
+            response = s3.delete_objects(
+                Bucket=buckets.output, Delete={"Objects": batch, "Quiet": True}
+            )
+        except Exception as exc:  # noqa: BLE001 - the other batches are still sent
+            logger.error(
+                "Could not remove %d page artifact versions: %s", len(batch), exc
+            )
+            failed.extend(sorted({entry["Key"] for entry in batch}))
+            continue
+        errors = response.get("Errors") or []
+        for error in errors:
+            logger.error(
+                "Could not remove page artifact %s (%s): %s",
+                error.get("Key"),
+                error.get("VersionId"),
+                error.get("Code"),
+            )
+        failed.extend(sorted({str(e.get("Key")) for e in errors} - set(failed)))
+        removed += len(batch) - len(errors)
+    return {"removedVersions": removed, "failedKeys": failed}
+
+
+def _input_key_from_reference(raw: Any) -> str:
+    """The document id a compressed reference's key names, or an empty string."""
+    if not isinstance(raw, dict):
+        return ""
+    _bucket, key = _split(str(raw.get("s3_uri") or ""))
+    match = _COMPRESSED_KEY.match(key)
+    return match.group("id") if match else ""
+
+
 def run_post_ocr(
     event: Dict[str, Any],
     clients: Clients,
     buckets: Buckets,
     now: Optional[float] = None,
+    remaining_ms: Optional[Callable[[], int]] = None,
 ) -> Dict[str, Any]:
+    """Tokenize the document; on any failure remove its page artifacts and raise.
+
+    ``remaining_ms`` is the Lambda context's ``get_remaining_time_in_millis``: the
+    tokenizer stops ``CLEANUP_RESERVE_MS`` before the timeout, so a document too
+    slow to tokenize is cleaned up rather than left untokenized by a timeout. When
+    the document itself cannot be read, its pages are found from the id in the
+    compressed reference's key (``compressed_documents/<id>/...``).
+    """
+    document: Optional[Dict[str, Any]] = None
+    try:
+        document = load_document(clients.s3, event.get("document"))
+        return _tokenize_document(event, document, clients, buckets, now, remaining_ms)
+    except Exception as exc:
+        input_key = None
+        if document is None:
+            input_key = _input_key_from_reference(event.get("document"))
+        outcome = remove_page_artifacts(clients.s3, buckets, document, input_key)
+        name = (document or {}).get("id") or (document or {}).get("input_key")
+        logger.error(
+            "Tokenizing %s failed (%s: %s); removed %d version(s) of its page "
+            "artifacts from the Output bucket%s. Reprocess the document to run OCR "
+            "and the tokenizer again.",
+            name or input_key or "a document that could not be read",
+            type(exc).__name__,
+            exc,
+            outcome["removedVersions"],
+            (
+                f"; could not remove {', '.join(outcome['failedKeys'])}"
+                if outcome["failedKeys"]
+                else ""
+            ),
+        )
+        raise
+
+
+def _tokenize_document(
+    event: Dict[str, Any],
+    document: Dict[str, Any],
+    clients: Clients,
+    buckets: Buckets,
+    now: Optional[float],
+    remaining_ms: Optional[Callable[[], int]],
+) -> Dict[str, Any]:
+    def check_time(stage: str) -> None:
+        if remaining_ms is not None and remaining_ms() < CLEANUP_RESERVE_MS:
+            raise TokenizerOutOfTime(
+                f"stopped {stage} with under {CLEANUP_RESERVE_MS // 1000}s left "
+                "before the Lambda timeout"
+            )
+
     settings = parse_settings(event.get("argsMap") or {})
-    document = load_document(clients.s3, event.get("document"))
     document_id = str(document.get("id") or document.get("input_key") or "")
     if not document_id:
         raise ValueError("the document carries no id")
@@ -519,6 +770,7 @@ def run_post_ocr(
 
     loaded: Dict[str, Dict[str, Any]] = {}
     for page_id, page in sorted(pages.items(), key=lambda kv: _page_order(kv[0])):
+        check_time(f"loading page {page_id}")
         raw = _get_json(clients.s3, page.get("raw_text_uri") or "")
         if raw is None:
             raise ValueError(
@@ -534,10 +786,12 @@ def run_post_ocr(
             "parsed_text": _get_json(clients.s3, page.get("parsed_text_uri") or "")
             or {},
         }
-    spans = {
-        pid: detect_page(art["raw_text"], detectors) for pid, art in loaded.items()
-    }
+    spans: Dict[str, List[Span]] = {}
     for pid, art in loaded.items():
+        check_time(f"detecting on page {pid}")
+        spans[pid] = detect_page(art["raw_text"], detectors)
+    for pid, art in loaded.items():
+        check_time(f"recording the values of page {pid}")
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
     if settings.detect_on_parsed_text:
         # Values the detectors find on Textract's markdown, which keeps a table row
@@ -550,6 +804,7 @@ def run_post_ocr(
         # and a value the vault's values already make up is skipped
         # (covered_by_vault), so a line found whole does not undo their split.
         for pid, art in loaded.items():
+            check_time(f"detecting on the parsed text of page {pid}")
             for value, entity_type in parsed_text_values(art["parsed_text"], detectors):
                 if covered_by_vault(value, vault):
                     continue
@@ -561,6 +816,7 @@ def run_post_ocr(
         # The same, for the confidence file's one-row-per-line table, where some names
         # are only detected whole.
         for pid, art in loaded.items():
+            check_time(f"detecting on the confidence text of page {pid}")
             for value, entity_type in text_confidence_values(
                 art["text_confidence"], detectors
             ):
@@ -574,6 +830,7 @@ def run_post_ocr(
         # After every page's names are in the vault, so a misreading on one page is
         # matched against a name another page (or the parsed text) found.
         for pid, art in loaded.items():
+            check_time(f"matching misread names on page {pid}")
             for variant in misread_name_variants(art["raw_text"], vault):
                 vault.token_for(variant, "NAME", pid)
     # Saved before any page is rewritten, and again before each page's artifacts are
@@ -588,6 +845,7 @@ def run_post_ocr(
     skipped_review_images: List[str] = []
     document_changed = False
     for pid, art in loaded.items():
+        check_time(f"rewriting page {pid}")
         page = pages[pid]
         result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
         if vault.dirty:

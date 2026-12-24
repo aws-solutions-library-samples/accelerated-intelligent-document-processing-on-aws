@@ -43,8 +43,14 @@ interface ConfigurationVersionsTableProps {
   onActivateVersion?: (versionName: string) => void;
   onDeleteVersions?: (versionNames: string[]) => void;
   onImportAsNewVersion?: () => void;
-  /** Open the "create a profile as a copy of an existing one" modal. */
+  /**
+   * Open the "create a profile as a copy of an existing one" modal. Offered when
+   * set: an Admin, an Author with no scope and an Author scoped by pattern may
+   * create a profile (see `useProfileCreateAbility`).
+   */
   onCreateProfile?: () => void;
+  /** Why Create profile is offered but disabled (an Author scoped to exact names). */
+  createProfileDisabledReason?: string;
   /** Open the revision history for one profile. */
   onShowHistory?: (versionName: string) => void;
   isAdmin?: boolean;
@@ -101,6 +107,7 @@ const ConfigurationVersionsTable = ({
   onCreateProfile,
   onShowHistory,
   isAdmin = false,
+  createProfileDisabledReason,
   canActivate = false,
   canDelete = false,
 }: ConfigurationVersionsTableProps): React.JSX.Element => {
@@ -175,14 +182,16 @@ const ConfigurationVersionsTable = ({
       header: 'Created',
       cell: (item: ConfigVersion) => (item.createdAt ? formatDateTime(new Date(item.createdAt)) : '-'),
       sortingField: 'createdAt',
-      width: 180,
+      // 200 rather than 180: the Korean date (`2026. 12. 4. 오전 4:55:24`) is wider than the
+      // English one and was cut off at 180 by 5 px at the default font size.
+      width: 200,
     },
     {
       id: 'updatedAt',
       header: 'Updated',
       cell: (item: ConfigVersion) => (item.updatedAt ? formatDateTime(new Date(item.updatedAt)) : '-'),
       sortingField: 'updatedAt',
-      width: 180,
+      width: 200,
     },
     {
       id: 'history',
@@ -360,8 +369,14 @@ const ConfigurationVersionsTable = ({
                   source profile in the editor and finding "Save as Profile" in the
                   Actions menu. It is the most common way a profile gets made, so it
                   belongs here, on the profile-management surface. */}
-              {isAdmin && (
-                <Button variant="primary" onClick={() => onCreateProfile?.()} iconName="add-plus">
+              {onCreateProfile && (
+                <Button
+                  variant="primary"
+                  onClick={() => onCreateProfile()}
+                  iconName="add-plus"
+                  disabled={!!createProfileDisabledReason}
+                  disabledReason={createProfileDisabledReason}
+                >
                   Create profile
                 </Button>
               )}

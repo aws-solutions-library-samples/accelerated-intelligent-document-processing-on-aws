@@ -15,10 +15,25 @@ from typing import Any, Dict, List, NamedTuple, Optional
 import boto3
 from strands import tool
 
+from idp_common.monitoring.stepfunctions_service import (
+    failed_child_execution,
+    terminal_map_run_arn,
+)
+from idp_common.stepfunctions_history import (
+    EXECUTION_LEVEL_FAILURE_EVENTS,
+    FAILED_CHILD_STATUSES,
+    to_chronological,
+)
+
 from ...common.caller_context import authorize_document
-from ..config import create_error_response
+from ..config import create_error_response, get_ea_param
 
 logger = logging.getLogger(__name__)
+
+#: How many of the newest events :func:`_failed_child_context` reads from the
+#: document's history when the lookup's oldest-first page does not reach its end. A
+#: Map Run's ``MapRunStarted`` and ``MapRunFailed`` sit a few events from the end.
+_NEWEST_HISTORY_EVENTS = 100
 
 
 @tool
@@ -69,6 +84,20 @@ def retrieve_document_context(document_id: str) -> Dict[str, Any]:
           names) before searching logs, rather than searching for the state name.
 
         A single failed attempt contributes to one pair or the other, never both.
+
+        When the execution failed in a Distributed Map — the section loop of a
+        document of more sections than `CheckSectionCount` admits inline, or a section's
+        shard Map — the attempt
+        that failed ran in a child execution, whose history the lookup does not
+        return. ``failed_child_execution`` then names that child: its
+        ``execution_arn``, ``map_run_arn``, failing ``state``, ``error`` and
+        ``cause``, and the Lambda ``function`` and ``request_id`` of its last failed
+        attempt. The child's attempt also becomes ``primary_failed_function`` (or
+        ``primary_failed_state``), and its functions and request ids are merged into
+        the fields above, so the log search goes to the function that failed. When
+        the child cannot be read, ``failed_child_execution`` holds the
+        ``map_run_arn`` and a ``read_error``. Any other execution has no
+        ``failed_child_execution`` key.
     """
     try:
         # The lookup returns the document's record and its execution history:
@@ -153,6 +182,10 @@ def retrieve_document_context(document_id: str) -> Dict[str, Any]:
             "execution_events_count": len(execution_events),
             "lookup_function_response": payload,
         }
+
+        child = _failed_child_context(execution_arn, processing_detail)
+        if child is not None:
+            _merge_child_context(response, child)
 
         logger.info(f"Document context response for {document_id}: {response}")
         return response
@@ -420,10 +453,13 @@ def _attribute_attempt(
     """Follow ``previousEventId`` back to whatever identifies this attempt.
 
     Causal, not positional. Taking "the nearest preceding scheduling event" instead
-    would misattribute inside a concurrent ``Map``: ``ProcessSections`` runs at
-    ``MaxConcurrency`` 10 and the shard ``Map`` at 5, iterations share one history,
-    so the event physically before a failure routinely belongs to a different
-    iteration and a different function.
+    would misattribute wherever concurrent work shares one history: the iterations of
+    an INLINE ``Map`` interleave there, so the event physically before a failure can
+    belong to a different iteration and a different function. ``ProcessSections``,
+    the section loop of a document of no more sections than `CheckSectionCount` admits
+    inline, is such a Map, running its
+    sections concurrently; the DISTRIBUTED Maps' iterations write child-execution
+    histories of their own, which :func:`_failed_child_context` reads.
 
     The walk stops at the **first** thing that identifies something, and which of the
     four it reaches decides the answer:
@@ -640,6 +676,184 @@ def extract_lambda_request_ids(
     if not all_request_ids:
         logger.info("No request ids extracted from step functions events")
     return result
+
+
+def last_failed_attempt(
+    execution_events: List[Dict[str, Any]],
+) -> Dict[str, Optional[str]]:
+    """The Lambda function and request id of the **last** failed task attempt.
+
+    ``primary_failed_function`` is the first failed attempt in the history, which on
+    an execution that recovered from a retry and then failed somewhere else is the
+    attempt it survived. A child execution of a Distributed Map is explained by the
+    attempt it ended on, so this names that one, attributed the way
+    :func:`extract_lambda_request_ids` attributes every attempt
+    (:func:`_attribute_attempt`).
+
+    The request id is read from the failure event's own detail only. Another
+    invocation of the same function is a different request, and naming its id would
+    send the log search to a run that did not fail. Returns ``{"function",
+    "request_id"}``, each ``None`` when the history does not say.
+    """
+    ordered = to_chronological(execution_events)
+    last = None
+    for event in ordered:
+        if event.get("type", "") in _TASK_ATTEMPT_FAILURE_EVENTS:
+            last = event
+    if last is None:
+        return {"function": None, "request_id": None}
+
+    events_by_id = {
+        event["id"]: event
+        for event in ordered
+        if event.get("id") is not None and isinstance(event.get("id"), Hashable)
+    }
+    function = _attribute_attempt(
+        last, events_by_id, _index_invoked_functions(ordered)
+    ).function
+
+    request_id = None
+    detail = last.get(_OUTCOME_DETAIL_KEYS.get(last.get("type", ""), ""))
+    if isinstance(detail, dict):
+        for value in detail.values():
+            if value:
+                request_id = _extract_request_id_from_json(
+                    str(value)
+                ) or _extract_request_id_from_string(str(value))
+                if request_id:
+                    break
+    return {"function": function, "request_id": request_id}
+
+
+def _failed_child_context(
+    execution_arn: Optional[str], processing_detail: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """What the child execution a Distributed Map failure happened in says, or None.
+
+    The lookup returns the document's own history, and when a DISTRIBUTED ``Map``
+    failed that history ends on the Map state's ``MapRunFailed`` and a ``Fail`` state:
+    the attempt that failed, its function and its request id are in a child
+    execution's history. This reads that child through
+    :func:`~idp_common.monitoring.stepfunctions_service.failed_child_execution`.
+
+    Asked only of a ``FAILED`` or ``TIMED_OUT`` execution whose history ends in a Map
+    Run, so an execution that failed in a task of its own is reported exactly as
+    before. The lookup's page is the oldest 100 events, so when it does not reach the
+    end of the history the newest :data:`_NEWEST_HISTORY_EVENTS` are read to find out;
+    if that read fails, the document's own reading stands. Each child history read
+    takes at most ``max_stepfunction_history_pages`` pages.
+
+    Returns the child's identity, failure, and last failed function and request id,
+    with ``request_context``, :func:`extract_lambda_request_ids` of its history, for
+    :func:`_merge_child_context` to fold in; or ``{"map_run_arn", "read_error"}`` when
+    the Map Run's children could not be read.
+    """
+    execution = processing_detail.get("execution")
+    status = execution.get("status") if isinstance(execution, dict) else None
+    if not execution_arn or status not in FAILED_CHILD_STATUSES:
+        return None
+
+    events = processing_detail.get("events") or []
+    client = None
+    if not any(event.get("type") in EXECUTION_LEVEL_FAILURE_EVENTS for event in events):
+        try:
+            client = boto3.client("stepfunctions")
+            events = (
+                client.get_execution_history(
+                    executionArn=execution_arn,
+                    maxResults=_NEWEST_HISTORY_EVENTS,
+                    reverseOrder=True,
+                ).get("events")
+                or []
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not read the end of execution %s's history: %s",
+                execution_arn,
+                exc,
+            )
+            return None
+
+    map_run_arn = terminal_map_run_arn(events)
+    if map_run_arn is None:
+        return None
+
+    max_pages = max(1, int(get_ea_param("max_stepfunction_history_pages", 10)))
+    try:
+        child = failed_child_execution(
+            client or boto3.client("stepfunctions"), events, max_pages=max_pages
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Could not read the child executions of Map Run %s: %s", map_run_arn, exc
+        )
+        return {"map_run_arn": map_run_arn, "read_error": str(exc)}
+    if child is None:
+        return {
+            "map_run_arn": map_run_arn,
+            "read_error": "no failed child execution of this Map Run could be read",
+        }
+
+    attempt = last_failed_attempt(child["events"])
+    return {
+        "execution_arn": child["executionArn"],
+        "map_run_arn": child["mapRunArn"],
+        "name": child["name"],
+        "status": child["status"],
+        "depth": child["depth"],
+        "state": child["failure"]["state"],
+        "error": child["failure"]["error"],
+        "cause": child["failure"]["cause"],
+        "function": attempt["function"],
+        "request_id": attempt["request_id"],
+        "request_context": extract_lambda_request_ids(child["events"]),
+    }
+
+
+def _merge_child_context(response: Dict[str, Any], child: Dict[str, Any]) -> None:
+    """Fold a failed child's attribution into ``retrieve_document_context``'s answer.
+
+    The child's last failed attempt is the one the execution ended on, so it becomes
+    the primary failure: its function, or its state when its history names no
+    function. Its functions, states and request ids are put ahead of the document's
+    own, and its request id is the one mapped to its function.
+    """
+    context = child.pop("request_context", None)
+    response["failed_child_execution"] = child
+    if context is None:
+        return
+
+    function = child["function"]
+    response["failed_functions"] = list(
+        dict.fromkeys(
+            ([function] if function else [])
+            + context["failed_functions"]
+            + response["failed_functions"]
+        )
+    )
+    states = [] if function or not child["state"] else [child["state"]]
+    response["failed_states"] = list(
+        dict.fromkeys(states + context["failed_states"] + response["failed_states"])
+    )
+    if function:
+        response["primary_failed_function"] = function
+    elif child["state"]:
+        response["primary_failed_state"] = child["state"]
+
+    function_request_map = {
+        **response["function_request_map"],
+        **context["function_request_map"],
+    }
+    if function and child["request_id"]:
+        function_request_map[function] = child["request_id"]
+    response["function_request_map"] = function_request_map
+    response["lambda_request_ids"] = list(
+        dict.fromkeys(
+            ([child["request_id"]] if child["request_id"] else [])
+            + context["all_request_ids"]
+            + response["lambda_request_ids"]
+        )
+    )
 
 
 def _extract_request_id_from_json(json_string: str) -> Optional[str]:

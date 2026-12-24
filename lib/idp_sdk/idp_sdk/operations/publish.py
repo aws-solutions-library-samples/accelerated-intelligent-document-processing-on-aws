@@ -12,7 +12,8 @@ import os
 import re
 import shutil
 import subprocess
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import boto3
@@ -411,11 +412,15 @@ class PublishOperation:
             publish_args.extend(["--max-workers", str(max_workers)])
         if verbose:
             publish_args.append("--verbose")
-        if no_validate or headless or govcloud:
-            # Skip main-template validation when headless/govcloud — the base
-            # template still contains resources (UI/CloudFront) that don't
-            # validate in the target region; we validate the transformed
-            # template instead after generating it.
+        gov_region = str(region or "").startswith("us-gov-")
+        if no_validate or govcloud or (headless and gov_region):
+            # Skip main-template validation for the GovCloud variant, and for a
+            # headless build into a GovCloud Region: the base template still
+            # contains resources (UI/CloudFront) that don't validate there; the
+            # transformed template is validated instead after generating it. A
+            # headless build for a commercial Region (every release Region builds
+            # with --headless) validates the standard main template as a standard
+            # build does, because that template is published too.
             publish_args.append("--no-validate")
         if clean_build:
             publish_args.append("--clean-build")
@@ -565,46 +570,55 @@ class PublishOperation:
                     ),
                     update_govcloud_config=is_govcloud,
                 )
-                if headless_result.success and headless_result.output_path:
-                    headless_template_path = headless_result.output_path
-                    _refuse_a_non_ascii_template(headless_template_path)
+                if not (headless_result.success and headless_result.output_path):
+                    # Reported as the transform's failure, as the GovCloud one is:
+                    # otherwise the Terraform step below would report only that
+                    # the headless template "was not published".
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=(
+                            "Headless template transformation failed: "
+                            f"{headless_result.error or 'no output was written'}"
+                        ),
+                    )
+                headless_template_path = headless_result.output_path
+                _refuse_a_non_ascii_template(headless_template_path)
 
-                    # Upload headless template to S3
-                    s3_client = _artifacts_s3_client(
-                        region, bucket_full, expected_owner
-                    )
-                    s3_key = f"{prefix}/idp-headless.yaml"
-                    s3_client.upload_file(
-                        headless_template_path,
-                        bucket_full,
-                        s3_key,
-                        ExtraArgs={"ContentType": "text/yaml"},
-                    )
-                    headless_template_url = (
-                        f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
-                    )
+                # Upload headless template to S3
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
+                s3_key = f"{prefix}/idp-headless.yaml"
+                s3_client.upload_file(
+                    headless_template_path,
+                    bucket_full,
+                    s3_key,
+                    ExtraArgs={"ContentType": "text/yaml"},
+                )
+                headless_template_url = (
+                    f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
+                )
 
-                    # Validate headless template via CloudFormation API
-                    if not no_validate:
-                        try:
-                            cf_client = boto3.client(
-                                "cloudformation", region_name=region
-                            )
-                            cf_client.validate_template(
-                                TemplateURL=headless_template_url
-                            )
-                        except Exception as e:
-                            return PublishResult(
-                                success=False,
-                                template_path=template_path,
-                                template_url=template_url,
-                                headless_template_path=headless_template_path,
-                                headless_template_url=headless_template_url,
-                                bucket=bucket_full,
-                                prefix=prefix,
-                                version=version,
-                                error=f"Headless template validation failed: {e}",
-                            )
+                # Validate headless template via CloudFormation API
+                if not no_validate:
+                    try:
+                        cf_client = boto3.client("cloudformation", region_name=region)
+                        cf_client.validate_template(TemplateURL=headless_template_url)
+                    except Exception as e:
+                        return PublishResult(
+                            success=False,
+                            template_path=template_path,
+                            template_url=template_url,
+                            headless_template_path=headless_template_path,
+                            headless_template_url=headless_template_url,
+                            bucket=bucket_full,
+                            prefix=prefix,
+                            version=version,
+                            error=f"Headless template validation failed: {e}",
+                        )
 
             terraform_info: dict = {}
             terraform_variants: dict = {}
@@ -624,7 +638,10 @@ class PublishOperation:
                 for variant in wanted:
                     label = f"{variant} " if variant else ""
                     try:
-                        if variant and not produced[variant]:
+                        # Defensive: both transforms now fail the build before
+                        # this point, so this cannot be reached today. It stays so
+                        # a variant template this run did not upload is never read.
+                        if variant and not produced[variant]:  # pragma: no cover
                             raise IDPStackError(
                                 f"the {variant} template was not published"
                             )
@@ -653,6 +670,31 @@ class PublishOperation:
                         terraform_variants[variant] = info
                     else:
                         terraform_info = info
+                # Each bundled extension's module, beside its template, so a
+                # Terraform host can install it (the web UI and the extension
+                # Terraform runner read <prefix>/extensions/<id>/terraform/).
+                try:
+                    self.publish_bundled_extension_modules(
+                        source_dir=source_dir,
+                        bucket=bucket_full,
+                        region=region,
+                        public=public,
+                        published=getattr(
+                            publisher, "published_extension_templates", []
+                        ),
+                    )
+                except (IDPConfigurationError, IDPStackError) as e:
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        headless_template_url=headless_template_url,
+                        govcloud_template_url=govcloud_template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=f"Terraform extension module publish failed: {e}",
+                    )
 
             return PublishResult(
                 success=True,
@@ -762,6 +804,8 @@ class PublishOperation:
         log=None,
         progress=None,
         engine=None,
+        platform_checkout: Optional[str] = None,
+        extension_root: Optional[str] = None,
     ):
         """The image build of one extension template, as ``idp-cli publish`` does it.
 
@@ -779,8 +823,10 @@ class PublishOperation:
         extension's UI build uses the same mirrors.
 
         Args:
-            project_dir: The extension project (holding ``feature.yaml``), inside a
-                checkout of the accelerator when the template names images.
+            project_dir: The extension project (holding ``feature.yaml``). Inside a
+                checkout of the accelerator, its template's image sources are named
+                relative to the checkout's root; outside one, relative to the
+                project directory.
             template_path: The extension's source template.
             mirror_flags: ``{setting: value}`` for the mirror settings of
                 ``idp-cli publish`` (``python_index_url``, ``registry_mirrors``, ...);
@@ -791,6 +837,12 @@ class PublishOperation:
             log: Called with each progress line.
             progress: Called with each line of a remote arm64 build's log.
             engine: Replaces the image engine (tests only).
+            platform_checkout: The accelerator checkout to build with
+                (``--platform-checkout``). Default: ``IDP_PLATFORM_CHECKOUT``, then
+                the nearest checkout at or above ``project_dir``.
+            extension_root: What ``${IDP_EXTENSION_ROOT}`` names for a project
+                outside the checkout (``--extension-root``). Default:
+                ``IDP_EXTENSION_ROOT``, then the git top level of the project.
 
         Raises:
             IDPValidationError: The extension's images cannot be published: see
@@ -804,6 +856,8 @@ class PublishOperation:
             mirror_flags=dict(mirror_flags or {}),
             remote_arm64_builder=remote_arm64_builder,
             jobs=jobs,
+            platform_checkout=platform_checkout,
+            extension_root=extension_root,
         )
         content = ext.template_content(Path(template_path).read_text(encoding="utf-8"))
         if not ext.declares_images(content):
@@ -954,6 +1008,77 @@ class PublishOperation:
             )
         except Exception as e:
             raise IDPStackError(f"Terraform module upload failed: {e}") from e
+
+    def publish_bundled_extension_modules(
+        self,
+        *,
+        source_dir: str,
+        bucket: str,
+        region: str,
+        public: bool,
+        published: List[Dict[str, Any]],
+    ) -> List[Dict[str, str]]:
+        """Translate each bundled extension's published template to a module and
+        upload it beside the template, as ``idp-feature-cli publish --terraform``
+        does for one extension.
+
+        ``published`` is what this run uploaded (the publisher's
+        ``published_extension_templates``): each template is read back from the
+        bucket, so the module is translated from exactly the bytes published. An
+        extension that declares ``workflowServiceRoles`` gets one too: a Terraform
+        host checks its registration's roles by their generated names instead of by
+        a stack (register_feature's ``_terraform_role_check``).
+
+        Returns one ``{"featureId", "moduleUrl", "sha256"}`` per module uploaded.
+        """
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core.s3_security import default_bucket_owner
+
+        source_dir = os.path.abspath(source_dir)
+        published = [e for e in (published or []) if isinstance(e, dict)]
+        if not published:
+            return []
+        s3 = _artifacts_s3_client(region, bucket, default_bucket_owner(bucket, region))
+        modules: List[Dict[str, str]] = []
+        for entry in published:
+            feature_id = entry["featureId"]
+            work = (
+                Path(source_dir) / ".aws-sam" / "terraform" / "extensions" / feature_id
+            )
+            work.mkdir(parents=True, exist_ok=True)
+            template = work / "template.yaml"
+            try:
+                s3.download_file(bucket, entry["templateKey"], str(template))
+            except Exception as e:
+                raise IDPStackError(
+                    f"cannot read the published template "
+                    f"s3://{bucket}/{entry['templateKey']}: {e}"
+                ) from e
+            try:
+                module_dir = ext.translate_template(
+                    Path(source_dir), template, work / "module"
+                )
+                uploaded = ext.upload_module(
+                    s3,
+                    module_dir=module_dir,
+                    bucket=bucket,
+                    region=region,
+                    extension_base=entry["extensionBase"],
+                    feature_id=feature_id,
+                    version=entry["version"],
+                    make_public=public,
+                )
+            except ext.ExtensionTerraformError as e:
+                raise IDPStackError(f"{feature_id}: {e}") from e
+            print(f"  Terraform module of {feature_id}: {uploaded.module_url}")
+            modules.append(
+                {
+                    "featureId": feature_id,
+                    "moduleUrl": uploaded.module_url,
+                    "sha256": uploaded.sha256,
+                }
+            )
+        return modules
 
     def transform_template_headless(
         self,

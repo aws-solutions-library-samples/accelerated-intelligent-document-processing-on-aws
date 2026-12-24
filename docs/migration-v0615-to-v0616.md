@@ -49,6 +49,49 @@ Check each of these that applies to you:
 | query the reporting database | [Reporting](#reporting) |
 | document or script the configuration page | [Names in the web UI](#names-in-the-web-ui) |
 | delete documents, filter by status, use prefix mappings, deploy in an EU Region, deploy with Terraform, or write hooks or extensions | [Other behaviour changes in this release](#other-behaviour-changes-in-this-release) |
+| update a stack that is on v0.6.14 or earlier | [Updating from v0.6.13 or earlier](#updating-from-v0613-or-earlier) |
+
+## Updating from v0.6.13 or earlier
+
+v0.6.14 added the `TypeDateIndexV2` global secondary index to the stack's
+`TrackingTable`, and v0.6.16 adds no other, so an update from v0.6.13 or earlier to
+v0.6.16 creates one index and can be done in one step. DynamoDB allows one index
+creation or deletion per table update, and v0.6.17 adds a second index
+(`AttributeLookupIndex`), which is why v0.6.16 is the release to stop at on the way from
+v0.6.13 or earlier to v0.6.17, v0.6.18 or v0.7.0
+([From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates)).
+
+Before the next update, wait until the table and every index are `ACTIVE`.
+CloudFormation reports the update complete before DynamoDB has finished building the
+new index from the table's existing items, which takes longer on a larger table, and
+DynamoDB does not create a second index on a table while one is still being created:
+
+```bash
+aws cloudformation describe-stack-resource --stack-name <StackName> \
+  --logical-resource-id TrackingTable \
+  --query StackResourceDetail.PhysicalResourceId --output text
+aws dynamodb describe-table --table-name <TrackingTableName> \
+  --query 'Table.GlobalSecondaryIndexes[].[IndexName,IndexStatus]' --output table
+```
+
+An update from v0.6.14 or earlier to v0.6.16 also modifies the pattern stack's
+image repository, because v0.6.15 changed its lifecycle rule. If the pattern functions
+fail after this or any other v0.6 update with `Lambda does not have permission to
+access the provided code artifact`, or the rollback fails that way, see
+[Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
+
+⚠️ **A stack upgrading from before v0.6.15 is exposed to losing its previous images on
+rollback.** v0.6.14 and earlier keep 15 images in the pattern stack's repository, and
+every release pushes 15. During this update the rule keeps 30, so both releases' images
+stay. If the update rolls back, the rollback writes the 15-image rule back. The 15 most
+recently pushed images are then this release's, so the images the rolled-back
+functions point to can expire. If the rollback does not rebuild them, it then fails with
+the same `Lambda does not have permission to access the provided code artifact` error.
+Before you start the update, note the most recent build of the project
+`<PatternStackName>-docker-build` and its `IMAGE_VERSION`, so you can rebuild the images
+if you need to. The recovery is in
+[The previous release's images have expired](./troubleshooting.md#the-previous-releases-images-have-expired).
+v0.7.0 keeps the previous release's images through an update and its rollback.
 
 ## What stays the same
 
@@ -551,6 +594,9 @@ and starts a run of every step, in which each step detects work that exists, as
 in v0.6.15.
 
 ## Rollback
+
+A rollback to v0.6.14 or earlier can lose the previous release's images; see
+[Updating from v0.6.13 or earlier](#updating-from-v0613-or-earlier).
 
 Rolling the stack back to v0.6.15 is possible, with these effects:
 

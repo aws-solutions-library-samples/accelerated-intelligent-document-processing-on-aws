@@ -27,6 +27,48 @@ class StackDeploymentResult(BaseModel):
         default=None,
         description="UTC timestamp when deployment was initiated (for filtering stale events)",
     )
+    host_value_lines: List[str] = Field(
+        default_factory=list,
+        description="The host-value pre-flight's report (deploy_terraform only)",
+    )
+    extension_reapply: Optional[List[Any]] = Field(
+        default=None,
+        description=(
+            "One ReapplyResult per extension applied again after the update because "
+            "a host value it reads changed (deploy_terraform only); None when the "
+            "re-apply did not run"
+        ),
+    )
+    extension_reapply_error: Optional[str] = Field(
+        default=None,
+        description=(
+            "Why the re-apply of the extensions could not run after the update "
+            "(deploy_terraform only); the update itself succeeded"
+        ),
+    )
+    notes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "What the deploy did besides the plan and apply: a state moved into S3, "
+            "a dependency rewrite a cycle needed, inline policies created again "
+            "(deploy_terraform only)"
+        ),
+    )
+    plan_summary: Optional[Dict[str, int]] = Field(
+        default=None,
+        description=(
+            "Counts of the plan's changes by kind (create, update, delete, replace, "
+            "import, forget); set by a plan-only deploy_terraform"
+        ),
+    )
+    plan_file: Optional[str] = Field(
+        default=None,
+        description="The plan as text, written by a plan-only deploy_terraform",
+    )
+    planned_operation: Optional[str] = Field(
+        default=None,
+        description="CREATE or UPDATE: what a plan-only deploy_terraform planned",
+    )
 
 
 class StackDeletionResult(BaseModel):
@@ -210,6 +252,14 @@ class StackResources(BaseModel):
         alias="HITLTable",
         default=None,
         description="DynamoDB review queues table (empty on a headless stack)",
+    )
+    section_vector_index: Optional[str] = Field(
+        alias="SectionVectorIndex",
+        default=None,
+        description=(
+            "S3 Vectors index of stored section embeddings (empty unless the "
+            "stack was deployed with SectionVectorSearch enabled)"
+        ),
     )
 
     model_config = ConfigDict(populate_by_name=True)

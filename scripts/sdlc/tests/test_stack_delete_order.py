@@ -25,6 +25,7 @@ No test reaches AWS: the Stubber client has fake credentials and a fixed region,
 and every other client is replaced.
 """
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import boto3
@@ -352,6 +353,82 @@ def test_a_stack_already_gone_still_has_its_iam_stack_deleted(cbd, account):
     assert acct.iam_stack is None
 
 
+def test_a_callers_own_resources_go_after_the_stack_and_before_its_iam_stack(
+    cbd, account
+):
+    """The ECR repository probe's repository is removed with a role the -iam
+    stack holds, and the stack's functions name it, so it goes in between."""
+    acct = account(_Account(steps=2))
+
+    def _remove():
+        acct.events.append(f"remove own (main {acct.main}, iam {acct.iam_stack})")
+        return []
+
+    findings = cbd.cleanup_stack({"stack_name": STACK}, before_iam_cleanup=_remove)
+
+    assert findings == [] and findings.stack_deleted is True
+    own = acct.events.index("remove own (main None, iam CREATE_COMPLETE)")
+    assert own < acct.events.index("delete -iam (main None)")
+
+
+def test_what_the_callers_removal_reports_is_a_finding(cbd, account):
+    acct = account(_Account())
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK}, before_iam_cleanup=lambda: ["repository r still exists"]
+    )
+
+    assert findings == ["repository r still exists"]
+    assert findings.stack_deleted is True and acct.iam_stack is None
+
+
+def test_a_removal_that_raises_is_a_finding_and_the_iam_stack_still_goes(cbd, account):
+    acct = account(_Account())
+
+    def _raise():
+        raise RuntimeError("ExpiredToken")
+
+    findings = cbd.cleanup_stack({"stack_name": STACK}, before_iam_cleanup=_raise)
+
+    assert findings == ["the probe's own resources were not removed: ExpiredToken"]
+    assert acct.iam_stack is None
+
+
+def test_a_stack_left_standing_keeps_the_callers_resources_and_says_so(cbd, account):
+    acct = account(_Account(fails=True))
+    called = []
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK}, before_iam_cleanup=lambda: called.append(1) or []
+    )
+
+    assert called == []
+    assert findings.stack_deleted is False
+    assert findings[1] == (
+        "the probe's own resources were kept with the stack it left standing"
+    )
+    assert acct.iam_stack == "CREATE_COMPLETE"
+
+
+def test_cleanup_iam_false_leaves_the_iam_stack_to_its_caller(cbd, account):
+    """The CloudFormation-upgrade driver deletes its stack here while the pre-stack
+    belongs to run_cfn_upgrade, which deletes it after the driver."""
+    acct = account(_Account())
+    called = []
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK},
+        cleanup_iam=False,
+        before_iam_cleanup=lambda: called.append(acct.main) or [],
+    )
+
+    assert findings == [] and findings.stack_deleted is True
+    assert acct.main is None
+    assert acct.iam_stack == "CREATE_COMPLETE"
+    assert not any(e.startswith("delete -iam") for e in acct.events)
+    assert called == [None]
+
+
 def test_a_failed_main_delete_fails_the_runs_teardown_verdict(cbd, account):
     account(_Account(fails=True))
 
@@ -566,10 +643,11 @@ def test_a_client_that_cannot_be_built_is_not_a_deleted_stack(
 # --------------------------------------------------------------------------- #
 # A delete that failed only on roles already deleted is retried once
 #
-# Unlike the Stubber tests above, these fakes are hand-built event dicts carrying
-# only the fields the walk reads (StackName, LogicalResourceId, ResourceType,
-# ResourceStatus, PhysicalResourceId), with nested stacks read by ARN as
-# CloudFormation names them; they are not checked against the API model.
+# These fakes are hand-built event pages, with nested stacks read by ARN as
+# CloudFormation names them. Each event carries every field DescribeStackEvents
+# requires, and `test_the_hand_built_event_pages_match_the_api_model` hands every
+# page the fakes below produce to botocore's Stubber, which validates a response
+# against the API model, so a shape the real API cannot return fails there.
 # --------------------------------------------------------------------------- #
 
 NESTED_ARN = (
@@ -586,6 +664,9 @@ DENIED = (
 
 def _event(stack, logical, kind, status, physical=""):
     return {
+        "StackId": f"arn:aws:cloudformation:us-east-1:123456789012:stack/{stack}/1",
+        "EventId": f"{logical}-{status}",
+        "Timestamp": datetime(2026, 12, 21, tzinfo=timezone.utc),
         "StackName": stack,
         "LogicalResourceId": logical,
         "ResourceType": kind,
@@ -865,3 +946,50 @@ def test_nesting_deeper_than_the_walk_follows_is_not_retryable(ts):
         ts.deleted_roles_behind_delete_failure(_DeepEvents(within + 1), _Iam(), STACK)
         is None
     )
+
+
+def test_a_nested_stack_failure_its_own_events_do_not_explain_is_not_retryable(ts):
+    """A nested stack can end DELETE_FAILED with no failed resource in its own
+    events. It is recorded as itself, so a deleted role failing beside it does not
+    make the delete look retryable (#2788)."""
+    parent_role = _event(
+        STACK, "AdminRole", "AWS::IAM::Role", "DELETE_FAILED", f"{STACK}-AdminRole"
+    )
+    events = _Events([], earlier_parent_failure=None)
+    events.pages[STACK].insert(1, parent_role)
+
+    assert ts.deleted_roles_behind_delete_failure(events, _Iam(), STACK) is None
+
+
+def _every_fake_event_page():
+    pages = []
+    for fake in (
+        _Events([_role_failed()]),
+        _Events(
+            [],
+            earlier_parent_failure=_event(
+                STACK, "Bucket", "AWS::S3::Bucket", "DELETE_FAILED", "b"
+            ),
+        ),
+    ):
+        pages += [{"StackEvents": events} for events in fake.pages.values()]
+    deep = _DeepEvents(2)
+    pages.append(deep.describe_stack_events(STACK))
+    for level in (1, 2):
+        pages.append(
+            deep.describe_stack_events(
+                f"arn:aws:cloudformation:us-east-1:123456789012:stack/n/{level}"
+            )
+        )
+    return pages
+
+
+def test_the_hand_built_event_pages_match_the_api_model():
+    """Stubber.add_response validates each page against DescribeStackEvents'
+    output shape and raises on a field the model lacks or a required one missing."""
+    cf = _cfn_client()
+    stub = Stubber(cf)
+    pages = _every_fake_event_page()
+    for page in pages:
+        stub.add_response("describe_stack_events", page)
+    assert len(pages) >= 6

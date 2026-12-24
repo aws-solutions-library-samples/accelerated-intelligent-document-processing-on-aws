@@ -259,6 +259,62 @@ downloaded from an EU stack.
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
 
+### How idp-cli finds a deployment
+
+`--stack-name` names a deployment, whether CloudFormation or Terraform deployed it.
+The commands that work on documents (`process`, `status`, `download-results`,
+`stop-workflows` and `load-test` among them, and every SDK call that goes through
+`IDPClient.stack.get_resources`) find the deployment's buckets, queue, tables, state machine and lookup function in
+one of two places, and use exactly one of them for each command:
+
+1. **Parameter Store**, under `/idp/<stack-name>/`. A deployment of 0.7.1 or later
+   with the Feature Platform enabled (the default) publishes every value these
+   commands need there, from its CloudFormation template and its Terraform module
+   alike, and says so by publishing `/idp/<stack-name>/ContractVersion` `1` and
+   `ContractRevision` `2` or later. The read needs `ssm:GetParameters` on
+   `arn:<partition>:ssm:<region>:<account>:parameter/idp/<stack-name>/*` and no
+   CloudFormation permission, so it works for a Terraform deployment without its
+   label stack (`--terraform-no-label`) and for a caller denied
+   `cloudformation:DescribeStacks`.
+2. **CloudFormation**, the stack's outputs (`cloudformation:DescribeStacks`) and
+   resources (`cloudformation:ListStackResources`), for every other deployment: one
+   deployed before 0.7.1, one with `EnableFeaturePlatform=false`, a
+   `--headless` one (which has no Feature Platform), and any whose values cannot be
+   read or are incomplete. This is how every deployment was found before, so a
+   deployment of an earlier release keeps working with this `idp-cli` as it did.
+
+The values are never mixed: if a deployment publishes revision 2 but one of the
+values is missing, or the read is refused, the command uses CloudFormation for all
+of them, and logs a warning naming what was missing. Each command logs which
+source it used (`Resolved <stack-name> through its Parameter Store contract`, or
+`through CloudFormation`).
+
+Before a command runs it also checks the stack's status when it may read it (an
+operation does not run against a stack in `ROLLBACK_COMPLETE`, for example). When
+`DescribeStacks` is denied, or there is no stack of that name (a Terraform
+deployment without a label), the published values are what say the deployment
+exists.
+
+The commands that find a table, a function, a stack parameter or an API resolver
+output by its name in the stack tree read the same contract first, and fall back to
+CloudFormation the same way, whole, per lookup: the `config-*` commands and
+`attributes` (the configuration table and bucket, which every release from 0.7.0
+publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
+`process --test-set` and Test Studio's `test-*` commands (the test runner and
+resolver functions), `reprocess` and the review queue commands, `chat` (its
+tables and the reporting database), and the tenancy commands (the tables, buckets,
+user pool and web API, and the stack parameters `TenantIsolationMode`,
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+contract also says Terraform deployed it, so the stack-status check above is
+skipped there: a label stack's status says nothing about the deployment.
+
+Some commands still need `cloudformation:` access on any deployment, because what
+they do is CloudFormation work or reads values no contract carries: `deploy`,
+`delete` and `upgrade`, which work on the stack itself; `tenancy deploy-policies`,
+which deploys the access points as a CloudFormation stack of their own; and the MCP
+commands, which read a function in the stack by logical id that the contract does
+not publish.
+
 ### Machine-readable output
 
 Every payload the CLI writes to stdout for a program to read is written verbatim:
@@ -418,7 +474,9 @@ idp-cli deploy [OPTIONS]
 - `--terraform-bin`: `terraform` or `tofu` (used with `--terraform`)
 - `--terraform-assume-role-arn`: IAM role both Terraform providers assume (used with `--terraform`; refused without it)
 - `--terraform-allow-replace-stateful`: Apply a plan that deletes or replaces a resource holding data or one CloudFormation would retain, losing that data; without it such a plan is refused and nothing is applied (used with `--terraform`; `--terraform-allow-replace-retained` is the earlier name)
-- `--terraform-state`: `local` (default) keeps the Terraform state in `terraform.tfstate` in `--terraform-dir`; `s3` keeps it in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>` that the CLI creates if missing (and never deletes), locked with the DynamoDB table `idp-tf-lock-<stack-name>`. A directory that already holds a local state is refused with `s3`; moving it is not supported yet. Used with `--terraform`; refused without it. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)
+- `--terraform-state`: `s3` keeps the Terraform state in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>` that the CLI creates if missing (and never deletes), locked with the DynamoDB table `idp-tf-lock-<stack-name>`; on a directory that holds a local `terraform.tfstate` it first moves that state into the bucket (`terraform init -migrate-state`), refusing if the bucket already holds a state for the name. `local` keeps it in `terraform.tfstate` in `--terraform-dir`. Without the option a new directory gets `s3` and a directory a deploy already used keeps its backend, so an existing local-state deployment stays local until deployed once with `--terraform-state s3`. Used with `--terraform`; refused without it. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)
+- `--terraform-plan-only`: plan and check the deploy, write the plan as text to `idp-cli-plan.txt` in `--terraform-dir`, print its counts and stop; nothing is applied, the state is put back as it was, and no AWS resource is created, so a directory whose S3 state bucket or lock table does not exist yet is refused. `idp-cli-plan.txt` stays in the directory until you delete it and names the resources the plan touches and their attribute values; delete it once you have read it. Used with `--terraform`. See [Checking an upgrade before it runs](./terraform.md#checking-an-upgrade-before-it-runs)
+- `--allow-stale-extensions`: Update even when an installed extension that reads a host value the update changes cannot be applied again afterwards; the extensions and values left stale are printed. Without it such an update is refused and nothing is changed. See [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value)
 
 **Note:** `--from-code`, `--template-url`, and `--template-file` are mutually exclusive. Use `--from-code` for development/testing from local source, `--template-url` for production deployments from a pre-published template, and `--template-file` to deploy a locally-built template.
 
@@ -581,7 +639,7 @@ idp-cli deploy \
 
 #### Updating an existing stack
 
-`deploy` on a stack that exists first runs the upgrade pre-flight that [`upgrade check`](#upgrade) prints, against the template it is about to deploy, and submits nothing when the pre-flight refuses: a stack in a state an update cannot start from, a deployed release older than 0.5.16, a table whose live indexes differ from the new template's by more than one (a stack on 0.6.13 or earlier, which must update to 0.6.16 first), another stack importing an export the new template changes, a function still carrying the upgrade shim, or a previous-release function that cannot carry it. A pre-flight that cannot run (no permission, a template it cannot read) is printed as a warning and the update goes ahead, because the template checks the export and image repository conditions at its first step; it does not check the index count, so without `dynamodb:DescribeTable` an update from 0.6.13 or earlier is not refused in advance and fails at `TrackingTable`. After an upgrade that replaced the previous release's zip functions, with `--wait`, it reports whether any function still carries the shim. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
+`deploy` on a stack that exists first runs the upgrade pre-flight that [`upgrade check`](#upgrade) prints, against the template it is about to deploy, and submits nothing when the pre-flight refuses: a stack in a state an update cannot start from, a deployed release older than 0.5.16, a table whose live indexes differ from the new template's by more than one (a stack on 0.6.13 or earlier, which must update to 0.6.16 first), another stack importing an export the new template changes, a function still carrying the upgrade shim, or a previous-release function that cannot carry it. A pre-flight that cannot run (no permission, a template it cannot read) is printed as a warning and the update goes ahead, because the template checks the export and image repository conditions at its first step; it does not check the index count, so without `dynamodb:DescribeTable` an update from 0.6.13 or earlier is not refused in advance and fails at `TrackingTable`. After an upgrade that replaced the previous release's zip functions, with `--wait`, it reports whether any function still carries the shim. On a stack with installed extensions it also runs the host-value pre-flight of `upgrade check`, refuses the update when an extension reading a value the update changes cannot be applied again afterwards (including when `--wait` is not given, since it then cannot re-apply anything), and with `--wait` applies each affected extension again after the update and reports each result. `--allow-stale-extensions` updates anyway and prints which extensions and values stay stale. `deploy --terraform` does the same from its saved plan. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
 
 #### Terraform deployments
 
@@ -710,7 +768,53 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
-- A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
+- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`, or run again on a delete in progress). See [The Knowledge Base roles](#the-knowledge-base-roles)
+
+**Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
+stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
+stops every running crawler in the stack and its nested stacks and waits up to ten
+minutes for each one to be `READY`; `delete --terraform` does the same for the crawlers
+in the Terraform state before `terraform destroy`, which cannot delete a running crawler
+either. This needs `glue:GetCrawler` and `glue:StopCrawler` on the deployment's
+crawlers. A crawler whose first state read is throttled or hits a service error is read
+again within those ten minutes; any other refusal is reported at once. If a crawler
+cannot be stopped, or is not `READY` in time, the CLI logs a warning and still attempts
+the delete.
+
+**Textract Insights projects and blueprints:** a configuration profile in Blueprint
+mode with `blueprint_service: textract-insights` gets an Amazon Textract Insights
+project from the blueprint sync, named `<stack>-<version>`, and one blueprint per
+document class, none of which is a CloudFormation resource. When `delete` waits for
+the delete (`--wait`, which `--force-delete-all` implies), it deletes them once the
+stack is `DELETE_COMPLETE`: every project the stack's configuration table records
+as created by the stack, and then each blueprint those projects pinned, its versions
+first. A blueprint is deleted only if its name starts with `<stack>-` and no other
+project in the account still pins it, and nothing is deleted when the stack delete
+fails. This needs `dynamodb:Scan` on the configuration table (read before the delete)
+and `textract:GetProject`, `textract:DeleteProject`, `textract:ListProjects`,
+`textract:GetBlueprint` and `textract:DeleteBlueprint`. Without `--wait` they are left
+in place and named in a warning, because they can be deleted safely only once the
+stack is gone. What it cannot do is logged as a warning; the stack
+delete itself is not affected.
+
+**Knowledge base ingestion:** Amazon Bedrock refuses to delete a knowledge base data
+source while an ingestion job runs on it, and the stack's schedule starts one every 30
+minutes. Before it deletes the stack, `delete` (and `delete --terraform`, before it
+empties any bucket) disables each EventBridge Scheduler schedule in the deployment that
+starts an ingestion job, stops every running job on the deployment's data sources, and
+waits up to 15 minutes until none runs, listing the jobs again on every poll so that a
+job started during the wait is stopped too. This needs `scheduler:GetSchedule` and
+`scheduler:UpdateSchedule` on those schedules (with `iam:PassRole` on the role each
+one runs as), and `bedrock:ListIngestionJobs` and `bedrock:StopIngestionJob` on the
+knowledge base. A disabled schedule stays disabled
+until the delete removes it; if the delete fails and you keep the deployment, turn
+ingestion back on with `aws scheduler update-schedule` and `--state ENABLED` (it takes
+the schedule's other settings again, as `aws scheduler get-schedule` prints them).
+If a schedule or a job cannot be read or stopped, or a job
+is still running at the end of the wait, the CLI logs a warning and still attempts the
+delete. The stack itself also removes each schedule before its custom resource stops the
+running jobs, so a schedule cannot start a job between that stop and the data source's
+delete.
 
 **Force Delete All Behavior:**
 
@@ -970,18 +1074,36 @@ buckets with its encryption intact. Once you no longer need any of the retained 
    aws kms schedule-key-deletion --key-id <key-id> --pending-window-in-days 7
    ```
 
-#### The retained Knowledge Base roles
+#### The Knowledge Base roles
 
 A stack deployed with a Knowledge Base (`DocumentKnowledgeBase` left at
-`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) keeps two IAM roles when it is
-deleted: `StartIngestionJobFunctionRole`, the role of the function that starts the
-Knowledge Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge
-Scheduler uses to start them on a schedule. Both are `DeletionPolicy: Retain` in
-`nested/bedrockkb/template.yaml`, so that deleting the stack does not need the
-deploying principal to hold `iam:DeleteRole`. Nothing uses either role once the stack
-is gone, and they cost nothing, but each deleted stack leaves one pair, and they count
-against the account's IAM role quota. `delete` does not remove them, with or without
-`--force-delete-all`, and a Terraform delete keeps them too and lists them.
+`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) has two IAM roles with
+`DeletionPolicy: Retain` in `nested/bedrockkb/template.yaml`:
+`StartIngestionJobFunctionRole`, the role of the function that starts the Knowledge
+Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge Scheduler
+uses to start them on a schedule. They are retained so that an update that removes
+the Knowledge Base does not fail for a deploying principal that may not call
+`iam:DeleteRole`, which also makes CloudFormation skip them when the whole stack is
+deleted. Nothing uses either role once the stack is gone.
+
+`delete` removes them once the stack is deleted, when it sees the delete finish:
+with `--wait` or `--force-delete-all`, or when it is run again on a delete already in
+progress, which it then watches to the end (`delete` without `--wait` suggests
+`delete --wait` for that). It finds them in the deleted stack's own `DOCUMENTKB` nested
+stack, by logical id and the `DELETE_SKIPPED` status CloudFormation records, never by
+name, and deletes their policies and then the roles. The caller needs
+`iam:DeleteRole`, `iam:DeleteRolePolicy` and `iam:DetachRolePolicy` on them; when it
+is refused, the stack is still deleted and the command logs the role it could not
+delete. `delete --terraform` destroys them with the rest of the deployment: the
+Terraform module does not count them as retained.
+
+A stack deleted with an earlier release of `idp-cli`, by a `delete` nobody waited
+for, from the CloudFormation console, or by a principal refused the role deletion
+leaves the pair behind, and each
+pair counts against the account's IAM role quota. A Terraform deployment applied from
+an earlier module keeps them too until the deployment is updated to this release's
+module, because `delete --terraform` reads which resources to keep from the module in
+the directory.
 
 To remove a deleted stack's pair:
 
@@ -1037,13 +1159,13 @@ idp-cli deploy --terraform --from-code . --stack-name my-idp \
 
 With `--from-code`, `deploy --terraform` first builds and publishes the templates and the Terraform module from that checkout (as `publish --source-dir <dir> --terraform` does, honouring `--bucket-basename`, `--prefix`, `--public`, `--build-max-workers`, `--clean-build` and `--no-validate-template`), then deploys that module. With `--headless` or `--govcloud` it builds and deploys that variant's module. It cannot be combined with `--terraform-module-url`.
 
-`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it; for a new deployment given `--terraform-no-label`, and for a directory whose label is already off, that is not checked, because checking it is a CloudFormation call), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then cannot address the deployment by `--stack-name`, and a later deploy from the directory keeps the label off unless given `--terraform-label`. Once the label is off (a new deployment given this flag, or a directory whose `main.tf` already records it off), `deploy --terraform` itself makes no CloudFormation call: it reads no label, keeps the parameters of an earlier deploy from the directory's `idp-cli-parameters.json`, and prints no outputs. Turning off an existing label reads it once more before the apply; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
+`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it; for a new deployment given `--terraform-no-label`, and for a directory whose label is already off, that is not checked, because checking it is a CloudFormation call), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then address the deployment by `--stack-name` through its Parameter Store values only, so the commands listed under [How idp-cli finds a deployment](#how-idp-cli-finds-a-deployment) work and those that still read CloudFormation do not, and a later deploy from the directory keeps the label off unless given `--terraform-label`. Once the label is off (a new deployment given this flag, or a directory whose `main.tf` already records it off), `deploy --terraform` itself makes no CloudFormation call: it reads no label, keeps the parameters of an earlier deploy from the directory's `idp-cli-parameters.json`, and prints no outputs. Turning off an existing label reads it once more before the apply; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--terraform-plan-only` (plan, check, write `idp-cli-plan.txt` and stop), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
 
 When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. Terraform runs the copy idp-cli checked: the zip is extracted into `.idp-module/` in the deployment directory and `main.tf` names that local path as the module `source`, so `terraform init` makes no module download (it can still download providers). Keep `.idp-module/` with the directory: `delete --terraform` needs it. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
 
-The command writes `main.tf` (the aws provider in the region, plus the awscc provider for a module published before the module stopped using it, and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module changed since the last deploy from that directory, compared by the sha256 of its zip because `main.tf` always names `./.idp-module`, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one: those roles are missing an inline policy until the next apply, so run the same command again, then `terraform plan` in the directory to confirm nothing is left to create (that second deploy does not repeat the check). When an update cannot read which module the directory was on (neither `.terraform/` nor `.idp-module/` there), it warns that the check did not run instead, which matters only if the deployment was ever on a module before 0.6.16. It never applies that second plan itself, and a follow-up plan that fails is a warning, not an error. Output streams to stderr. State is local in that directory by default. With `--terraform-state s3` it is kept in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory that already holds a local state is refused. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is read with your AWS credentials first, so a private bucket works; if S3 refuses that read (`AccessDenied` or 403) the object is read again unsigned, so a public module deploys even when your identity policy grants no `s3:GetObject` on its bucket, and if both fail the error names both attempts.
+The command writes `main.tf` (the aws provider in the region, plus the awscc provider for a module published before the module stopped using it, and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module changed since the last deploy from that directory, compared by the sha256 of its zip because `main.tf` always names `./.idp-module`, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. When a plan is refused with `Error: Cycle` on an update, it rewrites the dependencies the state recorded (first those on resources the module no longer declares, then, if the plan still cycles, every one of the resources it declares, which a state written by 0.6.15 or 0.6.16 needs) and plans again, printing each rewrite. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan only creates `aws_iam_role_policy` resources (an inline policy the upgrade's apply removed), applies it and plans again to confirm; a plan that changes anything else is not applied, and it warns, naming each policy, so run the same command again, then `terraform plan` in the directory to confirm nothing is left to create (that second deploy does not repeat the check). When an update cannot read which module the directory was on (neither `.terraform/` nor `.idp-module/` there), it warns that the check did not run instead, which matters only if the deployment was ever on a module before 0.6.16. A follow-up plan that fails is a warning, not an error. Output streams to stderr. A new directory keeps its state in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory an earlier deploy used keeps the backend it has, a local state included, until a deploy with `--terraform-state s3` moves it. A first deploy, one that finds no state, of a name whose label stack exists is refused before anything is planned. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is read with your AWS credentials first, so a private bucket works; if S3 refuses that read (`AccessDenied` or 403) the object is read again unsigned, so a public module deploys even when your identity policy grants no `s3:GetObject` on its bucket, and if both fail the error names both attempts.
 
-`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
+`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve` (which, for a deployment whose functions are in a VPC, waits 25 minutes before deleting their roles; see [Deleting a deployment whose functions are in a VPC](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)), and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
 
 Plain `deploy` and `delete` (without `--terraform`) refuse a Terraform deployment's label stack.
 
@@ -1062,6 +1184,12 @@ idp-cli upgrade restore-shims --stack-name my-idp
 ```
 
 `upgrade check` options: `--stack-name` (required), `--template-url` or `--template-path` (the template the update will deploy; without one only the stack-side checks run), `--region`. It prints the deployed and target releases, each previous-release function the update will shim, the old Deletes that still run, and every refusal with its remedy.
+
+For a Terraform deployment, pass `--terraform-dir` (the directory it is deployed from) instead of a template, and optionally `--terraform-module-url` or `--terraform-module-version` (default: the latest module for the Region), `--terraform-bin` and `--terraform-assume-role-arn`. The check then runs `deploy --terraform --terraform-plan-only`: it plans the update against the deployment's state with every check the deploy makes, writes the plan to `idp-cli-plan.txt` in the directory, prints its counts, applies nothing, creates no AWS resource and puts the state back as it was, and exits 1 when the deploy would refuse the plan. A directory whose S3 state bucket or lock table does not exist, such as a mistyped `--terraform-dir`, is refused before anything is written to it. The plan file stays in the directory until you delete it, and it names the resources the plan touches and their attribute values, so delete it once you have read it. Pointed at a Terraform deployment's label stack without `--terraform-dir`, `upgrade check` exits 1 saying so, because its CloudFormation checks would read nothing of the deployment. See [Checking an upgrade before it runs](./terraform.md#checking-an-upgrade-before-it-runs).
+
+With a template, `upgrade check` also runs the host-value pre-flight: it creates a change set of the update (`IncludeNestedStacks`), reads which values the host publishes for extensions (`/idp/<stack>/<Name>`) the update changes, deletes the change set, and names each installed extension that reads one, rehearsing its re-apply with a change set of its own. It exits 1 when such an extension cannot be applied again afterwards, unless given `--allow-stale-extensions`, which prints what would stay stale. Without a template it reports each installed extension already holding a value other than the one the stack publishes now. See [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value).
+
+`upgrade reapply-extensions` options: `--stack-name` (required), `--extension <feature id>` (repeatable; default: every extension holding an old host value), `--host-value-source ssm` (with `--extension`: also switch it to read Parameter Store, which replaces nothing while the values are equal), `--keep-exports` (without `--extension`: do not switch the extensions still on `HostValueSource=exports`), `--region`. Without `--extension`, and when the host publishes `/idp/<host>/ContractVersion`, it also applies every extension still on `HostValueSource=exports` again with `ssm`; a switch that fails is reported as skipped, and the extension keeps reading the exports. It updates each extension stack with the template it runs now (`GetTemplate`, Original stage, staged in S3) and every parameter's previous value, waits, and exits 1 if any update fails. Run it after updating the host in the CloudFormation console.
 
 `upgrade restore-shims` options: `--stack-name` (required), `--yes` (do not ask), `--region`. It lists the functions that carry the shim, sets each one's handler back to the one encoded in the shimmed handler and removes the shim layer from its layer list, leaving the other layers in their order and the code untouched. It refuses while the stack is being updated.
 
@@ -1095,6 +1223,50 @@ any `awscc` resource the module no longer has; the plan destroys those through
 
 ---
 
+### `terraform rewrite-dependencies`
+
+Clears the `Error: Cycle` an upgrade's plan can report, for a root configuration **you
+wrote yourself**. `idp-cli deploy --terraform` does the same on its own when its plan
+reports the cycle, so a directory it wrote never needs this.
+
+```bash
+idp-cli terraform rewrite-dependencies --terraform-dir ./infra --apply
+```
+
+Run it after `terraform plan` reports `Error: Cycle` on an upgrade. It reads the
+configuration in `--terraform-dir`, following each module where `terraform init`
+installed it, and the state, and removes the dependencies the state recorded between
+resources the configuration still declares and resources it no longer declares, which
+is what makes the plan order those deletes in a cycle. With `--apply` it first writes
+the state it pulled to `idp-rewrite-dependencies-backup-<timestamp>.tfstate` under
+`~/.idp-cli/terraform-backups/<root directory name>-<hash of its path>/`, readable by
+its owner only and outside `--terraform-dir`, which is often a git repository, and
+then pushes the rewritten state; without, it counts the records and pushes nothing.
+It prints the backup's absolute path. Then plan again. Only recorded dependencies
+change, and the next apply records them again from the configuration;
+`terraform state push -force <backup>` before that apply puts the state back as it
+was. The backup holds every value in the state, secret ones included, so delete it
+once the upgrade has applied.
+
+It refuses, and exits non-zero:
+
+- a `--terraform-dir` that declares no resources, such as the parent of your root
+  directory; pass the directory where you run `terraform plan`;
+- a configuration whose module `terraform init` has not installed;
+- a state that still holds `awscc` resources the module adopts. Run
+  [`terraform adopt-awscc`](#terraform-adopt-awscc) with `--apply` first: rewritten
+  before it, the records of resources about to be adopted would be dropped as if
+  those resources were being deleted. The module's `idp-terraform.json` says which
+  resources it adopts. When the installed module has none, any `awscc` resource
+  the configuration does not declare is refused the same way, and
+  `--awscc-adopted` confirms that the adoption has already run.
+
+It reports nothing to rewrite when no record crosses, in which case the cycle has
+another cause. `--terraform-bin` and `--json` work as for the other commands. See
+[Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
+
+---
+
 ### `terraform migrate-from-genai-idp-terraform`
 
 Moves a deployment of the separate
@@ -1108,13 +1280,15 @@ The procedure, what each phase checks and how to back out of it are in
 
 Run the phases in this order. Each takes `--stack-name` (the **new** deployment's
 name), `--region`, `--terraform-dir` (the new deployment's root configuration
-directory, default `./idp-terraform/<stack-name>`) and `--json` (the phase's result
+directory, default `./idp-terraform/<stack-name>`; not `remove-mcp`, which runs before
+that directory exists and takes `--old-terraform-dir` instead) and `--json` (the phase's result
 as JSON on stdout; progress and the human-readable report go to stderr). A phase that
 changes something only lists the changes unless given `--apply`, and every phase exits
 1 when it finds something that blocks the next step.
 
 | Phase | Changes | Options |
 |---|---|---|
+| `remove-mcp` | Before `plan`, only for an old deployment with upstream's MCP integration: a checked, targeted `terraform destroy` of it in the old directory, after backing up the old state (see [MCP](./terraform-migration.md#mcp)) | `--old-terraform-dir` (required), `--apply`, `--terraform-bin` |
 | `plan` | Local files only: `main.tf`, `terraform.tfvars`, `adopt.tf` and `genai-idp-terraform-migration/`; runs `terraform init` | `--old-state` (the old `terraform.tfstate` or `terraform state pull` output), `--admin-email` (an existing user of exactly this name in the old pool is adopted), `--parameters`, `--terraform-module-url` (default: the region's latest module), `--terraform-bin`, `--terraform-assume-role-arn` |
 | `check-retention` | Nothing (lists every object, and every object version of a versioned bucket, in each kept bucket) | `--accept-expiry KIND` (repeatable) |
 | `freeze` | Disables the old deployment's EventBridge upload rule | `--apply`, `--wait`, `--timeout` (seconds, default 1800), `--ignore-document KEY` (repeatable) |
@@ -1262,6 +1436,7 @@ idp-cli run-inference [OPTIONS]
 - `--config-profile` (alias: `--config-version`): Configuration profile to use for processing (e.g., `default`, `lending`)
 - `--config-revision`: Revision of `--config-profile` to pin (e.g. `7`). Omit it to process under the profile's current configuration; pinning reproduces exactly what that revision recorded
 - `--context`: Context description for test run (used with --test-set, e.g., "Model v2.1", "Production validation")
+- `--test-set-version`: Published version of `--test-set` to score the run against (e.g. `3`), the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `--test-set`; the stack refuses a version the set has not published. A published version with no stored labels (the web UI's run form marks it *No stored labels*) is scored against the current labels while the run records the version, and the command prints a warning before the run starts
 - `--attribute KEY=VALUE` (repeatable) and `--attributes-file <json>`: [Document attributes](./document-attributes.md) stored with every document and returned with its results. Values given with `--attribute` are strings and override the file's value for the same key; a manifest's `attributes` column overrides both per row. An invalid set is refused before anything is uploaded. Not accepted with `--test-set`
 - `--monitor`: Monitor progress until completion
 - `--refresh-interval`: Seconds between status checks (default: 5)
@@ -1306,6 +1481,14 @@ For test runs to appear properly in the Test Studio UI, use either:
 - `--manifest`: Use manifest file with populated baseline_source column for evaluation tracking
 
 Other options (`--dir`, `--s3-uri`) are for general document processing but won't integrate with test studio tracking.
+
+With `--test-set ... --monitor`, and with `status --batch-id <test run id>`, the run
+is read from its record in the stack's tracking table, which needs
+`dynamodb:GetItem` on that table. Until the run reaches a terminal status
+(`COMPLETE`, `PARTIAL_COMPLETE`, `ABORTED` or `FAILED`), a document it has not
+copied yet is shown as queued, so the monitor keeps waiting while the run is in
+progress; press Ctrl+C to stop watching, and the run continues. See
+[batch.get_status()](./idp-sdk.md#batchget_status).
 
 **Examples:**
 
@@ -1369,6 +1552,16 @@ idp-cli process \
     --config-profile lending \
     --context "Testing with the lending profile" \
     --monitor
+
+# Score a test set run against published version 3 of its labels, under
+# revision 7 of a profile, so a later run pinned the same way is comparable
+idp-cli process \
+    --stack-name my-stack \
+    --test-set fcc-example-test \
+    --test-set-version 3 \
+    --config-profile lending \
+    --config-revision 7 \
+    --monitor
 ```
 
 ---
@@ -1413,7 +1606,11 @@ and refuse the same requests. See
   - `--document-ids`: Comma-separated document IDs
   - `--batch-id`: Batch ID to get all documents from
 - `--force`: Skip confirmation prompt (useful for automation)
-- `--monitor`: Monitor progress until completion
+- `--monitor`: Monitor the documents this reprocess queued until they finish. A
+  document the server refused is not watched, since its status is still that of its
+  previous run. With `--document-ids` there is no batch, so if monitoring stops, the
+  command it prints to check again is `idp-cli status --document-id <id>` for each
+  document
 - `--refresh-interval`: Seconds between status checks (default: 5)
 - `--region`: AWS region (optional)
 
@@ -1544,6 +1741,12 @@ The `--batch-id` option performs a PK substring search in the DynamoDB tracking 
 - You can search for partial matches: `batch-123` finds all documents with "batch-123" in their path
 - You can search across multiple batches: `invoice` finds all documents with "invoice" in their name
 
+When the search finds no document and neither `--object-status` nor `--get-time` is
+given, the command asks the SDK whether the id is a batch or a test run it knows,
+and reports that batch's status, with its documents queued, instead of "No documents
+found". That is the state of a test run whose files are not copied yet, or a batch
+submitted moments ago.
+
 **Examples:**
 
 ```bash
@@ -1628,7 +1831,7 @@ either case, as it is for the table form. `--format json` is still ignored with
 When using `--include-metering` with `--get-time`, you'll see GB-seconds usage by stage:
 - Assessment, OCR, Classification, Extraction, Summarization
 - Statistics: Average, Median, Min, Max, Std Dev, Total
-- Cost estimates based on AWS Lambda pricing ($0.0000166667 per GB-second)
+- Cost estimates based on the arm64 AWS Lambda price in `us-east-1` ($0.0000133334 per GB-second), since every function in the solution is arm64
 
 **Example Output with Timing:**
 
@@ -3084,7 +3287,7 @@ idp-cli config-create --features summarization
 
 ### `config-validate`
 
-Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures.
+Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures. The file is merged over the defaults of the processing mode it states (`use_aws_blueprints: true` is Blueprint mode, anything else Pipeline mode), the same defaults `config-upload` validates against.
 
 **Validation Checks:**
 - **YAML/JSON Syntax** - Ensures file is well-formed
@@ -3191,6 +3394,21 @@ they could not find, and write no file. A script that swallowed the exit code an
 carried on with the downloaded file will now be handed nothing instead of an empty
 configuration.
 
+**A minimal file states its processing mode.** `--format minimal` writes only what
+differs from the system defaults of the profile's mode, and `config-upload` merges a
+file over the stack's default profile when it creates a profile (or over the profile's
+current configuration when the profile exists), so the file always carries
+`use_aws_blueprints`, and in Blueprint mode `blueprint_service`, even where they equal
+those defaults, and `notes`, which the two modes' defaults hold differently. Without
+them a Blueprint-mode file uploaded as a new profile became a Pipeline-mode profile.
+Every other value equal to the defaults takes the value of the configuration the file
+is merged over; download `--format full` for an exact copy of a
+profile. A Pipeline-mode minimal file carries `use_aws_blueprints: false`, so uploading
+it over an existing Blueprint-mode profile switches that profile to Pipeline mode;
+the upload result warns when it does, and removing the key from the file keeps the
+profile's mode. `config-validate` and
+`config-upload` both validate a file against the defaults of the mode it states.
+
 ---
 
 ### `config-upload`
@@ -3208,7 +3426,7 @@ idp-cli config-upload [OPTIONS]
 - `--stack-name` (required): CloudFormation stack name
 - `--config-file`, `-f` (required): Path to configuration file (YAML or JSON)
 - `--validate/--no-validate`: Validate config before uploading (default: validate)
-- `--config-profile` (alias: `--config-version`) **(required)**: Configuration profile to update (e.g., `default`, `Production`). If the profile doesn't exist, it will be created automatically. An **empty** value is refused with exit 1 and nothing is written; it used to land the configuration on a key no profile listing can see, reported as "Configuration is now active!" with exit 0
+- `--config-profile` (alias: `--config-version`) **(required)**: Configuration profile to update (e.g., `default`, `Production`). If the profile doesn't exist, it will be created automatically, from the `default` profile with the file applied over it. If the profile cannot be read (throttling, a network error, a stored profile that does not load), the upload is refused with exit 1 and nothing is written, rather than treating the profile as new and replacing its settings with the default profile's. Retry the upload; if the stored profile itself does not load, upload the file under a different profile name, which creates it from the `default` profile with the file applied over it, not from the profile that would not load. That does not help when the unreadable profile is `default` itself, which has to be repaired, because every new profile is built from it. An **empty** value is refused with exit 1 and nothing is written; it used to land the configuration on a key no profile listing can see, reported as "Configuration is now active!" with exit 0
 - `--version-description`: Description for the configuration **profile** (persisted on the profile and overwritten by every save)
 - `--revision-notes`: What this upload changed, recorded on the **revision** it cuts and shown as *Notes* in the revision history (e.g. `'raised topK to 20'`). Per-revision and immutable, unlike `--version-description`
 - `--region`: AWS region (optional)
@@ -3606,6 +3824,14 @@ idp-cli test-result [OPTIONS]
   response and includes the configuration the run captured, under `config`; without
   `--output-dir` the command does not fetch the configuration
 - `--region`: AWS region (optional)
+
+The summary names the **Test Set Version** the run was pinned to (or `current labels`,
+with the draft version when an annotation transition was open) and, for a run started
+under a configuration profile, the **Configuration** profile and revision it ran under, so two runs can be checked for the same
+version before they are compared (see `--test-set-version` on
+[`process`](#process--run-inference)). A run pinned to a version with no stored labels
+was scored against the current labels all the same, and the run record does not show
+it; `process` warns about such a version when the run starts.
 
 **Examples:**
 ```bash

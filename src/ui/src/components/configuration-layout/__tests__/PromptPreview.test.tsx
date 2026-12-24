@@ -351,6 +351,11 @@ describe('schemaDivergenceFor', () => {
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5-5'), {}, 'extraction').forcedTool).toBe(false);
       expect(schemaDivergenceFor(simple('global.anthropic.claude-sonnet-5-5'), {}, 'extraction').forcedTool).toBe(false);
       expect(schemaDivergenceFor(simple('us.anthropic.claude-opus-5-5'), {}, 'extraction').forcedTool).toBe(false);
+      // Sonnet 5.6 and Opus 5.6 reject forcing as well (measured, us-east-1, 2026-12-21).
+      expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('global.anthropic.claude-sonnet-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('us.anthropic.claude-opus-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('global.anthropic.claude-opus-5-6'), {}, 'extraction').forcedTool).toBe(false);
 
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5'), {}, 'extraction').forcedTool).toBe(true);
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5:1m'), {}, 'extraction').forcedTool).toBe(true);

@@ -26,6 +26,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon CloudFront** | Delivers the web UI with global distribution (default hosting mode) | ✓ | ✓ |
 | **Amazon API Gateway** | Backs the web UI's data API — a REST API with a Cognito User Pools authorizer in front of a dispatcher Lambda, which is how every UI query and mutation reaches the backend (see [AppSync → REST API Migration](./migration-appsync-to-rest.md)). Can alternatively serve the web UI itself (S3 proxy) for VPC-based deployments (see [API Gateway Hosting](./apigateway-hosting.md)) | ✓ | ✓ |
 | **Amazon ECR** | Holds the container image of every Lambda function (all except `ImageBootstrapFunction`) in the stack's own repository, `ImageRepository`, which the image bootstrap fills at deployment from the published release, or in a repository you own (`ExternalImageRepositoryUri`) | ✓ | ✓ |
+| **Amazon ECS (AWS Fargate)** | Optional, Terraform deployments only (`EnableExtensionTerraformRunner=true`): the extension Terraform runner, one Fargate task per install, update or uninstall of an extension, started by an Admin from the web UI (see [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host)) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
 | **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects (a Terraform re-apply of the previous module recreates them) | (upgrade only) | |
@@ -59,6 +60,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | Service | Usage | Deployment | Runtime |
 |---------|-------|------------|---------|
 | **Amazon Cognito** | Manages user authentication and authorization. The User Pool fronts the UI's REST API as a **User Pools authorizer** (authentication only — per-role authorization is enforced in each resolver, see [rbac.md](./rbac.md)), and the Identity Pool's authenticated role SigV4-signs the chat streaming Lambda Function URL | ✓ | ✓ |
+| **Amazon SES** (optional) | Sends the user pool's invitation, verification and password-reset emails when `CognitoEmailSesIdentityArn` names a verified SES identity; otherwise unused, and Cognito sends with its own email. Cognito calls SES with its service-linked role `AWSServiceRoleForAmazonCognitoIdpEmailService` (`ses:SendEmail`, `ses:SendRawEmail`), so no role of the stack holds an SES permission. See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses) | — | ✓ |
 | **AWS WAF** | Protects the UI's REST API from unwanted sources (optional) — a REGIONAL WAFv2 WebACL associated with the REST API stage, enabled when `WAFAllowedIPv4Ranges` is set to anything other than the allow-all default. The web ACL logs every request it allows or blocks to the CloudWatch Logs group `aws-waf-logs-<StackName>-api` (retention `LogRetentionDays`, customer-managed key); WAF adds its delivery permission to the account's CloudWatch Logs resource policy when the logging configuration is created | ✓ | ✓ |
 | **AWS Marketplace (Agreement / Catalog / Entitlement)** | Subscription checks for paid Feature Platform extensions. In the **host** stack, buyer-side `SearchAgreements`. In the optional **Seller Entitlement Service** (deployed separately, into a *seller* account), seller-side `SearchAgreements` + `ListEntities` | — | ✓ |
 
@@ -132,8 +134,9 @@ Deploying this solution requires an IAM role/user with the following permissions
 > [iam-roles/cloudformation-management/](../iam-roles/cloudformation-management/README.md).
 > It bundles the deployment permissions below into a single role that
 > CloudFormation assumes on a user's behalf, so developers/DevOps can deploy and
-> manage IDP stacks with only `iam:PassRole` instead of broad administrator
-> access. See also [Deployment → Administrator Access Requirements](./deployment.md#administrator-access-requirements).
+> manage IDP stacks with only `iam:PassRole`, plus the `ssm:GetParameter` an
+> extension install makes, both in the managed policy the role's stack creates,
+> instead of broad administrator access. See also [Deployment → Administrator Access Requirements](./deployment.md#administrator-access-requirements).
 >
 > That role is a **deployment** role, not a least-privilege one. It still holds
 > `cloudformation:*` plus a service wildcard for each service the templates
@@ -180,12 +183,14 @@ Deploying this solution requires an IAM role/user with the following permissions
   `athena:*` is needed to *query* that data, not to deploy it — no template
   declares an `AWS::Athena` resource, so the example service role does not grant it
 * `aoss:*` / `opensearch-serverless:*` - Create OpenSearch Serverless collections (Knowledge Base feature, only when `KnowledgeBaseVectorStore: OPENSEARCH_SERVERLESS`; the default S3 Vectors store does not need this)
+* `s3vectors:*` - Create the section search vector bucket and index (only when `SectionVectorSearch: ENABLED`; see [Section Search](section-search.md)). The knowledge base's S3 Vectors store is created by its own custom-resource Lambda and does not need this
 * `kms:*` - Create KMS keys for encryption
 * `wafv2:*` - Configure WAF rules (optional)
 * `ec2:*` - Create the VPC-attached resources used by the private/VPC hosting
   variants and the optional bastion host
 * `scheduler:*` / `secretsmanager:*` - Optional scheduled jobs and stored secrets
 * `ssm:*` - Configuration parameters
+* `iam:CreateServiceLinkedRole` for `email.cognito-idp.amazonaws.com` - Only with `CognitoEmailSesIdentityArn` set, and only the first time a user pool in the account sends through SES: Cognito creates its `AWSServiceRoleForAmazonCognitoIdpEmailService` role with the credentials of the principal applying the user pool change. The example CloudFormation service role already allows service-linked roles
 * CodeBuild project lifecycle actions only (`codebuild:CreateProject`, `UpdateProject`, `BatchGetProjects`, `DeleteProject` and the visibility and webhook actions, no `codebuild:StartBuild`) - **Upgrade only.** No template declares a CodeBuild project; an in-place upgrade of a stack created before 0.7 deletes that stack's old projects, which needs these (see `LegacyCodeBuildProjectLifecycle` in `iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`)
 
 > **Runtime-only services are not deployment permissions.** `textract:*` and
@@ -217,10 +222,21 @@ Key role scopes include:
   * `cloudwatch:PutMetricData` (restricted by an `IAM` condition to the stack's own metric namespace — publishes the concurrency-counter drift the `ConcurrencyCounterDriftAlarm` watches)
   * `logs:CreateLogStream`, `logs:PutLogEvents`, with `logs:CreateLogGroup` denied on its own log group
 
-* **Step Functions Execution Role**:
-  * `lambda:InvokeFunction`
-  * `states:*`
-  * `events:PutEvents`
+* **Workflow Tracker Role**:
+  * `events:PutEvents` on the account's `default` event bus only, conditioned on `events:source` being `idp.workflow-tracker`: publishes the [IDP Document Status Change](document-status-events.md) event after it writes a document's final status
+  * `cloudwatch:PutMetricData` (restricted to the stack's own metric namespace)
+  * the Tracking, Concurrency, review-queue and Inbox table, Working, Output and Input bucket, and reporting-function grants its other work needs
+
+* **Step Functions Execution Role** (the document processing state machine, `DocumentProcessingStateMachine` in `patterns/unified/template.yaml`):
+  * `lambda:InvokeFunction` on each function a task state invokes
+  * `states:StartExecution`, `states:DescribeExecution`, `states:StopExecution` on this state machine (its bare and labelled ARNs) and its child executions: the shard Maps and the section Maps of a large document are Distributed Maps whose iterations are child executions of the same state machine, started and stopped by their Map Runs as this role
+  * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` on the working bucket, and `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload` on its `map_results/*` prefix, where the Distributed section Maps' `ResultWriter` exports their results with a multipart upload
+  * `kms:GenerateDataKey`, `kms:Encrypt`, `kms:Decrypt` on the customer-managed key, conditioned on `kms:ViaService` being S3, because the working bucket's default encryption is that key and S3 calls KMS as the uploader of that export
+  * CloudWatch Logs delivery for the state machine's log group (`CloudWatchLogsFullAccess`)
+
+* **Step Function Execution Resolver Role** (`GetStepFunctionExecutionResolverFunction` in `nested/api-resolvers/template.yaml`, the processing-flow view of a document):
+  * `states:DescribeExecution` and `states:GetExecutionHistory` on `execution:<stack name>-*:*`, which also covers a Distributed Map's child executions at both levels: a section's child execution (`execution:<state machine>/<Map Run label>:<id>`) and a shard's child execution started inside one, whose ARN may carry the section Map's label ahead of the shard Map's (`execution:<state machine>/<section label>/<shard label>:<id>`); the grant's `*` matches either shape
+  * `states:ListExecutions` on the document processing state machine and its Map Runs (`mapRun:<state machine>/*`), to list the child executions of a Map Run named in the history; both resource types are granted for the reason given under the Agent Roles
 
 * **OCR Processing Role**:
   * `textract:AnalyzeDocument`, `textract:DetectDocumentText`
@@ -235,7 +251,13 @@ Key role scopes include:
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem` (tracking & configuration tables)
   * `cloudwatch:PutMetricData`
   * `logs:*`
+  * `s3vectors:PutVectors`, `QueryVectors`, `GetVectors`, `DeleteVectors` on the section vector index, only when `SectionVectorSearch` is `ENABLED` (stores each section's embedding; see **Section search roles** below)
   * (Optional custom classification model invoked via Lambda hook / custom model ARN; no SageMaker endpoint is used.)
+
+* **Section search roles** (only when `SectionVectorSearch` is `ENABLED`; see [Section Search](section-search.md#encryption-and-permissions)). Every grant names the one section vector index, and each role also gets `kms:Decrypt` on the stack's key, which every S3 Vectors call on an encrypted index needs:
+  * the document delete resolver (`DeleteDocumentResolverFunction`) and the workflow tracker: `s3vectors:QueryVectors`, `GetVectors`, `DeleteVectors`, to delete a document's vectors with it
+  * the agent chat processor, the chat stream processor, the agent processor and the MCP handler: `s3vectors:QueryVectors`, `GetVectors`, for the Analytics agent's `search_document_sections` tool
+  * the daily sweep (`SectionVectorSweepFunction`, a role of its own): `s3vectors:ListVectors`, `GetVectors`, `DeleteVectors`, and `logs:CreateLogGroup` denied on its log group
 
 * **Extraction Role**:
   * `bedrock:InvokeModel`
@@ -352,6 +374,9 @@ Key role scopes include:
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
 
+* **Feature Platform Resolver Role** (`FeaturePlatformLambdaRole` in `feature-platform/main-stack-extensions/template.yaml`, shared by the Feature Platform's API resolver functions: the installed and catalog lists, launch URLs, the entitlement check, subscribe and unsubscribe, hook registration and configuration presets). This entry records only the conditional simulator grant; the role's other statements are in the template:
+  * Only when `FeaturePlatformSimulatorControlFunctionArn` is set: `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on that one function ARN, so `unsubscribeFeature` can call a marketplace simulator's IAM-authorized control endpoint with a SigV4 signature. Both actions are what the [Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html) states an `AWS_IAM` function URL call needs; the Cognito Authentication Role entry above records a live check in which the chat function URL accepted `InvokeFunction` alone, and granting both works under either reading. `InvokeFunction` also allows a direct invoke of that function. With the parameter empty, the default, the role holds no Lambda invoke permission. Every function sharing the role holds the grant while it is configured, although only `unsubscribeFeature` uses it. See [A simulator with an IAM-authorized control endpoint](./feature-platform.md#a-simulator-with-an-iam-authorized-control-endpoint)
+
 * **Process Changes Resolver Role** (API resolver Lambda for `processChanges`, which queues a run after saved edits, `getProcessChangesPlan`, which reads where that run would start and its steps and writes nothing, `updateDocumentSections`, which saves a new page grouping, and `saveDocumentSectionEdits`, which saves edited field values to a section result):
   * SAM `DynamoDBCrudPolicy` on the Tracking table (the document's row, and the document history entries it records; see **Document history writers** below)
   * `dynamodb:GetItem`, `dynamodb:DeleteItem` on `HITLTable` (the table only, and only on a stack that has one): the document's review item, to check that the caller holds it before a page grouping is saved during a review, and the reviewer's drafts of the sections that grouping removes. It creates and changes no item
@@ -377,9 +402,11 @@ Key role scopes include:
 * **Inbox producers**. A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):
   * `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:GetItem`, `dynamodb:Query`, `dynamodb:BatchGetItem`, `dynamodb:BatchWriteItem`, `dynamodb:ConditionCheckItem` on `NotificationsTable` and its `UnreadIndex`
   * read access to the Configuration table (for retention and the per-user cap)
-  * `cognito-idp:ListUsersInGroup` on the user pool, only when it posts to Cognito groups
+  * `cognito-idp:ListUsersInGroup` on the user pool, when the function's environment has `USER_POOL_ID`: that variable is what lets the Inbox expand a group recipient. A producer without `USER_POOL_ID` cannot post to a group (the post is refused before any Cognito call) and holds no Cognito grant for the Inbox
   * `cloudwatch:PutMetricData`
   * KMS use of the customer-managed key that encrypts the table
+
+* **Cognito grants**. Every function in every template that has `USER_POOL_ID`, imports code that creates a Cognito user pools client, or holds a `cognito-idp` grant is checked by `scripts/tests/test_cognito_grants.py`: its role must grant each Cognito action its handler can reach and no other, on the stack's user pool only.
 
 * **Configuration Resolver Role**, tenant additions: `dynamodb:Scan` on the UsersTable (the table only, not its indexes), so that saving a [tenant](./multi-tenancy.md) can refuse one that would leave a stored user scope crossing a tenant boundary.
 * **Test Runner Role**, tenant additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to check the caller's configuration scope before a test run starts.
@@ -404,7 +431,7 @@ Key role scopes include:
 * **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers`, `setUserTenant` and `selectActiveTenant`, with which a user chooses their active tenant when [`TenantSelection`](./multi-tenancy.md#letting-a-user-choose-among-their-tenants) is `UserSelect`):
   * `dynamodb` CRUD on the UsersTable
   * `dynamodb:GetItem` on the ConfigurationTable, restricted by a `dynamodb:LeadingKeys` condition to the single key `TenantIndex#__index` (reads the [tenant declarations](./multi-tenancy.md) so that a user's configuration scope cannot be set across tenants)
-  * `cognito-idp:AdminCreateUser`, `AdminDeleteUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminListGroupsForUser`, `ListUsers`, `ListUsersInGroup` on the stack's user pool
+  * `cognito-idp:AdminCreateUser`, `AdminDeleteUser`, `AdminAddUserToGroup`, `AdminListGroupsForUser`, `ListUsers`, `ListUsersInGroup` (the Annotator group's members, for the user list) on the stack's user pool. Group membership changes after a user is created are made by the User Sync Role below, not this one
   * `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the stack's customer-managed key
 
 * **User Sync Role** (`UserSyncFunction`, which consumes the UsersTable's DynamoDB stream and mirrors user rows into Cognito):
@@ -474,6 +501,7 @@ Key role scopes include:
   * `dynamodb:Query` on the Tracking table's `TypeDateIndex` for all four: the Analytics agent's Athena tool lists the Test Studio runs and their documents (`ItemType` `testrun` and `test-document`) to leave their rows out of a query for a role without Test Studio (`ChatStreamProcessorFunction` already reads the table and its indexes), and `states:ListExecutions` on the `GSIBackfill` state machine, to read that list only once the index backfill has finished
   * `dynamodb:GetItem` and `dynamodb:Query` on `UsersTable` and its `EmailIndex` for `AgentChatProcessorFunction` and `AgentProcessorFunction` (`ChatStreamProcessorFunction` already reads it for Chat with Document): the Error Analyzer's tools resolve the signed-in user's `allowedConfigVersions` from it and apply it to every document, log and trace they read
   * Asserted, with the S3 object access each function declares and the Tracking index and backfill grants above, by `scripts/tests/test_analytics_role_grants.py`
+  * `states:ListExecutions` for `AgentChatProcessorFunction`, `ChatStreamProcessorFunction` and `AgentProcessorFunction` on the document processing state machine and its Map Runs (`mapRun:<state machine>/*`): the Error Analyzer follows a failure inside a Distributed Map (the section loop of a large document, or a section's shard Map) to the child execution it happened in. Both resource types are granted because the service authorization reference lists both for `ListExecutions` without saying which a `mapRunArn` request is checked against. The child's history is read under the existing `states:DescribeExecution`/`states:GetExecutionHistory` grant on `execution:<stack name>*`
 
 * **Save Reporting Data Role** (`SaveReportingDataFunctionV2`, writes each document's reporting Parquet):
   * Read and write on the reporting bucket (SAM `S3CrudPolicy`), read on the output bucket (`S3ReadPolicy`)
@@ -539,10 +567,11 @@ Key role scopes include:
 * **Upgrade Neutraliser Role** (`UpgradeNeutraliserFunction`, the handler of `UpgradeNeutraliser`, which during an upgrade from a release whose functions were zip files shims the previous release's custom-resource functions so that their Deletes are answered without acting, and removes the shim on a rollback):
   * `cloudformation:DescribeStacks` and `cloudformation:ListStackResources` on the stack and its nested stacks only, to read the status and walk the tree
   * `lambda:ListFunctions` on `*` (the action has no resource-level permissions), and `lambda:ListTags` on the functions whose names start with the stack's name, to find the previous release's functions by the tags CloudFormation put on them
-  * `lambda:GetFunctionConfiguration`, `GetFunctionCodeSigningConfig`, `UpdateFunctionConfiguration` and `InvokeFunction` on those functions, only where the `aws:cloudformation:stack-id` tag names this stack or one it nests and the `aws:cloudformation:logical-id` tag is one of the `Targets` (the functions that back a custom resource in a supported release); a deny of `lambda:InvokeFunction` on every function tagged `idp:api-resolver=true` except the logical id `McpCredentialManagerFunction`, with this release's credential manager (`<StackName>-mcp-credential-manager-img`) denied by name. The exception is temporary and serves no release: the credential manager is a resolver that also backs a custom resource, and only a stack deployed from a development build made after it was tagged and before it became an image has an old copy carrying the tag, which the neutraliser must probe. Every released copy is untagged. These grants persist after the upgrade and reach this release's functions of the same logical ids too: the role can change their configuration and invoke them, though not their code, their role or anything outside this stack's tree
+  * `lambda:GetFunctionConfiguration`, `GetFunctionCodeSigningConfig`, `UpdateFunctionConfiguration` and `InvokeFunction` on those functions, only where the `aws:cloudformation:stack-id` tag names this stack or one it nests and the `aws:cloudformation:logical-id` tag is one of the `Targets` (the functions that back a custom resource in a supported release); a deny of `lambda:InvokeFunction` on every function tagged `idp:api-resolver=true`. The MCP credential manager is a resolver that also backs a custom resource, so it is a target; no released copy of it carries the tag, so the neutraliser's probe reaches the previous release's copy while this release's is denied. These grants persist after the upgrade and reach this release's functions of the same logical ids too: the role can change their configuration and invoke them, though not their code, their role or anything outside this stack's tree
   * `lambda:PublishLayerVersion`, `ListLayerVersions` and `DeleteLayerVersion` on the `<StackName>-idp-upgrade-shim` layer only; `lambda:GetLayerVersion` on `*`, because a configuration update that sets a layer list needs it on every layer in the list, AWS-owned ones included; `lambda:GetCodeSigningConfig`
   * `s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the engine artifact bucket an earlier release declared, which the upgrade removes (`LegacyCleanup`)
   * `logs:DeleteLogGroup` on `/aws/codebuild/<StackName>-webui-build` and `/aws/codebuild/<StackName>-PATTERNSTACK-*-docker-build` only, to delete the log groups CodeBuild created for an earlier release's web UI and pattern image builds (`LegacyBuildProjects`). The function deletes only the group named by such a project's physical name in this stack's tree; see [the migration page](./migration-v0618-to-v070.md#codebuild-log-groups-of-earlier-releases)
+  * `logs:DescribeLogGroups` on the account's log groups in the stack's Region (`log-group:*`), since the action cannot be scoped to individual log group names, to check that a group it may not delete exists before it names it for deleting by hand: the group of an `UnscopedBuildProjects` project (a generated name), or of a `LegacyBuildProjects` project whose physical name does not start with the stack's. It reads group metadata only, never log events
   * `sns:Publish` on the stack's `AlertsTopic`, and `kms:GenerateDataKey` and `kms:Decrypt` on the stack's key for that encrypted topic, to alert the `AdminEmail` address when a rollback could not remove the shim from every function
   * no other KMS permission: it never writes a function's environment. `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
 
@@ -585,6 +614,11 @@ Key role scopes include:
   * **Workflow API Function Role**, in addition: `states:CreateStateMachine`, `DescribeStateMachine`, `UpdateStateMachine`, `TagResource` and `StartExecution` on `stateMachine:<StackName>-wf-*` only, and `iam:PassRole` on the Workflow State Machine Role only, conditioned on `iam:PassedToService` naming Step Functions. For triggers: `lambda:CreateEventSourceMapping` (`Resource: "*"`; the action accepts no resource ARN) and `DeleteEventSourceMapping`, `UpdateEventSourceMapping` on `event-source-mapping:*`, all conditioned on `lambda:FunctionArn` naming the Workflow Trigger Function; `sqs:GetQueueUrl` and `GetQueueAttributes` on the account's queues tagged `idp:workflow-source` = `true`; and `dynamodb:DeleteItem` on the definitions table's `TRIG#` items.
   * **Workflow Trigger Function Role**: `dynamodb:GetItem`, `BatchGetItem`, `Query` on the definitions table; `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `Query` on the cases table; the stack's customer-managed key; `states:StartExecution` on `stateMachine:<StackName>-wf-*` only; `s3:GetObject` on `InputBucket/workflow-intake/*` only; `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` on the account's queues tagged `idp:workflow-source` = `true`, and `kms:Decrypt` through SQS only; its own log group; X-Ray write. See [workflows-design.md](./workflows-design.md#triggers).
 
+* **Extension Terraform roles** (Feature Platform on a Terraform deployment only; see [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host)):
+  * **Extension Terraform Function Role** (`ExtensionTerraformFunction`, the Admin-only `getExtensionTerraformConfiguration`, `startExtensionTerraformRun` and `getExtensionTerraformRun`): `s3:GetObject` on the catalog object and on `<artifacts bucket>/<prefix>/extensions/*`; `dynamodb:GetItem` on `InstalledFeatures`; the stack's key. With the runner on, also: the runs table; `s3:GetObject` and a prefix-conditioned `s3:ListBucket` on the runner's state bucket; `ecs:RunTask` on the runner's task definition family, conditioned on its cluster; `ecs:DescribeTasks` on that cluster's tasks; `iam:PassRole` on the runner's two roles, conditioned on `ecs-tasks`; `logs:GetLogEvents` on the runner's log group; `ec2:DescribeVpcs`, `DescribeSubnets`, `DescribeVpcBlockPublicAccessOptions` and `DescribeVpcBlockPublicAccessExclusions` (`Resource: "*"`; no resource-level support), to find the default VPC of a host not in a VPC and whether VPC Block Public Access lets a task with a public IP there reach AWS.
+  * **Extension Terraform Runner Execution Role** (`EnableExtensionTerraformRunner=true`): pulls the runner image from the host's image repository (`ecr:GetAuthorizationToken` on `*`, which supports no resource ARN) and writes the runner's log group. Trusted by `ecs-tasks` in the account only.
+  * **Extension Terraform Runner Task Role** (`EnableExtensionTerraformRunner=true`): applies an extension's Terraform module. Its IAM statements are inline; its statements for an extension's other resources are in two managed policies, `ExtensionTerraformRunnerFunctionsPolicy` and `ExtensionTerraformRunnerDataPolicy`, because IAM allows 10,240 characters of inline policy per role. Nothing CloudFormation made can be written, tagged or passed (a Deny on the `aws:cloudformation:stack-id` tag). Its writes are scoped to resources named `<StackName>-feature-*`, and, for IAM roles and policies, `iam:PassRole`, Lambda functions, state machines and ECR repositories, to resources tagged `idp:extension-runner=<StackName>`, which every resource a run creates carries; S3 buckets (`*-feature-*`, `*-cfnbridge-*`) and HTTP APIs (`/apis/*`) are scoped by pattern only. Creating a role or writing its policies requires the extension role boundary: the stack's `PermissionsBoundaryArn`, or `ExtensionRoleBoundaryPolicy`, a managed policy this stack creates that allows the services extension functions call and no IAM permission write. Denies `iam:DeleteRolePermissionsBoundary` and `sts:AssumeRole*`. Reads its state bucket, runs table, the catalog, the published modules and `/idp/<StackName>/*` parameters, and uses the stack's key. Trusted by `ecs-tasks` in the account only; only the function above starts it.
+
 * **Seller Entitlement Service — Activation Role** (`feature-platform/seller-entitlement-service/`, deployed **standalone into an AWS Marketplace seller account**, *not* part of the main stack):
   * `aws-marketplace:SearchAgreements`, `DescribeAgreement`, `GetAgreementTerms`, `GetEntitlements`, `ResolveCustomer` — seller-side entitlement reads. `Resource: "*"`: these actions do **not** support resource-level permissions. Read-only by design (no `BatchMeterUsage`/catalog writes), asserted by a static test.
   * `kms:Sign` on the stack's own asymmetric `TokenSigningKey` only — **not** `GetPublicKey`, `PutKeyPolicy`, or `ScheduleKeyDeletion`, so a compromised function cannot re-point trust.
@@ -610,6 +644,7 @@ For high-volume document processing, consider requesting quota increases for:
 | Amazon SQS | API requests per queue | Very high by default |
 | Amazon CloudWatch | PutMetricData API requests per second | 150 requests/second |
 | Amazon Athena | Active DML/DDL queries | 20-25 queries |
+| Amazon Cognito | Emails sent per day with the default email configuration (`CognitoEmailSesIdentityArn` empty) | Low; not adjustable. Set `CognitoEmailSesIdentityArn` to send with SES's quota instead |
 | Bedrock Data Automation | Concurrent jobs (Blueprint mode) | Varies by region |
 
 ## Security Recommendations

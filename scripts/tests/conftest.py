@@ -4,6 +4,7 @@
 
 FIRST_PARTY_UNDER_TEST = (
     "idp_common",
+    "idp_feature_sdk",
     "idp_sdk",
 )
 

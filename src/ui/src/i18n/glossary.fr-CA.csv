@@ -55,6 +55,7 @@ credentials,identifiants,"Noun, plural; alternative: justificatifs d’identité
 custom model,modèle personnalisé,Noun phrase.
 data extraction,extraction de données,Noun phrase.
 date range,plage de dates,Noun phrase; alternative: intervalle de dates.
+decision model,modèle de décision,Noun phrase; a model that returns a probability for each class.
 default configuration,configuration par défaut,Noun phrase.
 discovery,découverte,Noun; feature name. Alternative: exploration.
 document attributes,attributs du document,"Noun phrase, plural; masculine. Key-value attributes a caller attaches to a document."
@@ -80,6 +81,8 @@ error message,message d’erreur,Noun phrase.
 evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
 evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
+extension,extension,"Noun, feminine; an add-on installed into the IDP stack from the extension catalog."
+extension Terraform runner,exécuteur Terraform des extensions,"Noun phrase; the host's container task that applies an extension's Terraform module in the account."
 extracted data,données extraites,"Noun phrase, plural; feminine. Also the name of a queue setting (Edit, View only, Hidden)."
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
@@ -90,6 +93,7 @@ field metrics,mesures des champs,Noun phrase; alternative: métriques des champs
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
+host value,valeur de l’hôte,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool. Plural: valeurs de l’hôte."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.
@@ -119,6 +123,7 @@ page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
 PDF viewer,visionneuse PDF,Noun phrase (component).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
+PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
 placeholder,espace réservé,"Noun; a {NAME} token in a prompt template, filled in at run time."
 policy group,groupe de politiques,Noun phrase.
 policy schema,schéma de politique,Noun phrase.
@@ -155,6 +160,7 @@ reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often mean
 reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
+row key,clé de ligne,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 rule validation,validation des règles,Noun phrase.
 RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
@@ -170,6 +176,7 @@ settings,paramètres,Noun (settings page and panels).
 Show when,Afficher si,"Name of a question's display condition in a questionnaire, used as a noun (a setting): « Afficher si »."
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
+single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.
@@ -181,6 +188,8 @@ tags,étiquettes,"Noun, plural; alternative: balises."
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+Terraform module,module Terraform,Noun phrase; the published package an extension is deployed from on a Terraform host.
+Terraform state,état Terraform,Noun phrase; where Terraform records what it deployed.
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
 test executions,exécutions de test,"Noun phrase, plural."
 test run,exécution de test,Noun phrase; alternative: série d’essais. Duplicate target with test execution intended.
@@ -190,6 +199,7 @@ Test Studio,Studio de test,Feature name. Team decides between translation and ke
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
 timeline,chronologie,Noun; the History report's tab of all events.
 token,jeton,Noun (a model token or an access token).
+Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it."
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.

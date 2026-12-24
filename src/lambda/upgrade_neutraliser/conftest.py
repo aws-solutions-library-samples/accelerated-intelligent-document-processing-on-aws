@@ -340,13 +340,31 @@ class S3:
 
 
 class Logs:
-    """CloudWatch Logs: the log groups that exist, and DeleteLogGroup."""
+    """CloudWatch Logs: the log groups that exist, DeleteLogGroup and
+    DescribeLogGroups (by prefix, ``page_size`` groups a page)."""
 
     def __init__(self) -> None:
         self.groups: set = set()
         self.calls: List[tuple] = []
         #: group name -> the error DeleteLogGroup raises for it
         self.errors: Dict[str, Exception] = {}
+        #: the error every DescribeLogGroups raises, if any
+        self.describe_error: Optional[Exception] = None
+        self.page_size = 50
+
+    def describe_log_groups(self, **kwargs):
+        _validate("logs", "DescribeLogGroups", kwargs)
+        self.calls.append(("DescribeLogGroups", kwargs))
+        if self.describe_error is not None:
+            raise self.describe_error
+        prefix = kwargs.get("logGroupNamePrefix", "")
+        names = sorted(g for g in self.groups if g.startswith(prefix))
+        start = int(kwargs.get("nextToken") or 0)
+        page = names[start : start + self.page_size]
+        out: Dict[str, Any] = {"logGroups": [{"logGroupName": n} for n in page]}
+        if start + self.page_size < len(names):
+            out["nextToken"] = str(start + self.page_size)
+        return out
 
     def delete_log_group(self, **kwargs):
         _validate("logs", "DeleteLogGroup", kwargs)

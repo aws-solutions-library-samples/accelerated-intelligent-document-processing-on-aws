@@ -233,6 +233,8 @@ def test_the_knowledge_base_is_admin_only_in_strict(kb_resolver, mode, groups):
             kb_resolver, "get_kb_response", return_value={"output": "x"}
         ) as kb,
         patch.object(kb_resolver, "markdown_response", return_value=""),
+        # The configuration-scope lookup is another file's subject.
+        patch.object(kb_resolver, "_caller_scope", return_value=None),
     ):
         if mode != "Off":
             with pytest.raises(PermissionError, match="tenant isolation"):

@@ -23,7 +23,17 @@ def load():
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
+    # No tracking row and no run record: the Test Studio run rule finds nothing to
+    # withhold unless a case says otherwise.
+    module._tracking_table = lambda: _NoTrackedDocuments()
     return module
+
+
+class _NoTrackedDocuments:
+    """A tracking table holding nothing."""
+
+    def get_item(self, **_kwargs):
+        return {}
 
 
 def event(field, args=None, *, groups=("Admin",), email="Admin@Example.com"):

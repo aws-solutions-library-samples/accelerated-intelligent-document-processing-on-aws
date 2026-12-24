@@ -19,6 +19,20 @@ standalone step auto-skips.
 > `granular.*` keys still validate but are ignored. See
 > `docs/migration-granular-retirement.md`.
 
+> **A group answered with a list is read as the group (#3035).** The confidence
+> model sometimes returns a group (object) field, or a group nested in one, as a
+> list. `_finalize_assessment` reads it through `normalise_group_assessment` when
+> the list's shape says which field each entry is for: objects keyed by the group's
+> own fields (no key repeated, which covers a one-element list holding the whole
+> group), one entry per field in the schema's order where each entry has that
+> field's shape and no two fields share a shape (so `bha_1` to `bha_4`, all
+> `{vibration_feet}`, are not read by position), or a one-element list holding a
+> single leaf. A list it cannot read
+> becomes a null-confidence leaf (`UNREADABLE_LIST_REASON`), which
+> `_missing_scalar_fields` reports and the missing-field retry re-scores, instead of
+> the default 0.5 it used to get, which counted as scored and so was never retried.
+> The same applies to a one-element list holding a simple field's leaf.
+
 > **A list row with a nested group or an inner list is not "unscored."**
 > `batching._row_confidence_missing` used to look exactly one level down, so a
 > nested group inside a list row was mistaken for a confidence leaf (a group has no
@@ -333,6 +347,35 @@ retry (`ExtractionService._retry_missing_integrated_rows`). Simple `separate`
 extraction — the granular-assessment replacement — goes through the standalone
 step and is fully covered.
 
+A truncated reply is also salvaged: `repair_truncated_json` (`idp_common.utils`)
+first closes whatever is open at the end of the reply, and when that does not parse
+it cuts the reply after its last complete element and closes the structures open
+there, in nesting order. One pass over the reply records every place it can be cut
+(before a comma, or after a closing bracket or brace), and a binary search finds the
+latest cut that parses, so a reply of any length costs a few dozen parse attempts.
+The salvage is what the call keeps when the slice is not halved again: a single
+row, a slice the deadline stopped splitting, or a section that took the single-call
+path. When the slice is halved, the halves' rows replace it.
+
+The row the cut falls in keeps the fields that were complete before the cut. Its
+other populated fields get a leaf with `confidence: None` and the reason
+`CUT_ROW_REASON` (`_mark_the_cut_row_unscored` in `service.py`, #2958), added after
+the alerts are built so an unscored field raises no alert. A null leaf is what
+`_row_confidence_missing` in `batching.py` reads as unscored, so the missing-row
+retry re-scores the whole row when the deadline allows; otherwise the row keeps the
+scores it has and the coverage audit counts it as unscored. Only the last row of the
+last list field in the reply is marked, because that is the only row a cut can leave
+half written; nested values inside that row are left as they are. The salvaged reply
+itself is not trimmed: dropping the cut row was tried, and a dropped row of a short
+list, or a dropped lone field, is re-scored by no rung.
+
+The bound on the repair matters because it is not a model call: the
+`deadline_epoch` checks bound every dispatch, but nothing can interrupt a parse, and
+a search over every shorter prefix kept a shard's Lambda function busy until its
+900-second timeout on a Nova Lite reply cut off at its 10,000-token limit
+([#2921](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2921)).
+Simple extraction's truncated-reply recovery uses the same function.
+
 The activity is surfaced for visibility (only when a run actually had to shrink):
 
 - **`metadata.assessment_batch_split_stats`** on the section result — a dict with
@@ -373,6 +416,26 @@ mode complete correctly on the first try:
    fixed part is small the fraction is the tighter bound and nothing changes; a
    section heavy in scalars, or carrying a second list, gets a smaller batch instead
    of one planned to overrun the cap.
+
+   When the fixed part leaves no room for even one row (fixed part + one row + the
+   per-call overhead exceeds the cap), the sizer returns
+   `bedrock.sizing.CONFIDENCE_DOES_NOT_FIT` (0) instead of clamping to one row,
+   whatever `list_batch_size` is, because a one-row batch still carries the whole
+   fixed part. `assess_results_batched` then scores the section in separate scopes
+   (`_assess_in_separate_scopes`): the fixed part packed in extraction order into
+   groups that each fit (`bedrock.sizing.partition_confidence_fields`), then the
+   sliced list on its own. Each scope goes back through `assess_results_batched`, so
+   it keeps batching, the adaptive splitter and every recovery rung, and a group
+   whose own list cannot carry the rest of the group is split again. Every
+   top-level field is in exactly one scope, so each field and row is scored once;
+   `split_stats["separate_scopes"]` counts the scopes. The wall-clock guard is
+   checked before each scope, and a refused scope comes back as deadline
+   placeholders. The integrated-mode row retry does the same thing more simply: it
+   only keeps the target list's rows, so it sends that list on its own. Two cases
+   are not split further: a single group or scalar field too large for a call by
+   itself, which gets a call of its own and the ordinary truncation handling, and
+   an escalation model with a smaller cap than the primary, whose batch keeps the
+   one-row floor.
 
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
@@ -517,6 +580,7 @@ without reading raw metadata. Severity ladder:
 | Wall-clock guard stopped recovery, but every row ended up scored anyway | `assessment_deadline_reached` | **warning** |
 | Wall-clock guard stopped recovery with rows still unscored | `assessment_incomplete` (message names the time budget) | **error** |
 | Healed, but needed shrinking/escalation | `assessment_recovered_with_retries` | **info** |
+| OCR grounding stopped at the invocation's deadline (less `GROUNDING_RESERVE_SECONDS`, 60 s) before every value was located; those values have no box, and the stop changes no score (#2957) | `assessment_geometry_deadline_reached` (replaces the section's `assessment_geometry_incomplete` note) | **warning** |
 
 `assessment_schema_mismatch` takes precedence over `assessment_incomplete`: when
 both fire, the schema mismatch is the true root cause and is emitted alone.
@@ -1838,6 +1902,31 @@ which is a near-instant no-op over leaves that already carry a `geometry_source`
 reconcile-padded placeholder rows the assessment LLM omitted. The non-sharded
 single-agent path still grounds once at the end (`skip_grounded=True` is a no-op
 there because no leaf is pre-grounded), so behavior is identical.
+
+### Grounding is bounded by the invocation's deadline
+
+The single-agent path's one sweep is the full-section `O(values × lines)` work the
+per-shard split avoids, and it runs after a confidence pass that may already have
+stopped at its own deadline. On a long section it ran the extraction Lambda into its
+900-second limit with no log output, and the document was lost (#2957): measured on
+a synthetic section with half the values lacking a verbatim OCR line, 3,000 rows over
+100 pages took about 170 s. So `ground_assessment_geometry` takes `deadline_epoch`
+and checks it once per leaf (`_GroundingBudget`), and an optional
+`GroundingOutcome` that it fills with the leaves grounded and left and whether it
+stopped. Every caller passes `grounding_deadline(deadline)`, the invocation's
+deadline less `GROUNDING_RESERVE_SECONDS` (60 s, a judgement covering the coverage
+audit, the report and the writes that follow): the extraction step's post-merge
+pass, each shard's own pass, and the standalone Assessment step. When the post-merge
+or standalone pass stops, the section gets `geometry_deadline_issue`
+(`assessment_geometry_deadline_reached`, warning) in place of the audit's
+`assessment_geometry_incomplete` note, which would otherwise blame the OCR match for
+boxes nothing tried to find. A shard's pass that stops records nothing, because the
+merge's `skip_grounded` pass grounds what it left: in an invocation of its own on the
+Step Functions runtime, and in the same, nearly spent invocation on the in-process
+runtime, where that pass's own stop is what records the warning. The repeated-text reconciliation
+that follows (`reconcile_repeated_text_confidence`) builds its text-to-lines index
+once per call rather than scanning every line for each leaf, so it is no longer the
+same quadratic shape. Tests: `tests/unit/assessment/test_grounding_deadline.py`.
 
 ### Indexed value→line matching (performance)
 

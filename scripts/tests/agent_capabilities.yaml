@@ -56,6 +56,13 @@ vocabulary:
         and free text other models wrote about them: the LLM evaluation method's
         reason per field and the rule-validation reasoning per rule
         (reporting/save_reporting_data.py).
+    section_search_hits:
+      origin: document
+      note: >-
+        Section vector search results (#2176): each hit's object key, section id,
+        class, page range, profile and similarity, from the metadata the
+        classification step stored. The object key and the class are
+        document-derived text (an uploader names the key).
     logs_and_records:
       origin: document
       note: >-
@@ -158,6 +165,11 @@ vocabulary:
     knowledge_base:
       private: true
       note: Every document indexed into the knowledge base.
+    section_vectors:
+      private: true
+      note: >-
+        The section vector index (#2176): an embedding and the metadata of every
+        stored section of every document, whatever its profile.
     configuration_profiles:
       private: false
       note: Configuration profiles and the schema catalog.
@@ -389,7 +401,7 @@ roles:
     template: nested/api-resolvers/template.yaml
     object_access:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
-         uses: "auto_detect_sections reads the uploaded document
+         uses: "auto_detect_sections reads the caller's own uploaded document
            (discovery_upload_resolver/index.py, handle_auto_detect_sections)"}
       - {kind: write, bucket: DiscoveryBucket, key: /*,
          uses: "presigned POST and PUT uploads of discovery documents, signed with this
@@ -503,9 +515,17 @@ entries:
       - construct:lib/idp_common_pkg/idp_common/agents/analytics/tools/code_interpreter_tools.py::CodeInterpreterTools._get_code_interpreter_client::CodeInterpreter
       - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/get_database_info_tool.py::get_table_info
       - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/get_database_info_tool.py::get_database_overview
+      - tool:lib/idp_common_pkg/idp_common/agents/analytics/tools/section_search_tool.py::search_document_sections
     note: >-
       get_database_overview is a tool function the agent's tool list does not
-      include. The MCP search tool runs this agent too (see mcp-search). Under the
+      include. search_document_sections is in the tool list only on a stack with
+      section search (SECTION_VECTOR_INDEX_ARN set); it reads the whole section
+      vector index with the processor's role and returns only hits the caller may
+      read: with no recorded caller it refuses before any read
+      (caller_context.reporting_limits), the query is filtered on a literal-only
+      profile scope, a pattern scope is applied to each hit's profile, and every
+      hit then passes caller_context.authorize_document (the profile on the
+      document's tracking row, and the Test Studio rule). The MCP search tool runs this agent too (see mcp-search). Under the
       Agent Chat routes it runs as an orchestrator tool on orchestrator_query; a
       submitAgentQuery job that names only this agent (AgentProcessorFunction, the
       Agent Analysis page) runs it directly on the user's own question. Its system
@@ -523,8 +543,9 @@ entries:
       an unresolvable scope or an unreadable run list, nothing runs.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
             AgentCoreMCPHandlerFunction]
-    reads: [reporting_tables, configuration_profiles]
-    inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration]
+    reads: [reporting_tables, configuration_profiles, section_vectors]
+    inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration,
+             section_search_hits]
     outputs: [ui_rendered, code_interpreter_sandbox, sub_agent, mcp_client]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_validation.py::validate_read_only_query,
@@ -547,6 +568,10 @@ entries:
       - &safe_markdown_schema
         {symbol: src/ui/src/components/common/safe-markdown-policy.ts::safeSchema,
          limits: ui_rendered}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/tools/section_search_tool.py::search_sections,
+         limits: section_vectors}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_document,
+         limits: section_vectors}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::verify_caller,
          limits: mcp_client}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::authorize_tool,
@@ -571,6 +596,11 @@ entries:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheAthenaTool::test_a_viewer_query_is_sent_limited
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_search_runs_the_analytics_agent_as_the_verified_caller
       - lib/idp_common_pkg/tests/unit/test_mcp_provenance.py::test_document_derived_results_carry_the_envelope
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_scoped_caller_sees_only_their_profiles_and_the_query_is_filtered
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_pattern_scope_is_applied_after_the_query
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_a_viewer_is_not_shown_a_test_studio_run_document
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_no_recorded_caller_is_refused_before_anything_is_read
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py::test_the_agent_gets_the_tool_only_when_the_stack_has_an_index
 
   error-analyzer-agent:
     surfaces:
@@ -600,7 +630,11 @@ entries:
       analyze_workflow_execution, analyze_document_trace, search_cloudwatch_logs
       with a document) take the getDocument checks: the caller's
       configuration-profile scope and the Test Studio run-document rule
-      (authorize_document). When a document's log search finds nothing by the
+      (authorize_document). For a document of more than 30 sections, or a section
+      whose shard Map failed, analyze_workflow_execution and retrieve_document_context
+      also read the history of the failed child execution of that execution's Map
+      Run, under the same document check, so they read executions other than the
+      one the document's record names. When a document's log search finds nothing by the
       document's request ids, search_cloudwatch_logs's fallback with a document
       searches the document's processing window for the full object key as a
       quoted phrase and keeps only lines naming that key (_names_document). A read across every document (fetch_recent_records,
@@ -737,9 +771,10 @@ entries:
       opt-in agent returns does not, so in a session that opts in to both kinds
       the orchestrator can pass one external service's answer to the other.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
-    reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles]
+    reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles,
+            section_vectors]
     inputs: [user_prompt, conversation_history, reporting_rows, logs_and_records,
-             remote_tool_results, configuration]
+             remote_tool_results, configuration, section_search_hits]
     outputs: [ui_rendered, deepwiki_mcp_server, external_mcp_server, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_session_owner.py::holds_session_row,
@@ -901,11 +936,15 @@ entries:
       rendered as markdown; it uses the regional default model, not the profile's,
       unless the profile's discovery.multi_document.analysis_model_id is LambdaHook:
       then its prompt, every cluster's cleaned schema included, is sent to a
-      GENAIIDP-* Lambda the configuration names instead of to Bedrock. The
-      analysis agent itself has no hook path: a hook-only job profile
+      GENAIIDP-* Lambda the configuration names instead of to Bedrock. That value
+      is refused on validation, on save and when the job starts
+      (lambda_hook_coverage.multi_doc_analysis_hook_refusal), so only a profile
+      stored without those checks reaches the hook branch. The analysis agent
+      itself has no hook path: a hook-only job profile
       (model_routing.require_lambda_hook) is refused when the job starts and again
-      before each cluster's agent is built (analyze_handler.py,
-      _get_multi_doc_config).
+      in the embedding step, before each cluster's agent is built and before the
+      save step's reflection call (hook_only.refuse_if_job_profile_is_hook_only,
+      called from embed_handler.py, analyze_handler.py and save_handler.py).
     roles: [MultiDocDiscoveryAnalyzeFunction]
     reads: [discovery_samples]
     inputs: [document_content, configuration]
@@ -957,7 +996,10 @@ entries:
       returned (normalize_detected_sections): each entry keeps only a page range
       within the document's pages and a label reduced to the class-name
       characters and cut to 64 of them; any other key is dropped, as is any entry
-      without a usable range or label, and the number of entries is bounded. The
+      without a usable range or label, and entries are returned in page order and
+      never overlap, so there is at most one per page. The resolver reads only a
+      discovery-bucket key in the caller's own upload areas (keyed by the
+      uploader's Cognito sub, _assert_own_discovery_object). The
       Discovery panel renders the labels as React text. The user submits each label, as shown or edited, with
       the upload, and class discovery places it in its prompt as the class name to
       use, reduced to the class-name characters, or as submitted when nothing of
@@ -1041,8 +1083,9 @@ entries:
       retry loads that checkpoint back into the agent with a resume instruction,
       so the model's own earlier output can re-enter its context. The prompt is
       built by the same code as traditional extraction: it can include few-shot
-      example images read from an S3 location or configuration-bucket key the
-      configuration names (few_shot_example_builder.py), and, when the
+      example images read from a Configuration-bucket key or folder the
+      configuration names, and from no other bucket
+      (few_shot_example_builder.py, _get_image_files_from_path), and, when the
       configuration names a custom prompt Lambda (a GENAIIDP-* function), the
       system prompt and task content that Lambda returns
       (extraction/service.py, _build_extraction_content). That Lambda content
@@ -1057,7 +1100,15 @@ entries:
       GENAIIDP-* Lambda in extraction.model_lambda_hook_arn instead of to Bedrock
       (LambdaHookModel); when the profile is hook-only
       (model_routing.require_lambda_hook) any other model is refused before the
-      agent is built.
+      agent is built. With extraction.agentic.correction_pass on, a sharded
+      section's merge runs this agent once more, as the correction pass
+      (ExtractionService._run_correction_pass): its prompt holds the section's
+      OCR text, the class schema, the merged result and the conflicts the merge
+      recorded, view_image may open at most six pages, table parsing is off, and
+      its reply is a list of corrections that changes the section's result only
+      after correction_pass.apply_corrections rejects any that would remove a
+      value, replace a row or name a path the result lacks, and the corrected
+      result validates against the class's transport model.
     roles: [ExtractionFunction, ShardRuntimeFunction]
     reads: [this_document, configuration_profiles]
     inputs: [document_content, document_attributes, configuration]
@@ -1122,7 +1173,10 @@ entries:
       profile's chat.model_lambda_hook_arn names instead of to Bedrock
       (chat_models.invoke_chat_lambda_hook), and its reply is rendered as a model's.
       With chat.enabled false the processor refuses the turn before any model or
-      hook is called.
+      hook is called. For a caller holding none of Admin, Author and Annotator, a
+      document a Test Studio run submitted is answered as a key that tracks
+      nothing, by the processor and by the model check before it, so the model
+      never reads it.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
     inputs: [user_prompt, document_content, configuration]
@@ -1130,10 +1184,13 @@ entries:
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_models.py::check_requested_chat_model,
          limits: this_document}
+      - {symbol: lib/idp_common_pkg/idp_common/document_scope.py::hides_test_run_document,
+         limits: this_document}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/test_chat_models.py::TestCheck::test_anything_else_is_refused
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorRBAC::test_a_test_run_document_is_answered_as_a_missing_one
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
       - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream
       - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorModelChoice::test_an_unoffered_model_is_refused_and_bedrock_is_not_called
@@ -1158,12 +1215,15 @@ entries:
       browser sends back; the resolver records each session it starts against the
       caller's Cognito sub in ChatSessionOwnersTable and continues one only for that
       caller (_session_to_continue). For a caller holding none of the Test Studio
-      groups (Admin, Author, Annotator), the resolver looks up each document an
-      answer cites in the tracking table; when one was submitted by a Test Studio
-      run, or a citation cannot be checked, it removes those references, replaces
-      the generated answer with a fixed message, and neither returns the session
-      id nor leaves the session continuable (_apply_test_run_rule). The question
-      is not logged at INFO.
+      groups (Admin, Author, Annotator), and for a caller with a configuration
+      scope, the resolver looks up each document an answer cites in the tracking
+      table; when one was submitted by a Test Studio run (for the first caller),
+      lies outside the caller's scope or records no profile (for the second), or a
+      citation cannot be checked, it removes those references, replaces the
+      generated answer with a fixed message, and neither returns the session id nor
+      leaves the session continuable (_apply_document_rules). A scope that cannot
+      be evaluated refuses the request before the query (_caller_scope). The
+      question is not logged at INFO.
     reads: [knowledge_base]
     inputs: [user_prompt, knowledge_base_passages, conversation_history]
     outputs: [ui_rendered]
@@ -1172,7 +1232,7 @@ entries:
       - *safe_markdown_schema
       - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_session_to_continue,
          limits: conversation_history}
-      - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_apply_test_run_rule,
+      - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_apply_document_rules,
          limits: knowledge_base}
     test:
       - *safe_markdown_test
@@ -1184,6 +1244,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_an_answer_citing_a_run_document_is_withheld
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_a_tracking_read_error_withholds_the_answer
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_a_withheld_answer_does_not_leave_its_session_continuable
+      - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_scope.py::test_a_scoped_caller_is_not_shown_an_answer_citing_another_profile
+      - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_scope.py::test_a_scope_that_cannot_be_evaluated_refuses_before_querying
 
   data-generator-runtime:
     declared:
@@ -1281,7 +1343,12 @@ entries:
       text and so read by every later model and shown wherever page text or results
       are displayed; token_label reduces it to upper-case letters, digits and
       underscores, at most 40 characters, starting with a letter, so no markup or
-      instruction shape survives, but a crafted page chooses that label.
+      instruction shape survives, but a crafted page chooses that label. After the
+      rewrite, assert_no_residual scans every OCR artifact of the page for each
+      value any detection method found, and fails the document if one survives, so
+      no later model or result reads a detected value; it skips only the confidence
+      scores textConfidence.json carries, which the tokenizer writes itself (#2911).
+      A change that narrows what it scans weakens that guarantee.
     reads: [this_document]
     inputs: [document_content, configuration]
     outputs: [processing_results, ui_rendered]
@@ -1290,8 +1357,11 @@ entries:
          limits: ui_rendered}
       - {symbol: feature-platform/pii-anonymizer/tokenizer/pii_tokenize/vault.py::token_label,
          limits: processing_results}
+      - {symbol: feature-platform/pii-anonymizer/tokenizer/pii_tokenize/ocr_artifacts.py::assert_no_residual,
+         limits: processing_results}
     test:
       - feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_every_minted_token_can_be_restored
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_a_residual_value_fails_closed
 
   bedrock-llm-ocr:
     declared:
@@ -1368,8 +1438,8 @@ entries:
       run, so the agent's queries return only that caller's rows; a caller with a
       configuration scope is refused the tool before the agent runs (unscoped_only).
     roles: [AgentCoreMCPHandlerFunction]
-    reads: [reporting_tables, configuration_profiles]
-    inputs: [mcp_tool_arguments, reporting_rows, configuration]
+    reads: [reporting_tables, configuration_profiles, section_vectors]
+    inputs: [mcp_tool_arguments, reporting_rows, configuration, section_search_hits]
     outputs: [mcp_client, code_interpreter_sandbox]
     control:
       - *scope_query
@@ -1398,10 +1468,16 @@ entries:
   mcp-document-tools:
     surfaces: [mcp:get_results, mcp:status]
     note: >-
-      Return a batch's status, or a document's processing results, to an MCP caller.
-      For a caller scoped to configuration profiles, get_results refuses the whole
-      request when one named document is outside the scope, and status counts only
-      the documents inside it.
+      Return the status of a batch or of documents named by id, or a document's
+      processing results, to an MCP caller. For a caller scoped to configuration
+      profiles, get_results, and status for named documents, refuse the whole
+      request when one named document is outside the scope, and status for a batch
+      counts only the documents inside it. For a Viewer or Reviewer, scoped or not,
+      a document a Test Studio run submitted is withheld as getDocument withholds
+      it: a named one is refused, both tools leave it out of a batch, and a batch
+      holding nothing else is answered as one that does not exist. status for named
+      documents echoes the ids the caller passed (document_ids), outside the
+      provenance envelope, as reprocess's results carry them.
     roles: [AgentCoreMCPHandlerFunction]
     reads: [document_store, tracking_and_logs]
     inputs: [mcp_tool_arguments]
@@ -1415,13 +1491,22 @@ entries:
          limits: document_store}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::document_keys_in_scope,
          limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::require_document_keys_not_withheld,
+         limits: document_store}
+      - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::document_keys_not_withheld,
+         limits: tracking_and_logs}
     test:
       - *mcp_provenance_test
       - *mcp_signature_test
       - *mcp_unverified_test
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_refuses_a_document_outside_scope
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_refuses_a_test_run_document_to_a_role_without_test_studio
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_batch_leaves_out_test_run_documents
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_leaves_out_test_run_documents
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_counts_only_documents_in_scope
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_batch_pages_over_documents_in_scope_only
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_of_named_documents_refuses_one_outside_scope
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_of_named_documents_refuses_a_test_run_document
 
   mcp-attribute-lookup:
     surfaces: [mcp:lookup_documents]
@@ -1495,13 +1580,15 @@ entries:
   mcp-write-tools:
     surfaces: [mcp:process, mcp:reprocess]
     note: >-
-      Start processing or reprocessing for an MCP caller; they return a batch id and
-      status. process resolves the configuration profile a document will be assigned
+      Start processing or reprocessing for an MCP caller. process returns the batch
+      id it created; reprocess creates no batch and returns the batch the request
+      named (or null) and the ids of the documents it queued (document_ids), which
+      the status tool takes. process resolves the configuration profile a document will be assigned
       and, for a scoped caller, refuses one outside the scope before anything is
       written (BatchRunTool._refuse_destination); reprocess reads each document's
       profile from the tracking table and refuses the whole request when one is
-      outside the scope. reprocess's results carry each document's id (its object
-      key, a file name), which is not inside the provenance envelope:
+      outside the scope. reprocess's results and document_ids carry each document's
+      id (its object key, a file name), which is not inside the provenance envelope:
       DOCUMENT_DERIVED_FIELDS names only get_results, status and search.
     roles: [AgentCoreMCPHandlerFunction]
     reads: [document_store, configuration_profiles, tracking_and_logs]

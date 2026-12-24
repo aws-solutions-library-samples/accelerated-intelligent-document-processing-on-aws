@@ -147,8 +147,10 @@ The GenAI IDP Accelerator uses a **system defaults** architecture where configur
    - `pattern-2.yaml` - Pipeline mode defaults
 
    Which of the two is used comes from the caller's explicit pattern argument. Where
-   that is omitted, the tools that auto-detect it (the SDK's config download and
-   upload, and the `update_configuration` Lambda) read the top-level **`use_aws_blueprints`**
+   that is omitted, the tools that auto-detect it (the SDK's config download, upload
+   and validate, so `idp-cli config-download`, `config-upload` and `config-validate`,
+   `deploy --custom-config`, and the `update_configuration` Lambda) read the top-level
+   **`use_aws_blueprints`**
    flag: `pattern-1.yaml` when it is set, `pattern-2.yaml` otherwise. That is the same
    flag that routes the workflow at run time, so the defaults merged underneath a
    configuration match the branch it will actually take. In Blueprint mode,
@@ -771,6 +773,7 @@ Key parameters that can be configured during CloudFormation deployment:
 ### General Parameters
 - `AdminEmail`: Administrator email for web UI access
 - `AllowedSignUpEmailDomain`: Optional domain(s) allowed for web UI user signup
+- `CognitoEmailSesIdentityArn` and `CognitoEmailFromAddress`: Optional Amazon SES identity (and From address) that the user pool sends invitation, verification and password-reset emails through instead of Cognito's default email and its low daily quota (default: empty, Cognito's email). See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)
 - `MaxConcurrentWorkflows`: Control concurrent document processing (default: 100)
 - `DataRetentionInDays`: Set retention period for documents and tracking records (default: 365 days)
 - `ErrorThreshold`: Number of workflow errors that trigger alerts (default: 1)
@@ -1117,13 +1120,126 @@ If a future state genuinely must not retry — an idempotency hazard, for instan
 it to a named, commented exemption set in that test file rather than deleting the
 assertion.
 
+#### The section Maps: inline for most documents, child executions for large ones
+
+Two loops iterate a document's sections: extraction and assessment, and policy rule
+validation. Each is a pair of Maps behind a size gate. A Pass state counts the
+sections and a Choice routes on the count:
+
+| Sections | Extraction and assessment | Policy rule validation |
+|---|---|---|
+| Up to 30, zero included | `ProcessSections` (INLINE) | `ValidatePolicyRulesBySection` (INLINE) |
+| More than 30 | `ProcessSectionsDistributed` (DISTRIBUTED) | `ValidatePolicyRulesBySectionDistributed` (DISTRIBUTED) |
+
+**Why there is a gate.** An INLINE Map spends two limits of the document's own
+execution. Every iteration's events count toward its 25,000-event history, about 31
+per section for extraction and assessment, and every result counts toward its 256 KiB
+state, up to about 2 KB per section per loop, most of it the document
+reference. With no gate, a document of about 800
+sections failed with `States.Runtime: The execution reached the maximum number of
+history events (25000)`
+([#2498](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2498)),
+and the result arrays would have passed the payload limit at a few hundred. In a
+DISTRIBUTED Map each section is a **child execution** with a history of its own, and
+the results go to the working bucket under `map_results/` (`ResultWriter`), so
+neither limit grows with the section count. One section's child execution writes at
+most a few hundred events, even with every retrier exhausted, because the shards of a
+sharded section are child executions of a further Distributed Map (below).
+
+**Why 30.** It is the largest round count that keeps the INLINE branch inside both
+limits on the worst run the definition allows, and the bound covers exactly these
+assumptions:
+
+- **History:** every retrier on every section's longest path exhausted, about 290
+  events for an extraction section and 50 for a rule-validation section (about 48 and
+  9 with no retries), and every other state of the execution exhausted too, all of
+  its exclusive branches counted.
+- **Payload:** both result arrays at their largest at once. Every path out of a
+  section returns only `{section_id, document}`, and the largest `document` is the
+  reference the extraction and rule-validation skip branches return, which lists
+  every section id. It is sized for a 63-character bucket name, a 200-character
+  object key, a configuration mapping prefix as long as the key, the longest
+  configuration source and the longest configuration profile name, and for the
+  document identity the reference carries: the longest execution ARN, a 50-character
+  test set id and the longest submission source. Half of the 256 KiB is kept for the
+  rest of the state. Review result references, a few dozen bytes each on a run that
+  follows a review, are not counted.
+
+Those bounds come out at about 69 sections for the history and 31 for the payload.
+`patterns/unified/tests/test_workflow_map_scaling.py` recomputes both from the
+definition and fails if the threshold passes either.
+
+The payload bound is the one that shrinks with the object key, by about one section
+for every 25 characters past 200 under the same assumptions. Up to about 700
+characters the 30 sections' results still fit in the whole 256 KiB, though they eat
+into the half kept for the rest of the state. Past that, with every other assumption
+at its worst at once, a document of 30 sections or fewer can pass the limit, and its
+execution then fails with `States.DataLimitExceeded` rather than processing the
+document. Keys that long are rare, since the key is the input object's path.
+
+An ordinary document therefore runs as it always has: one execution history, no Map
+Run, no S3 export. Both Maps of a pair run at most 10 sections at once, write their
+result at the same path (`$.ExtractionResults`, `$.RuleValidationResults`) and go on
+to the same step, which reads an inline list or an export the same way through
+`idp_common.s3.read_map_results`. Neither retries as a whole, and a failed section
+fails the document on both: the INLINE Map with the section's own error, the
+DISTRIBUTED one (`ToleratedFailurePercentage` `0`) at `ProcessSectionsFailed` or
+`ValidatePolicyRulesBySectionFailed`, whose cause gives the section count and the
+Map's error.
+
+Three things are particular to the DISTRIBUTED branch:
+
+- **Its states carry the word `Child`.** A state machine may not hold two states of
+  one name, so the DISTRIBUTED processor is the INLINE one with every state renamed
+  (`ExtractionStep` is `ChildExtractionStep`, `PostExtractionHook` is
+  `PostChildExtractionHook`). A Fail state's error code is not renamed, so a shard
+  failure reports `ExtractionShardMapFailed` on both branches. The two processors are
+  otherwise identical, and the test above fails if they drift: change one and make the
+  same change to the other.
+- **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the child's
+  ARN and its `Input` is the section's input, so `ProcessSectionsDistributed` passes
+  the document execution's ARN and input in each section's input as `execution_arn` and
+  `execution_input`, and its states read `$$.Execution.Input.execution_arn` and
+  `$$.Execution.Input.execution_input.runPlan` where the INLINE states read
+  `$$.Execution.Id` and `$$.Execution.Input.runPlan`.
+- **Open Map Runs are a per-account quota.** An account holds at most 1,000 open Map
+  Runs in each Region, a hard quota; a Map Run past it waits at its `MapRunStarted`
+  event until one closes. A document opens one Map Run for each section loop it runs
+  on the DISTRIBUTED branch (`ProcessSectionsDistributed`, and
+  `ValidatePolicyRulesBySectionDistributed` when it runs policy rule validation), plus
+  one for each sharded section on either branch, because the shard Map is DISTRIBUTED
+  in both processors (`ExtractionShardMap`, `ChildExtractionShardMap`); a document of
+  30 sections or fewer therefore opens one per sharded section too. The two loops run
+  one after the other, and each runs at most 10 sections at once, so one document holds
+  at most 11 open Map Runs at a time: its extraction stage and the shard Map Runs of 10
+  sharded sections. About 90 large documents with sharded extraction running at once,
+  fewer than the default `MaxConcurrentWorkflows` of 100, can therefore fill the quota,
+  and the section stages then hold their Map Runs open while their shards wait to
+  start.
+
+The failing step of a DISTRIBUTED section is in its child execution. The web UI's
+flow view, the Error Analyzer, the monitoring timeline and the deployment test
+harness read the child through `idp_common.stepfunctions_history` (`failed_child`,
+`child_executions`); in the Step Functions console, open the **Map Run** from the
+Map's entry in the document's execution history, then the failed child execution.
+
 #### Sharded extraction: the shard Map, and the budget inside one shard
 
 Advanced (agentic) extraction splits a section into shards and runs each in its own
 Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document shows
 `EXTRACTING` while its shards run, as it does on the single-request path: the plan
-step, `ExtractionPlanStep`, sets that status when it decides to shard a section. Three
-things about how that Map handles failure, because they interact:
+step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
+
+**Rows several shards each extract.** A record that several shards each extract,
+for example on detail pages and again on a summary page of the same records, is one
+row per shard after the merge unless the list declares which field identifies a row.
+Set `x-aws-idp-row-key` on the list (**Row key** in the schema editor) and the merge
+combines the rows that share a key, field by field; without it the rows are kept and,
+when rows from different shards look like the same record, the section carries an
+`extraction_suspected_duplicate_rows` warning
+([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+
+Three things about how that Map handles failure, because they interact:
 
 **No shard failure is tolerated, on purpose.** The Map sets neither
 `ToleratedFailurePercentage` nor `ToleratedFailureCount`, so Step Functions' default
@@ -1153,12 +1269,13 @@ deterministic shard failure multiplies whole ladders rather than attempts.
 same single-attempt rule as the Lambda task states.
 
 **A failed Map names the section and the cause.** The `Catch` on
-`ExtractionShardMap` routes to a `Fail` state, so the execution reports
+`ExtractionShardMap` routes to a `Fail` state, so the section's child execution reports
 `ExtractionShardMapFailed` with a cause carrying the section id and the Map's error
-output rather than a bare `States.ExceedToleratedFailureThreshold`. The failing shard's
-individual error lives in the **Map Run**, reachable from the `ExtractionShardMap`
-entry in the execution history — a Distributed Map records per-iteration failures there
-rather than on the parent execution. The catcher names that one error rather than
+output rather than a bare `States.ExceedToleratedFailureThreshold`, and the document's
+execution then fails with `ProcessSectionsFailed`. The failing shard's individual error
+lives in the shard Map's **Map Run**, reachable from the `ExtractionShardMap` entry in
+the section's child execution history — a Distributed Map records per-iteration
+failures there rather than on the execution that holds it. The catcher names that one error rather than
 `States.ALL`, because the Map's other failure modes (`States.DataLimitExceeded`,
 `States.Runtime`) already report a specific and differently-actionable condition.
 
@@ -1677,7 +1794,7 @@ extraction:
     {DOCUMENT_TEXT}
 ```
 
-Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
+Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
 
 #### Best Practices
 
@@ -1687,7 +1804,7 @@ Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across
 
 #### Benefits
 
-- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5 and Opus 5.5, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
+- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
 - **Share of the bill**: Only the prefix is discounted. On the `ocr-benchmark` corpus the prefix was about 1,000–2,900 of roughly 7,800 input tokens per document, so the discount applies to that fraction of the input rather than to the whole bill ([prompt caching study §6](./benchmarking/studies/prompt-caching.md#6-end-to-end-effect-on-cost))
 - **Where it matters most**: long system prompts or few-shot examples, where the prefix is a large share of each request
 
@@ -1700,7 +1817,7 @@ request. The minimum is model-dependent and **newer is not safer**:
 
 | Model | Minimum cacheable prefix |
 |---|---:|
-| Claude Opus 5, Opus 5.5, Fable 5, **Haiku 5.5**, **Sonnet 5.5** | 512 tokens |
+| Claude Opus 5, Opus 5.5, **Opus 5.6**, Fable 5, **Haiku 5.5**, **Sonnet 5.5**, **Sonnet 5.6** | 512 tokens |
 | Claude **Sonnet 5**, Sonnet 4.6, Sonnet 4.5, Sonnet 4, Opus 4.8, Opus 4.1, Opus 4, 3.7 Sonnet | 1,024 tokens |
 | Claude Opus 4.7 | 2,048 tokens |
 | Claude Opus 4.6, Opus 4.5, **Haiku 4.5** | **4,096 tokens** |
@@ -2431,6 +2548,7 @@ limit binds on the images in one *request*, not on the section:
 | Advanced, `max_concurrent_batches: 5` | about 51 or more pages |
 | Advanced, `max_concurrent_batches: 2` | about 21 or more pages |
 | Advanced, `max_concurrent_batches: 1` (sharding off) | 11 or more pages |
+| Advanced, a section that goes to one agent (its text within `single_agent_token_limit`, default 12,000, and its pages within the page rules in [Extraction and confidence](extraction-and-confidence.md)) | 11 or more pages, as with sharding off, because that section is not sharded |
 | Advanced, `max_images_per_agent: 10` or lower | never — the request cannot reach 11 attached images |
 
 Advanced mode halves whatever the per-request figure is, because the agent re-sends
@@ -2471,7 +2589,9 @@ there. **We have not measured extraction accuracy with and without it.** If you
 process dense small print on a high-resolution-tier model, prefer keeping requests
 under the threshold rather than relying on the clamp. `agentic.max_images_per_agent`
 is the only hard ceiling on images per agent request, so it is the lever that always
-works; raising `max_concurrent_batches` splits a section across more, smaller
+works (it bounds the pages attached up front and, separately, how many different
+pages the agent's `view_image` tool may open; that tool can reach any page of the
+section); raising `max_concurrent_batches` splits a section across more, smaller
 requests; lowering `max_pages_per_shard` also closes shards earlier, which on the
 shipped defaults is what bounds any section up to 50 pages; and splitting the
 documents themselves works in any mode.

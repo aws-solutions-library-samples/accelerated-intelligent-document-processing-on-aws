@@ -205,6 +205,30 @@ Resources:
                   - glue:GetCrawler
                   - glue:StopCrawler
                 Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-????-??????-govcloud*'
+              # The stack delete disables the knowledge base's ingestion schedules
+              # and stops its running jobs first, since Bedrock cannot delete a
+              # data source while a job runs (idp_sdk._core.kb_ingestion).
+              - Sid: QuiesceTestIngestion
+                Effect: Allow
+                Action:
+                  - scheduler:GetSchedule
+                  - scheduler:UpdateSchedule
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/idp-????-??????-govcloud*'
+              - Sid: PassTestScheduleRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/idp-????-??????-govcloud*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: !Sub 'scheduler.${AWS::URLSuffix}'
+              - Sid: StopTestIngestionJobs
+                Effect: Allow
+                Action:
+                  - bedrock:ListIngestionJobs
+                  - bedrock:StopIngestionJob
+                # A knowledge base's ARN carries a generated id, not the stack
+                # name, so it cannot be narrowed to the test stack's.
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*'
               - Sid: TestSettings
                 Effect: Allow
                 Action: ssm:GetParameter

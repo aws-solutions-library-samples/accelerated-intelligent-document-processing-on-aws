@@ -77,13 +77,26 @@ def process_result(
 
 
 def reprocess_result(
-    queued: int = 2, failed: int = 0, failed_documents=None
+    queued: int = 2, failed: int = 0, failed_documents=None, results=None
 ) -> BatchReprocessResult:
+    """A reprocess answer. ``results`` maps document id to whether it was queued;
+    the SDK always fills the list, and the monitor watches its queued entries."""
+    from idp_sdk.models import DocumentReprocessResult
+
     return BatchReprocessResult(
         documents_queued=queued,
         documents_failed=failed,
         failed_documents=failed_documents or [],
         step="extraction",
+        results=[
+            DocumentReprocessResult(
+                document_id=document_id,
+                step="extraction",
+                queued=was_queued,
+                status="QUEUED" if was_queued else "REFUSED",
+            )
+            for document_id, was_queued in (results or {}).items()
+        ],
     )
 
 
@@ -765,192 +778,117 @@ class TestMonitorFlag:
 
 
 class TestTestSetPath:
-    """`--test-set` is a different code path: a Lambda-driven test run, not an upload."""
+    """`--test-set` is a different code path: a Lambda-driven test run, not an upload.
 
-    def test_the_test_set_path_bypasses_batch_process_entirely(self, runner):
+    The command starts it with `client.batch.process_test_set`; the output that run
+    prints, through the real SDK, is pinned in `test_test_set_start_output.py`.
+    """
+
+    def test_the_test_set_path_calls_the_sdk_and_not_batch_process(self, runner):
         patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-42", queued=6
+        )
         try:
-            with patch("idp_cli.cli._process_test_set") as process_test_set:
-                process_test_set.return_value = {
-                    "batch_id": "test-run-42",
-                    "documents_queued": 6,
-                    "queued": 6,
-                    "uploaded": 0,
-                    "failed": 0,
-                }
-                result = runner.invoke(
-                    cli,
-                    [
-                        "process",
-                        "--stack-name",
-                        "my-stack",
-                        "--test-set",
-                        "fcc-example-test",
-                        "--context",
-                        "Experiment v2.1",
-                        "--number-of-files",
-                        "6",
-                        "--config-profile",
-                        "v2",
-                    ],
-                )
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--context",
+                    "Experiment v2.1",
+                    "--number-of-files",
+                    "6",
+                    "--config-profile",
+                    "v2",
+                ],
+            )
         finally:
             patcher.stop()
 
         assert result.exit_code == 0, result.output
         assert client.batch.process.called is False
-        process_test_set.assert_called_once_with(
-            stack_name="my-stack",
-            test_set_name="fcc-example-test",
-            context="Experiment v2.1",
-            region=None,
-            client=client,
-            number_of_files=6,
-            config_version="v2",
-            config_revision=None,
-        )
+        client.batch.process_test_set.assert_called_once()
+        call = client.batch.process_test_set.call_args
+        assert call.args == ("fcc-example-test",)
+        progress = call.kwargs.pop("progress")
+        assert callable(progress)
+        assert call.kwargs == {
+            "context": "Experiment v2.1",
+            "number_of_files": 6,
+            "config_version": "v2",
+            "config_revision": None,
+            "test_set_version": None,
+        }
         assert "Batch ID: test-run-42" in result.output
         assert "Documents queued: 6" in result.output
 
     def test_a_pinned_config_revision_reaches_the_test_set_path(self, runner):
         """`--config-revision` is honoured on `--test-set`, as it is on the others.
 
-        `_process_test_set` has always taken a `config_revision` and forwarded it
-        into the test-runner Lambda payload; the call site in `_process_impl` was the
-        only place it was dropped, so `--test-set --config-profile v2
-        --config-revision 7` ran under whatever v2 currently held while the run was
-        recorded, and later compared, as r7. That is the failure mode
-        `test_config_revision.py`'s module docstring describes — "a silently dropped
-        revision is worse than a rejected one" — on the one path it was not checked
-        on.
-
-        The assertion is on the value rather than on the key's presence, because a
-        call site that passed a literal `None` would satisfy the weaker form.
+        A dropped revision runs `--test-set --config-profile v2 --config-revision 7`
+        under whatever v2 currently holds while the run is recorded, and later
+        compared, as r7. The assertion is on the value, because a call site passing a
+        literal `None` would satisfy a check for the key.
         """
         patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(queued=1)
         try:
-            with patch("idp_cli.cli._process_test_set") as process_test_set:
-                process_test_set.return_value = {
-                    "batch_id": "test-run-42",
-                    "queued": 1,
-                    "uploaded": 0,
-                    "failed": 0,
-                }
-                result = runner.invoke(
-                    cli,
-                    [
-                        "process",
-                        "--stack-name",
-                        "my-stack",
-                        "--test-set",
-                        "fcc-example-test",
-                        "--config-profile",
-                        "v2",
-                        "--config-revision",
-                        "7",
-                    ],
-                )
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--config-profile",
+                    "v2",
+                    "--config-revision",
+                    "7",
+                ],
+            )
         finally:
             patcher.stop()
 
         assert result.exit_code == 0, result.output
-        kwargs = process_test_set.call_args.kwargs
+        kwargs = client.batch.process_test_set.call_args.kwargs
         assert kwargs["config_version"] == "v2"
         assert kwargs["config_revision"] == 7
 
-    def test_the_revision_reaches_the_test_runner_with_the_real_helper_in_between(
-        self, runner
-    ):
-        """The whole chain, because both of its ends were already covered separately.
-
-        `_process_test_set` forwarding its `config_revision` to `_invoke_test_runner`
-        had a test, and `_invoke_test_runner` putting `configRevision` in the payload
-        had a test, and the revision was still dropped — the call site between them
-        was the gap, and no test spanned it. This one runs the command by name with
-        the real `_process_test_set` in place and reads what the runner was handed, so
-        a future break anywhere along that chain fails here.
-        """
-        from idp_cli import cli as cli_module
-
-        captured = {}
-
-        def _runner(*args, **kwargs):
-            captured["args"] = args
-            return {"testRunId": "test-run-9", "filesCount": 2}
-
+    def test_the_test_set_counts_come_from_the_sdk_result(self, runner):
         patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-42", queued=6, uploaded=2, failed=1
+        )
         try:
-            with (
-                patch.object(cli_module, "_invoke_test_set_resolver", lambda *a: None),
-                patch.object(cli_module, "_invoke_test_runner", _runner),
-                patch.object(
-                    cli_module, "_get_test_set_document_ids", lambda *a: ["a", "b"]
-                ),
-            ):
-                result = runner.invoke(
-                    cli,
-                    [
-                        "process",
-                        "--stack-name",
-                        "my-stack",
-                        "--test-set",
-                        "fcc-example-test",
-                        "--config-profile",
-                        "v2",
-                        "--config-revision",
-                        "7",
-                    ],
-                )
-        finally:
-            patcher.stop()
-
-        assert result.exit_code == 0, result.output
-        # _invoke_test_runner(stack, test_set, context, region, resources,
-        #                     number_of_files, config_version, config_revision)
-        assert captured["args"][6:] == ("v2", 7)
-
-    def test_the_test_set_counts_come_from_the_legacy_dict(self, runner):
-        """The test-set path returns a dict, so the fields are read by key, not attribute.
-
-        `queued` is preferred and `documents_queued` is the fallback; the two are set
-        to different values here so a swap of the precedence shows up.
-        """
-        patcher, mock_cls, client = patched_client()
-        try:
-            with patch("idp_cli.cli._process_test_set") as process_test_set:
-                process_test_set.return_value = {
-                    "batch_id": "test-run-42",
-                    "queued": 6,
-                    "documents_queued": 99,
-                    "uploaded": 2,
-                    "failed": 1,
-                }
-                result = runner.invoke(
-                    cli,
-                    [
-                        "process",
-                        "--stack-name",
-                        "my-stack",
-                        "--test-set",
-                        "fcc-example-test",
-                    ],
-                )
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                ],
+            )
         finally:
             patcher.stop()
 
         assert "Documents queued: 6" in result.output
-        assert "Documents queued: 99" not in result.output
         assert "Files uploaded: 2" in result.output
         assert "Files failed: 1" in result.output
 
     def test_a_test_set_failure_is_reported_and_exits_one(self, runner):
         patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.side_effect = RuntimeError("test set not found")
         try:
-            with patch("idp_cli.cli._process_test_set") as process_test_set:
-                process_test_set.side_effect = RuntimeError("test set not found")
-                result = runner.invoke(
-                    cli, ["process", "--stack-name", "my-stack", "--test-set", "nope"]
-                )
+            result = runner.invoke(
+                cli, ["process", "--stack-name", "my-stack", "--test-set", "nope"]
+            )
         finally:
             patcher.stop()
 
@@ -1725,20 +1663,17 @@ class TestRerunResults:
         assert result.exit_code == 1
         assert "Error: throttled after 3 of 10 documents" in result.output
 
-    def test_monitoring_a_document_id_rerun_watches_a_batch_called_rerun(self, runner):
-        """Pinned as it behaves today (`cli.py:2286-2291`).
-
-        With `--document-ids` there is no batch to watch, and the literal string
-        `"rerun"` is passed as the batch id. `get_status("rerun")` then reports on
-        whatever documents happen to match that substring — normally none — so
-        `--monitor` on a document-id rerun watches an empty batch and sits through
-        the monitor's 60-second grace period before printing a summary of nothing.
-        With `--batch-id` the real batch id is used and monitoring works.
+    def test_monitoring_a_document_id_rerun_watches_those_documents(self, runner):
+        """With `--document-ids` there is no batch, so the queued documents are
+        watched as documents. The monitor used to be handed the literal batch id
+        `"rerun"`, which `batch.get_status` answered with "Batch not found" (#3008).
         """
         patcher = patch("idp_sdk.IDPClient")
         mock_cls = patcher.start()
         client = MagicMock()
-        client.batch.reprocess.return_value = reprocess_result(queued=2)
+        client.batch.reprocess.return_value = reprocess_result(
+            queued=2, results={"a.pdf": True, "b.pdf": True}
+        )
         mock_cls.return_value = client
         try:
             with patch("idp_cli.cli._monitor_progress") as monitor:
@@ -1760,15 +1695,28 @@ class TestRerunResults:
             patcher.stop()
 
         monitor.assert_called_once_with(
-            client=client, batch_id="rerun", refresh_interval=5
+            client=client,
+            batch_id=None,
+            refresh_interval=5,
+            document_ids=["a.pdf", "b.pdf"],
         )
 
-    def test_monitoring_a_batch_rerun_watches_that_batch(self, runner):
+    def test_monitoring_a_batch_rerun_watches_the_documents_it_queued(self, runner):
+        """A document the server refused keeps its previous run's status, which is
+        not this reprocess's outcome, so only the queued ones are watched; the batch
+        id stays, for the hints."""
         patcher = patch("idp_sdk.IDPClient")
         mock_cls = patcher.start()
         client = MagicMock()
-        client.batch.get_document_ids.return_value = ["batch-7/a.pdf"]
-        client.batch.reprocess.return_value = reprocess_result(queued=1)
+        client.batch.get_document_ids.return_value = ["batch-7/a.pdf", "batch-7/b.pdf"]
+        client.batch.reprocess.return_value = reprocess_result(
+            queued=1,
+            failed=1,
+            failed_documents=[
+                {"object_key": "batch-7/b.pdf", "error": "refused", "reason": "refused"}
+            ],
+            results={"batch-7/a.pdf": True, "batch-7/b.pdf": False},
+        )
         mock_cls.return_value = client
         try:
             with patch("idp_cli.cli._monitor_progress") as monitor:
@@ -1792,7 +1740,10 @@ class TestRerunResults:
             patcher.stop()
 
         monitor.assert_called_once_with(
-            client=client, batch_id="batch-7", refresh_interval=9
+            client=client,
+            batch_id="batch-7",
+            refresh_interval=9,
+            document_ids=["batch-7/a.pdf"],
         )
 
     def test_nothing_queued_means_nothing_monitored(self, runner):
@@ -2162,3 +2113,103 @@ class TestReprocessDocumentResults:
         )
 
         assert "batch/[red]a[/red].pdf: starts at extraction" in result.output
+
+
+class TestTestSetVersion:
+    """`--test-set-version` pins the labels a `--test-set` run is scored against (#2951).
+
+    Without it a CLI run always scored the set's current labels, while Test Studio
+    could pin a published version, so the two could not run the same comparison.
+    """
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_reaches_the_sdk(self, runner, command):
+        patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-9", queued=2
+        )
+        try:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--test-set-version",
+                    "3",
+                ],
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        kwargs = client.batch.process_test_set.call_args.kwargs
+        assert kwargs["test_set_version"] == 3
+        assert "Scoring against test set version 3" in result.output
+
+    def test_a_version_with_no_stored_labels_is_printed_as_a_warning(self):
+        """The SDK reports it as an event; the CLI must print it, not drop it."""
+        from idp_cli.cli import _print_test_set_progress
+        from idp_sdk.operations.batch import TEST_SET_PROGRESS_EVENTS
+
+        assert set(TEST_SET_PROGRESS_EVENTS["no_stored_labels"]) == {
+            "test_set",
+            "test_set_version",
+            "message",
+        }
+        with patch("idp_cli.cli.console") as console:
+            _print_test_set_progress(
+                "no_stored_labels",
+                {
+                    "test_set": "s",
+                    "test_set_version": 3,
+                    "message": "Test set 's' version 3 has no stored labels",
+                },
+            )
+        printed = " ".join(str(c.args[0]) for c in console.print.call_args_list)
+        assert "version 3 has no stored labels" in printed
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_is_refused_without_a_test_set(self, runner, command):
+        """Refused, not ignored: a caller who meant to pin must not believe a
+        directory batch was scored against a test set version."""
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--dir",
+                    ".",
+                    "--test-set-version",
+                    "3",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "--test-set-version can only be used with --test-set" in result.output
+        assert mock_cls.called is False
+
+    @pytest.mark.parametrize("value", ["0", "-1", "latest"])
+    def test_a_version_that_cannot_exist_is_refused_by_the_option(self, runner, value):
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--test-set-version",
+                    value,
+                ],
+            )
+
+        assert result.exit_code == 2, result.output
+        # The option's own validation, not click's "No such option".
+        assert "Invalid value for '--test-set-version'" in result.output
+        assert mock_cls.called is False

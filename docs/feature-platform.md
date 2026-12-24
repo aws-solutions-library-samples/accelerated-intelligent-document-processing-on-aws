@@ -63,6 +63,39 @@ created), regardless of the above.
 | `''` *(default)* | Calls go to real AWS Marketplace. |
 | `https://…` | Base URL of a marketplace-simulator. Used for the buyer-console redirect **and** as the endpoint override for the emulated AWS APIs (`AWS_ENDPOINT_URL_MARKETPLACE_AGREEMENT` / `…_MARKETPLACE_ENTITLEMENT_SERVICE`), so a simulator can back either mode. |
 
+### A simulator with an IAM-authorized control endpoint
+
+A simulator can serve its control routes (`/admin/*` and `/buyer/*`) only through
+a separate **control endpoint**: a Lambda function URL with `AuthType: AWS_IAM`.
+Its public endpoint then answers those routes with HTTP 403 and
+`{"__type": "ControlPlaneNotServedHere"}`. Two optional parameters, next to
+`FeaturePlatformSimulatorEndpoint`, point the host at it:
+
+| Parameter | Terraform variable | Value |
+|---|---|---|
+| `FeaturePlatformSimulatorControlEndpoint` | `feature_platform_simulator_control_endpoint` | The control endpoint's function URL, `https://<url-id>.lambda-url.<region>.on.aws/`. Nothing else is accepted. |
+| `FeaturePlatformSimulatorControlFunctionArn` | `feature_platform_simulator_control_function_arn` | The ARN of the function behind that URL, with its alias qualifier when the URL is on an alias. Required with the endpoint, and refused without it. |
+
+When both are set, the **Unsubscribe** call (`/admin/entitlements/expire`) goes to
+the control endpoint with a SigV4 signature for service `lambda`, made with the
+Feature Platform resolver role. That role is then granted `lambda:InvokeFunctionUrl`
+and `lambda:InvokeFunction` on that one function ARN and nothing else; with the
+parameters empty it holds no Lambda invoke permission at all. Both actions are
+what the [Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html)
+requires for a function URL with `AuthType: AWS_IAM`, and `lambda:InvokeFunction`
+also lets the role invoke that one function directly; a simulator that wants
+function URL calls only can require `lambda:InvokedViaFunctionUrl` in its resource
+policy. For a function in another account, that account must also allow the role
+in the function's resource policy. The host publishes the endpoint as
+`/idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint` (host contract
+revision 5), and `idp-feature-cli` signs its own simulator calls for it (see
+[Seeding a simulator with an IAM-authorized control endpoint](feature-platform-developer-guide.md#seeding-a-simulator-with-an-iam-authorized-control-endpoint)).
+
+With both parameters empty, the default, every call goes to
+`FeaturePlatformSimulatorEndpoint` unsigned, as before. The resolver role is shared
+by the Feature Platform's API resolver functions, so each of them holds the grant
+while it is configured, although only Unsubscribe uses it.
+
 The marketplace simulator is **not** bundled with the open-source distribution.
 It is shipped separately and can be bolted onto a running stack with no rebuild.
 See [Simulator fidelity contract](feature-platform-developer-guide.md#simulator-fidelity-contract)
@@ -353,10 +386,10 @@ every page load:
   (default 300s); failures are cached for a shorter negative TTL so a missing
   object doesn't cost a round trip every time. Set `LATEST_JSON_LOOKUP=false` to
   disable the lookup and use the catalog only.
-- **Anonymous first** — the GET is unsigned, since published artifacts are
-  public-read. That needs no IAM grant on the host role and no bucket-policy
-  grant from the publisher, so enabling it cannot regress an existing
-  deployment. If public read is refused the host retries *signed*, which lets an
+- **Anonymous first** — the GET is unsigned, since a `--public` publish grants
+  anonymous read on the extension's prefix through the bucket policy. The host
+  needs no IAM grant and no permission of its own for it, so enabling it cannot
+  regress an existing deployment. If public read is refused the host retries *signed*, which lets an
   OSS extension self-published to a private bucket still get badges — list that
   bucket's object ARN in `SellerBucketObjectArns` to allow it.
 
@@ -377,6 +410,42 @@ artifacts bucket on every release, and the `getLatestPublishedVersion` resolver
 reads that one known key with a single `GetObject` (no `ListObjectsV2`, so it
 works against the public release bucket). The check is disabled when
 `PUBLIC_ARTIFACTS_BUCKET` is unset.
+
+### Badges in the side navigation
+
+The **Extensions** section of the side navigation puts a badge beside an
+extension that needs an action, and names the action only where the
+extension's page offers it. The page and the navigation take that decision from
+the same functions (`src/ui/src/components/feature-page/install-offer.ts`), so a
+badge cannot invite an action its page does not offer. The navigation has no
+per-extension subscription verdict: the page asks for one, and the navigation
+does not, because that check can call AWS Marketplace and the navigation is drawn
+on every page. So it treats an open-source extension as entitled, which it
+always is, and an AWS Marketplace extension as not known to be entitled.
+
+For an extension that is not installed:
+
+- **Not in this Region** when the catalog says the extension is not published
+  for the deployment's Region. This comes first, because a subscription could
+  not be used here.
+- **Install**, for an Admin, only where the page offers the install button: an
+  open-source extension, on a host that can install the release. On a
+  Terraform host, a release that publishes no Terraform module does not count.
+- **Not installed** in every other case: a user who is not an Admin, an AWS
+  Marketplace extension, whose page shows the subscription state first, or a
+  release the host cannot install. For a Marketplace extension the hover text
+  adds that it requires an AWS Marketplace subscription.
+
+For an installed extension whose published version is newer (see
+["Update available" badges](#update-available-badges) above):
+
+- **Update**, for an Admin, only where the page offers the update button: the
+  subscription is active and the host can install the newer release, which from
+  the navigation means an open-source extension.
+- **Update available** in every other case: a user who is not an Admin, an AWS
+  Marketplace extension, or a release a Terraform host cannot install.
+
+An installed extension that is up to date has no badge.
 
 ## Architecture
 
@@ -438,7 +507,10 @@ flowchart LR
 | `listCatalogFeatures: [CatalogFeature]` | Cognito user | Features published to the feature bucket (includes not-yet-installed) |
 | `listInstalledFeatures: [InstalledFeature]` | Cognito user | Features whose stack has been launched & registered |
 | `checkFeatureEntitlement(featureId): FeatureEntitlement` | Cognito user | `NONE` / `ACTIVE` / `EXPIRED`, with `expiresAt` + `source`. Returns `ACTIVE`/`auto` in auto-subscribe mode. |
-| `getFeatureLaunchUrl(featureId): FeatureLaunchUrl` | Cognito user (Admin for launching) | Pre-signed CFN quick-create URL |
+| `getFeatureLaunchUrl(featureId): FeatureLaunchUrl` | Cognito user (Admin for launching) | Pre-signed CFN quick-create URL; on a Terraform host, `deploymentTool: terraform` and no URL |
+| `getExtensionTerraformConfiguration(featureId, action): ExtensionTerraformConfiguration` | Admin group | Terraform host only: the root configuration and commands that install, update or uninstall the extension from your own pipeline |
+| `startExtensionTerraformRun(featureId, action): ExtensionTerraformRun` | Admin group | Terraform host with the runner on: start the extension Terraform runner (409 while a run for the extension is in progress) |
+| `getExtensionTerraformRun(featureId, runId, logToken): ExtensionTerraformRun` | Admin group | A runner run's status and the next page of its log |
 | `subscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API (errors in auto-subscribe mode) |
 | `unsubscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API |
 | `registerFeature(input): InstalledFeature` | IAM (feature stack CR) | Feature stack registers itself on create |
@@ -527,7 +599,7 @@ including a hook that declares `onError: fail`.
 | `preprocessing` | ✅ runs (first, before the routing decision, on a run that starts at the beginning) | ✅ runs |
 | `postOcr` | ✅ runs | ❌ **no such state — hook never invoked** |
 | `postClassification` | ✅ runs | ❌ **no such state — hook never invoked** |
-| `postExtraction` | ✅ runs (inside the `ProcessSections` Map) | ❌ **no such state — hook never invoked** |
+| `postExtraction` | ✅ runs (inside the `ProcessSections` Map, or for a document of more than 30 sections in each section's child execution of `ProcessSectionsDistributed`) | ❌ **no such state — hook never invoked** |
 | `postRuleValidation` | ✅ runs | ✅ runs (shared tail) |
 | `postSummarization` | ✅ runs | ✅ runs (shared tail) |
 | `postprocessing` | ✅ runs | ✅ runs (shared tail) |
@@ -575,7 +647,8 @@ If you are relying on a hook to **gate** the pipeline (PII redaction, a
 compliance check), register it at `preprocessing`, which runs in both modes ahead
 of the routing decision. To keep a hook in the configuration without it gating
 anything in this mode, set `enabled: false` on it — the least drastic of the
-remedies, and editable in the View/Edit Configuration UI. Mapping the three points
+remedies, and editable by an Admin in the View/Edit Configuration UI (hook
+settings are Admin-only; see [Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)). Mapping the three points
 onto BDA's own output boundaries — so that a `postOcr` hook could run against BDA's
 OCR output — needs a semantics decision per point and remains open under
 [#982](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/982).
@@ -587,8 +660,9 @@ read and the pipeline is unchanged.
 
 **`preprocessing` / `postprocessing` shape** — each is a standalone top-level
 config section holding ONE flat hook (no list; the hook's own settings travel in
-generic `args` key/value pairs, keeping the platform hook-agnostic). Both are
-editable in the View/Edit Configuration UI — Preprocessing appears just above
+generic `args` key/value pairs, keeping the platform hook-agnostic). An Admin
+can edit both in the View/Edit Configuration UI (they are Admin-only; see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)) — Preprocessing appears just above
 OCR, Postprocessing just below Evaluation:
 
 ```yaml
@@ -914,6 +988,271 @@ The default brings up:
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
 
+### Extension parameters from the CLI
+
+`idp-feature-cli deploy` installs or updates one extension on a running host, and
+takes the extension template's parameters as `idp-cli deploy` takes the host's:
+
+```bash
+idp-feature-cli deploy --template-url <extension template URL> \
+  --host-stack-name my-idp \
+  --parameters "CoreWorkflowsIamApiUrl=https://api.example.com/v1,CoreWorkflowsIamApiId=abc123"
+```
+
+A key the template does not declare is refused with the list of keys it takes.
+On an update, every parameter not given keeps its current value, so re-running the
+command without `--parameters`, or with only the one value that changes, leaves the
+others as they are. `deploy-pack` takes `--parameters` for its wrapper the same way,
+and with `--terraform` `deploy` keeps the values in the extension's root configuration.
+The rules, including how `deploy-pack` moves a republished wrapper's defaults, are in
+[Template parameters](feature-platform-developer-guide.md#template-parameters---parameters).
+
+### Installing, updating and uninstalling from the Extensions page
+
+Install and Update open one dialog on either kind of host, offering every way the
+host has to do the action. Nothing in the dialog changes the account until you
+confirm a run, or run the console's or the command's action yourself.
+
+| | Host deployed with CloudFormation | Host deployed with Terraform |
+|---|---|---|
+| Run in this account, from the web UI, with no AWS console access | not offered | **Run in this account**, when `EnableExtensionTerraformRunner=true` |
+| Open in the console, or get the configuration | **In the CloudFormation console**: the pre-filled stack, which runs with your own console permissions | **Terraform configuration**: the root configuration for your own pipeline |
+| A command for a terminal | **From a terminal**: `idp-feature-cli deploy` | the `idp-feature-cli deploy --terraform` command, in the Terraform configuration tab |
+
+Every value of the command is filled in by the host (the template URL, the host's
+name, the Region, the stack name or the Terraform directory and state location), so
+it can be pasted as it is. What the host cannot know is said in text beside it, never
+as a placeholder inside it. The host does not read the extension template's own
+parameters, so a parameter with no default is not in the CloudFormation command: the
+dialog says to add it with `--parameters Name=value`, without which CloudFormation
+refuses to create the stack. On a CloudFormation host an extension is uninstalled by
+deleting its stack in the CloudFormation console; the page offers no uninstall there.
+
+### Extensions on a Terraform host
+
+A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publishes
+`/idp/<StackName>/HostDeploymentTool = terraform` beside its
+`/idp/<StackName>/ContractVersion`, and its extension pages never open the
+CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
+Each extension's module is published beside its template: `idp-cli publish
+--terraform` publishes one for every bundled extension, and `idp-feature-cli publish
+--terraform` for an extension published on its own.
+
+- **Terraform configuration**, always. It shows the root configuration that installs,
+  updates or uninstalls the extension from your own pipeline: `main.tf`, whose module
+  block points at the extension's published module zip with
+  `?checksum=sha256:<hex>` (so `terraform init` refuses a zip whose SHA-256 differs
+  from the one published beside it in its `.sha256`), `terraform.tfvars` with the
+  host's values (the host's name, the extension's artifacts bucket, its name
+  `<StackName>-feature-<id>`), a `backend.tf`, the commands, and the
+  `idp-feature-cli deploy --terraform` command that does the same. With the runner
+  on, `backend.tf` is the runner's own state location (its bucket, the key
+  `extensions/<StackName>-feature-<id>/terraform.tfstate`, the host's KMS key and
+  S3-native locking, `use_lockfile`, Terraform or OpenTofu 1.10 or later), `main.tf`
+  tags every resource `idp:extension-runner=<StackName>` as the runner does, and the
+  command passes `--terraform-state runner`; see
+  [One state per extension](#one-state-per-extension). With the runner off, the host
+  keeps no state location, so `backend.tf` is a commented S3 backend you can fill in
+  with a bucket of your own, and the command keeps the state in its default
+  directory, `./idp-feature-terraform/<StackName>-feature-<id>`.
+  You copy or download the files; nothing is applied in the account. These are the
+  files `idp-feature-cli deploy --terraform` writes, apart from the module source,
+  which the CLI downloads and checks itself
+  ([Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform)).
+- **Run in this account**, when the host was deployed with
+  `EnableExtensionTerraformRunner=true` (default `false`). An Admin confirms the
+  action and an ECS Fargate task, the extension Terraform runner, runs `terraform
+  init`, `plan` and `apply` (or `destroy`) of the same module in the account, while
+  the dialog shows its status and log. Only one run per extension at a time; the
+  dialog follows a run already in progress. The runner refuses a plan that deletes or
+  replaces a resource holding data. It refuses to install the Strands Decider and the
+  Test Set Generator, whose templates name a resource outside the
+  `<StackName>-feature-*` names it may create (the decider function the host's
+  decision-model routing reads, and a log group under Lambda's own prefix); apply
+  their Terraform configuration from your pipeline. It manages an extension whose
+  state is in its own state location, which is where it, the Terraform configuration
+  and `idp-feature-cli deploy --terraform --terraform-state runner` all keep it. An
+  extension installed with CloudFormation is updated and uninstalled through its
+  stack. One installed from the command line with its state elsewhere is refused,
+  and the refusal names the `idp-feature-cli` command, filled in, that does the
+  action from the directory it was installed from and moves its state to the
+  runner's, after which the runner manages it too. A state location holding no
+  resources, such as one an earlier uninstall emptied, counts as no state there, and
+  one that cannot be read as a Terraform state is a refusal. An uninstall, by the
+  runner or by the command, removes the state, its lock file and the recorded module,
+  so a later install starts from nothing. An install or update whose apply fails is planned and applied once
+  more after 30 seconds before the run is recorded as failed, because IAM can refuse
+  to pass a role the apply created a few seconds earlier, and Terraform does not
+  retry that refusal. A run that fails part way leaves its state, so starting the same
+  action again (the dialog offers it) continues from where it stopped; an install
+  started again after an uninstall failed part way re-applies the extension, which
+  can then be uninstalled.
+
+**An extension whose release has no Terraform module.** A Terraform host publishes its
+values in Parameter Store only, so an extension release that reads the host's
+CloudFormation exports (its catalog entry does not list `ssm` in `hostValueSources`)
+publishes no Terraform module and cannot be installed there. Its page says it is
+**not yet available for Terraform deployments** and offers no install or update;
+the configuration and the runner refuse it with the same message, before reading
+anything. A module pointer S3 reports as missing is reported the same way, as a
+release that publishes no Terraform module, and so is the `AccessDenied` a seller's
+bucket answers for a missing object, because it is read unsigned and cannot be listed.
+An `AccessDenied` from the host's own artifacts bucket is reported as it is, since there
+it means the deployment's role cannot read the object.
+
+#### One state per extension
+
+The runner, the generated configuration and `idp-feature-cli deploy --terraform
+--terraform-state runner` keep an extension's state in one place: the runner's state
+bucket, which the host publishes as `/idp/<StackName>/ExtensionTerraformStateBucketName`
+when the runner is on. So an extension installed any of the three ways can be updated
+or uninstalled with either of the others. The command records the module it applied
+beside the state, as the runner does, so the runner's next update guards what that
+release protects and its uninstall destroys with it. See
+[Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform) for
+what the command does with a state already in its directory.
+
+All three also apply the same values, so none of them plans a change to what another
+applied. The runner puts a permissions boundary on every role an extension creates:
+the host's `PermissionsBoundaryArn`, or, without one, the boundary policy the host
+creates for the runner. The host publishes that boundary as
+`/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn` beside the state bucket.
+The generated configuration and its command carry it (the command as
+`--permissions-boundary-arn`), and `--terraform-state runner` reads it from the host,
+so the command applies it with or without the option. The tag the runner's role
+requires, `idp:extension-runner=<StackName>`, is on every resource from the first
+apply, an extension's HTTP API included.
+
+What a caller chooses is the extension and the action. The module is the one the
+host's catalog names, read only from where the release published its extensions (or
+a marketplace extension's seller bucket in the host's Region), and checked against
+its pointer and its `.sha256` both by the API and again by the task. That check
+proves the zip is the one published there, intact; it is not a pin against the
+publisher, because the pointer, the `.sha256` and the zip come from the same bucket,
+so whoever can write that bucket (the release's publisher, or a marketplace seller)
+decides what a run applies. The values the module is given are the host's.
+
+**The runner's resources**, created only on a Terraform host with the runner on: an
+ECS cluster and task definition (arm64, 1 vCPU, 4 GB), whose image is built when the
+release is published, with Terraform 1.17.1 and the `hashicorp/aws`, `hashicorp/random` and
+`hashicorp/time` providers pinned and checksum-verified, so a run downloads nothing
+from a registry; an S3 bucket for the state, one object per extension, encrypted with
+the host's key, versioned and retained when the host is deleted; a DynamoDB table of
+runs; a log group; and two roles. With `DeployInVPC=true` the task runs in the host's
+subnets (the egress subnets when the host has them, since a run calls IAM) with the
+host's Lambda security group; otherwise it runs in the account's default VPC with a
+public IP. No CodeBuild project is created.
+
+**The runner's network requirement.** The task pulls its image from ECR and calls
+IAM, S3, Lambda and the other services an extension module uses, so it needs a path
+to the public AWS endpoints: either a public IP behind an internet gateway, or a NAT
+gateway. IAM has no VPC endpoint in most Regions, so VPC endpoints alone are not
+enough. On a host with `DeployInVPC=true` that path is the host's subnets' route to a
+NAT gateway, which you provide. On a host not in a VPC it is the default VPC's
+internet gateway, which VPC Block Public Access blocks in its `block-ingress` and
+`block-bidirectional` modes. Before it starts a task there, the runner reads that
+setting and its exclusions. It runs the task only in default subnets an exclusion
+covers that lets the task's traffic through (all of them when the exclusion is on
+the default VPC): under `block-ingress` that is an `allow-bidirectional` exclusion,
+because `allow-egress` applies only under `block-bidirectional`, where either mode
+works. When no subnet is covered it refuses the run and names the remedies: an
+exclusion of the right mode for the default VPC or one of its default subnets
+(left out when an organization policy forbids exclusions), a redeploy with
+`DeployInVPC=true` in subnets with a NAT gateway, or applying the generated
+Terraform configuration from your own pipeline. It does not read route tables, so a
+default VPC routed through a NAT gateway is refused as well; deploy such a host with
+`DeployInVPC=true` naming those subnets. When the setting cannot be read, the run
+starts unchecked.
+
+**What the runner's role may do.** It creates, changes and deletes the resources of
+this host's extension modules. Every resource a run creates carries the tag
+`idp:extension-runner=<StackName>` (the provider's `default_tags` in the run's root
+configuration), and the writes that IAM can condition on a tag need it, on the
+request when the resource is created and on the resource afterwards: IAM roles and
+managed policies (including `iam:PassRole`), Lambda functions, Step Functions state
+machines and ECR repositories; a role is passed to a service only when it carries
+the tag. The resources the task role writes directly are named
+`<StackName>-feature-*`, apart from the bucket and HTTP API patterns below, and the
+host's own state machines and other resources are not named that way. A resource
+that carries CloudFormation's `aws:cloudformation:stack-id` tag cannot be written,
+tagged or passed at all, which covers the functions, tables, queues and state
+machines of an extension installed with CloudFormation. IAM roles are the
+exception: CloudFormation does not tag the roles it creates, so a CloudFormation
+extension's role named `<StackName>-feature-*` is protected only by its missing
+runner tag, and a run's module could tag it and then change its trust or pass it.
+The same holds for every resource of an extension installed with `idp-feature-cli
+deploy --terraform`, which matches the same names and carries no CloudFormation
+tag. What bounds this is which module a run applies (only the one this host's
+catalog names, checked against its published sha256), the same trust an install of
+that extension through CloudFormation places in its publisher; install each
+extension one way only. The rest is scoped by name only: log groups (including
+Step Functions' `/aws/vendedlogs/states/<StackName>-feature-*`), DynamoDB tables,
+SQS queues, SNS topics, CloudWatch alarms and Lambda event source mappings to
+`<StackName>-feature-*`; S3 bucket configuration to `*-feature-*` and
+`*-cfnbridge-*`, because the module lower-cases and truncates bucket names, with
+object deletes only in `*-cfnbridge-*` buckets (which Terraform empties before it
+deletes one) and no object reads or writes; API Gateway HTTP APIs to `/apis/*`,
+because their ARN carries an id. The bucket and HTTP API patterns are not limited to
+this host: they reach the extension buckets of other IDP deployments in the account,
+any bucket whose name contains `-feature-`, and every HTTP API in the Region (the
+host's own API is a REST API, which the role cannot reach).
+
+Creating a role, and putting, attaching or detaching its policies, is allowed only
+for a role that carries the extension role boundary: the host's
+`PermissionsBoundaryArn` when it has one, or else `ExtensionRoleBoundaryPolicy`,
+which this stack creates. That boundary is the effective reach of the code a run
+installs, since a run can create a function, give it a role under the boundary and
+invoke it. It allows the services extension functions call, including data access
+(`s3:*`, `dynamodb:*`, `sqs:*`, `sns:*`) to any resource, so to the host's document
+buckets and tables, which extensions read and write. It does not allow changing a
+bucket, table, queue, topic or log group that is not the extension's own (their
+policies, encryption, lifecycle, retention or existence), KMS beyond encrypting,
+decrypting, describing and granting a key to an AWS service, Cognito, or EventBridge
+beyond sending events. It allows Lambda only on the extension's own tagged functions
+and the host's `<StackName>-fp-*` install hooks, never a function tagged
+`idp:api-resolver`, starting only tagged state machines, passing only tagged
+extension roles, and no IAM permission write. An extension that calls a service outside that list fails until
+the list grows; a host boundary replaces it. The task role denies removing a
+boundary and assuming any role. It may attach only AWS managed service-role policies
+and the extension's own managed policies, read the host's values under
+`/idp/<StackName>/`, and use the host's key. Only the Admin group can start a run,
+through the API; the task role is assumable only by ECS tasks in the account.
+
+### Permissions to install an extension
+
+An extension reads the host's values (its User Pool, bucket names, key and so on)
+from Parameter Store at `/idp/<stack name>/<Name>`, so installing one reads them
+twice, as two principals, both on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<stack name>/*`:
+
+- The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`. It reads
+  `/idp/<stack name>/ContractVersion` before anything is created, on every host and
+  also when it passes a CloudFormation service role with `--role-arn`. Without the
+  grant the command stops and names the permission, the ARN and the identity; it
+  does not install the extension against the host's exports instead. With
+  `--terraform` it also reads `/idp/<stack name>/ContractRevision` and, from a host
+  of revision 4 or later, `/idp/<stack name>/LoggingBucketName`, the bucket the
+  module's custom-resource bridge bucket logs its access to (see
+  [The bridge bucket's access log](feature-platform-developer-guide.md#the-bridge-buckets-access-log)).
+- The principal CloudFormation creates the extension as needs `ssm:GetParameters`
+  to resolve the values: the service role passed with `--role-arn` or chosen in the
+  console, or else the identity itself. This applies to an install from the web
+  UI's **Install** and **Update** links too, which open the console as the
+  signed-in identity.
+- The same principal, the one that creates the extension's resources (or the
+  identity running `--terraform`), turns on its HTTP API stage's access log, and
+  API Gateway documents the CloudWatch Logs delivery actions that needs:
+  `logs:CreateLogDelivery`, `logs:GetLogDelivery`, `logs:UpdateLogDelivery`,
+  `logs:DeleteLogDelivery`, `logs:ListLogDeliveries`, `logs:PutResourcePolicy`,
+  `logs:DescribeResourcePolicies` and `logs:DescribeLogGroups`, none of which takes
+  a resource ARN. The example service role holds `logs:*`, and the host's extension
+  Terraform runner holds them.
+
+The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
+and the `PassRolePolicy` its stack creates for deploying identities grants the
+first read. The details are in
+[Permissions to install an extension](feature-platform-developer-guide.md#permissions-to-install-an-extension).
+
 ### An extension as the home page
 
 Two optional parameters make an installed extension the home page of the web
@@ -998,6 +1337,39 @@ whatever extensions are installed: from 0.6.10 the nested platform stack keeps
 producing exactly the export names it produced before, so nothing is withdrawn
 from under an installed extension.
 
+### Updating a host whose extensions read Parameter Store
+
+An extension installed with `HostValueSource=ssm` reads the host's values (its
+buckets, User Pool and client, key and so on) from Parameter Store when its stack is
+created or updated, and keeps them. A host update that replaces one of those
+resources changes the value, CloudFormation does not refuse it, and the extension
+keeps the old value until its stack is applied again. Update the host with
+`idp-cli`, which handles it:
+
+- `idp-cli upgrade check --stack-name <host> --template-url <url>` names the host
+  values the update changes and every installed extension that reads one, from a
+  change set of the update that it creates and deletes. A value is reported as
+  `will change`, `may change` or `removed`, with its new value where the change set
+  states it and "new value unknown until deploy" otherwise.
+- `idp-cli deploy --stack-name <host> --template-url <url> --wait` runs the same
+  check, refuses the update when an affected extension cannot be applied again
+  afterwards, and after the update applies each affected extension again with the
+  template its stack runs now and its current parameters, and reports each result.
+  `--allow-stale-extensions` updates anyway and prints which extensions and values
+  stay stale. `idp-cli deploy --terraform` does the same from the Terraform plan.
+  Once the host publishes its values in Parameter Store, the re-apply also switches
+  every extension still on `HostValueSource=exports` to `ssm`.
+- After an update made in the CloudFormation console (the web UI's **Update**
+  link), run `idp-cli upgrade reapply-extensions --stack-name <host>`. It finds every
+  extension holding a value other than the one the host publishes now and applies
+  it again. The web UI's link lists the extensions that read host values and is
+  shown only after an Admin acknowledges that they may keep old values.
+
+Never uninstall and reinstall an extension to pick up a new value: that deletes the
+data its stack holds. What the check can and cannot predict, and the permissions it
+needs, are in the
+[developer guide](feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value).
+
 ### Turning the platform off
 
 Set `EnableFeaturePlatform=false` — no platform resources are created, and the
@@ -1005,13 +1377,17 @@ Extensions nav section is empty (apart from the Browse catalog link, whose page
 reports no extensions). Three things to know before turning it off:
 
 - **Delete any installed extension stacks first.** They are separate stacks
-  outside the main stack's dependency graph, and they hold `Fn::ImportValue`
-  references to host exports (`<StackName>-WebUIBucketName`,
-  `-UserPoolId`, …). Turning the platform off deletes the nested
-  stack that produces those, and CloudFormation does not allow an export another
-  stack imports to go away — the wording for the delete case is `Cannot delete
-  export <name> as it is in use by <stack>` — so while an extension is installed
-  the update fails and rolls back.
+  outside the main stack's dependency graph, and they read the host's values
+  (`WebUIBucketName`, `UserPoolId`, …). One installed with `HostValueSource=exports`
+  holds `Fn::ImportValue` references to the host's exports; turning the platform
+  off deletes the nested stack that produces those, and CloudFormation does not
+  allow an export another stack imports to go away — the wording for the delete
+  case is `Cannot delete export <name> as it is in use by <stack>` — so the update
+  fails and rolls back. One installed with `HostValueSource=ssm` reads the host's
+  Parameter Store values instead, which the update deletes without any refusal:
+  the extension keeps running on the values it resolved, and its next update fails
+  because they are gone. See
+  [host values](feature-platform-developer-guide.md#2-implement-the-host-contract).
 - **Extension stacks own their own data, and deleting them destroys it.** Their
   DynamoDB tables and buckets are part of the extension stack, so a `delete-stack`
   takes any configuration and history the extension stored with it. Export
@@ -1029,7 +1405,10 @@ All feature-platform resources carry `DeletionPolicy: Delete`, including the
 DDB table and the auto-created feature bucket, so the stack tears down
 cleanly. Any feature stacks the admin launched separately must be deleted by
 the admin (they live in the same account but are outside the main stack's
-dependency graph).
+dependency graph). Delete them first: an extension installed with
+`HostValueSource=ssm` holds no import of the main stack's exports, so nothing
+stops the main stack's deletion while it is installed, and it is left pointing at
+resources that no longer exist.
 
 ## Authoring a feature
 

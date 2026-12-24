@@ -498,6 +498,31 @@ class ValidationConfig(BaseModel):
         return v_str
 
 
+class CorrectionPassConfig(BaseModel):
+    """The correction pass after a sharded Advanced extraction (#2876)."""
+
+    enabled: bool = Field(
+        default=False,
+        description="Opt-in. After the shards of a sharded section are merged, one "
+        "more agent reads the whole section's text, the merged result, its empty "
+        "fields and the conflicts the merge recorded, may open a few page images, "
+        "and returns corrections to values inside the existing rows, or the rows of "
+        "a list the merge left empty. A correction that would remove a value, "
+        "rewrite or add to a list that has rows, or that the schema rejects is not "
+        "applied, and the corrected values are re-scored for confidence. A "
+        "section processed by one agent is not affected. A prototype measured "
+        "outside the stack on the ExtractBench Pro sample with Claude Sonnet 5.5 "
+        "gained 12.6 and 19.1 points of cell accuracy over two runs, for 42 to "
+        "53% more Bedrock cost and a median of 72 to 77 s more per document.",
+    )
+    model_id: str = Field(
+        default="",
+        description="Bedrock model for the correction agent. Empty = the "
+        "extraction model. Named model_id rather than model so that a misplaced "
+        "extraction.agentic.model is still pointed at extraction.model.",
+    )
+
+
 class AgenticConfig(BaseModel):
     """Agentic extraction configuration"""
 
@@ -587,6 +612,33 @@ class AgenticConfig(BaseModel):
         "token-balanced shards and this value no longer applies. 0 = disabled "
         "(token budget alone bounds shards; not recommended for large docs).",
     )
+    single_agent_token_limit: int = Field(
+        default=12000,
+        ge=0,
+        description="#2873. A section whose whole OCR text is estimated at "
+        "no more than this many tokens (~chars/4) goes to ONE agent instead of being "
+        "sharded, so values that depend on two parts of the section can be worked "
+        "out; a longer section is sharded as before. Clamped to what the extraction "
+        "model's context window leaves for page text (the same derivation as the "
+        "shard token budget), so a smaller-context model is never handed more than "
+        "it can read. One agent runs longer than a shard, and a section kept by the "
+        "Lambda time limit is reported as extraction_time_limit_reached. Default "
+        "12000, which every selectable model's context window allows; 0 = off: every "
+        "section over the shard bounds is sharded. Larger values (150000 was "
+        "measured on ExtractBench Pro) let one agent run past the Lambda time limit "
+        "on long, dense sections.",
+    )
+    single_agent_page_limit: int = Field(
+        default=30,
+        ge=0,
+        description="#2873. The most pages a section may have and still go to one "
+        "agent under single_agent_token_limit; a section with more pages is sharded "
+        "whatever its text. 30 is the largest section measured gaining from one "
+        "agent on ExtractBench Pro (six shards of max_pages_per_shard's 5). "
+        "Independently, a section where more pages carry little OCR text than "
+        "max_images_per_agent is sharded, because one agent can open only that many "
+        "page images. 0 = no page ceiling.",
+    )
     max_images_per_agent: int = Field(
         default=20,
         ge=0,
@@ -596,9 +648,15 @@ class AgenticConfig(BaseModel):
         "first turns (a long doc with 25+ page images is the classic case). When "
         "the section (or a shard) has more images than this, only the first N are "
         "attached and a warning is logged; the agent still has the full OCR text "
-        "and can fetch specific pages with the view_image tool. 0 = unlimited "
+        "and can fetch any page of the section with the view_image tool, which may "
+        "open at most this many different pages. 0 = unlimited "
         "(legacy behavior). Per-shard sharding already bounds this; the cap is the "
         "backstop for the single-agent path.",
+    )
+    correction_pass: CorrectionPassConfig = Field(
+        default_factory=CorrectionPassConfig,
+        description="Opt-in correction pass over a sharded section's merged result "
+        "(#2876).",
     )
     table_parsing: TableParsingConfig = Field(
         default_factory=TableParsingConfig,
@@ -2310,6 +2368,11 @@ class ClassificationModalityConfig(BaseModel):
         return self
 
 
+#: What ``classification.*.packet.schema_enforcement`` accepts (#2041). See
+#: ``idp_common.classification.schema_enforcement``.
+PACKET_SCHEMA_ENFORCEMENT_MODES = ("none", "tool", "native")
+
+
 class ClassificationPacketConfig(BaseModel):
     """What a call does at ``granularity: packet``: one call per packet or window.
 
@@ -2352,6 +2415,42 @@ class ClassificationPacketConfig(BaseModel):
             "ranges rather than one class plus a boundary verdict."
         ),
     )
+    schema_enforcement: str = Field(
+        default="none",
+        description=(
+            "How the reply's shape is enforced on each packet call (#2041). "
+            "'none' (default): the prompt describes the `segments` JSON and the "
+            "reply is parsed, exactly as before this setting existed. 'tool': the "
+            "segments schema is sent as a forced Converse tool. 'native': it is "
+            "sent as a Bedrock structured-outputs JSON Schema, so the reply is "
+            "guaranteed to match it (Claude models only). The schema names the "
+            "classes as an enum, each segment's pages as integers, and the "
+            "confidence the call asks for as required. Where the chosen mode "
+            "cannot apply (a Lambda hook, a model that rejects a forced tool or "
+            "lacks structured outputs, or Bedrock rejecting the schema) the call "
+            "runs as under 'none' and the log says why. The page-coverage and "
+            "class checks run on the reply either way."
+        ),
+    )
+
+    @field_validator("schema_enforcement", mode="before")
+    @classmethod
+    def validate_schema_enforcement(cls, v: Any) -> str:
+        """Empty means ``none``; anything outside the three modes is refused.
+
+        Stored configurations are string-typed and a cleared field arrives as
+        ``""``, which must mean the default. A typo is refused rather than run
+        as ``none``, so the operator learns the setting is not in force.
+        """
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return "none"
+        text = str(v).strip().lower()
+        if text not in PACKET_SCHEMA_ENFORCEMENT_MODES:
+            raise ValueError(
+                "packet.schema_enforcement must be one of "
+                f"{', '.join(PACKET_SCHEMA_ENFORCEMENT_MODES)}, got {v!r}"
+            )
+        return text
 
     @field_validator("window_pages", "overlap_pages", mode="before")
     @classmethod
@@ -3451,6 +3550,65 @@ class DocumentShapeConfig(BaseModel):
         return str(pages)
 
 
+class SectionVectorsConfig(BaseModel):
+    """Store each section's embedding for agent search (``classification.section_vectors``).
+
+    Opt-in per profile, and effective only on a stack deployed with
+    ``SectionVectorSearch=ENABLED``, which creates the Amazon S3 Vectors index the
+    vectors are written to. When both are on, the classification step embeds the
+    page images of each section it produced (the first ``max_pages`` pages, scaled
+    to ``max_image_dimension`` pixels on the long side) with the stack's pinned
+    embedding model, averages them into one unit vector, and writes it with the
+    section's metadata. The model is not a setting here: vectors from different
+    models cannot be compared, so the stack pins one. See
+    ``idp_common.section_vectors``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Store an embedding of every section this profile classifies so agents "
+            "can search them. Needs a stack deployed with SectionVectorSearch "
+            "enabled; otherwise nothing is stored and a warning is logged."
+        ),
+    )
+    max_pages: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description=(
+            "How many of a section's first pages are embedded. Each page is one "
+            "embedding call, so this multiplies the cost."
+        ),
+    )
+    max_image_dimension: int = Field(
+        default=512,
+        ge=128,
+        le=2048,
+        description=(
+            "Each page image is scaled down to fit this many pixels on its long "
+            "side before it is embedded. About 1,000 input tokens per page at 512."
+        ),
+    )
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def parse_enabled(cls, v: Any) -> bool:
+        if isinstance(v, str):
+            return v.strip().lower() in ("true", "1", "yes", "on")
+        return bool(v)
+
+    @field_validator("max_pages", "max_image_dimension", mode="before")
+    @classmethod
+    def parse_int(cls, v: Any, info: ValidationInfo) -> Any:
+        # An empty value (a cleared UI field, a null) takes the default.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return cls.model_fields[info.field_name].default
+        if isinstance(v, str):
+            return int(v.strip())
+        return v
+
+
 class ClassificationConfig(BaseModel):
     """Document classification configuration (config format 0.9).
 
@@ -3503,6 +3661,7 @@ class ClassificationConfig(BaseModel):
         default_factory=SplitThenClassifyConfig
     )
     document_shape: DocumentShapeConfig = Field(default_factory=DocumentShapeConfig)
+    section_vectors: SectionVectorsConfig = Field(default_factory=SectionVectorsConfig)
 
     @model_validator(mode="before")
     @classmethod
@@ -4817,9 +4976,11 @@ class ModelLimitEntry(BaseModel):
         """
         if not v or not v.strip():
             raise ValueError("pattern must be a non-empty string")
+        from idp_common.config.stored_patterns import COMPILE_ERRORS
+
         try:
             re.compile(v)
-        except re.error as e:
+        except COMPILE_ERRORS as e:
             raise ValueError(f"pattern is not a valid regular expression: {e}") from e
         return v
 
@@ -5264,7 +5425,11 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
     )
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
-        description="Bedrock model ID for analyzing document clusters",
+        description=(
+            "Bedrock model ID for analyzing document clusters. Cannot be "
+            "'LambdaHook': the cluster analysis agent has no hook path, so that "
+            "value is refused on validation, on save and when a job starts."
+        ),
     )
     model_lambda_hook_arn: Optional[str] = Field(
         default=None,
@@ -5272,10 +5437,9 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
             "Lambda function ARN for custom inference. Function name must start "
             "with GENAIIDP-. Used for the document embeddings when "
             "embedding_model_id is 'LambdaHook' (a protocolVersion 2 'embed' "
-            "request) and for the single-call reflection report when "
-            "analysis_model_id is 'LambdaHook'; one function can serve both by "
-            "reading the request's 'operation'. The per-cluster analysis agent "
-            "does not take a hook yet."
+            "request). The single-call reflection report would use it when "
+            "analysis_model_id is 'LambdaHook', but the per-cluster analysis "
+            "agent does not take a hook yet, so that value is refused."
         ),
     )
     temperature: float = Field(
@@ -6364,6 +6528,173 @@ class IDPConfig(BaseModel):
                     f"'{items.get(SCHEMA_TYPE)}' — each element must be an "
                     f"object representing one document instance"
                 )
+        return v
+
+    @field_validator("classes", mode="after")
+    @classmethod
+    def validate_row_keys(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Validate ``x-aws-idp-row-key`` names fields of the list's rows (#2857).
+
+        The key says which rows of a top-level list are the same record, so the
+        shard merge can combine them. A name the rows do not declare would never
+        match, leaving the rows duplicated with nothing to say why, so it is
+        rejected here, as ``x-aws-idp-instance-array`` is.
+
+        The schema editor's save check (``rowKeyErrors`` in
+        ``src/ui/src/utils/idpSchemaExtensions.ts``) applies the same rule, and both
+        are tested against one case table,
+        ``tests/unit/config/fixtures/row_key_rule_cases.json``; add a case there
+        when the rule changes.
+        """
+        from idp_common.config.schema_constants import (
+            SCHEMA_ITEMS,
+            SCHEMA_PROPERTIES,
+            SCHEMA_TYPE,
+            TYPE_ARRAY,
+            X_AWS_IDP_DOCUMENT_TYPE,
+            X_AWS_IDP_ROW_KEY,
+        )
+        from idp_common.config.schema_utils import deref_schema
+        from idp_common.schema.multi_instance import is_multi_instance
+
+        def _nested_row_keys(node: Any, path: str, out: list[str]) -> None:
+            if isinstance(node, dict):
+                if X_AWS_IDP_ROW_KEY in node:
+                    out.append(path or "(class)")
+                for key, value in node.items():
+                    _nested_row_keys(value, f"{path}.{key}" if path else key, out)
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    _nested_row_keys(value, f"{path}[{i}]", out)
+
+        for doc_class in v:
+            if not isinstance(doc_class, dict):
+                continue
+            label = (
+                doc_class.get("$id") or doc_class.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+            )
+            properties = doc_class.get(SCHEMA_PROPERTIES)
+            if not isinstance(properties, dict):
+                continue
+            # The merge reads a row key only on a top-level list, or on the $defs
+            # entry a top-level property references directly. Anywhere else it
+            # would be ignored silently, so it is refused instead.
+            top_refs = {
+                str(spec["$ref"]).split("/")[-1]
+                for spec in properties.values()
+                if isinstance(spec, dict) and isinstance(spec.get("$ref"), str)
+            }
+            misplaced: list[str] = []
+            for name, spec in properties.items():
+                if isinstance(spec, dict):
+                    for key, value in spec.items():
+                        if key != X_AWS_IDP_ROW_KEY:
+                            _nested_row_keys(
+                                value, f"properties.{name}.{key}", misplaced
+                            )
+            defs = doc_class.get("$defs")
+            if isinstance(defs, dict):
+                for def_name, def_schema in defs.items():
+                    if not isinstance(def_schema, dict):
+                        continue
+                    for key, value in def_schema.items():
+                        if key == X_AWS_IDP_ROW_KEY and def_name in top_refs:
+                            continue
+                        if key == X_AWS_IDP_ROW_KEY:
+                            misplaced.append(f"$defs.{def_name}")
+                        else:
+                            _nested_row_keys(
+                                value, f"$defs.{def_name}.{key}", misplaced
+                            )
+            if not misplaced and not doc_class.get(X_AWS_IDP_DOCUMENT_TYPE):
+                # A class that is not a document type is never extracted as a
+                # section, so the merge never reads a row key on its lists.
+                keyed_here = [
+                    name
+                    for name, spec in properties.items()
+                    if isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                ]
+                if keyed_here:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on {keyed_here} of '{label}', "
+                        f"which is not a document class (no "
+                        f"{X_AWS_IDP_DOCUMENT_TYPE}). A row key is read only on a "
+                        f"top-level list of a document class, so it would be "
+                        f"ignored. Move it or remove it."
+                    )
+            if (
+                not misplaced
+                and is_multi_instance(doc_class)
+                and any(
+                    isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                    for spec in properties.values()
+                )
+            ):
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' cannot be combined with "
+                    f"x-aws-idp-multi-instance: that wraps the class in an "
+                    f"'instances' list, so its lists are no longer top-level and the "
+                    f"shard merge would ignore the row key. Remove one of the two."
+                )
+            if misplaced:
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' is set at {misplaced}. A row "
+                    f"key is read only on a top-level list of the class (or the "
+                    f"$defs entry such a list references directly), so a key on a "
+                    f"nested list would be ignored. Move it to a top-level list or "
+                    f"remove it."
+                )
+            for name, spec in properties.items():
+                if not isinstance(spec, dict):
+                    continue
+                # Read through a $ref too, as the merge does
+                # (runtime.row_keys_from_schema), so a key on a referenced array
+                # definition is checked rather than honoured unchecked.
+                resolved = deref_schema(spec, doc_class)
+                if X_AWS_IDP_ROW_KEY in spec:
+                    declared = spec.get(X_AWS_IDP_ROW_KEY)
+                elif X_AWS_IDP_ROW_KEY in resolved:
+                    declared = resolved.get(X_AWS_IDP_ROW_KEY)
+                else:
+                    continue
+                fields = [declared] if isinstance(declared, str) else declared
+                if (
+                    not isinstance(fields, list)
+                    or not fields
+                    or not all(isinstance(f, str) and f for f in fields)
+                ):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' must be a field "
+                        f"name or a list of field names, got {declared!r}"
+                    )
+                if resolved.get(SCHEMA_TYPE) != TYPE_ARRAY:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', which is "
+                        f"not an array; it names the field that identifies a row "
+                        f"of a list"
+                    )
+                items = deref_schema(resolved.get(SCHEMA_ITEMS) or {}, doc_class)
+                item_props = items.get(SCHEMA_PROPERTIES)
+                if not isinstance(item_props, dict):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', whose "
+                        f"rows are not objects with properties"
+                    )
+                unknown = [f for f in fields if f not in item_props]
+                if unknown:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' names {unknown}, "
+                        f"which its rows do not declare. Available fields: "
+                        f"{sorted(item_props)}"
+                    )
         return v
 
     policy_classes: List[Dict[str, Any]] = Field(

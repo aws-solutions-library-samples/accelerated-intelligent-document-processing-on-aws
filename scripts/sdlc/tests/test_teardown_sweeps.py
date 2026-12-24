@@ -334,6 +334,36 @@ def test_only_the_recorded_functions_available_enis_are_deleted(aws):
     assert {other, unrelated} <= left
 
 
+@pytest.mark.parametrize(
+    "description, function",
+    [
+        (f"AWS Lambda VPC ENI-{STACK}-Fn-{UUID}", f"{STACK}-Fn"),
+        # The shape Lambda wrote for a Terraform deployment's ImageBootstrapFunction
+        # in us-west-2: the function name, whose own suffix is hex, and no UUID.
+        (
+            "AWS Lambda VPC ENI-xv-1222-191849-ImageBootstrapFunction-102dca6f",
+            "xv-1222-191849-ImageBootstrapFunction-102dca6f",
+        ),
+        (f"AWS Lambda VPC ENI-{STACK}-Fn", f"{STACK}-Fn"),
+    ],
+)
+def test_a_lambda_eni_description_names_its_function_with_or_without_a_uuid(
+    description, function
+):
+    match = ts.LAMBDA_ENI_DESCRIPTION_RE.match(description)
+    assert match and match.group("function") == function
+
+
+def test_an_available_eni_with_no_uuid_in_its_description_is_deleted(aws):
+    mine = _eni(aws, f"AWS Lambda VPC ENI-{FUNCTION}")
+    other = _eni(aws, f"AWS Lambda VPC ENI-{OTHER_FUNCTION}")
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    findings = ts.sweep_lambda_enis(record, aws.ec2, log=lambda _m: None)
+    assert findings == []
+    left = _enis(aws)
+    assert mine not in left and other in left
+
+
 class _Ec2:
     """Lambda ENIs that detach after `polls` reads."""
 
@@ -386,6 +416,118 @@ def test_an_eni_still_attached_at_the_deadline_is_a_finding():
     )
     assert ec2.deleted == []
     assert len(findings) == 1 and "eni-1" in findings[0]
+
+
+class _StuckEc2:
+    """One Lambda-described interface that never detaches, of a chosen shape."""
+
+    def __init__(self, interface_type, attachment=None):
+        self.eni = {
+            "NetworkInterfaceId": "eni-1",
+            "Status": "in-use",
+            "Description": _eni_description(FUNCTION),
+            "InterfaceType": interface_type,
+            "VpcId": "vpc-1",
+            "SubnetId": "subnet-1",
+        }
+        if attachment is not None:
+            self.eni["Attachment"] = attachment
+        self.deleted = []
+
+    def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+        return {"NetworkInterfaces": [dict(self.eni)]}
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        self.deleted.append(NetworkInterfaceId)
+
+
+def _sweep_until_the_deadline(ec2, deferred):
+    now = [0.0]
+
+    def _sleep(s):
+        now[0] += s
+
+    return ts.sweep_lambda_enis(
+        ts.StackRecord(stack_name=STACK, functions=[FUNCTION]),
+        ec2,
+        log=lambda _m: None,
+        wait_seconds=90,
+        sleep=_sleep,
+        clock=lambda: now[0],
+        deferred=deferred,
+    )
+
+
+@pytest.mark.parametrize(
+    "interface_type, attachment",
+    [
+        # Lambda still manages it: the documented release is under way.
+        ("lambda", {"AttachmentId": "ela-attach-1"}),
+        # Orphaned (its function's execution role went first): Lambda will not
+        # delete it, and it comes free on its own. The shape the weekly Terraform
+        # VPC run's two interfaces had once detached (us-east-1, 2026-12-24).
+        ("interface", None),
+        ("interface", {"AttachmentId": "ela-attach-1"}),
+    ],
+)
+def test_a_lambda_eni_still_attached_at_the_deadline_is_handed_over_not_failed(
+    interface_type, attachment
+):
+    ec2 = _StuckEc2(interface_type, attachment)
+    deferred = []
+    findings = _sweep_until_the_deadline(ec2, deferred)
+    assert findings == []
+    assert [d["id"] for d in deferred] == ["eni-1"]
+    assert deferred[0]["description"] == _eni_description(FUNCTION)
+    assert deferred[0]["interface_type"] == interface_type
+    assert ec2.deleted == []
+
+
+@pytest.mark.parametrize(
+    "interface_type, attachment",
+    [
+        ("interface", {"AttachmentId": "eni-attach-1", "InstanceId": "i-0abc"}),
+        ("efa", None),
+        ("", None),
+    ],
+)
+def test_an_attached_eni_lambda_does_not_hold_is_still_a_finding(
+    interface_type, attachment
+):
+    ec2 = _StuckEc2(interface_type, attachment)
+    deferred = []
+    findings = _sweep_until_the_deadline(ec2, deferred)
+    assert deferred == []
+    assert len(findings) == 1 and "eni-1" in findings[0]
+    assert "not held by Lambda" in findings[0]
+
+
+def test_without_a_hand_over_a_lambda_eni_at_the_deadline_is_a_finding():
+    findings = _sweep_until_the_deadline(_StuckEc2("lambda"), None)
+    assert len(findings) == 1 and "still attached after 90s: eni-1" in findings[0]
+
+
+def test_the_default_wait_covers_lambdas_documented_release_time():
+    # The Lambda Developer Guide: "up to 20 minutes to delete the attached
+    # Hyperplane ENI". The run that failed waited 600s.
+    assert ts.LAMBDA_ENI_RELEASE_SECONDS == 20 * 60
+    assert ts.DEFAULT_ENI_WAIT_SECONDS > ts.LAMBDA_ENI_RELEASE_SECONDS
+    assert ts.DEFAULT_ENI_WAIT_SECONDS <= 30 * 60
+
+
+def test_sweep_after_delete_passes_the_hand_over_through(monkeypatch):
+    seen = {}
+
+    def _sweep(record, ec2, log, wait_seconds, sleep, deferred):
+        seen["deferred"] = deferred
+        return []
+
+    monkeypatch.setattr(ts, "sweep_lambda_enis", _sweep)
+    monkeypatch.setattr(ts, "sweep_retained_roles", lambda *a: [])
+    handover = []
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    assert ts.sweep_after_delete(record, None, None, None, deferred_enis=handover) == []
+    assert seen["deferred"] is handover
 
 
 # --------------------------------------------------------------------------- #

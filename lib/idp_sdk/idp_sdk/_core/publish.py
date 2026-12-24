@@ -341,6 +341,11 @@ class IDPPublisher:
         self.prebuilt_images = None
         # The images this publish needs, as the last selection computed them.
         self.image_specs = []
+        # Each bundled extension's template as uploaded, for the Terraform module
+        # `publish --terraform` translates from it (operations/publish.py):
+        # {"featureId", "version", "extensionBase", "templateKey",
+        #  "workflowServiceRoles"}.
+        self.published_extension_templates = []
 
     def clean_checksums(self):
         """Delete every .checksum file and the image build caches, for a full rebuild"""
@@ -2850,6 +2855,28 @@ STDERR:
             sys.exit(1)
         return {"workflowServiceRoles": sorted(raw)}
 
+    def _marketplace_host_value_sources(self, item):
+        """``{"hostValueSources": ["exports", "ssm"]}`` for one marketplace entry, or
+        ``{}``.
+
+        The seller states it, as for ``workflowServiceRoles``, because this publish
+        never sees a marketplace extension's template. Declare it only for a
+        published release whose template declares ``HostValueSource``: the host
+        passes that parameter at install, and CloudFormation refuses a parameter
+        the template lacks. Anything but exactly the two sources is a hard error.
+        """
+        raw = item.get("hostValueSources")
+        if raw is None or raw == []:
+            return {}
+        if not isinstance(raw, list) or sorted(raw) != ["exports", "ssm"]:
+            self.log_error(
+                f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                f"{item.get('featureId')!r} has hostValueSources={raw!r}; it must "
+                "be [exports, ssm], or absent for a template without HostValueSource."
+            )
+            sys.exit(1)
+        return {"hostValueSources": ["exports", "ssm"]}
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2926,6 +2953,9 @@ STDERR:
                     # The Workflow API service roles the extension declares; the
                     # host's registerFeature refuses a request beyond them.
                     **self._marketplace_workflow_service_roles(item),
+                    # Whether the extension's template accepts HostValueSource=ssm,
+                    # which the host then passes at install.
+                    **self._marketplace_host_value_sources(item),
                     # Schema 1.1: explicit per-region bucket + version-free
                     # template key. Always present (possibly empty) so the host
                     # reads exactly one shape.
@@ -3156,7 +3186,24 @@ STDERR:
             "artifactPrefix": f"{self.prefix}/extensions/{manifest.featureId}",
         }
         catalog_entry.update(self._oss_workflow_service_roles(manifest))
+        catalog_entry.update(self._oss_host_value_sources(feature_dir, manifest))
         return file_list, catalog_entry
+
+    @staticmethod
+    def _oss_host_value_sources(feature_dir, manifest):
+        """``{"hostValueSources": ["exports", "ssm"]}`` when the extension's template
+        declares ``HostValueSource``, or ``{}``.
+
+        The host's getFeatureLaunchUrl reads it from the catalog entry and then
+        passes ``HostValueSource=ssm`` at install; without it the template's
+        default, ``exports``, applies (idp_feature_sdk.host_values).
+        """
+        from idp_feature_sdk import host_values
+
+        template = Path(feature_dir) / manifest.template.path
+        if not template.is_file():
+            return {}
+        return host_values.manifest_fields(template)
 
     @staticmethod
     def _oss_workflow_service_roles(manifest):
@@ -3259,6 +3306,17 @@ STDERR:
             "template.yaml",
             "application/x-yaml",
         )
+        self.published_extension_templates.append(
+            {
+                "featureId": feature_id,
+                "version": version,
+                "extensionBase": extension_root,
+                "templateKey": f"{extension_root}/template.yaml",
+                "workflowServiceRoles": bool(
+                    getattr(manifest, "workflowServiceRoles", None)
+                ),
+            }
+        )
 
         _upload(
             bundle_path,
@@ -3329,6 +3387,13 @@ STDERR:
                 "listingUrl": manifest.marketplace.listingUrl,
             },
         }
+        # hostValueSources, from the template's HostValueSource parameter: a host
+        # of 0.7.0 or later then passes HostValueSource=ssm at install.
+        from idp_feature_sdk import host_values
+
+        manifest_data.update(
+            host_values.manifest_fields(host_values.load_template_text(baked_text))
+        )
         _put(
             json.dumps(manifest_data, indent=2, sort_keys=True).encode("utf-8"),
             f"{version_root}/manifest.json",
@@ -4179,15 +4244,20 @@ STDERR:
         # List of templates to lint (packaged templates after token replacement)
         templates_to_lint = []
 
-        # In headless or govcloud mode, the main template still contains UI/AppSync/
-        # CloudFront/Cognito resources that will be stripped by the headless/govcloud
-        # transformer later in the publish flow. Linting them here always fails for
-        # GovCloud regions because those resource types don't exist. Skip the main
-        # template and any nested templates that contain headless-stripped resources —
-        # the outer publish flow lints the generated idp-headless.yaml / idp-govcloud.yaml
-        # separately, with region-aware checks.
+        # The GovCloud template, and a headless publish for a GovCloud Region, keep
+        # resource types (CloudFront, AppSync) the transformer strips later in the
+        # publish flow and that do not exist in those Regions, so linting the main
+        # template there always fails and it is skipped. For a headless publish into
+        # a GovCloud Region an idp-headless.yaml already on disk is linted in its
+        # place; it is a previous run's, because the headless template is generated
+        # after this step. A headless publish for a commercial Region (every release
+        # Region publishes with --headless) lints the main and nested templates
+        # exactly as a standard publish does: they are the release's standard
+        # templates.
         main_packaged = ".aws-sam/idp-main.yaml"
-        if self.headless:
+        gov_region = str(self.region or "").startswith("us-gov-")
+        headless_in_gov = self.headless and gov_region
+        if headless_in_gov:
             headless_packaged = ".aws-sam/idp-headless.yaml"
             if os.path.exists(headless_packaged):
                 templates_to_lint.append(("Headless template", headless_packaged))
@@ -4202,15 +4272,11 @@ STDERR:
         elif os.path.exists(main_packaged):
             templates_to_lint.append(("Main template", main_packaged))
 
-        # Nested templates (packaged versions)
-        # In headless mode, skip nested templates that contain resources stripped by the
-        # headless transformer (currently: nested/api-resolvers, which contains AWS::AppSync::*).
-        headless_skip_nested = {"appsync"} if self.headless else set()
+        # Nested templates (packaged versions): every one, in every publish,
+        # headless and GovCloud included. No nested directory is skipped by name.
         nested_dir = "nested"
         if os.path.exists(nested_dir):
             for nested_name in os.listdir(nested_dir):
-                if nested_name in headless_skip_nested:
-                    continue
                 nested_packaged = os.path.join(
                     nested_dir, nested_name, ".aws-sam", "packaged.yaml"
                 )

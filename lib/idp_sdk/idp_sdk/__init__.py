@@ -26,6 +26,7 @@ Example:
 from ._core import terraform_stack as _terraform_stack
 from ._core.ids import generate_timestamped_id
 from ._core.region import resolve_region
+from ._core.stack_info import ADAPTIVE_RETRIES, api_resolver_function
 from ._core.terraform_deploy import (
     default_pointer_url as default_terraform_pointer_url,
 )
@@ -174,8 +175,9 @@ from .models import (
     UseAsBaselineResult,
     classify_document_state,
 )
+from .operations.batch import TEST_SET_PROGRESS_EVENTS
 
-__version__ = "0.6.19.dev2"
+__version__ = "0.7.1.dev1"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
@@ -184,6 +186,12 @@ __all__ = [
     "IDPClient",
     "resolve_region",
     "generate_timestamped_id",
+    # Stack lookups: a function of the API-resolver nested stack, and the
+    # adaptive retry configuration for clients used against a busy account
+    "api_resolver_function",
+    "ADAPTIVE_RETRIES",
+    # The events client.batch.process_test_set reports, with their detail keys
+    "TEST_SET_PROGRESS_EVENTS",
     # Exceptions
     "IDPError",
     "IDPConfigurationError",

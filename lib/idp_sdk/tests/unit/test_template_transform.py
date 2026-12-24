@@ -805,3 +805,39 @@ def test_headless_drops_the_key_policys_cloudfront_statement():
     kept = result["Resources"].get("CustomerManagedEncryptionKey")
     assert kept is not None
     assert "cloudfront." not in json.dumps(kept["Properties"]["KeyPolicy"])
+
+
+def test_headless_removes_the_root_host_values_and_leaves_none():
+    """The main template writes three host values for extensions itself
+    (ApplicationWebUrl, HostVersion, HttpApiFieldFunctionMapParameterName); the
+    rest are in FeaturePlatformStack. Headless removes the platform, so it removes
+    all three, which also read CloudFrontDistribution and APIRESOLVERSTACK, and no
+    /idp/<stack>/<Name> parameter of the contract survives."""
+    template = _load_real_template_plain()
+    # Read before transforming: apply_transforms edits the template in place.
+    host_values = {
+        name
+        for name, body in template["Resources"].items()
+        if body.get("Type") == "AWS::SSM::Parameter" and name.startswith("HostValue")
+    }
+    t = HeadlessTemplateTransformer()
+    result = t.apply_transforms(template)
+    assert host_values == {
+        "HostValueApplicationWebUrlParameter",
+        "HostValueHostVersionParameter",
+        "HostValueHttpApiFieldFunctionMapParameterNameParameter",
+    }
+    assert not host_values & set(result["Resources"])
+    assert host_values <= t.all_resources_to_remove
+
+
+@pytest.mark.unit
+def test_headless_transform_drops_the_user_pool_email_settings():
+    """The SES email parameters, conditions and rule configure only the user pool
+    (#2794), which headless removes, so they go with it."""
+    result = HeadlessTemplateTransformer().apply_transforms(_load_real_template_plain())
+    for name in ("CognitoEmailSesIdentityArn", "CognitoEmailFromAddress"):
+        assert name not in result.get("Parameters", {})
+    for name in ("UseSesForCognitoEmail", "HasCognitoEmailFromAddress"):
+        assert name not in result.get("Conditions", {})
+    assert "CognitoEmailFromAddressNeedsSesIdentity" not in result.get("Rules", {})

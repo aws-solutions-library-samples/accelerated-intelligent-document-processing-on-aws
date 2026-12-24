@@ -4,16 +4,17 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.6 |
-| **Last Updated** | 2026-12-15 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 3.7 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
 
 ## 1. Overview
 
 This guide details the security controls implemented in the GenAI IDP Accelerator
-to mitigate the 134 identified threats. Controls are organized by security domain
-and mapped to the specific threats they address.
+to mitigate the threats identified in this threat model (the current list is in
+`threat-id-glossary.md`). Controls are organized by security domain and mapped to
+the specific threats they address.
 
 > **A control listed here is a control that exists in the shipped templates and
 > code.** Where a control is instead the subject of an open change, it is marked
@@ -182,19 +183,23 @@ and mapped to the specific threats they address.
 
 **Threats mitigated**: CHAT.T04, KB.T03, RPT.T01
 
-Verified against `template.yaml`, `nested/api-resolvers/template.yaml` and
-`patterns/unified/template.yaml` at v0.6.17. The stack creates its own KMS
+Verified against `template.yaml` and the nested templates it deploys
+(`patterns/unified`, `nested/api-resolvers`, `nested/bedrockkb`,
+`nested/multi-doc-discovery`, `feature-platform/main-stack-extensions` and
+`nested/workflows`) at v0.7.0, by reading the templates; nothing here was measured
+on a deployed stack. The stack creates its own KMS
 customer-managed key (`CustomerManagedEncryptionKey`) unless
 `CustomerManagedKmsKeyArn` (new stacks only) names an existing key, in which case
 that key is used instead, and most data stores are bound to it.
 
 | Resource | Encryption |
 |----------|-----------|
-| S3 buckets | 11 of 13 (12 of 14 with Workflows enabled, which adds `EngineArtifactBucket`) use the stack's KMS **customer-managed key**; `LoggingBucket` and `WebUIBucket` use `AES256` (they hold access logs and public static assets). Every bucket additionally carries a bucket policy denying any request where `aws:SecureTransport` is false |
+| S3 buckets | Every bucket uses the stack's KMS **customer-managed key** except `LoggingBucket`, which uses `AES256` because S3 requires that of a server access-log destination. `WebUIBucket` moved to the key in v0.7.0 (its deployer re-encrypts earlier assets in place), and Workflows no longer adds a bucket (`EngineArtifactBucket` was removed when the DMN engine became an image). Every bucket additionally carries a bucket policy denying any request where `aws:SecureTransport` is false. `scripts/tests/test_bucket_encryption.py` enforces this |
+| ECR image repository (v0.7.0) | `ImageRepository` is KMS-encrypted with the stack key, with immutable tags; with `ExternalImageRepositoryUri` the operator's repository and its encryption are outside the stack |
 | SQS queues and DLQs | All **20** (17 in `template.yaml`, one of them the malware-verdict DLQ created only when `MalwareScanning` is on, 2 in `nested/api-resolvers/template.yaml` — the bulk-review queue and its DLQ — and 1 in `patterns/unified/template.yaml`) set `KmsMasterKeyId` to the stack CMK — **not** SSE-SQS. None falls back to SSE-SQS |
-| DynamoDB tables | All 16 in the three templates (14 in `template.yaml`, including `HITLTable`, `NotificationsTable`, `ChatSessionOwnersTable` and `McpCredentialsTable`, and one in each nested template), and the three Workflows tables in `nested/workflows/template.yaml`, set `SSESpecification` with `SSEType: KMS` and the stack CMK — **not** the AWS-owned default key. The feature platform's `InstalledFeaturesTable`, in its own nested stack, uses the AWS-managed key |
+| DynamoDB tables | All 16 in the three templates (14 in `template.yaml`, including `HITLTable`, `NotificationsTable`, `ChatSessionOwnersTable` and `McpCredentialsTable`, and one in each nested template), and the three Workflows tables in `nested/workflows/template.yaml`, set `SSESpecification` with `SSEType: KMS` and the stack CMK — **not** the AWS-owned default key. Since v0.7.0 so does the feature platform's `InstalledFeaturesTable`, in its own nested stack, which the upgrade re-encrypts in place (it falls back to the AWS-managed key only when that nested stack is deployed on its own without a key) |
 | OpenSearch Serverless | Encryption at rest (AWS-managed) |
-| CloudWatch Logs | **124 of the 127** log groups declared in the three templates (66 + 38 + 23) set `KmsKeyId` to the stack CMK, `HttpApiDispatcherLogGroup` among them. The three exceptions are the `StacknameCheckFunction`, `ReadPreviousIDPPatternFunction` and `CustomerManagedKmsKeyCheckFunction` custom-resource groups, which handle no request data. The groups of `nested/multi-doc-discovery` and `nested/workflows` all set `KmsKeyId`. Retention is a **separate** statistic for the same 127 resources — all 127 set `RetentionInDays` — so the two counts must not be merged. `scripts/tests/test_log_group_encryption.py` enforces both. See AUTH.T15 |
+| CloudWatch Logs | Every log group declared by the main stack and its nested stacks sets `KmsKeyId` to the stack CMK except `ImageBootstrapLogGroup`, the log group of the inline image bootstrap function, which also answers the stack-name and key checks the key's creation waits for; it logs image digests, stack names and a supplied key's ARN. Since v0.7.0 the knowledge-base stack's functions, the main stack's custom-resource handlers and the Feature Platform's install hooks log to groups the stack declares with the key, where they used Lambda's automatically created groups before (an update leaves those old groups in place). Retention is a **separate** property: every declared group takes `RetentionInDays` from `LogRetentionDays`. Every function with a declared group denies itself `logs:CreateLogGroup` on it, so a deleted group is not recreated without its key and retention. `scripts/tests/test_log_group_encryption.py` enforces encryption and retention. See AUTH.T15 |
 
 > **Two residual notes on the key itself.** When the stack creates the key, its key policy grants the account
 > root `kms:*` and sets no `kms:ViaService` condition, so the key is usable by any
@@ -216,6 +221,14 @@ that key is used instead, and most data stores are bound to it.
 > explaining that it must stay unconditional, because gating it broke every alarm
 > notification on a default deployment. That comment applies to the alarms
 > statement, not to this one.
+>
+> Since v0.7.0, with CloudFront hosting, the key policy also lets the CloudFront
+> service decrypt for distributions of this account (`Allow CloudFront to read the
+> Web UI bucket`, conditioned on `AWS:SourceArn` matching
+> `distribution/*` of the account rather than the stack's own distribution), because
+> the Web UI bucket is encrypted with the key. A supplied key
+> (`CustomerManagedKmsKeyArn`) needs the equivalent statement, and
+> `CustomerManagedKmsKeyCloudFrontGrantCheck` refuses the update without it.
 
 ### 4.2 Encryption in Transit
 
@@ -347,9 +360,9 @@ user who holds a workflow group may see every case.
 |---------|---------------|
 | **Block public access** | `BlockPublicAcls`, `BlockPublicPolicy`, `IgnorePublicAcls`, `RestrictPublicBuckets` all enabled |
 | **Bucket policies** | Restrict access to specific IAM roles and CloudFront OAC |
-| **Versioning** | Enabled on every bucket except the Workflows engine-artifact bucket |
+| **Versioning** | Enabled on every bucket |
 | **Lifecycle policies** | Automatic cleanup of temporary files and query results |
-| **Server-side encryption** | Stack KMS customer-managed key on 11 of 13 buckets; `AES256` on the logging and Web UI buckets |
+| **Server-side encryption** | Stack KMS customer-managed key on every bucket except the S3 access-log bucket, which uses `AES256` |
 
 ### 7.3 DynamoDB Security
 
@@ -357,7 +370,7 @@ user who holds a workflow group may see every case.
 
 | Control | Implementation |
 |---------|---------------|
-| **Encryption** | `SSEType: KMS` with the stack's customer-managed key on all 16 tables in the three templates |
+| **Encryption** | `SSEType: KMS` with the stack's customer-managed key on every table of the main stack and its nested stacks, `InstalledFeaturesTable` included since v0.7.0 |
 | **Per-table IAM** | Lambda roles scoped to specific tables |
 | **Point-in-time recovery** | Optional PITR for critical tables |
 | **TTL** | Conversation records with configurable TTL |
@@ -374,6 +387,21 @@ user who holds a workflow group may see every case.
 | **Custom metrics** | Processing success rates, latency, costs |
 | **Dashboard** | CloudWatch dashboard with operational metrics |
 
+### 7.5 Build, Image Delivery and Upgrade (v0.7.0)
+
+**Threats mitigated**: SDK.T03, SDK.T05, SDK.T08, SDK.T10, SDK.T11, SDK.T12, FEAT.T06
+
+| Control | Implementation |
+|---------|---------------|
+| **Nothing is built in a deployed stack** | `idp-cli publish` builds every function's arm64 image and the web UI; no stack declares a CodeBuild project or a Lambda layer, and the example service role keeps no CodeBuild build action (SDK.T05) |
+| **Pinned build inputs** | Base images pinned by digest in `images/base-images.lock.json`; base images, the BuildKit image and registry mirrors are publish inputs, not stack parameters; third-party Python dependencies from wheels only; `npm ci` for the web UI (SDK.T03) |
+| **Publisher role** | `iam-roles/publisher/IDP-Publisher-Role.yaml`: the artifacts bucket and its objects, template validation, an optional push to one ECR repository, the bucket key, and the remote arm64 builder's project and log group by name; no IAM write (`scripts/tests/test_publisher_role.py`) |
+| **Digest chain** | Templates carry the image list's content-addressed key and SHA-256 and each function's digest; `ImageBootstrap` refuses a list, manifest or blob whose hash differs, and functions pull by digest from an immutable-tag repository (SDK.T11) |
+| **Scoped bootstrap and deployer roles** | The image bootstrap reads only `*/images/*` of the artifacts prefix and writes only the stack's repository, never an external one; the web UI deployer reads only `*/webui/*`, writes only the Web UI bucket and is denied `features/` |
+| **Upgrade pre-flight** | `ImageBootstrapPreflight` and `idp-cli upgrade check` refuse an update that another stack's import, a two-index table change or (for the CLI) an unsupported release would fail; `SUPPORTED_FROM` is 0.5.16 |
+| **Bounded upgrade shim** | `UpgradeNeutraliser` may change only the previous release's custom-resource functions of this stack's tree, identified by CloudFormation's tags, never their code; it undoes on rollback, and `idp-cli upgrade restore-shims` removes a leftover shim (SDK.T12) |
+| **Delete contract** | `idp_common.cfn.custom_resource` lets a handler's Delete act only when the stack is really removing the resource; renamed custom resources (`...G2`) keep what their successor adopted, and Terraform forgets them with `removed` blocks (SDK.T08) |
+
 ## 8. Network Security
 
 ### 8.1 Default Configuration
@@ -386,15 +414,23 @@ user who holds a workflow group may see every case.
 
 ### 8.2 Optional VPC Configuration
 
-For deployments requiring network-level isolation:
+For deployments requiring network-level isolation (`DeployInVPC=true`; the
+networks are the customer's, and the stack attaches to them):
 
 | Control | Implementation |
 |---------|---------------|
-| **VPC Lambda** | Lambda functions deployed in customer VPC |
-| **Private subnets** | Processing Lambdas in private subnets |
-| **VPC endpoints** | PrivateLink endpoints for AWS service access |
-| **NAT gateway** | Controlled internet egress through NAT |
-| **Security groups** | Fine-grained network access control |
+| **Every function in the VPC** | Since v0.7.0 every Lambda function of the main stack and its nested stacks, including those that run only during a stack operation (the image bootstrap, the web UI deployer, the upgrade neutraliser), is attached to `PrivateSubnetIds` and `LambdaSecurityGroupId` (`scripts/tests/test_every_function_in_vpc.py`); through 0.6.18 the API resolvers with a public REST API and the knowledge-base, workflows and feature-platform functions were not. A Terraform deployment also attaches its custom-resource bridge |
+| **Egress subnets** | `EgressSubnetIds`, and optionally `EgressSecurityGroupId`, are used only by the functions the endpoint inventory says must reach a service with no usable VPC endpoint (Cognito user pools with managed login, AWS Marketplace, the knowledge base's OpenSearch Serverless collection, and a few public hosts), so `PrivateSubnetIds` can have no route to the internet (`scripts/tests/test_vpc_egress_subnets.py`) |
+| **VPC endpoints** | `scripts/vpc_endpoint_inventory.yaml` lists every AWS service the function code calls and the endpoint that serves it; `scripts/vpc-endpoints.yaml`, `deploy-vpc-endpoints.py` and `scripts/create_vpc_endpoints.sh` create from it, including the `ecr.api` and `cloudformation` endpoints the image bootstrap calls, and no longer create `codebuild` or `ecr.dkr` (`scripts/tests/test_vpc_endpoint_inventory.py`) |
+| **Security groups** | With `ApiGatewayVisibility=PRIVATE` every function uses the supplied `LambdaSecurityGroupId`; the stack creates its own group only when none is supplied (`scripts/tests/test_lambda_security_group_selection.py`). The endpoints stack's `LambdaSecurityGroupEgressRule` (no default) decides whether it narrows the supplied group to HTTPS to the endpoints (`https-to-endpoints`) or leaves it unchanged (`none`) |
+| **Private REST API** | `ApiGatewayVisibility=PRIVATE` with a VPC-endpoint resource policy (§3.1) |
+
+> **Residuals.** The chat streaming Function URL stays a public endpoint even when
+> its function is in the VPC (§8.1). Updating an existing `DeployInVPC=true` stack
+> moves functions into the VPC that need the endpoints of the features in use, or
+> `EgressSubnetIds` for the services no endpoint serves; deleting such a stack can
+> wait for Lambda to release network interfaces. Nothing here was exercised against
+> a deployed VPC stack in this review.
 
 ## 9. Compliance Mapping
 
@@ -417,7 +453,9 @@ For deployments requiring network-level isolation:
 - [ ] Review the stack's KMS customer-managed key policy — it grants the account root `kms:*` and sets no `kms:ViaService` condition, so IAM is the only boundary on its use
 - [ ] Review Lambda hook security requirements, and make `postRuleValidation` and `postExtraction` hooks idempotent if review queues are used — they can run in both executions of a reviewed document
 - [ ] Decide `MalwareScanning` (and `AllowUnscannableDocuments`) for any deployment that accepts documents from outside the organisation (PM.T09)
-- [ ] Plan VPC configuration if network isolation is required
+- [ ] Plan VPC configuration if network isolation is required: with `DeployInVPC=true` every function is in the VPC, so create the endpoints `scripts/vpc_endpoint_inventory.yaml` lists for the features in use (the image bootstrap's `ecr.api` and `cloudformation` among them), set `EgressSubnetIds` (and preferably `EgressSecurityGroupId`) if the Lambda subnets have no route to the internet, and choose `LambdaSecurityGroupEgressRule` for the endpoints stack
+- [ ] Restrict write access to the artifacts bucket, and to any repository named by `ExternalImageRepositoryUri`, to the identities that publish; publish with `iam-roles/publisher/IDP-Publisher-Role.yaml` or a role no broader, and never name another stack's own image repository (SDK.T11)
+- [ ] If the example deployment service role is used, redeploy it from this release before upgrading a stack with it (SDK.T05)
 - [ ] For a stack shared by several tenants: declare tenants, run `idp-cli tenancy audit`, restrict `s3:CreateAccessPoint` and `s3:PutAccessPointPolicy` to the access point deployer, then update with `TenantIsolationMode=Strict` and run `idp-cli tenancy verify` (TEN.T01, TEN.T02); choose `TenantGrantSource` and `RefreshTokenValidityHours` together if tenants are granted from outside the stack (TEN.T03)
 
 ### Post-Deployment
@@ -431,6 +469,11 @@ For deployments requiring network-level isolation:
 - [ ] Review CloudTrail logging coverage
 - [ ] Document Lambda hook deployment procedures
 - [ ] Establish evaluation baseline for accuracy monitoring
+
+### Upgrading
+
+- [ ] Run `idp-cli upgrade check` before an in-place upgrade (`idp-cli deploy` runs it too); update installed extensions to the release first, and after a rolled-back upgrade run it again and use `idp-cli upgrade restore-shims` if it reports a leftover shim (SDK.T12)
+- [ ] For a Terraform deployment with OpenTofu, use 1.10 or later; from a root configuration of your own, read the plan before applying, since `idp-cli`'s plan check does not run there (SDK.T08)
 
 ### Ongoing Operations
 

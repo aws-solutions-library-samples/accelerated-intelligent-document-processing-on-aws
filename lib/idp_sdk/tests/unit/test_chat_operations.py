@@ -90,6 +90,8 @@ class TestChatProcessorSetupEnv:
                 ]
             }
         ]
+        # A host that publishes no revision 3 contract: read through CloudFormation.
+        mock_info.contract_values.return_value = None
         mock_stack_info_cls.return_value = mock_info
 
         import os
@@ -108,6 +110,48 @@ class TestChatProcessorSetupEnv:
                 == "s3://reporting-bucket/athena-results/"
             )
             assert processor._env_ready is True
+
+    @patch("idp_sdk._core.chat_processor.StackInfo")
+    def test_a_host_publishing_the_contract_is_read_without_cloudformation(
+        self, mock_stack_info_cls
+    ):
+        """Revision 3 publishes every value the agents need (#2963), so neither the
+        stack's outputs nor its resources are read."""
+        from idp_sdk._core.chat_processor import CHAT_CONTRACT, ChatProcessor
+
+        mock_info = MagicMock()
+        mock_info.get_resources.return_value = {
+            "LookupFunctionName": "IDP-LookupFn",
+            "SettingsParameter": "IDP-Settings",
+        }
+        published = {
+            "ConfigurationTableName": "IDP-ConfigTable-SSM",
+            "TrackingTableName": "IDP-TrackingTable-SSM",
+            "IdHelperChatMemoryTableName": "IDP-MemoryTable-SSM",
+            "ReportingBucketName": "reporting-bucket-ssm",
+            "ReportingDatabaseName": "idp_reporting_db_ssm",
+        }
+        mock_info.contract_values.return_value = published
+        mock_stack_info_cls.return_value = mock_info
+
+        import os
+
+        with patch.dict(os.environ, os.environ.copy(), clear=True):
+            ChatProcessor(stack_name="IDP", region="us-east-1")._setup_env()
+
+            assert sorted(mock_info.contract_values.call_args.args[0]) == sorted(
+                CHAT_CONTRACT.values()
+            )
+            assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-ConfigTable-SSM"
+            assert os.environ["TRACKING_TABLE_NAME"] == "IDP-TrackingTable-SSM"
+            assert os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] == "IDP-MemoryTable-SSM"
+            assert os.environ["ATHENA_DATABASE"] == "idp_reporting_db_ssm"
+            assert (
+                os.environ["ATHENA_OUTPUT_LOCATION"]
+                == "s3://reporting-bucket-ssm/athena-results/"
+            )
+        mock_info._get_stack_outputs.assert_not_called()
+        mock_info.cfn.get_paginator.assert_not_called()
 
     @patch("idp_sdk._core.chat_processor.StackInfo")
     def test_with_no_region_the_agents_get_the_region_boto3_resolves(
@@ -129,6 +173,7 @@ class TestChatProcessorSetupEnv:
         mock_info.get_resources.return_value = {}
         mock_info._get_stack_outputs.return_value = {}
         mock_info.cfn.get_paginator.return_value.paginate.return_value = []
+        mock_info.contract_values.return_value = None
         mock_stack_info_cls.return_value = mock_info
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
         monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)

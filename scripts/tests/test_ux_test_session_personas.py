@@ -452,7 +452,11 @@ def test_the_in_place_route_is_one_the_product_offers():
         repo / "src/ui/src/components/user-management/UserManagementLayout.tsx"
     ).read_text("utf-8")
     assert re.search(r">\s*User Management\s*</Header>", page)
-    assert re.search(r">\s*Edit scope\s*</Button>", page)
+    # The row action's label is a react-intl message rendered inside the Button.
+    assert re.search(r"editScope: \{[^}]*defaultMessage: 'Edit scope'", page)
+    assert re.search(
+        r">\s*\{intl\.formatMessage\(messages\.editScope\)\}\s*</Button>", page
+    )
     handler = (repo / "src/lambda/user_management/index.py").read_text("utf-8")
     admin_only = re.search(r"if field in \(([^)]*)\):", handler)
     assert admin_only and '"updateUser"' in admin_only.group(1)

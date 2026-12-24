@@ -1083,7 +1083,7 @@ task_prompt: >-
 
 For models supporting cache checkpoints:
 - **Initial Request**: Full token cost, plus a write premium on the cached prefix (1.25× its input price on Claude models)
-- **Subsequent Requests**: Cache read cost (a tenth of the input price on most Claude models, a twentieth on Claude Sonnet 5.5 and Opus 5.5) + new content cost
+- **Subsequent Requests**: Cache read cost (a tenth of the input price on most Claude models, a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) + new content cost
 - **What it saves depends on the workload, and it can cost more.** Only the prefix
   before `<<CACHEPOINT>>` is cached, and on the `ocr-benchmark` documents that was
   about 1,000–2,900 of about 7,800 input tokens per request. A prefix shorter than the

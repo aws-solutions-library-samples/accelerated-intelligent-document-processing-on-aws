@@ -67,14 +67,18 @@ debt = sys.modules["check_coverage_debt"]
 
 
 def _report(
-    tmp_path: Path, files: dict[str, tuple[int, int]], *, total: float = 80.0
+    tmp_path: Path,
+    files: dict[str, tuple[int, int]],
+    *,
+    total: float = 80.0,
+    source: Path | str | None = None,
 ) -> Path:
     """A Cobertura report with explicit per-file (statements, uncovered) counts.
 
     `hits="0"` marks an uncovered line, which is how the module counts rather than
-    deriving from the rate.
+    deriving from the rate. ``source`` defaults to this checkout's package directory.
     """
-    source = PKG_ROOT / "idp_common"
+    source = PKG_ROOT / "idp_common" if source is None else source
     classes = []
     for name, (stmts, missed) in files.items():
         lines = "".join(
@@ -143,6 +147,31 @@ class TestStatementCounts:
     def test_a_fully_covered_file_reports_zero_uncovered(self, tmp_path):
         report = _report(tmp_path, {"a.py": (5, 0)})
         assert table._statement_counts(report, PKG_ROOT)["idp_common/a.py"] == (5, 0)
+
+
+@pytest.mark.unit
+class TestAReportFromAnotherCheckout:
+    """A CI artifact names the runner's paths. The rates and the statement counts must
+    place its files the same way, or every row's counts read 0 (#3001)."""
+
+    def test_counts_and_rates_are_keyed_alike(self, tmp_path, monkeypatch, capsys):
+        report = _report(
+            tmp_path,
+            {"a.py": (10, 4)},
+            source="/builds/ci-runner/checkout/lib/idp_common_pkg/idp_common",
+        )
+        assert table._statement_counts(report, PKG_ROOT) == {"idp_common/a.py": (10, 4)}
+        out = _run(monkeypatch, capsys, report, baseline={"trees": {}})
+        row = next(line for line in out.splitlines() if "idp_common/a.py" in line)
+        assert " 10 " in f" {row} " and " 4 " in f" {row} ", row
+
+    def test_one_that_cannot_be_placed_is_an_error(self, tmp_path, monkeypatch, capsys):
+        report = _report(
+            tmp_path, {"a.py": (10, 4)}, source="/builds/ci-runner/checkout/renamed"
+        )
+        monkeypatch.setattr(sys, "argv", ["coverage_table.py", "--report", str(report)])
+        assert table.main() == 1
+        assert "cannot be placed" in capsys.readouterr().err
 
 
 @pytest.mark.unit

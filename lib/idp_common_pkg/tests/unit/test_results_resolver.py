@@ -828,6 +828,9 @@ class _Spy:
 
         self._client = client
         self._lock = threading.Lock()
+        # ``tracking_table`` patches ``time.sleep`` for the whole process, so the
+        # hold waits on an Event, which that patch does not reach (#2909).
+        self._never_set = threading.Event()
         self._throttled = set()
         self.page = page
         self.unprocessed = unprocessed
@@ -849,8 +852,6 @@ class _Spy:
         return self._client.scan(**kwargs)
 
     def batch_get_item(self, RequestItems):
-        import time as _time
-
         ((table, request),) = RequestItems.items()
         keys = request["Keys"]
         with self._lock:
@@ -864,7 +865,7 @@ class _Spy:
             served = keys[: len(keys) // 2] if throttle and len(keys) > 1 else keys
             self._throttled.update(key["PK"]["S"] for key in keys[len(served) :])
         try:
-            _time.sleep(self.hold)
+            self._never_set.wait(self.hold)
             response = self._client.batch_get_item(
                 RequestItems={table: {**request, "Keys": served}}
             )
@@ -921,8 +922,27 @@ def tracking_table():
             yield put
 
 
+# How long a listing test lets ``getTestRuns`` run before its budget cuts the
+# list short: far more than any runner needs, and finite, so a hung chunk still
+# fails the test rather than holding the suite indefinitely.
+_NO_BUDGET_SECONDS = 600.0
+
+
 def _list(spy, start_minute, end_minute, max_items=None):
-    with patch.object(index, "ddb_list", spy):
+    """``getTestRuns`` over ``spy``, with its time budget out of the way.
+
+    How much the budget lets through is the deadline tests' subject, not these
+    tests'. Freezing ``time.monotonic`` is not enough on its own: the hydrate waits
+    for its chunks with a real-time timeout of what the clock says is left, which
+    under a frozen clock is the whole 12 s budget, so a starved runner still cut
+    the list short (#2909). So the budget is raised as well, and the clock frozen
+    so the key query's paging checks are deterministic too.
+    """
+    with (
+        patch.object(index, "ddb_list", spy),
+        patch.object(index, "_GET_TEST_RUNS_BUDGET_SECONDS", _NO_BUDGET_SECONDS),
+        patch.object(index.time, "monotonic", lambda: 100.0),
+    ):
         return index.get_test_runs(
             _created_at(start_minute), _created_at(end_minute), max_items=max_items
         )
@@ -932,13 +952,12 @@ def _list(spy, start_minute, end_minute, max_items=None):
 def test_get_test_runs_lists_every_run_in_the_range(tracking_table):
     """Past the old 100 cap: every run in the range, newest first, read in
     concurrent chunks of 100 that each retry their unprocessed keys, with the
-    index read page by page (#2364). The clock is held still, because how much the
-    budget lets through is the deadline tests' subject, not this one's."""
+    index read page by page (#2364). ``_list`` holds the time budget out of the
+    way, because how much it lets through is the deadline tests' subject."""
     tracking_table(*[_run_row(n) for n in range(330)])
     spy = _Spy(tracking_table.client, page=70, unprocessed=True, hold=0.02)
 
-    with patch.object(index.time, "monotonic", lambda: 100.0):
-        runs = _list(spy, 10, 319)
+    runs = _list(spy, 10, 319)
 
     assert [r["testRunId"] for r in runs] == [f"run-{n:05d}" for n in range(319, 9, -1)]
     assert len(spy.queries) >= 310 // 70, "the index must be read past its first page"
@@ -955,15 +974,12 @@ def test_get_test_runs_lists_every_run_in_the_range(tracking_table):
 @pytest.mark.unit
 def test_get_test_runs_keeps_the_newest_at_the_ceiling(tracking_table):
     """A range holding more runs than the ceiling lists the newest ones, and a
-    caller's smaller ``maxItems`` the newest that many. The clock is held still, so
-    the ceiling rather than the budget decides where the list ends."""
+    caller's smaller ``maxItems`` the newest that many. ``_list`` holds the time
+    budget out of the way, so the ceiling decides where the list ends."""
     tracking_table(*[_run_row(n) for n in range(260)])
     spy = _Spy(tracking_table.client, page=90)
 
-    with (
-        patch.object(index, "_GET_TEST_RUNS_CEILING", 150),
-        patch.object(index.time, "monotonic", lambda: 100.0),
-    ):
+    with patch.object(index, "_GET_TEST_RUNS_CEILING", 150):
         at_ceiling = _list(spy, 0, 259)
         asked_for_seven = _list(spy, 0, 259, max_items=7)
 

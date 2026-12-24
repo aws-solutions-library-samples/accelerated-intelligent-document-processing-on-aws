@@ -62,17 +62,39 @@ dispatcher's log group (`/<StackName>/lambda/PipelineHooksDispatcherFunction`). 
 documents failing this way at once points at the dispatcher itself, not at the
 documents. See [Pipeline hook failures](./monitoring.md#pipeline-hook-failures--every-stack-hooks-or-not).
 
+**The execution fails with `ProcessSectionsFailed` or
+`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 30
+sections failed. A document that large runs its section loops as Distributed Maps,
+each section a child execution, so the section's own error is recorded on that child
+rather than on the document's execution. The web UI's flow view and the Error Analyzer
+read the failed child and show its failing step and error. In the Step Functions
+console:
+
+1. Open the **Map Run** from the `ProcessSectionsDistributed` (or
+   `ValidatePolicyRulesBySectionDistributed`) entry in the document's execution
+   history.
+2. Open the failed child execution from the Map Run's execution list. Its history
+   holds the failing step and its error; the step names there carry the word `Child`
+   (`ChildExtractionStep`, `PostChildExtractionHook`). A `HookFatalError` is a
+   `postExtraction` hook with `onError: fail`; `ExtractionShardMapFailed` (raised at
+   the `ChildExtractionShardMapFailed` state) is the shard case below.
+
 **The execution fails with `ExtractionShardMapFailed` (or, before 0.6.10, a bare
 `States.ExceedToleratedFailureThreshold`) and the document has zero rows extracted.**
+For a document of more than 30 sections it is the section's child execution that fails,
+with the same `ExtractionShardMapFailed` error at its `ChildExtractionShardMapFailed`
+state, and the document fails with
+`ProcessSectionsFailed` (above).
 That comes from `ExtractionShardMap`, the Distributed Map that runs advanced (agentic)
 extraction one shard per Lambda invocation. It tolerates no shard failures by design,
 so it fails whenever any shard fails — including when its siblings succeeded. The
 `ExtractionShardMapFailed` cause names the section and carries the Map's error output;
 two further steps identify the shard and the reason:
 
-1. Open the **Map Run** from the `ExtractionShardMap` entry in the Step Functions
-   execution history. A Distributed Map records each iteration's failure there, not on
-   the parent execution, so this is where the failing shard's own error is.
+1. Open the **Map Run** from the `ExtractionShardMap` entry in the execution history,
+   or from `ChildExtractionShardMap` in the section's child execution history for a
+   large document. A Distributed Map records each iteration's failure there, not on
+   the execution that holds it, so this is where the failing shard's own error is.
 2. If that shard reports `Sandbox.Timedout`, the invocation was killed at its
    900-second ceiling. Check its log for a `ReadTimeoutError` /
    `EventLoopException` followed by silence up to the timeout: that pattern is a
@@ -683,3 +705,415 @@ How the images travel is described in
 | **An upgrade from 0.6.x is refused or rolls back** | Run `idp-cli upgrade check --stack-name <StackName> --template-url <new template URL>`, which names every reason an update would be refused, and see [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files). If a rollback could not remove the upgrade shim from every function, run `idp-cli upgrade restore-shims --stack-name <StackName>` |
 | **Stack on a release before 0.7: update fails on `DockerBuildRun`, then wedges in `UPDATE_ROLLBACK_FAILED`** | Releases before 0.7 built their images in CodeBuild during the stack operation, in the pattern stack's and the multi-doc-discovery stack's `DockerBuildProject`, started by a `DockerBuildRun` resource. The image build did not finish in time, usually because CodeBuild was slow to start builds, and the rollback's build failed the same way. From the release that fixed [#1824](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1824), a rollback reuses the previous version's images while they are still in ECR instead of rebuilding them. That protects a rollback *to* a release carrying the fix; the rollback runs the previous release's handler. **Recover:** `aws cloudformation continue-update-rollback --stack-name <StackName>`. If it fails again on the same resource, skip it: `--resources-to-skip <PatternNestedStackName>.DockerBuildRun <MultiDocNestedStackName>.DockerBuildRun`, naming each nested stack by its **logical** id in the parent (`PATTERNSTACK`, `MULTIDOCDISCOVERYSTACK`) and listing only the resources that failed. Skipping leaves the previous version's functions pointing at the images built when it was deployed, so it is safe while those images are still in the stack's ECR repository; check with `aws ecr describe-images` if the update's own build may have completed, since each repository keeps only its most recent images. Then retry the update. The build's own log is in the CodeBuild project named `<PatternNestedStackName>-docker-build` |
 | **Docker daemon not running** | `idp-cli publish` stops with "Docker is installed but its daemon is not reachable". Start Docker Desktop or the Docker service. `make check-build-tools` reports Docker, buildx, the builder, Node, npm and uv, with the install command for your host |
+
+### Upgrading a v0.6.x stack
+
+The two entries below apply to stacks on a v0.6 release that are updated to a later
+v0.6 release. v0.7.0 checks for the first before it changes anything and removes the
+resource the second is about, so updating to v0.7.0 the way
+[v0.6.18 → v0.7.0 Migration](./migration-v0618-to-v070.md) describes avoids both.
+
+#### Update from v0.6.13 or earlier fails on the tracking table's indexes
+
+The stack's `TrackingTable` gained the `TypeDateIndexV2` global secondary index in
+v0.6.14 and the `AttributeLookupIndex` index in v0.6.17. DynamoDB creates or deletes at
+most one global secondary index of a table in one update, so an update from v0.6.13 or
+earlier straight to v0.6.17 or v0.6.18 asks for two and fails at `TrackingTable` with
+`Cannot perform more than one GSI creation or deletion in a single update`. The v0.6.17
+and v0.6.18 templates do not check for this before the update starts, so the failure
+comes partway through the update and CloudFormation rolls the stack back. If the
+rollback itself fails on another resource, the stack is left in
+`UPDATE_ROLLBACK_FAILED`.
+
+To recover and upgrade:
+
+1. If the stack is in `UPDATE_ROLLBACK_FAILED`, read the stack events of the root stack
+   and of its nested stacks to find the resource whose rollback failed, fix that cause,
+   and run `aws cloudformation continue-update-rollback --stack-name <StackName>`.
+   [Pattern functions cannot pull their image after a v0.6.x update](#pattern-functions-cannot-pull-their-image-after-a-v06x-update)
+   below and the `DockerBuildRun` entry under
+   [Container-Based Lambda Deployment Issues](#container-based-lambda-deployment-issues)
+   describe two causes and how to clear them. Continue once the stack is
+   `UPDATE_ROLLBACK_COMPLETE`.
+2. Check the table's indexes:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <StackName> \
+     --logical-resource-id TrackingTable \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   aws dynamodb describe-table --table-name <TrackingTableName> \
+     --query 'Table.GlobalSecondaryIndexes[].[IndexName,IndexStatus]' --output table
+   ```
+
+   A stack on v0.6.13 or earlier should list neither `TypeDateIndexV2` nor
+   `AttributeLookupIndex`. If the table has an index its release does not declare, the
+   next update fails when CloudFormation tries to create that index; the
+   [v0.6.14 release notes](../CHANGELOG.md#0614)
+   describe deleting `TypeDateIndexV2` by hand in that case.
+3. Update the stack to v0.6.16 with its published template,
+   `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
+   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). That
+   update adds `TypeDateIndexV2` only.
+4. Wait until the table and every index are `ACTIVE`, using the `describe-table`
+   command above. CloudFormation reports the update complete before DynamoDB has
+   finished building the new index from the table's existing items, which takes longer
+   on a larger table, and DynamoDB does not create a second index on a table while one
+   is still being created.
+5. Update the stack to the release you want. v0.7.0 is the recommended target; see
+   [From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates).
+
+#### Pattern functions cannot pull their image after a v0.6.x update
+
+In every v0.6 release the pattern stack (the `PATTERNSTACK` nested stack) creates its
+own ECR repository, the `ECRRepository` resource, and its processing functions (OCR,
+classification, extraction, assessment, summarization and the others) are container
+images pulled from it. That resource declares no repository policy
+(`RepositoryPolicyText`), so no template grants the Lambda service permission to pull
+from it, and any repository-policy statement that does is one CloudFormation does not
+maintain. (The functions' execution roles do carry ECR pull actions, through the
+pattern stack's `LambdaECRAccessPolicy`; this entry is about the repository policy.)
+
+The error can appear on any update of a v0.6 stack, because every v0.6 update changes
+the image the pattern functions point at, and it has been reported with
+`Lambda does not have permission to access the provided code artifact` and, for the
+same kind of repository, with `The function does not have permission to access the
+specified image`. The rollback can fail the same way, which leaves the stack in
+`UPDATE_ROLLBACK_FAILED`. Those same words have been reported for two different causes,
+and the recovery differs. The second cause may also appear as `Source image ... does
+not exist`:
+
+- **The repository grants no pull.** The repository has no policy statement that lets
+  the Lambda service read from it. See
+  [No pull permission on the repository](#no-pull-permission-on-the-repository).
+- **The images are gone.** The images the functions are being pointed at are no longer
+  in the repository, so there is nothing to pull whatever the policy says. A rollback
+  of an update from v0.6.14 or earlier to v0.6.15 or later is the known case. See
+  [The previous release's images have expired](#the-previous-releases-images-have-expired).
+
+To tell them apart, find the repository and the function the event names, and compare
+what the function points at with what the repository holds:
+
+```bash
+aws cloudformation describe-stack-resource --stack-name <StackName> \
+  --logical-resource-id PATTERNSTACK \
+  --query StackResourceDetail.PhysicalResourceId --output text
+aws cloudformation describe-stack-resource --stack-name <PatternStackId> \
+  --logical-resource-id ECRRepository \
+  --query StackResourceDetail.PhysicalResourceId --output text
+aws cloudformation describe-stack-resource --stack-name <PatternStackId> \
+  --logical-resource-id <FunctionLogicalId> \
+  --query StackResourceDetail.PhysicalResourceId --output text
+aws lambda get-function --function-name <FunctionName> \
+  --query 'Code.[ImageUri,ResolvedImageUri]' --output text
+aws ecr describe-images --repository-name <RepositoryName> \
+  --query 'sort_by(imageDetails,&imagePushedAt)[].[imagePushedAt,imageDigest,join(`","`,imageTags||`[]`)]' \
+  --output text
+```
+
+The first command prints the pattern stack's id, the second the repository's name, the
+third the function's name (`<FunctionLogicalId>` is the resource the stack event names,
+for example `ProcessResultsFunction`), and the fourth the image the function is
+configured with: a tag, `<RepositoryUri>:<image>-<ImageVersion>`, and the digest
+Lambda resolved it to. The last command lists every image in the repository, oldest
+first, with its digest and tags. Every v0.6 pattern-stack image is tagged
+`<image>-<ImageVersion>`, where `<ImageVersion>` is a content hash that one release
+shares across all of its images, so the listing shows which releases' images are
+present. During a failed rollback the function may still be configured with the newer
+release's image, so its own tag is not the one that is missing: the rollback is
+pointing it back at the previous release's. If every tag in the listing carries the
+newer release's `<ImageVersion>`, or the function's resolved digest is not in the
+listing, the images are gone; step 2 of
+[The previous release's images have expired](#the-previous-releases-images-have-expired)
+shows how to read the previous release's `<ImageVersion>` and confirm it. If the
+images are all there, the repository policy is the cause.
+
+##### No pull permission on the repository
+
+The templates do not show why the repository stops granting the pull. The recovery is
+to give the repository the statement the v0.7.0 root stack's `ImageRepository`
+declares in its template (and the multi-document discovery stack's repository from
+v0.6.10).
+
+1. Find the pattern stack's repository, and read its current policy:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <StackName> \
+     --logical-resource-id PATTERNSTACK \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   aws cloudformation describe-stack-resource --stack-name <PatternStackId> \
+     --logical-resource-id ECRRepository \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   aws ecr get-repository-policy --repository-name <RepositoryName> \
+     --query policyText --output text
+   ```
+
+   The first command prints the nested stack's id, the second the repository's name,
+   and the third the repository policy as JSON. `get-repository-policy` fails with
+   `RepositoryPolicyNotFoundException` when the repository has no policy. If the policy
+   it prints already allows the `lambda.amazonaws.com` service `ecr:BatchGetImage` and
+   `ecr:GetDownloadUrlForLayer` for your account's functions, the repository policy is
+   not the cause and adding the statement changes nothing. See
+   [The previous release's images have expired](#the-previous-releases-images-have-expired)
+   instead, and the `DockerBuildRun` entry under
+   [Container-Based Lambda Deployment Issues](#container-based-lambda-deployment-issues).
+2. Write the pull policy to a file, `pull-policy.json`, with your partition (`aws`, or
+   `aws-us-gov` in GovCloud), Region and account id in the ARN:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "LambdaECRImageRetrieval",
+         "Effect": "Allow",
+         "Principal": {
+           "Service": "lambda.amazonaws.com"
+         },
+         "Action": [
+           "ecr:BatchGetImage",
+           "ecr:GetDownloadUrlForLayer"
+         ],
+         "Condition": {
+           "StringLike": {
+             "aws:sourceArn": "arn:<partition>:lambda:<region>:<account-id>:function:*"
+           }
+         }
+       }
+     ]
+   }
+   ```
+
+   It lets the Lambda service read images from the repository only on behalf of Lambda
+   functions in your account and Region. `set-repository-policy` replaces the whole
+   policy, so if step 1 printed a policy, add this statement to that policy's
+   `Statement` list instead of replacing it, and do not add it twice if a statement
+   for the Lambda service is already there. Then apply it:
+
+   ```bash
+   aws ecr set-repository-policy --repository-name <RepositoryName> \
+     --policy-text file://pull-policy.json
+   ```
+
+3. If the stack is in `UPDATE_ROLLBACK_FAILED`, continue the rollback on the **root**
+   stack:
+
+   ```bash
+   aws cloudformation continue-update-rollback --stack-name <StackName>
+   ```
+
+   If a pattern-stack resource fails its rollback again, you can skip it, naming the
+   nested stack by its logical id in the parent and listing only the resources whose
+   rollback failed:
+
+   ```bash
+   aws cloudformation continue-update-rollback --stack-name <StackName> \
+     --resources-to-skip PATTERNSTACK.<ResourceLogicalId>
+   ```
+
+   ⚠️ CloudFormation marks a skipped resource `UPDATE_COMPLETE` without rolling it
+   back, so the resource stays as the failed update left it while the stack records the
+   previous release. A later update can fail on that mismatch, and AWS warns that the
+   stack can become unrecoverable if the two are not made consistent first. Skip only
+   what the restored policy did not clear, and check each skipped function with
+   `aws lambda get-function --function-name <FunctionName> --query 'Configuration.[State,LastUpdateStatus,LastUpdateStatusReason]'`
+   before the next update.
+4. Once the stack is `UPDATE_ROLLBACK_COMPLETE`, run `aws ecr get-repository-policy`
+   again to confirm the statement is still there, since the template does not keep it,
+   and then retry the update. A rollback of the retry pulls from this repository too,
+   so check the policy before every update while the stack is on v0.6.
+
+##### The previous release's images have expired
+
+Every v0.6 release builds the pattern images during any stack update that changes
+their `ImageVersion`, which every update to another release does. The pattern stack's
+`DockerBuildRun` resource starts its `DockerBuildProject` CodeBuild project, whose
+buildspec builds and pushes one image per pattern function. In every v0.6 release that
+is 15 images, each tagged `<image>-<ImageVersion>`.
+The repository's lifecycle rule expires the oldest images beyond a count, and ECR counts
+by push time. The count is 15 in v0.6.14 and earlier and 30 from v0.6.15. A rule that
+keeps 15 therefore keeps only the most recent release's images.
+
+On an update from v0.6.14 or earlier to v0.6.15 or later, CloudFormation raises the
+rule to 30 before the new build runs, because the build project refers to the
+repository. Both releases' images are therefore kept during the update. A rollback writes
+the previous release's rule back, which keeps 15. The 15 most recently pushed images are
+then the newer release's, so the previous release's images, the ones the rolled-back
+functions point to, become eligible to expire. ECR applies lifecycle rules
+asynchronously, so whether they are gone before the rollback reaches the functions
+depends on timing. Between two releases that both keep 15, the forward update's own
+build pushes the previous release's images out in the same way.
+
+The templates also show that a rollback to v0.6.14 or earlier tries to rebuild those
+images. The previous release's `DockerBuildRun` handler starts a build, and every
+pattern function depends on `DockerBuildRun`. Reusing the images already in the
+repository instead of rebuilding them
+([#1824](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1824))
+needs a `RepositoryName` property that only v0.6.15 and later pass. A rollback whose
+rebuild ran to completion would therefore have pushed the images again. A stack left
+with none of them is one whose rollback did not run that build or did not finish it,
+for example because `DockerBuildRun` was skipped with `--resources-to-skip`. Which of
+those happened to a particular stack shows in its rollback events.
+
+To recover:
+
+1. Raise the rule to keep 30 images, the rule v0.6.15 and later declare. Write it to a
+   file, `lifecycle-30.json`:
+
+   ```json
+   {
+     "rules": [
+       {
+         "rulePriority": 1,
+         "description": "Keep last 30 images",
+         "selection": {
+           "tagStatus": "any",
+           "countType": "imageCountMoreThan",
+           "countNumber": 30
+         },
+         "action": { "type": "expire" }
+       }
+     ]
+   }
+   ```
+
+   Then apply it:
+
+   ```bash
+   aws ecr put-lifecycle-policy --repository-name <RepositoryName> \
+     --lifecycle-policy-text file://lifecycle-30.json
+   ```
+
+   This brings nothing back. It stops ECR from expiring the images the next step
+   builds, or the newer release's, while the rollback finishes.
+2. Find the previous release's source zip and `IMAGE_VERSION` in the project's build
+   history:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <PatternStackId> \
+     --logical-resource-id DockerBuildProject \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   aws codebuild list-builds-for-project --project-name <DockerBuildProjectName> \
+     --sort-order DESCENDING --query 'ids[:20]' --output text
+   aws codebuild batch-get-builds --ids <BuildId> <BuildId> \
+     --query 'builds[].[id,startTime,buildStatus,source.location,environment.environmentVariables[?name==`"IMAGE_VERSION"`].value|[0]]' \
+     --output text
+   ```
+
+   The project is named `<PatternStackName>-docker-build`. `batch-get-builds` takes the
+   ids the second command printed and prints, for each build, its id, start time,
+   status, source zip and `IMAGE_VERSION`. The most recent builds belong to the failed
+   update. If the rollback ran a rebuild of its own, that one is listed too, carrying
+   the previous release's values whatever its status. The previous release's values
+   are the `IMAGE_VERSION` that differs from the newer release's, with the source
+   location next to it, which ends in `<version>/unified-source-<IMAGE_VERSION>.zip`.
+   If twenty builds do not reach back that far, raise the number in the query. If the
+   history no longer has them, the previous release's published main template carries
+   the same two values as the `SourceZipfile` and `ImageVersion` parameters it passes
+   to `PATTERNSTACK`. The source location is then
+   `arn:<partition>:s3:::<ArtifactBucket>/<ArtifactPrefix>/<SourceZipfile>`, with the
+   `ArtifactBucket` and `ArtifactPrefix` values from the same place. Confirm that the
+   image is missing:
+
+   ```bash
+   aws ecr describe-images --repository-name <RepositoryName> \
+     --image-ids imageTag=processresults-function-<PreviousImageVersion>
+   ```
+
+   `ImageNotFoundException` means it is gone.
+3. Rebuild the previous release's images with the same project, for this one build:
+
+   ```bash
+   aws codebuild start-build --project-name <DockerBuildProjectName> \
+     --source-location-override <PreviousSourceLocation> \
+     --environment-variables-override name=IMAGE_VERSION,value=<PreviousImageVersion>,type=PLAINTEXT \
+     --query build.id --output text
+   aws codebuild batch-get-builds --ids <NewBuildId> \
+     --query 'builds[0].[buildStatus,currentPhase]' --output text
+   ```
+
+   Pass `<PreviousSourceLocation>` exactly as step 2 printed it. Repeat the second
+   command until it prints `SUCCEEDED`; the build takes about ten minutes. If it prints
+   `FAILED`, `FAULT`, `STOPPED` or `TIMED_OUT` instead, read the build's log in the
+   CodeBuild console before going further. The other
+   environment variables (`ECR_URI`, `AWS_REGION`, `LAMBDA_ARCHITECTURE`) come from the
+   project. If the failed update also changed the `LambdaArchitecture` parameter, add
+   `name=LAMBDA_ARCHITECTURE,value=<PreviousValue>,type=PLAINTEXT` to the override.
+   The project's role can read the source of only the release whose version prefix it
+   was last deployed with. A build that fails in its `DOWNLOAD_SOURCE` phase with
+   `AccessDenied` means the rollback has not yet restored that role. In that case it
+   has not reached `DockerBuildRun` either, so run step 5 first. Continuing the
+   rollback restores the role and runs the previous release's own rebuild. If it
+   then stops on a function again, return to step 2. The rebuilt images
+   carry the previous release's tags and are built from its source, but they are new
+   images with new digests. Run the `describe-images` command from step 2 again to
+   confirm the tags are back.
+4. Where a function needs it, point it at the rebuilt image. This applies only to
+   functions the previous release declares. A function the failed update created,
+   such as `RoutingFunction` or `ApplyReviewChangesFunction` in an update from v0.6.15
+   or earlier to v0.6.16, has no previous image, and the rollback deletes it. Among
+   the others, it applies to a function whose
+   `aws lambda get-function --function-name <FunctionName> --query 'Configuration.[State,LastUpdateStatus]'`
+   shows `Failed`, or which is configured with an image that is no longer in the
+   repository:
+
+   ```bash
+   aws lambda update-function-code --function-name <FunctionName> \
+     --image-uri <RepositoryUri>:<image>-<PreviousImageVersion>
+   aws lambda wait function-updated --function-name <FunctionName>
+   ```
+
+   `<RepositoryUri>` is the part of the `ImageUri` that `get-function` printed before
+   the `:`. `<image>` is the function's tag after it, without its `-<ImageVersion>`
+   suffix, for example `processresults-function`. The rollback sets each function to this image itself.
+   Doing it first leaves no function on a missing image if the rollback stops again.
+   Whether the rollback needs it is not verified.
+5. Continue the rollback on the **root** stack:
+
+   ```bash
+   aws cloudformation continue-update-rollback --stack-name <StackName>
+   ```
+
+   With the images back, skipping a `PATTERNSTACK.DockerBuildRun` that fails again is
+   safe, as the `DockerBuildRun` entry under
+   [Container-Based Lambda Deployment Issues](#container-based-lambda-deployment-issues)
+   describes. Do not skip a function that failed: it would be marked rolled back
+   while still on the newer release.
+6. Once the stack is `UPDATE_ROLLBACK_COMPLETE`, check the lifecycle rule again:
+
+   ```bash
+   aws ecr get-lifecycle-policy --repository-name <RepositoryName> \
+     --query lifecyclePolicyText --output text
+   ```
+
+   If the rollback restored the repository after step 1, the rule is back at 15. The
+   15 most recently pushed images are then the rebuilt ones, which is what the restored
+   functions need. Set it to 30 again anyway, so that a second rebuild, whose
+   overwritten tags leave untagged images that still count, does not push the images
+   in use out. Raising it does not protect a retry of the update: the retry's template
+   sets 30 itself, and its rollback writes 15 back. Keep the build id and
+   `IMAGE_VERSION` from step 2, so that you can repeat this recovery quickly if needed.
+
+The way out is v0.7.0, which is described below. An update from v0.6.14 or later can go
+to v0.7.0 directly. From v0.6.13 or earlier, the path goes through v0.6.16 first (see
+[Update from v0.6.13 or earlier fails on the tracking table's indexes](#update-from-v0613-or-earlier-fails-on-the-tracking-tables-indexes)).
+That intermediate update crosses v0.6.15 and is exposed to this, so record step 2's
+values before starting it.
+
+v0.7.0 removes this repository. On a stack that uses its own image repository, every
+function then pulls from the root stack's `ImageRepository`, whose template declares
+the statement above, so CloudFormation keeps the grant in place. A stack deployed with
+`ExternalImageRepositoryUri` pulls from a repository you manage, which must grant the
+same statement itself.
+
+v0.7.0 also removes the expiry described above. Its functions pull each image by
+digest. The root stack's `ImageBootstrap` copies them into `ImageRepository`, tagged
+with their digests, during the update. Each time, it deletes only images that are in
+neither the new release's set nor the previous release's set, so the previous
+release's images are still there if the update rolls back. A rollback then keeps
+both sets. That repository's lifecycle rule expires only untagged images. The update
+from v0.6 to v0.7.0 pushes nothing into the v0.6 pattern repository, and
+CloudFormation deletes that repository only after the update has succeeded. A
+rollback of that update therefore finds the previous release's images where they
+were. Updating to v0.7.0 is the recommended way out; from v0.6.13 or earlier it takes
+two updates, described in
+[From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates).

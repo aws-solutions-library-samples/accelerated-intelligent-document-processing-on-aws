@@ -269,11 +269,13 @@ export type CatalogFeature = {
   docsUrl?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   iconUrl?: Maybe<Scalars['String']['output']>;
+  installTool?: Maybe<Scalars['String']['output']>;
   latestVersion: Scalars['String']['output'];
   marketplaceListingUrl?: Maybe<Scalars['String']['output']>;
   productCode?: Maybe<Scalars['String']['output']>;
   showInNav?: Maybe<Scalars['Boolean']['output']>;
   source?: Maybe<Scalars['String']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
 };
 
 export type ChatDocumentMessage = {
@@ -781,6 +783,47 @@ export type DynamoDbBase = {
   SK: Scalars['ID']['output'];
 };
 
+/**
+ * The Terraform root configuration and commands for one extension action on a
+ * Terraform host (getExtensionTerraformConfiguration).
+ */
+export type ExtensionTerraformConfiguration = {
+  action: Scalars['String']['output'];
+  activeRun?: Maybe<ExtensionTerraformRun>;
+  backendNote: Scalars['String']['output'];
+  cliCommand: Scalars['String']['output'];
+  commands: Scalars['String']['output'];
+  deploymentTool: Scalars['String']['output'];
+  featureId: Scalars['String']['output'];
+  files: Array<ExtensionTerraformFile>;
+  moduleSha256?: Maybe<Scalars['String']['output']>;
+  moduleUrl?: Maybe<Scalars['String']['output']>;
+  runnerEnabled: Scalars['Boolean']['output'];
+  stackName: Scalars['String']['output'];
+  version?: Maybe<Scalars['String']['output']>;
+};
+
+/** One file of an extension's Terraform root configuration. */
+export type ExtensionTerraformFile = {
+  content: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+/** One run of the extension Terraform runner (an ECS task). */
+export type ExtensionTerraformRun = {
+  action: Scalars['String']['output'];
+  featureId: Scalars['String']['output'];
+  finishedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  logLines?: Maybe<Array<Scalars['String']['output']>>;
+  message?: Maybe<Scalars['String']['output']>;
+  nextLogToken?: Maybe<Scalars['String']['output']>;
+  runId: Scalars['String']['output'];
+  startedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  startedBy?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  version?: Maybe<Scalars['String']['output']>;
+};
+
 /** Receipt returned by applyFeatureConfigPreset. */
 export type FeatureConfigPresetResult = {
   appliedAt: Scalars['AWSDateTime']['output'];
@@ -817,11 +860,15 @@ export type FeatureHooksRegistration = {
 
 /** CloudFormation Console quick-create URL + metadata for installing/updating a feature. */
 export type FeatureLaunchUrl = {
+  cliCommand?: Maybe<Scalars['String']['output']>;
+  deploymentTool?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   launchUrl: Scalars['String']['output'];
   parameters: Scalars['AWSJSON']['output'];
   stackName: Scalars['String']['output'];
   templateUrl: Scalars['String']['output'];
+  terraformRunnerEnabled?: Maybe<Scalars['Boolean']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
   version: Scalars['String']['output'];
 };
 
@@ -921,6 +968,8 @@ export type InboxMessage = {
   createdAt: Scalars['AWSDateTime']['output'];
   id: Scalars['ID']['output'];
   link?: Maybe<Scalars['String']['output']>;
+  messageArgs?: Maybe<Scalars['AWSJSON']['output']>;
+  messageKey?: Maybe<Scalars['String']['output']>;
   metadata?: Maybe<Scalars['AWSJSON']['output']>;
   read: Scalars['Boolean']['output'];
   readAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -976,10 +1025,13 @@ export type IndexedAttributeKeys = {
  * IAM-signed caller even though the mutation itself is tagged `@aws_iam`.
  */
 export type InstalledFeature = {
+  deployer?: Maybe<Scalars['String']['output']>;
   displayName: Scalars['String']['output'];
   featureApiEndpoint?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   generationQueueArn?: Maybe<Scalars['String']['output']>;
+  hostValueSource?: Maybe<Scalars['String']['output']>;
+  hostValues?: Maybe<Array<Scalars['String']['output']>>;
   iconUrl?: Maybe<Scalars['String']['output']>;
   installedAt: Scalars['AWSDateTime']['output'];
   installedBy?: Maybe<Scalars['String']['output']>;
@@ -1240,6 +1292,16 @@ export type Mutation = {
   skipReviewItem?: Maybe<ReviewItem>;
   startCalibrationRun?: Maybe<Scalars['AWSJSON']['output']>;
   startCase?: Maybe<Scalars['AWSJSON']['output']>;
+  /**
+   * Admin-only, Terraform host with the extension Terraform runner on: start an
+   * ECS task that installs, updates or uninstalls an extension's published
+   * Terraform module in this account (`action` is `install`, `update` or
+   * `uninstall`). The module comes from this host's catalog and is checked against
+   * its sha256; the caller names only the extension and the action. Refused with
+   * 409 Conflict while another run for the extension is in progress. Returns null
+   * when EnableFeaturePlatform=false (no resolver attached).
+   */
+  startExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   startMultiDocDiscovery?: Maybe<MultiDocDiscoveryJob>;
   startTestRun?: Maybe<TestRun>;
   /**
@@ -1995,6 +2057,12 @@ export type MutationStartCaseArgs = {
 };
 
 
+export type MutationStartExtensionTerraformRunArgs = {
+  action: Scalars['String']['input'];
+  featureId: Scalars['String']['input'];
+};
+
+
 export type MutationStartMultiDocDiscoveryArgs = {
   configVersion: Scalars['String']['input'];
   s3Bucket?: InputMaybe<Scalars['String']['input']>;
@@ -2392,6 +2460,19 @@ export type Query = {
   getDocumentVersion?: Maybe<DocumentVersion>;
   getDraftLabelJob?: Maybe<DraftLabelJob>;
   /**
+   * Admin-only, Terraform host: the Terraform root configuration and commands
+   * that install, update or uninstall an extension from the customer's own
+   * pipeline (`action` is `install`, `update` or `uninstall`). Nothing is applied.
+   * Returns null when EnableFeaturePlatform=false (no resolver attached).
+   */
+  getExtensionTerraformConfiguration?: Maybe<ExtensionTerraformConfiguration>;
+  /**
+   * Admin-only, Terraform host: one run of the extension Terraform runner (the
+   * latest for the extension when `runId` is omitted), with the next page of its
+   * log from `logToken`. Returns null when there is no such run.
+   */
+  getExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
+  /**
    * Admin-only: get a CloudFormation Console quick-create URL for installing or updating a feature.
    * Returns null when EnableFeaturePlatform=false (no resolver attached).
    */
@@ -2637,6 +2718,19 @@ export type QueryGetDraftLabelJobArgs = {
 };
 
 
+export type QueryGetExtensionTerraformConfigurationArgs = {
+  action: Scalars['String']['input'];
+  featureId: Scalars['String']['input'];
+};
+
+
+export type QueryGetExtensionTerraformRunArgs = {
+  featureId: Scalars['String']['input'];
+  logToken?: InputMaybe<Scalars['String']['input']>;
+  runId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryGetFeatureLaunchUrlArgs = {
   featureId: Scalars['String']['input'];
   version?: InputMaybe<Scalars['String']['input']>;
@@ -2783,6 +2877,11 @@ export type QueryGetWorkflowRevisionArgs = {
 export type QueryListAgentJobsArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   nextToken?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryListAnnotatorsArgs = {
+  items?: InputMaybe<Array<ReviewItemRefInput>>;
 };
 
 
@@ -3023,6 +3122,7 @@ export type QueryValidateTestSetForFinetuningArgs = {
 export type QueueReference = {
   profile: Scalars['String']['output'];
   published: Scalars['Boolean']['output'];
+  reviewRoutingEnabled: Scalars['Boolean']['output'];
   revision?: Maybe<Scalars['Int']['output']>;
   ruleId: Scalars['String']['output'];
   ruleLabel?: Maybe<Scalars['String']['output']>;
@@ -3271,6 +3371,11 @@ export type ReviewItemDetail = {
 export type ReviewItemPage = {
   items: Array<ReviewItem>;
   nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReviewItemRefInput = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 export type ReviewPolicyFailure = {
@@ -4020,9 +4125,11 @@ export type UpdateTestSetInput = {
 export type User = {
   allowedConfigVersions?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   allowedTestSets?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  configScopeDenied?: Maybe<Scalars['Boolean']['output']>;
   createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
   eligibleTenants?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   email: Scalars['String']['output'];
+  isAnnotator?: Maybe<Scalars['Boolean']['output']>;
   persona: Scalars['String']['output'];
   scopeSource?: Maybe<Scalars['String']['output']>;
   scopeTenant?: Maybe<Scalars['String']['output']>;
@@ -5168,7 +5275,7 @@ export type GetMyAnnotationClaimsQuery = { getAnnotationQueue?: { testSetId: str
 export type GetMyProfileQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetMyProfileQuery = { getMyProfile?: { userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeTenant?: string | null, eligibleTenants?: Array<string | null> | null } | null };
+export type GetMyProfileQuery = { getMyProfile?: { userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeTenant?: string | null, eligibleTenants?: Array<string | null> | null, configScopeDenied?: boolean | null } | null };
 
 export type GetMyReviewQueuesQueryVariables = Exact<{
   itemLimit?: InputMaybe<Scalars['Int']['input']>;
@@ -5220,7 +5327,7 @@ export type GetReviewQueueReferencesQueryVariables = Exact<{
 }>;
 
 
-export type GetReviewQueueReferencesQuery = { getReviewQueueReferences: { nextToken?: string | null, items: Array<{ profile: string, revision?: number | null, published: boolean, ruleId: string, ruleLabel?: string | null }> } };
+export type GetReviewQueueReferencesQuery = { getReviewQueueReferences: { nextToken?: string | null, items: Array<{ profile: string, revision?: number | null, published: boolean, ruleId: string, ruleLabel?: string | null, reviewRoutingEnabled: boolean }> } };
 
 export type GetReviewQueuesOverviewQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -5304,7 +5411,9 @@ export type ListAgentJobsQueryVariables = Exact<{
 
 export type ListAgentJobsQuery = { listAgentJobs?: { nextToken?: string | null, items?: Array<{ jobId: string, status: string, query: string, agentIds?: string | null, createdAt: string, completedAt?: string | null } | null> | null } | null };
 
-export type ListAnnotatorsQueryVariables = Exact<{ [key: string]: never; }>;
+export type ListAnnotatorsQueryVariables = Exact<{
+  items?: InputMaybe<Array<ReviewItemRefInput> | ReviewItemRefInput>;
+}>;
 
 
 export type ListAnnotatorsQuery = { listAnnotators?: Array<string> | null };
@@ -5449,7 +5558,7 @@ export type ListInboxMessagesQueryVariables = Exact<{
 }>;
 
 
-export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null }> } | null };
+export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null, messageKey?: string | null, messageArgs?: string | null }> } | null };
 
 export type ListIndexedAttributeKeysQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -5511,7 +5620,7 @@ export type ListTestSetQueuesQuery = { listTestSetQueues?: Array<{ id: string, n
 export type ListUsersQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null } | null> | null } | null };
+export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null, isAnnotator?: boolean | null } | null> | null } | null };
 
 export type LookupDocumentsByAttributeQueryVariables = Exact<{
   key: Scalars['String']['input'];

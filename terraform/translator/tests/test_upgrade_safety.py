@@ -576,13 +576,14 @@ def test_the_committed_rename_table_loads():
     assert isinstance(moved.load_renames(), dict)
 
 
-def _cached_terraform():
+def _cached_terraform(newest: bool = False):
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
     # The oldest cached release, by version number (a string sort puts 1.7.5
     # after 1.17.1): the floor `required_version` admits, which is the release
     # the deployments still to be upgraded are most likely to be running.
+    # ``newest`` for a check only later releases make (see the caller).
     found = sorted(
         cache.glob("bin/terraform/*/*/terraform"),
         key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
@@ -590,11 +591,11 @@ def _cached_terraform():
     plugins = cache / "plugins"
     if not found or not (plugins / "registry.terraform.io").is_dir():
         return None
-    return found[0], plugins
+    return found[-1 if newest else 0], plugins
 
 
-def _validate(root: Path) -> dict:
-    cached = _cached_terraform()
+def _validate(root: Path, newest: bool = False) -> dict:
+    cached = _cached_terraform(newest)
     if cached is None:
         _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
@@ -768,7 +769,12 @@ def _cached_terraform_binaries() -> tuple[list[Path], Path] | None:
 
 
 def _role_fixture(
-    sleep: str, lifecycle: str, policies: list[str], version: str, forced: bool
+    sleep: str,
+    lifecycle: str,
+    policies: list[str],
+    version: str,
+    forced: bool,
+    duration: str = "0s",
 ) -> dict[str, str]:
     """A root module and a role module with the shape the role mapper emits: a
     ``create_before_destroy`` role, inline policies, the IAM-propagation sleep
@@ -800,7 +806,7 @@ resource "terraform_data" "role" {{
 }}
 {pol}
 resource "time_sleep" "{sleep}" {{
-  create_duration = "0s"
+  create_duration = "{duration}"
   triggers        = {{ policies = sha1(jsonencode([{outs}])) }}
   depends_on      = [terraform_data.role, {refs}]{life}
 }}
@@ -952,6 +958,47 @@ def test_a_later_release_removing_a_policy_has_no_cycle(tmp_path):
         )
         assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
         assert "module.m.terraform_data.pol_b will be destroyed" in plan.stdout
+
+
+def test_a_longer_role_wait_is_an_in_place_update_on_upgrade(tmp_path):
+    """An upgrade that only lengthens the role wait (0.7.0's 10 s to
+    ``ROLE_SLEEP_DURATION``) updates each sleep in place: nothing is replaced, so
+    no dependant is ordered behind a new sleep and the apply takes no time. The
+    fixture's earlier duration is 1 s so the first apply stays quick; the
+    property is about the attribute changing, not its value."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    from idp_tf.aws_mappers import (
+        ROLE_SLEEP_DURATION,
+        ROLE_SLEEP_LIFECYCLE,
+        role_sleep_label,
+    )
+
+    sleep = role_sleep_label("role")
+    for exe in binaries:
+        version = exe.parents[1].name
+        before = _role_fixture(
+            sleep, ROLE_SLEEP_LIFECYCLE, ["pol_a"], "1", forced=False, duration="1s"
+        )
+        after = _role_fixture(
+            sleep,
+            ROLE_SLEEP_LIFECYCLE,
+            ["pol_a"],
+            "1",
+            forced=False,
+            duration=ROLE_SLEEP_DURATION,
+        )
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"wait-{version}", before, after
+        )
+        assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
+        assert f"module.m.time_sleep.{sleep} will be updated in-place" in plan.stdout
+        assert "must be replaced" not in plan.stdout
+        assert "0 to add, 1 to change, 0 to destroy" in plan.stdout
 
 
 def test_moves_onto_a_counted_resource_land_on_its_instance(tmp_path):
@@ -3009,3 +3056,394 @@ def test_nested_renames_with_count_changes_are_applied(
         placed,
         result.stdout,
     )
+
+
+# --------------------------------------- awscc adoption onto the current module
+#: How each published module with awscc resources keyed them
+#: (``scripts/awscc_kinds_fixture.py``). An upgrade from any of them adopts those
+#: resources at this module's addresses (``idp_sdk._core.terraform_adopt``).
+AWSCC_KIND_FIXTURES = sorted(
+    (Path(__file__).parent / "fixtures").glob("*-awscc-instance-kinds.json")
+)
+_IMPORT_PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*)\}")
+_MODULE_CALL = re.compile(r'^module "(\w+)" \{\n(.*?)^\}', re.M | re.S)
+_IMPORT_TO = re.compile(
+    r"^((?:module\.\w+(?:\[[^\]]*\])?\.)*)([a-z0-9_]+\.[a-z0-9_]+)(\[[^\]]*\])?$"
+)
+#: The stack KMS key and its alias: awscc without ``count`` in 0.6.15, and
+#: ``count = local.c_create_stack_kms_key ? 1 : 0`` in this module.
+STACK_KEY_IMPORTS = (
+    "aws_kms_key.customer_managed_encryption_key[0]",
+    "aws_kms_alias.customer_managed_encryption_key_alias[0]",
+)
+
+
+def _module_tree_kinds(root: Path) -> tuple[dict[str, str], set[str]]:
+    """``(instance kind by address, counted module paths)`` of a generated module
+    tree, every address from its root and without instance keys."""
+    kinds: dict[str, str] = {}
+    counted: set[str] = set()
+    for tf in sorted(root.rglob("*.tf")):
+        parts = tf.relative_to(root).parts[:-1]
+        if len(parts) % 2 or any(p != "modules" for p in parts[::2]):
+            continue
+        prefix = "".join(f"module.{n}." for n in parts[1::2])
+        text = tf.read_text()
+        kinds.update(moved.instance_kinds(text, prefix))
+        for name, body in _MODULE_CALL.findall(text):
+            if re.search(r"^  count\s*=", body, re.M):
+                counted.add(f"{prefix}module.{name}")
+    return kinds, counted
+
+
+def _placeholder_attributes(manifest: dict) -> dict:
+    """State attributes giving every import id placeholder of the manifest a value."""
+    attributes: dict = {}
+    for entry in manifest["adoptions"]:
+        for target in entry["to"]:
+            for path in _IMPORT_PLACEHOLDER.findall(target["importId"]):
+                node = attributes
+                *parents, leaf = path.split(".")
+                for part in parents:
+                    node = node.setdefault(part, {})
+                node.setdefault(leaf, "v1")
+    return attributes
+
+
+def _published_state(fixture: dict, manifest: dict) -> dict:
+    """A raw state holding every awscc resource the published module declares,
+    keyed as it keyed them, under ``module.idp`` as idp-cli calls the module."""
+    counted = {
+        ".".join(f"module.{n}" for n in path) for path in fixture["countedModules"]
+    }
+    attributes = _placeholder_attributes(manifest)
+    resources = []
+    for address, kind in fixture["awscc"].items():
+        *module_parts, rtype, name = address.split(".")
+        module, rel = "module.idp", ""
+        for i in range(0, len(module_parts), 2):
+            rel = f"{rel}.{module_parts[i]}.{module_parts[i + 1]}".lstrip(".")
+            module += f".module.{module_parts[i + 1]}"
+            if rel in counted:
+                module += "[0]"
+        assert kind in ("count", "single"), (address, kind)
+        resources.append(
+            {
+                "mode": "managed",
+                "module": module,
+                "type": rtype,
+                "name": name,
+                "instances": [
+                    {
+                        **({"index_key": 0} if kind == "count" else {}),
+                        "attributes": attributes,
+                    }
+                ],
+            }
+        )
+    return {"version": 4, "resources": resources}
+
+
+def _published_adoption(standard: Path, fixture_path: Path) -> list:
+    """The imports ``idp-cli deploy --terraform`` writes when it upgrades a
+    deployment of the published module onto this one."""
+    from idp_sdk._core import terraform_adopt as adopt  # noqa: TID251
+
+    manifest = json.loads((standard / "idp-terraform.json").read_text())
+    fixture = json.loads(fixture_path.read_text())
+    state = _published_state(fixture, manifest)
+    return [i for a in adopt.plan_adoptions(state, manifest) for i in a.imports]
+
+
+def _root_relative(address: str) -> str:
+    assert address.startswith("module.idp."), address
+    return address[len("module.idp.") :]
+
+
+@pytest.mark.parametrize(
+    "fixture_path", AWSCC_KIND_FIXTURES, ids=lambda p: p.name.split("-")[0]
+)
+def test_every_awscc_adoption_imports_at_an_instance_this_module_has(
+    standard, fixture_path
+):
+    """Each ``import`` an upgrade from a published module writes names an
+    instance this module declares: ``[0]`` exactly where the resource (or the
+    module holding it) has ``count``, no key where it has neither ``count`` nor
+    ``for_each``. A resource keyed differently in the published module (the
+    stack KMS key and its alias had no ``count`` in 0.6.15) is the case the
+    old instance key must not be carried over for.
+
+    The expected kinds are read with the same ``moved.instance_kinds`` the
+    manifest's ``instanceKind`` comes from, so this checks the SDK's use of the
+    field against the published states; whether Terraform accepts the result is
+    pinned by the ``terraform validate`` and mock-plan tests below."""
+    kinds, counted = _module_tree_kinds(standard)
+    imports = _published_adoption(standard, fixture_path)
+    assert imports, f"{fixture_path.name}: no adoption at all would pass vacuously"
+    wrong = []
+    for imp in imports:
+        rel = _root_relative(imp.to)
+        m = _IMPORT_TO.fullmatch(rel)
+        assert m, rel
+        modules, resource, key = m.groups()
+        module_path = modules.rstrip(".")
+        for call in re.finditer(r"(module\.\w+)(\[[^\]]*\])?", module_path):
+            at = module_path[: call.end(1)]
+            at = re.sub(r"\[[^\]]*\]", "", at)
+            if (call.group(2) == "[0]") != (at in counted):
+                wrong.append(f"{rel}: module {at} keyed {call.group(2)!r}")
+        address = re.sub(r"\[[^\]]*\]", "", modules) + resource
+        kind = kinds.get(address)
+        if kind is None:
+            wrong.append(f"{rel}: this module declares no {address}")
+        elif kind == "count" and key != "[0]":
+            wrong.append(f"{rel}: {address} has count, so the import needs [0]")
+        elif kind == "single" and key is not None:
+            wrong.append(f"{rel}: {address} has no count, so no key")
+        elif kind == "for_each" and not (key or "").startswith('["'):
+            wrong.append(f"{rel}: {address} has for_each, so a string key")
+    assert not wrong, "\n".join(wrong)
+    if fixture_path.name.startswith("0.6.15-"):
+        # The case found live: non-vacuity for the check above.
+        assert set(STACK_KEY_IMPORTS) <= {_root_relative(i.to) for i in imports}
+
+
+def _forgotten(tree: Path) -> set[str]:
+    """Every address a ``removed`` block in ``tree`` forgets, from the root
+    module and without instance keys, as the manifest's ``adoptions`` name them."""
+    out: set[str] = set()
+    for path in tree.rglob("removed.tf"):
+        parts = path.parent.relative_to(tree).parts
+        prefix = "".join(f"module.{parts[i + 1]}." for i in range(0, len(parts), 2))
+        text = path.read_text()
+        out.update(
+            prefix + a for a in re.findall(r"^removed \{\n  from = (\S+)", text, re.M)
+        )
+    return out
+
+
+def test_every_awscc_adoption_is_forgotten_by_the_module(standard):
+    """A root configuration that upgrades without ``idp-cli terraform
+    adopt-awscc`` must not destroy what an earlier release wrote with awscc:
+    each adoption's ``from`` has a ``removed`` block with ``destroy = false`` in
+    the module that holds it, so such a plan forgets the old resource instead."""
+    manifest = json.loads((standard / "idp-terraform.json").read_text())
+    adopted = {entry["from"] for entry in manifest["adoptions"] if "from" in entry}
+    assert adopted, "no adoption at all would pass vacuously"
+    missing = sorted(adopted - _forgotten(standard))
+    assert not missing, missing
+
+
+def _one_queue_template(path: Path) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "AWSTemplateFormatVersion": "2010-09-09",
+                "Resources": {"Queue": {"Type": "AWS::SQS::Queue"}},
+            }
+        )
+    )
+    return path
+
+
+def test_an_adoption_the_previous_manifest_already_forgot_is_forgotten_once(tmp_path):
+    """A carried ``forgottenAddresses`` entry naming an adoption's ``from`` gets one
+    ``removed`` block, not two (Terraform refuses a duplicate), and stays the only
+    entry ``forgottenAddresses`` records: the awscc forgets are not written there."""
+    template = _one_queue_template(tmp_path / "template.json")
+    out = tmp_path / "m"
+    assert main([str(template), "--offline", "--out", str(out)]) == 0
+    adopted = [
+        e["from"]
+        for e in json.loads((out / "idp-terraform.json").read_text())["adoptions"]
+        if "from" in e
+    ]
+    assert adopted == ["awscc_sqs_queue.queue"], adopted
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (out / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    assert (
+        json.loads((out / "idp-terraform.json").read_text())["forgottenAddresses"] == []
+    )
+
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps({"resources": [], "forgottenAddresses": adopted, "moves": []})
+    )
+    again = tmp_path / "again"
+    argv = [str(template), "--offline", "--out", str(again)]
+    assert main([*argv, "--previous-manifest", str(previous)]) == 0
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (again / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    manifest = json.loads((again / "idp-terraform.json").read_text())
+    assert manifest["forgottenAddresses"] == adopted
+
+
+def _import_blocks(imports: list) -> str:
+    return "".join(
+        f"import {{\n  to = {_root_relative(i.to)}\n  id = {json.dumps(i.id)}\n}}\n\n"
+        for i in imports
+    )
+
+
+def _gate():
+    import importlib.util
+
+    name = "_tf_gate_for_adoption"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "scripts" / "terraform_check.py"
+    )
+    assert spec and spec.loader
+    gate = importlib.util.module_from_spec(spec)
+    sys.modules[name] = gate
+    spec.loader.exec_module(gate)
+    return gate
+
+
+def test_the_0615_adoption_validates_against_this_module(standard, tmp_path):
+    """Every import block an upgrade from the published 0.6.15 module writes,
+    put beside this module as its root (addresses relative to it), passes
+    ``terraform validate``, which refuses a ``to`` without ``[0]`` on a counted
+    resource ("Invalid import 'to' expression") and one with ``[0]`` on a
+    resource that has no ``count``.
+
+    Run with the newest cached Terraform: 1.7.5 does not check an import's key
+    at ``validate`` (measured; its plan refuses it as "Configuration for import
+    target does not exist" instead, which the mock-plan test below covers). The
+    same blocks with the stack key's ``[0]`` dropped, the defect found live, must
+    fail, so the check cannot pass on a binary that stops making it."""
+    fixture = next(p for p in AWSCC_KIND_FIXTURES if p.name.startswith("0.6.15-"))
+    imports = _published_adoption(standard, fixture)
+    root = tmp_path / "m"
+    shutil.copytree(standard, root)
+    adoption_file = root / "zz_adopt_awscc.tf"
+    adoption_file.write_text(_import_blocks(imports))
+    report = _validate(root, newest=True)
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert report["valid"] and not errors, errors[:5]
+    broken = _import_blocks(imports)
+    for address in STACK_KEY_IMPORTS:
+        broken = broken.replace(f"to = {address}\n", f"to = {address[:-3]}\n")
+    assert broken != _import_blocks(imports)
+    adoption_file.write_text(broken)
+    report = _validate(root, newest=True)
+    summaries = {d["summary"] for d in report["diagnostics"]}
+    assert not report["valid"] and "Invalid import 'to' expression" in summaries
+
+
+def test_the_stack_key_adoption_plans_and_is_refused_when_the_settings_leave_it_out(
+    standard, tmp_path
+):
+    """The stack KMS key and its alias, adopted from 0.6.15 at ``[0]``: under the
+    defaults the offline mock plan (``make terraform-check``'s, with its mock
+    providers; an import from a mock provider needs ``override_resource``)
+    imports them, and with ``CustomerManagedKmsKeyArn`` set, which leaves the
+    key out of this module, Terraform refuses the plan with the error idp-cli
+    explains (``terraform_adopt.ADOPTION_TARGET_ABSENT_MARKER``) instead of the
+    adoption dropping the key out of state."""
+    from idp_sdk._core import terraform_adopt as adopt  # noqa: TID251
+
+    fixture = next(p for p in AWSCC_KIND_FIXTURES if p.name.startswith("0.6.15-"))
+    imports = [
+        i
+        for i in _published_adoption(standard, fixture)
+        if _root_relative(i.to) in STACK_KEY_IMPORTS
+    ]
+    assert sorted(_root_relative(i.to) for i in imports) == sorted(STACK_KEY_IMPORTS)
+    root = tmp_path / "m"
+    shutil.copytree(standard, root)
+    (root / "zz_adopt_awscc.tf").write_text(_import_blocks(imports))
+    report = _validate(root)  # also initialises root from the offline cache
+    assert report["valid"], report["diagnostics"][:5]
+    cached = _cached_terraform()
+    assert cached is not None
+    exe, _ = cached
+    gate = _gate()
+    (defaults,) = [
+        c for c in gate.plan_cases(root, probe=False) if c.name == "defaults"
+    ]
+    supplied = {
+        **defaults.variables,
+        "customer_managed_kms_key_arn": (
+            "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+        ),
+    }
+
+    def run(name: str, variables: dict) -> str:
+        lines = [f'run "{name}" {{', "  command = plan", "  variables {"]
+        lines += [f"    {k} = {json.dumps(v)}" for k, v in sorted(variables.items())]
+        lines += ["  }", "}", ""]
+        return "\n".join(lines)
+
+    overrides = "".join(
+        f"override_resource {{\n  target = {_root_relative(i.to).split('[')[0]}\n"
+        '  values = { arn = "arn:aws:kms:us-east-1:123456789012:key/k", '
+        'key_id = "k" }\n}\n'
+        for i in imports
+    )
+    tests = root / "zz_adoption_tests"
+    tests.mkdir()
+    (tests / "adopt.tftest.hcl").write_text(
+        "\n".join(
+            [
+                gate.mock_providers(*gate.PLAN_PSEUDO_PARAMETERS[None]),
+                overrides,
+                run("defaults", defaults.variables),
+                run("supplied_key", supplied),
+            ]
+        )
+    )
+    result = subprocess.run(  # nosec B603 - fixed argv, no shell
+        [str(exe), "test", "-test-directory=zz_adoption_tests", "-no-color"],
+        cwd=root,
+        env=gate.plan_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=gate.PLAN_TIMEOUT_SECONDS,
+    )
+    text = result.stdout + result.stderr
+    assert 'run "defaults"... pass' in text, text[-3000:]
+    assert 'run "supplied_key"... fail' in text, text[-3000:]
+    assert adopt.ADOPTION_TARGET_ABSENT_MARKER in text, text[-3000:]
+    assert "aws_kms_key.customer_managed_encryption_key[0]" in text, text[-3000:]
+
+
+def _queue_template(condition: bool) -> dict:
+    queue: dict = {"Type": "AWS::SQS::Queue", "Properties": {}}
+    template: dict = {"Resources": {"Queue": queue}}
+    if condition:
+        queue["Condition"] = "Make"
+        template["Parameters"] = {"Make": {"Type": "String", "Default": "true"}}
+        template["Conditions"] = {"Make": {"Fn::Equals": [{"Ref": "Make"}, "true"]}}
+    return template
+
+
+@pytest.mark.parametrize("condition, kind", [(False, "single"), (True, "count")])
+def test_an_adoption_target_records_how_this_module_keys_it(schema, condition, kind):
+    """``instanceKind`` comes from the rendered block: a conditional resource has
+    ``count``, an unconditional one has neither."""
+    from idp_tf.cli import tree_adoptions
+
+    tr = translated(_queue_template(condition), schema)
+    (entry,) = tree_adoptions(tr)
+    assert [t["instanceKind"] for t in entry["to"]] == [kind]
+
+
+def test_an_adoption_target_the_module_did_not_write_fails_the_translation(schema):
+    """A target with no rendered resource block has no known key, so the
+    translation fails rather than writing an import an upgrade would get wrong."""
+    from idp_tf.cli import tree_adoptions
+
+    tr = translated(_queue_template(False), schema)
+    with pytest.raises(translate.TranslationError, match="instance key"):
+        tree_adoptions(tr, kinds={})

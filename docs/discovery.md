@@ -533,6 +533,10 @@ A noise document is a sample no discovered class covers. Add another document of
 
 A cluster's agent keeps every document image it views in its conversation, including a second view of the same document, and sends all of them again with each request. Each request is held under the image-size budget that applies to every Amazon Bedrock request the solution sends (25,000,000 bytes of base64-encoded images): when a request is over it, the images sent with that request are re-encoded at lower JPEG quality, then at a smaller size, in a fixed number of steps. If the last step still does not fit, the request is not sent and that cluster fails with an error naming the byte budget. A model with a larger context window does not help, because Bedrock limits a request's size separately from its token count. `max_sample_size` limits how many different documents the agent views, not how often it views one again: lowering it helps when the documents' images are large, and when the error reports many more images than `max_sample_size`, the agent was viewing the same documents repeatedly and running discovery again may succeed.
 
+#### Measured output quality
+
+[Discovery output quality](benchmarking/index.md#discovery-output-quality) on the Benchmarking Guide runs multi-document discovery on a collection of 11 known classes and scores the clusters, class names and schemas it proposes. Review every proposed class and schema before you use it.
+
 #### Web UI
 
 The Web UI includes a **Multi-Doc Discovery** tab in the Discovery panel. This tab allows you to:
@@ -586,17 +590,20 @@ documents.
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5` - 1M default context window. **Not available for Multi-Document Discovery
   cluster analysis** — see the note below
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (and their
+  `global.` forms) - 1M default context window, no `eu.` profile. **Not available
+  for Multi-Document Discovery cluster analysis** — see the note below
 
-> **⚠️ Two Claude models are not available for Multi-Document Discovery cluster
-> analysis**, although both work for every other Discovery mode: **Claude Opus
-> 5.5** and **Claude Sonnet 5.5**. Cluster analysis
+> **⚠️ Four Claude models are not available for Multi-Document Discovery cluster
+> analysis**, although all four work for every other Discovery mode: **Claude Opus
+> 5.5**, **Claude Sonnet 5.5**, **Claude Opus 5.6** and **Claude Sonnet 5.6**. Cluster analysis
 > (`discovery.multi_document.analysis_model_id`) is the one path that asks the agent
 > framework for structured output, and the framework retries with a **forced** tool
 > call when the model answers in prose instead of calling the tool — which is a
-> normal outcome, not an error. Both models reject a forced `toolChoice` with a 400,
+> normal outcome, not an error. All four reject a forced `toolChoice` with a 400,
 > so they would appear to work and then lose one cluster's analysis whenever the
 > retry happened to be needed. They are therefore absent from that one picklist, and
-> `idp-cli config-validate` rejects a hand-edited config that names either, since a
+> `idp-cli config-validate` rejects a hand-edited config that names any of them, since a
 > config can name a model the picklist does not list. Claude **Sonnet 5**, **Opus 5**
 > and **Haiku 5.5** all accept forcing and are offered — the restriction is per model
 > id, not per family.
@@ -863,9 +870,13 @@ for a prompt, 200 for other values and 10 example values per field. String value
 the field names in `required` must keep matching the properties, so those are saved
 as discovered. Classes you wrote yourself are not changed. Multi-document
 discovery's agent views only documents in the cluster it is analysing, and at most
-the configured `max_sample_size` of them, and for a user with a configuration-profile
-scope it reads only the discovery bucket or an Input-bucket prefix that a
-configuration prefix mapping places inside that scope.
+the configured `max_sample_size` of them. A folder (S3 path) job must name a
+prefix, never a whole bucket. In the discovery bucket it reads only a folder of
+your own uploads, for every user, Admins included: a prefix starting with
+`discovery-uploads/<your Cognito sub>/` or
+`multi-doc-discovery/uploads/<your Cognito sub>/`. For a user with a
+configuration-profile scope, the other buckets are limited to an Input-bucket
+prefix that a configuration prefix mapping places inside that scope.
 
 **Monitoring Progress:**
 - Progress messages refreshed by 10-second polling (e.g., "Analyzing document structure with AI...", "Saving to configuration..."); GraphQL subscriptions are not used

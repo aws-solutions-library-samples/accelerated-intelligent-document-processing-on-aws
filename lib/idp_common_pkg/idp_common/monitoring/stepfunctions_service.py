@@ -12,6 +12,11 @@ This module is a pure library — it contains no ``@tool`` decorators and makes
 no assumptions about agent frameworks.  Agent tool wrappers that call these
 functions live in ``agents/error_analyzer/tools/stepfunction_tool.py``.
 
+A step that ran inside a DISTRIBUTED Map is in a child execution's history, not
+the document's. :func:`failed_child_execution` finds the child a failure ended
+in, and both error-analyzer tools and :func:`analyze_execution_timeline` read
+the failing step from it.
+
 Usage::
 
     from idp_common.monitoring.stepfunctions_service import (
@@ -36,16 +41,26 @@ from typing import Any, Dict, List, Optional
 import boto3
 
 from idp_common.stepfunctions_history import (
+    DEFAULT_CHILD_DEPTH,
     EXECUTION_LEVEL_FAILURE_EVENTS,
+    FAILED_CHILD_STATUSES,
     STATE_ENTERED_SUFFIX,
     TASK_LEVEL_FAILURE_EVENTS,
+    failed_child,
     failing_state,
     state_named_by,
     terminal_failure,
+    terminal_map_run_arn,
     to_chronological,
 )
 
 logger = logging.getLogger(__name__)
+
+#: The most ``GetExecutionHistory`` pages, of up to 1,000 events each, that
+#: :func:`analyze_execution_timeline` reads from one child execution. A section's
+#: history is tens of events, so one page holds it; the cap only bounds a pathological
+#: one.
+CHILD_HISTORY_MAX_PAGES = 5
 
 # ---------------------------------------------------------------------------
 # Module-level lazy boto3 client cache, keyed by region so that callers passing
@@ -159,13 +174,7 @@ def get_execution_data(
         ):
             events.extend(page.get("events", []))
 
-        # Serialise all timestamp fields so the result is JSON-safe
-        for event in events:
-            ts = event.get("timestamp")
-            if ts is not None and not isinstance(ts, str):
-                event["timestamp"] = _serialize_datetime(ts)
-
-        result["events"] = events
+        result["events"] = _serialize_timestamps(events)
 
     except sf.exceptions.ExecutionDoesNotExist:
         # Use a distinct status so callers can tell "not found" from a
@@ -229,12 +238,122 @@ def analyze_execution_timeline(
     on an execution that went on to succeed, so a ``SUCCEEDED`` execution can carry a
     ``failed_state``. Check ``overall_status`` first if that distinction matters to the
     caller.
+
+    **A failure inside a DISTRIBUTED Map is read from the child execution it happened
+    in.** The section Maps run DISTRIBUTED for a document of more sections than
+    `CheckSectionCount` admits inline, and
+    the shard Map always does, so for such a failure this execution's history ends on the
+    Map state's ``MapRunFailed`` and the step that failed is in a child's history (#2498).
+    When ``overall_status`` is ``FAILED`` or ``TIMED_OUT`` and
+    :func:`failed_child_execution` finds that child, ``failed_state`` and
+    ``failure_details`` are the child's, and ``failed_child_execution`` is added:
+    ``{"execution_arn", "map_run_arn", "name", "status", "depth",
+    "document_failed_state", "document_failure_details", "states"}``, where the two
+    ``document_*`` keys keep this execution's own reading and ``states`` is the child's
+    timeline under the same ``max_events`` cap. The child reads are bounded by
+    :data:`CHILD_HISTORY_MAX_PAGES` and by :func:`failed_child_execution`'s one child per
+    Map Run, two levels deep. Every other execution makes no call beyond
+    :func:`get_execution_data` and has no ``failed_child_execution`` key.
     """
     exec_data = get_execution_data(execution_arn, region=region)
     # Order before doing anything else: every rule below reads the history in sequence,
     # and `get_execution_data` paginates forward today but that is its choice, not this
     # function's guarantee.
     all_events: List[Dict[str, Any]] = to_chronological(exec_data.get("events", []))
+
+    # Both answers come from the shared rule, read over the WHOLE history rather than the
+    # capped window, so they agree with each other and name the failure the execution
+    # ended on. Taking the first failure instead — which is what `if is_failure and not
+    # timeline["failed_state"]` did here — names the state of a retry the workflow
+    # survived, and an error nobody needs to act on.
+    timeline: Dict[str, Any] = {
+        "execution_arn": execution_arn,
+        "overall_status": exec_data.get("status", "UNKNOWN"),
+        "total_duration_ms": 0.0,
+        "states": _state_rows(all_events, max_events, execution_arn),
+        "failed_state": failing_state(all_events) or "",
+        "failure_details": extract_failure_details(all_events),
+    }
+
+    child = _read_failed_child(
+        execution_arn, timeline["overall_status"], all_events, region
+    )
+    if child is not None:
+        child_events = _serialize_timestamps(child["events"])
+        timeline["failed_child_execution"] = {
+            "execution_arn": child["executionArn"],
+            "map_run_arn": child["mapRunArn"],
+            "name": child["name"],
+            "status": child["status"],
+            "depth": child["depth"],
+            "document_failed_state": timeline["failed_state"],
+            "document_failure_details": timeline["failure_details"],
+            "states": _state_rows(child_events, max_events, child["executionArn"]),
+        }
+        timeline["failed_state"] = child["failure"]["state"]
+        timeline["failure_details"] = extract_failure_details(child_events)
+
+    # Total execution duration
+    start_date = exec_data.get("start_date", "")
+    stop_date = exec_data.get("stop_date", "")
+    if start_date and stop_date:
+        timeline["total_duration_ms"] = round(
+            _compute_duration_ms(start_date, stop_date), 1
+        )
+
+    return timeline
+
+
+def failed_child_execution(
+    client: Any,
+    events: List[Dict[str, Any]],
+    *,
+    max_pages: Optional[int] = CHILD_HISTORY_MAX_PAGES,
+    depth: int = DEFAULT_CHILD_DEPTH,
+) -> Optional[Dict[str, Any]]:
+    """:func:`idp_common.stepfunctions_history.failed_child` with this module's cap.
+
+    The error analyzer's tools and :func:`analyze_execution_timeline` read a failed
+    child through this, so each child history read stops at ``max_pages`` pages.
+    """
+    return failed_child(client, events, max_pages=max_pages, depth=depth)
+
+
+def _read_failed_child(
+    execution_arn: str,
+    status: str,
+    events: List[Dict[str, Any]],
+    region: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    """:func:`failed_child_execution` for a failed execution, or ``None``.
+
+    Asked only of a ``FAILED`` or ``TIMED_OUT`` execution whose history ended in a Map
+    Run, so every other timeline makes no further call. A child that cannot be read is
+    logged and leaves the execution's own reading in place.
+    """
+    if status not in FAILED_CHILD_STATUSES or terminal_map_run_arn(events) is None:
+        return None
+    try:
+        return failed_child_execution(_get_sf_client(region), events)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Execution %s failed in a Distributed Map whose child executions could not "
+            "be read: %s",
+            execution_arn,
+            exc,
+        )
+        return None
+
+
+def _state_rows(
+    all_events: List[Dict[str, Any]], max_events: int, execution_arn: str
+) -> List[Dict[str, Any]]:
+    """The ``states`` rows of :func:`analyze_execution_timeline` for one history.
+
+    ``all_events`` is oldest first. Only the newest ``max_events`` produce rows; the
+    older ones seed the state tracker, so a row inside the window names the state the
+    whole-history rule names.
+    """
     if max_events <= 0:
         logger.warning(
             "Execution %s: max_events=%d returns no states timeline at all. Failure "
@@ -253,15 +372,6 @@ def analyze_execution_timeline(
     # Keep the NEWEST events, which is where a terminal failure is. `[-max_events:]` is
     # the whole list when `max_events` is 0, so the degenerate cap is spelled out.
     events = all_events[-max_events:] if max_events > 0 else []
-
-    timeline: Dict[str, Any] = {
-        "execution_arn": execution_arn,
-        "overall_status": exec_data.get("status", "UNKNOWN"),
-        "total_duration_ms": 0.0,
-        "states": [],
-        "failed_state": "",
-        "failure_details": {},
-    }
 
     state_starts: Dict[str, str] = {}  # state_name → start_timestamp
     states: List[Dict[str, Any]] = []
@@ -349,24 +459,7 @@ def analyze_execution_timeline(
             }
         )
 
-    timeline["states"] = states
-    # Both answers come from the shared rule, read over the WHOLE history rather than the
-    # capped window, so they agree with each other and name the failure the execution
-    # ended on. Taking the first failure instead — which is what `if is_failure and not
-    # timeline["failed_state"]` did here — names the state of a retry the workflow
-    # survived, and an error nobody needs to act on.
-    timeline["failed_state"] = failing_state(all_events) or ""
-    timeline["failure_details"] = extract_failure_details(all_events)
-
-    # Total execution duration
-    start_date = exec_data.get("start_date", "")
-    stop_date = exec_data.get("stop_date", "")
-    if start_date and stop_date:
-        timeline["total_duration_ms"] = round(
-            _compute_duration_ms(start_date, stop_date), 1
-        )
-
-    return timeline
+    return states
 
 
 def extract_failure_details(events: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -423,6 +516,19 @@ def _serialize_datetime(dt: Any) -> str:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.isoformat()
     return str(dt)
+
+
+def _serialize_timestamps(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Serialise every event's ``timestamp`` in place, so the result is JSON-safe.
+
+    The rows of :func:`analyze_execution_timeline` compare timestamps as ISO 8601
+    strings, and ``GetExecutionHistory`` returns them as ``datetime`` objects.
+    """
+    for event in events:
+        ts = event.get("timestamp")
+        if ts is not None and not isinstance(ts, str):
+            event["timestamp"] = _serialize_datetime(ts)
+    return events
 
 
 def _compute_duration_ms(start: str, end: str) -> float:

@@ -40,8 +40,10 @@ Cache keys
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -51,8 +53,21 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping, Sequence
 
-from . import dockerfile_build, java_build, python_build, recipes, remote
-from .requirements import RequirementSet, first_party_packages, read_requirements
+from . import (
+    dockerfile_build,
+    java_build,
+    python_build,
+    recipes,
+    remote,
+    terraform_tools,
+)
+from .requirements import (
+    RequirementSet,
+    extension_distributions,
+    first_party_packages,
+    read_requirements,
+)
+from .roots import Roots
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
 from .tools import BuildError, Runner, fresh_dir, key_of, remove_tree
@@ -73,10 +88,13 @@ class ImageSpec:
     command: tuple[str, ...] | None = None  # the users' common ImageConfig.Command
     stacks: tuple[str, ...] = ()  # templates whose functions use it
     users: tuple[str, ...] = ()  # "<template>#<logical id>"
+    #: ``Metadata.IdpImage.addFiles`` of a python-recipe image: ``((to, context),)``.
+    add_files: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
 class BuildOptions:
+    #: The root every image source (``ImageSpec.source``) is relative to.
     source_dir: Path
     work_dir: Path  # caches and scratch; never inside the layout
     store_dir: Path  # the OCI layout
@@ -105,8 +123,20 @@ class BuildOptions:
         "in the publishing account; python -m idp_sdk._core.images build takes "
         "--remote-bucket)"
     )
+    #: Downloads one URL to a file: the python-terraform recipe's Terraform and
+    #: provider archives (``terraform_tools.py``), checked against the lock after.
+    fetch: Callable[[str, Path], None] = terraform_tools.fetch_url
     #: Lines of a remote build's log as they arrive; ``None`` sends them to ``log``.
     progress: Callable[[str], None] | None = None
+    #: The accelerator checkout, when it is not ``source_dir``: an extension
+    #: project outside it. The base-image pins, the wheel build backend and the
+    #: first-party ``lib/`` packages are read from here, the image sources from
+    #: ``source_dir``, and a requirements file names a first-party package only as
+    #: ``${IDP_PLATFORM_CHECKOUT}/lib/<package>`` (``requirements.py``).
+    platform_dir: Path | None = None
+    #: The extension root of a project outside the checkout
+    #: (``${IDP_EXTENSION_ROOT}``; ``roots.py``), or ``None``.
+    extension_dir: Path | None = None
 
 
 @dataclass
@@ -311,7 +341,49 @@ class _Arm64Placement:
             return placement
 
 
-def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
+#: How an out-of-tree extension's template names an image source in the checkout.
+PLATFORM_CHECKOUT_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
+
+
+def resolve_source(source: str, platform_dir: Path | None) -> str:
+    """``source`` as the build reads it: a ``${IDP_PLATFORM_CHECKOUT}/`` one as an
+    absolute path in ``platform_dir`` (``source_dir / <absolute>`` is that path),
+    any other unchanged. Without ``platform_dir`` the prefix is refused."""
+    if not source.startswith(PLATFORM_CHECKOUT_PREFIX):
+        return source
+    if platform_dir is None:
+        raise BuildError(
+            f"the image source {source} names the platform checkout, which only an "
+            "extension project outside the checkout may do"
+        )
+    root = Path(platform_dir).resolve()
+    resolved = (root / source[len(PLATFORM_CHECKOUT_PREFIX) :]).resolve()
+    if not resolved.is_relative_to(root):
+        raise BuildError(
+            f"the image source {source} leads outside the platform checkout"
+        )
+    return str(resolved)
+
+
+def image_roots(options: BuildOptions, source_dir: Path) -> Roots:
+    """The roots a path of this build may name (``roots.py``)."""
+    return Roots(
+        source=source_dir,
+        platform=None
+        if options.platform_dir is None
+        else Path(options.platform_dir).resolve(),
+        extension=None
+        if options.extension_dir is None
+        else Path(options.extension_dir).resolve(),
+    )
+
+
+def _validate(
+    specs: Sequence[ImageSpec],
+    source_dir: Path,
+    platform_dir: Path | None = None,
+    extension_dir: Path | None = None,
+) -> None:
     keys: set[str] = set()
     for spec in specs:
         if spec.key in keys:
@@ -334,9 +406,20 @@ def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
                 f"image {spec.key}: the python-lwa recipe starts {recipes.LWA_ENTRYPOINT}, "
                 f"and {spec.source}/run.sh does not exist"
             )
+        if (
+            spec.recipe == "python-terraform"
+            and not (source_dir / spec.source / recipes.TERRAFORM_RUNNER).is_file()
+        ):
+            raise BuildError(
+                f"image {spec.key}: the python-terraform recipe runs "
+                f"{recipes.TERRAFORM_ENTRYPOINT[1]}, and "
+                f"{spec.source}/{recipes.TERRAFORM_RUNNER} does not exist"
+            )
         if spec.recipe in recipes.DOCKERFILE_RECIPES:
             try:
-                dockerfile_build.read_descriptor(source_dir, spec.source)
+                dockerfile_build.read_descriptor(
+                    source_dir, spec.source, platform_dir, extension_dir
+                )
             except BuildError as error:
                 raise BuildError(f"image {spec.key}: {error}") from None
 
@@ -352,16 +435,40 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
     log = options.log
     runner = Runner(options.settings.tool_environment(), work / "build.log")
     (work / "build.log").write_text("", encoding="utf-8")
-    _validate(specs, source_dir)
+    # A ${IDP_PLATFORM_CHECKOUT}/ source is built from the checkout and recorded as
+    # spelled, so that images.json names no machine's checkout.
+    recorded_sources = {s.key: s.source for s in specs}
+    specs = [
+        dataclasses.replace(s, source=resolve_source(s.source, options.platform_dir))
+        for s in specs
+    ]
+    _validate(specs, source_dir, options.platform_dir, options.extension_dir)
+    for spec in specs:
+        if spec.add_files:  # refused here, before anything is built
+            python_build.added_files(
+                spec.add_files, image_roots(options, source_dir), spec.key
+            )
     store = Store(options.store_dir)
     store.init()
 
+    # The checkout's pins, wheel build backend and lib/ packages; the sources above.
+    platform_dir = (
+        source_dir
+        if options.platform_dir is None
+        else Path(options.platform_dir).resolve()
+    )
     images = options.settings.resolve_images(
-        load_lock(source_dir), options.inspect_digest
+        load_lock(platform_dir), options.inspect_digest
     )
     python_specs = [s for s in specs if s.recipe in recipes.PYTHON_RECIPES]
     requirements = {
-        s.key: read_requirements(source_dir, s.source) for s in python_specs
+        s.key: read_requirements(
+            source_dir,
+            s.source,
+            None if options.platform_dir is None else platform_dir,
+            options.extension_dir,
+        )
+        for s in python_specs
     }
 
     if not specs:
@@ -387,16 +494,22 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             continue
         log(f"  wheel {package.directory}")
         path, content = python_build.build_wheel(
-            source_dir,
+            platform_dir,
             package.directory,
-            cache / "wheels" / package.directory.replace("/", "_"),
+            cache / "wheels" / re.sub(r"[^A-Za-z0-9._-]+", "_", package.directory),
             runner,
+            root=Path(package.location) if package.location else None,
         )
         wheels[package.directory] = python_build.Wheel(
             package, path, content, python_build._wheel_version(path)
         )
 
-    first_party_names = set(first_party_packages(source_dir).values())
+    # The extension's own packages too: none may be resolved from an index either.
+    first_party_names = set(first_party_packages(platform_dir).values()) | {
+        p.distribution for r in requirements.values() for p in r.first_party
+    }
+    if options.extension_dir is not None:
+        first_party_names |= extension_distributions(Path(options.extension_dir))
     locks = _KeyedLocks()
     restore_sigterm = _stop_remote_builds_on_sigterm(options)
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
@@ -474,7 +587,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
         pool.shutdown(wait=True)
         restore_sigterm()
 
-    records = [r for r, _ in results]
+    records = [{**r, "source": recorded_sources[r["key"]]} for r, _ in results]
     built = [r["key"] for r, hit in results if not hit]
     cached = [r["key"] for r, hit in results if hit]
     path = store.write_images_manifest(records)
@@ -561,7 +674,9 @@ def _build_image(
     build_context: Path | None = None
     dockerfile_path: Path | None = None
     if spec.recipe in recipes.DOCKERFILE_RECIPES:
-        descriptor = dockerfile_build.read_descriptor(source_dir, spec.source)
+        descriptor = dockerfile_build.read_descriptor(
+            source_dir, spec.source, options.platform_dir, options.extension_dir
+        )
         with locks(f"context:{spec.key}"):
             if descriptor.git_revision:
                 build_context, context_hash = dockerfile_build.fetch_git(
@@ -637,6 +752,12 @@ def _build_image(
                 source_dir, spec.source, cache, compiler, runner, jobs
             )
         contexts["code"] = code
+        if spec.add_files:
+            with locks(f"added:{spec.key}"):
+                contexts["added"], added_hash = python_build.stage_added_files(
+                    spec.add_files, image_roots(options, source_dir), cache, spec.key
+                )
+            inputs.append(("added", added_hash))
         base = images["lambda-python"]
         if lock is not None:
             lock_info = python_build.lock_summary(lock)
@@ -649,6 +770,21 @@ def _build_image(
         if spec.recipe == "python-lwa":
             build_args["LAMBDA_ADAPTER_IMAGE"] = images["lambda-adapter"].pinned
             inputs.append(("adapter", images["lambda-adapter"].digest))
+        if spec.recipe == "python-terraform":
+            # The bundled Terraform and providers, pinned by the checkout's lock;
+            # the context's content hash keys the image, so no other recipe's key
+            # moves and a changed pin rebuilds only this image.
+            contexts[recipes.TERRAFORM_CONTEXT], terraform_hash = (
+                terraform_tools.stage_terraform_context(
+                    source_dir
+                    if options.platform_dir is None
+                    else Path(options.platform_dir).resolve(),
+                    cache,
+                    options.settings.terraform_releases_url,
+                    options.fetch,
+                )
+            )
+            inputs.append(("terraform", terraform_hash))
     else:
         maven = images["maven"]
         with locks(f"jar:{spec.source}"):
@@ -669,6 +805,7 @@ def _build_image(
             first_party=sum(1 for n in contexts if n.startswith("fp-")),
             deps="deps" in contexts,
             code=True,
+            added="added" in contexts,
         )
         text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
     else:

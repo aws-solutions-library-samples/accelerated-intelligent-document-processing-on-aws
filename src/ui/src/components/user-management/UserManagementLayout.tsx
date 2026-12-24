@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -36,8 +37,130 @@ import {
 } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { useFormatters } from '../../i18n/format';
+import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
+
+const messages = defineMessages<{
+  testSetsLabel: NoMessageValues;
+  testSetsLabelOptional: { readonly em: MessageTag };
+  testSetsCreateDescription: NoMessageValues;
+  testSetsEditDescription: NoMessageValues;
+  testSetsNoneNote: NoMessageValues;
+  testSetsPlaceholder: NoMessageValues;
+  testSetsEmpty: NoMessageValues;
+  testSetsNoneCell: NoMessageValues;
+  scopeChoosePlaceholder: NoMessageValues;
+  deleteTitle: NoMessageValues;
+  deleteBody: { readonly email: string };
+  deleteCancel: NoMessageValues;
+  deleteConfirm: NoMessageValues;
+  deleteRow: NoMessageValues;
+  deleteAriaLabel: { readonly email: string };
+  removeToken: { readonly name: string };
+  actionsColumn: NoMessageValues;
+  editScope: NoMessageValues;
+}>({
+  testSetsLabel: {
+    id: 'userManagement.testSets.label',
+    defaultMessage: 'Assigned test sets',
+    description: 'Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
+  },
+  testSetsLabelOptional: {
+    id: 'userManagement.testSets.labelOptional',
+    defaultMessage: 'Assigned test sets <em>- optional</em>',
+    description:
+      'Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty.',
+  },
+  testSetsCreateDescription: {
+    id: 'userManagement.testSets.createDescription',
+    defaultMessage:
+      'The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.',
+    description: 'Help text under the test-set field in the Create user dialog, shown only when the persona is Annotator.',
+  },
+  testSetsEditDescription: {
+    id: 'userManagement.testSets.editDescription',
+    defaultMessage:
+      'Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.',
+    description: 'Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
+  },
+  testSetsNoneNote: {
+    id: 'userManagement.testSets.noneNote',
+    defaultMessage:
+      'With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.',
+    description:
+      'Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. "Eligible Annotators" is the name of a review queue setting.',
+  },
+  testSetsPlaceholder: {
+    id: 'userManagement.testSets.placeholder',
+    defaultMessage: 'Choose test sets',
+    description: 'Placeholder of the test-set selector in the Create user and Edit access scope dialogs.',
+  },
+  testSetsEmpty: {
+    id: 'userManagement.testSets.empty',
+    defaultMessage: 'No test sets found',
+    description: 'Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set.',
+  },
+  testSetsNoneCell: {
+    id: 'userManagement.testSets.noneCell',
+    defaultMessage: 'None (Production queues only)',
+    description:
+      'Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them.',
+  },
+  scopeChoosePlaceholder: {
+    id: 'userManagement.scope.choosePlaceholder',
+    defaultMessage: 'Choose more profiles',
+    description:
+      'Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field.',
+  },
+  deleteTitle: {
+    id: 'userManagement.delete.title',
+    defaultMessage: 'Delete user',
+    description: 'Title of the dialog that confirms deleting a user in User Management.',
+  },
+  deleteBody: {
+    id: 'userManagement.delete.body',
+    defaultMessage: 'Delete the user {email}? They can no longer sign in. This cannot be undone.',
+    description: "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address.",
+  },
+  deleteCancel: {
+    id: 'userManagement.delete.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Delete user dialog that closes it without deleting.',
+  },
+  deleteConfirm: {
+    id: 'userManagement.delete.confirm',
+    defaultMessage: 'Delete',
+    description: 'Button of the Delete user dialog that deletes the user.',
+  },
+  deleteRow: {
+    id: 'userManagement.delete.row',
+    defaultMessage: 'Delete',
+    description: 'Button in a row of the users table that opens the Delete user dialog for that user.',
+  },
+  deleteAriaLabel: {
+    id: 'userManagement.delete.ariaLabel',
+    defaultMessage: 'Delete {email}',
+    description: "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address.",
+  },
+  removeToken: {
+    id: 'userManagement.removeToken',
+    defaultMessage: 'Remove {name}',
+    description:
+      'Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name.',
+  },
+  actionsColumn: {
+    id: 'userManagement.table.actionsColumn',
+    defaultMessage: 'Actions',
+    description: 'Header of the users table column that holds the Edit scope and Delete buttons of each user.',
+  },
+  editScope: {
+    id: 'userManagement.table.editScope',
+    defaultMessage: 'Edit scope',
+    description:
+      "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets.",
+  },
+});
 
 interface User {
   userId: string;
@@ -50,9 +173,13 @@ interface User {
   // Set when an identity provider (idp) or entitlement push (api) granted the scope.
   scopeSource?: string | null;
   scopeTenant?: string | null;
+  // Whether the user holds the Annotator role (persona or group membership). Absent when
+  // listUsers could not read the group. See testSetScopeApplies.
+  isAnnotator?: boolean | null;
 }
 
 const UserManagementLayout = (): React.JSX.Element => {
+  const intl = useIntl();
   const { awsConfig } = useAppContext();
   const { settings } = useSettingsContext();
   const { isAdmin, loading: roleLoading } = useUserRole();
@@ -97,6 +224,10 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditScopeModal, setShowEditScopeModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  // The user the Delete dialog asks about; null while it is closed.
+  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
+  const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
   const [persona, setPersona] = useState('Reviewer');
   const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
@@ -234,13 +365,6 @@ const UserManagementLayout = (): React.JSX.Element => {
       return;
     }
 
-    // An Annotator with no assigned test set is denied every set by the server's
-    // scope check, so the account could do nothing. Fail before the invite email.
-    if (persona === 'Annotator' && selectedTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
-
     if (!awsConfig) {
       setError('Configuration not ready');
       return;
@@ -293,16 +417,11 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditScopeTestSets(currentTestSets.map((v) => ({ label: v, value: v })));
     setShowEditScopeModal(true);
     fetchVersions();
-    if (user.persona === 'Annotator') loadTestSets();
+    if (testSetScopeApplies(user)) loadTestSets();
   };
 
   const saveEditScope = async () => {
     if (!editingUser || !awsConfig) return;
-
-    if (editingUser.persona === 'Annotator' && editScopeTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
 
     setLoading(true);
     setError('');
@@ -311,15 +430,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     try {
       const client = generateClient();
       const allowedConfigVersions = editScopeVersions.length > 0 ? editScopeVersions.map((opt) => opt.value) : null;
-      // Only send the test-set axis for Annotators: the resolver treats an
+      // Only send the test-set axis when it applies (the user holds Annotator): the resolver treats an
       // argument's *presence* as "change this axis", so sending null for a
-      // non-annotator would clear a scope that was never shown.
+      // user it does not apply to would clear a scope that was never shown.
       // The config-profile axis is sent only when an Admin owns it: its presence
       // means "change this axis", which the server refuses under external grants.
       const variables: Record<string, unknown> = externalGrants
         ? { userId: editingUser.userId }
         : { userId: editingUser.userId, allowedConfigVersions };
-      if (editingUser.persona === 'Annotator') {
+      if (testSetScopeApplies(editingUser)) {
         variables.allowedTestSets = editScopeTestSets.length > 0 ? editScopeTestSets.map((opt) => opt.value) : null;
       }
       logger.debug('Updating user scope:', variables);
@@ -344,16 +463,14 @@ const UserManagementLayout = (): React.JSX.Element => {
   };
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
-    if (!window.confirm(`Are you sure you want to delete user ${userEmail}?`)) {
-      return;
-    }
-
     if (!awsConfig) {
+      setDeletingUser(null);
       setError('Configuration not ready');
       return;
     }
 
     setLoading(true);
+    setDeleting(true);
     setError('');
     setSuccess('');
 
@@ -373,6 +490,9 @@ const UserManagementLayout = (): React.JSX.Element => {
       setError(`Failed to delete user: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
+      setDeleting(false);
+      // Closed once the call settles, so its Delete button shows the call running.
+      setDeletingUser(null);
     }
   };
 
@@ -498,9 +618,9 @@ const UserManagementLayout = (): React.JSX.Element => {
       id: 'allowedTestSets',
       header: 'Test Set Scope',
       cell: (item: User) => {
-        // Only meaningful for Annotators; for every other role the axis is unused,
+        // Only meaningful for a user who holds Annotator; for every other role the axis is unused,
         // and rendering "All test sets" would wrongly imply they can annotate.
-        if (item.persona !== 'Annotator') {
+        if (!testSetScopeApplies(item)) {
           return (
             <Box color="text-body-secondary">
               <em>—</em>
@@ -509,7 +629,9 @@ const UserManagementLayout = (): React.JSX.Element => {
         }
         const sets = (item.allowedTestSets ?? []).filter((v): v is string => v !== null);
         if (sets.length === 0) {
-          return <StatusIndicator type="warning">None assigned</StatusIndicator>;
+          // Not a warning: an Annotator with no test set works only the Production
+          // review queues that list them, which is a supported configuration.
+          return <Box color="text-body-secondary">{intl.formatMessage(messages.testSetsNoneCell)}</Box>;
         }
         return (
           <SpaceBetween direction="horizontal" size="xxs">
@@ -538,16 +660,24 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'actions',
-      header: 'Actions',
+      header: intl.formatMessage(messages.actionsColumn),
+      // Wide enough for both buttons on one line; narrower, the column wrapped its
+      // header and buttons one letter per line.
+      minWidth: 240,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
           {item.persona !== 'Admin' && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
-              Edit scope
+              {intl.formatMessage(messages.editScope)}
             </Button>
           )}
-          <Button variant="link" onClick={() => deleteUser(item.userId, item.email)} disabled={loading || refreshing}>
-            Delete
+          <Button
+            variant="link"
+            onClick={() => setDeletingUser(item)}
+            disabled={loading || refreshing}
+            ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
+          >
+            {intl.formatMessage(messages.deleteRow)}
           </Button>
         </SpaceBetween>
       ),
@@ -668,32 +798,60 @@ const UserManagementLayout = (): React.JSX.Element => {
                   selectedOptions={selectedConfigVersions}
                   onChange={({ detail }) => setSelectedConfigVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={selectedConfigVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
-              {/* Required rather than optional: an annotator with no assigned set is
-                  denied every set by the server, so the account could do nothing. */}
+              {/* Optional: an annotator with no test set opens no test set and works
+                  only the Production review queues that list them. */}
               {persona === 'Annotator' && (
                 <FormField
-                  label="Assigned test sets"
-                  description="The test set(s) this annotator may open and annotate. They will not see any other test set."
-                  errorText={selectedTestSets.length === 0 ? 'An annotator must be assigned at least one test set' : ''}
+                  label={<span>{intl.formatMessage(messages.testSetsLabelOptional, { em: (chunks) => <em>{chunks}</em> })}</span>}
+                  description={intl.formatMessage(messages.testSetsCreateDescription)}
+                  constraintText={selectedTestSets.length === 0 ? intl.formatMessage(messages.testSetsNoneNote) : undefined}
                 >
                   <Multiselect
                     selectedOptions={selectedTestSets}
                     onChange={({ detail }) => setSelectedTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}
             </SpaceBetween>
           </Form>
+        </Modal>
+
+        <Modal
+          visible={deletingUser != null}
+          onDismiss={() => {
+            if (!deleting) setDeletingUser(null);
+          }}
+          header={intl.formatMessage(messages.deleteTitle)}
+          footer={
+            <Box float="right">
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
+                  {intl.formatMessage(messages.deleteCancel)}
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={deleting}
+                  onClick={() => deletingUser && void deleteUser(deletingUser.userId, deletingUser.email)}
+                >
+                  {intl.formatMessage(messages.deleteConfirm)}
+                </Button>
+              </SpaceBetween>
+            </Box>
+          }
+        >
+          {deletingUser && intl.formatMessage(messages.deleteBody, { email: deletingUser.email })}
         </Modal>
 
         {/* Edit Scope Modal */}
@@ -729,25 +887,34 @@ const UserManagementLayout = (): React.JSX.Element => {
                   selectedOptions={editScopeVersions}
                   onChange={({ detail }) => setEditScopeVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={editScopeVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
-              {editingUser?.persona === 'Annotator' && (
+              {/* Shown to anyone holding Annotator; the no-test-set note below stays
+                  Annotator-only, because it says the user works only the Production
+                  queues that list them, which is not true of a higher role. */}
+              {editingUser && testSetScopeApplies(editingUser) && (
                 <FormField
-                  label="Assigned test sets"
-                  description="Test sets this annotator may open. Clearing this revokes access to every set — it does not grant access to all of them."
-                  errorText={editScopeTestSets.length === 0 ? 'Clearing this leaves the annotator unable to access anything' : ''}
+                  label={intl.formatMessage(messages.testSetsLabel)}
+                  description={intl.formatMessage(messages.testSetsEditDescription)}
+                  constraintText={
+                    editScopeTestSets.length === 0 && editingUser.persona === 'Annotator'
+                      ? intl.formatMessage(messages.testSetsNoneNote)
+                      : undefined
+                  }
                 >
                   <Multiselect
                     selectedOptions={editScopeTestSets}
                     onChange={({ detail }) => setEditScopeTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}

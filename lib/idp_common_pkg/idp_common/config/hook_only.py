@@ -183,6 +183,13 @@ REJECTED_OPTIONS: dict[str, RejectedOption] = {
             "the Bedrock Data Automation OCR backend runs its own models on the "
             "document, so they cannot go through a LambdaHook",
         ),
+        RejectedOption(
+            "section_vectors",
+            Condition("classification.section_vectors.enabled", (True,)),
+            "section search embeds each section with the stack's pinned Bedrock "
+            "embedding model, which no profile setting can route through a "
+            "LambdaHook",
+        ),
     )
 }
 
@@ -226,6 +233,7 @@ HOOK_ONLY_TREATMENT: dict[str, Treatment] = {
     "knowledge_base_query": Treatment("refused_feature", "knowledge_base_query"),
     "blueprint_mode": Treatment("rejected_option", "blueprint_mode"),
     "bda_ocr_backend": Treatment("rejected_option", "bda_ocr_backend"),
+    "section_vectors": Treatment("rejected_option", "section_vectors"),
     "sdk_local_discovery": Treatment(
         "outside_the_stack",
         reason=(
@@ -286,6 +294,9 @@ USED_ONLY_WHEN: dict[str, tuple[Condition, ...]] = {
     "extraction.validation.escalation_model": (
         Condition("extraction.validation.fail_action", ("escalate",)),
     ),
+    "extraction.agentic.correction_pass.model_id": (
+        Condition("extraction.agentic.correction_pass.enabled", (True,)),
+    ),
     "extraction.confidence.model": (
         Condition("extraction.confidence.mode", ("off",), negate=True),
     ),
@@ -316,6 +327,9 @@ EMPTY_IS_NOT_A_BEDROCK_CALL: dict[str, str] = {
         "escalates on extraction.model, which is checked on its own"
     ),
     "extraction.confidence.escalation_model": "turns escalation off",
+    "extraction.agentic.correction_pass.model_id": (
+        "runs the correction pass on extraction.model, which is checked on its own"
+    ),
 }
 
 #: ``evaluation.semantic_method.model_id`` is used only by a SEMANTIC field that
@@ -965,6 +979,77 @@ def refuse_if_active_profile_is_hook_only(
     refused = _refusal(feature_key, config_table_name)
     if refused is not None:
         raise refused
+
+
+def job_profile_hook_only_state(
+    version: Optional[str], region: Optional[str] = None
+) -> str:
+    """The hook-only state of the profile a pipeline job runs under.
+
+    The active profile's state (:func:`active_profile_hook_only_state`) when the
+    job names no profile, else that profile's (:func:`profile_hook_only_state`).
+    With no configuration table there is no profile to read, as on the other
+    routes, so the answer is :data:`HOOK_ONLY_OFF`. ``region`` is the
+    configuration table's region; the pipeline's Lambda steps leave it unset,
+    which reads the table in the function's own region.
+    """
+    if not version:
+        return active_profile_hook_only_state(region=region)
+    from .configuration_manager import ConfigurationManager
+
+    try:
+        manager = ConfigurationManager(region=region)
+    except ValueError:  # no configuration table name: no profile to read
+        return HOOK_ONLY_OFF
+    return profile_hook_only_state(manager, version)
+
+
+#: The refusal of a pipeline step whose job profile is hook-only.
+JOB_PROFILE_REFUSAL_MESSAGE = (
+    "{name} did not run for configuration profile '{version}': it is hook-only "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}: true) and this feature's model calls cannot "
+    "go through a LambdaHook."
+)
+
+
+def refuse_if_job_profile_is_hook_only(
+    feature_key: str, version: Optional[str], region: Optional[str] = None
+) -> None:
+    """Refuse one step of a refused feature's pipeline job whose profile is hook-only.
+
+    For a job that was allowed to start (its route refused a hook-only profile
+    then) and whose profile was made hook-only while it ran. Each step that calls
+    a model checks before it does, so a profile changed mid-job stops at the next
+    such step. The job's own profile is checked, and then the active one, as the
+    route checks both.
+
+    Raises :class:`HookOnlyPolicyUnconfirmed` (retryable) when the state cannot be
+    read and none is known, and :class:`HookOnlyFeatureRefused` for every other
+    state but :data:`HOOK_ONLY_OFF`, each with its own message.
+    """
+    if feature_key not in REFUSED_FEATURES:
+        raise KeyError(feature_key)
+    state = job_profile_hook_only_state(version, region=region)
+    if state != HOOK_ONLY_OFF:
+        logger.info(
+            "event=hook_only_feature_refused feature=%s state=%s target=job_profile",
+            feature_key,
+            state,
+        )
+    if state == POLICY_UNCONFIRMED:
+        raise HookOnlyPolicyUnconfirmed(feature_key)
+    if state == ACTIVE_PROFILE_UNKNOWN:
+        raise HookOnlyFeatureRefused(feature_key, pointer_missing=True)
+    if state == DEFAULT_PROFILE_MISSING:
+        raise HookOnlyFeatureRefused(feature_key, default_missing=True)
+    if state != HOOK_ONLY_OFF:
+        raise HookOnlyFeatureRefused(
+            feature_key,
+            message=JOB_PROFILE_REFUSAL_MESSAGE.format(
+                name=_feature_name(feature_key), version=version or "active"
+            ),
+        )
+    refuse_if_active_profile_is_hook_only(feature_key)
 
 
 def refuse_direct_agent_if_active_profile_is_hook_only(

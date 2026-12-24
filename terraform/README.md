@@ -127,6 +127,45 @@ of three reasons, each found by a live deploy or re-plan rather than by reading:
 `awscc`, which is how one family can be checked while the others are not yet mapped.
 `--mode awscc` does not produce an empty re-plan or a clean destroy.
 
+### DynamoDB table encryption
+
+A table's `SSESpecification` chooses one of three keys, and the mapper writes each as
+the provider's `server_side_encryption` block, which it always emits when the property
+is present:
+
+| CloudFormation | Key | `server_side_encryption` |
+|---|---|---|
+| `SSEEnabled` false or unset | AWS-owned | `enabled = false` |
+| `SSEEnabled` true, no `KMSMasterKeyId` | AWS-managed (`aws/dynamodb`) | `enabled = true`, `kms_key_arn` unset |
+| `SSEEnabled` true with `KMSMasterKeyId` | customer-managed | `enabled = true`, `kms_key_arn` the key's ARN |
+
+Any of the three properties may be an `Fn::If`, with `AWS::NoValue` branches, which
+is how an extension chooses between the AWS-owned or AWS-managed key and a key the
+deployer supplies. Each argument then renders as a conditional expression, for
+example `enabled = (local.c_has_kms_key ? true : false)` and
+`kms_key_arn = (local.c_has_kms_key ? var.kms_key_arn : null)`. An unset
+`SSEEnabled` is false, CloudFormation's default. The provider sets `SSEType`
+itself, to `KMS` whenever encryption is enabled, so `SSEType` is checked rather than
+written. The mapper evaluates every combination of the conditions the three
+properties use, treating a condition defined as another's `Fn::Not`, or as the same
+expression, as the same choice (so `HasKey` and its complement `NoKey` are never
+both true); conditions that differ in any other way are taken as independent. It
+refuses the property, naming the combination, when a branch
+sets `SSEType` to anything but `KMS` or unset, or names a key while `SSEEnabled`
+is not a literal true there (false, unset, or a parameter or `Condition` whose value
+cannot be read), because the provider drops the key without a word whenever
+encryption is off. It also refuses an `SSESpecification` that is itself an `Fn::If`,
+and one whose properties branch on more than eight independent conditions. `enabled = false` is written rather
+than leaving the block out because the block is optional and computed: an absent
+block would never move a table that holds a KMS key back to the AWS-owned key, and
+the provider shows no change for `enabled = false` on a table that already uses it.
+⚠️ `kms_key_arn` is computed too, so a condition that changes from a customer key to
+the AWS-managed key after the table exists plans no change, and the table keeps the
+customer key until the setting is changed outside Terraform. A change to or from the
+AWS-owned key is planned.
+`translator/tests/test_aws_mappers_storage.py` pins each form, and plans a
+translated module under mock providers for both values of the condition.
+
 ### Adopting a deployment's awscc resources
 
 A type `hybrid` sent to `awscc` has deployments whose state holds an `awscc_*`
@@ -146,9 +185,32 @@ resource, and the translation fails if one does not:
   old <type>.<name>, targets)`, used when the exact old address is not in state and
   exactly one resource of the module matches.
 
-`cli.tree_adoptions` writes the result into `idp-terraform.json` (format 4) as
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (since format 4) as
 `adoptions`: per resource, the old address (`from`, or `fromPattern` with
-`fallbackFor`) and each new address with its `importId`. `usesAwscc` says whether the
+`fallbackFor`) and each new address with its `importId` and its `instanceKind`
+(`count`, `for_each` or `single`, read from the rendered resource block), which decides
+the instance key the import names: the earlier module's key is not carried over,
+because a resource may have gained or lost `count` since (the stack KMS key and its
+alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's adoption
+from each published module with `awscc` resources
+(`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
+`scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+Each exact `from` also gets a `removed` block with `destroy = false` in the module that
+holds it (`cli.tree_adopted_awscc`, written with the `forget_old` renames by
+`moved.removed_tf`; see [`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)),
+so a root configuration that upgrades without the adoption forgets the old resource
+instead of destroying it. A fallback entry (`fromPattern`) gets none, since a `removed`
+block cannot name a pattern, and neither does a resource that is not adopted (a
+mapper's `not_adopted`, an API Gateway deployment whose logical id changed, a resource
+the new release no longer has): those still plan as destroys when the adoption is
+skipped, and `idp-cli` destroys or forgets them on purpose when it adopts (forgetting
+them in the module would orphan them on that path too). An extension module writes
+none (`--extension`): an extension's root configuration has never configured an `awscc` provider, so no extension state holds an `awscc` resource. A
+`removed` block names a resource type, not a provider requirement, so a fresh
+deployment still installs no `awscc` provider: `tests/test_forget_old.py` measures
+that with every pinned binary, on a fixture with nothing but an empty provider mirror
+and on the whole main module (`terraform get` and `terraform providers`).
+`usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
 state, writes root `import` blocks, removes the old addresses from state, and refuses a
@@ -192,6 +254,17 @@ explicitly:
 - **`Ref` on composite identifiers.** See `AWSCC_REF_ATTR` below.
 - **IAM propagation.** A `time_sleep` after each role and its policies, and one after
   the bridge role before Lambda accepts it as a principal.
+- **Network interfaces at destroy.** The root module has one `time_sleep`
+  (`lambda_eni_release`, `Translator.eni_release`) that every function with a
+  `VpcConfig` depends on, and that depends on those functions' roles, their
+  managed-policy attachments and every grant allowing `ec2:DeleteNetworkInterface`.
+  Its `destroy_duration` is 25 minutes when a function is in a VPC and `0s`
+  otherwise, so a destroy keeps the roles until Lambda has released the shared
+  network interfaces, which it does with the role of the function that created
+  them. One wait rather than one per role, because a sleeping `time_sleep` holds a
+  `-parallelism` slot; none in a nested module, whose roles go before the root's
+  functions anyway. A held grant that waits for a function, a custom resource or a
+  nested stack would be a dependency cycle, and fails the translation.
 - **`cfnresponse`.** CloudFormation makes it importable for inline Python functions;
   a stand-in is packaged with each inline function that imports it.
 - **Deterministic zips.** Inline-function and bridge zips are built at translation
@@ -243,6 +316,26 @@ shape also carries the functions' second branch, `LambdaSubnetIds` when
 refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
 true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
 whose own functions have no `VpcConfig` gives its bridge none.
+
+A response that answers `NoEcho` comes back with its `Data` left out. CloudFormation
+masks such a response's data; Terraform would keep it in the invocation's `result`,
+which `hashicorp/aws` does not mark sensitive and which plan output prints whenever the
+invocation is updated, replaced or destroyed. A `GetAtt` of a NoEcho custom resource
+is therefore translated as a read from the value's own source, through a data source
+whose attribute the provider marks sensitive: `NO_ECHO_CUSTOM_READS` in
+`translate.py` names each (type, attribute) and how to read it, such as
+`Custom::ResolveSecret`'s `SecretValue`, read with `aws_secretsmanager_secret_version`.
+`test_every_custom_resource_that_answers_no_echo_is_read_from_its_source` fails when a
+handler that answers NoEcho has no entry there, or an entry names a type whose handler
+does not.
+
+Values the module generates are kept out of plan output in the same way. A
+`GenerateSecretString` becomes a `random_password` (`hashicorp/random`), whose
+`result` is sensitive and whose `id` is `none`, rather than the
+`aws_secretsmanager_random_password` data source, whose `id` is the generated value
+and is printed by every plan. `test_no_generated_secret_is_an_id_or_a_displayed_attribute`
+fails if a generated module holds a type whose `id` is a generated value, or a data
+source whose `id` nobody has checked.
 
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
@@ -539,6 +632,15 @@ moves first, so a resource renamed inside a nested stack that is renamed later i
 still found. The old address is read from the previous manifest when it records
 the resource.
 
+The same `removed.tf` files carry a second source of blocks: the old `awscc` address
+of every resource the module adopts (`cli.tree_adopted_awscc`, described under the
+awscc adoption above), merged with these addresses without duplicates. Those are
+derived from the tree on every release, so they are deliberately not recorded in
+`forgottenAddresses`, and the plan guard of `idp-cli` (`protected_addresses` in
+`idp_sdk/_core/terraform_deploy.py`) does not list them. It does not need to, because
+`idp-cli deploy --terraform` and `adopt-awscc --apply` remove those addresses from
+state before planning, which makes the blocks no-ops there.
+
 A move recorded inside a nested stack names the stack's path at that release at
 both ends, so when a later release renames or moves the stack, `carry_history`
 carries the move where the stack's move puts it (Terraform applies the module
@@ -588,8 +690,9 @@ by type and property path, saying where it went (a DynamoDB key type is the
 attribute name `hash_key`; inline Lambda source is a zip). Measured on 2026-11-07
 against the standard template, the check found 53 values, all on DynamoDB tables
 and in three classes: the key type of a table's and of a GSI's `KeySchema`, and
-`SSESpecification.SSEType`. All three are declared, and the mapper now refuses
-any `SSEType` but `KMS`. Writing the check also showed that the table mapper read
+`SSESpecification.SSEType`. All three are declared, and the mapper refuses any
+`SSEType` but `KMS` or unset (see [DynamoDB table
+encryption](#dynamodb-table-encryption)). Writing the check also showed that the table mapper read
 `PointInTimeRecoverySpecification`, `StreamSpecification`,
 `TimeToLiveSpecification` and a GSI's `Projection` key by key and dropped any other
 key without a word; it now refuses one, and maps `RecoveryPeriodInDays`. No
@@ -898,7 +1001,9 @@ the validation below is:
    [Provider mapping](#provider-mapping)).
 5. Run the integration steps of `scripts/sdlc/codebuild_deployment.py` against the
    deployment name, with `idp-cli` and the SDK installed from the same checkout so the
-   SDK's hook is in place.
+   SDK's hook is in place. Call the steps from Python rather than running the script:
+   its `main()` first deletes the resources it judges leaked by earlier CI runs, so
+   outside CodeBuild it refuses to start unless `IDP_SDLC_ALLOW_LOCAL=1` is given.
 6. Compare properties with a CloudFormation twin deployed from the same template with
    the same parameters: `make terraform-parity CFN_STACK=<name> TF_STACK=<name>
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
@@ -1023,7 +1128,7 @@ offline with `terraform test`, `command = plan` and mock providers, under the
 defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
 template rule must refuse; that evaluates the `count`s, lookups, validations and
 rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
-because `aws_caller_identity` and `aws_secretsmanager_random_password` call AWS
+because the `aws_caller_identity` data source calls AWS
 during plan, and OpenTofu is not planned, because its mocks fill computed attributes
 with random strings that the provider's validators reject;
 `scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the
@@ -1138,7 +1243,12 @@ stack's template into the bucket and CloudFormation reads that template with the
 same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
-`cfn_bridge_access_log_bucket`). At the root the stack's key waits on
+`cfn_bridge_access_log_bucket`). An extension module (`--extension`) whose
+template's buckets log nowhere declares `cfn_bridge_access_log_bucket` at its root
+instead, default null, for the host's logging bucket (the host value
+`LoggingBucketName`), which the installers pass when the host publishes it; the
+bridge's `aws_s3_bucket_logging` then has a `count`, so a null or empty value leaves
+the bucket unlogged. At the root the stack's key waits on
 `ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,
@@ -1219,8 +1329,10 @@ translation that passes offline is not a deployment that passes.
   reported differences that were all gaps in the tool rather than in the translator;
   the tool now handles them, verified offline only, so a full-stack run has not yet
   passed. The parity numbers above are from the prototype run on one nested stack.
-- An apply of the `--headless` and `--govcloud` modules; they are validated offline
-  only. The feature-platform extensions install as their own CloudFormation stacks.
+- An apply of the `--govcloud` module; it is validated offline only. The `--headless`
+  module is applied, re-planned and destroyed by `make
+  stacktest-terraform-no-cloudformation`, which release validation runs against each
+  release's headless module. The feature-platform extensions install as their own CloudFormation stacks.
 - An apply with a deploying role scoped to a role-name prefix and a required
   permissions boundary, rather than an administrator role.
 - Moving DynamoDB tables from `hash_key`/`range_key` to `key_schema`, which needs a

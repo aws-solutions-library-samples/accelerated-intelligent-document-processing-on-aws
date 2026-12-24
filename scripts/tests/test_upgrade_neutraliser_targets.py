@@ -116,6 +116,28 @@ def test_the_snapshot_covers_every_supported_release(snapshot):
     )
 
 
+def test_the_version_being_built_is_not_a_source_release(tmp_path):
+    """Release preparation writes ``## [<VERSION>]`` before the tag exists, and the
+    snapshot is read from tags, so the heading for the version the tree builds must
+    not be asked for. A heading for any other version still is."""
+    (tmp_path / "CHANGELOG.md").write_text(
+        f"# Changelog\n\n## [9.9.9]\n\n## [9.9.8]\n\n## [{unt.SUPPORTED_FROM}]\n",
+        encoding="utf-8",
+    )
+    for stamp in ("9.9.9\n", "9.9.9.dev2\n", "9.9.9rc1\n"):
+        (tmp_path / "VERSION").write_text(stamp, encoding="utf-8")
+        assert unt.released_changelog_versions(tmp_path) == [
+            unt.SUPPORTED_FROM,
+            "9.9.8",
+        ], stamp
+    (tmp_path / "VERSION").write_text("9.9.10.dev1\n", encoding="utf-8")
+    assert unt.released_changelog_versions(tmp_path) == [
+        unt.SUPPORTED_FROM,
+        "9.9.8",
+        "9.9.9",
+    ]
+
+
 def _have_tags() -> bool:
     tags = subprocess.run(
         ["git", "tag", "--list", f"v{unt.SUPPORTED_FROM}"],
@@ -227,6 +249,11 @@ def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
     versions = unt.release_tags(repo)
     assert versions == ["0.5.16", "0.6.0", "0.10.0"]
 
+    # The release the tree builds is not a source release, tagged or not.
+    (repo / "VERSION").write_text("0.10.0\n", encoding="utf-8")
+    assert unt.release_tags(repo) == ["0.5.16", "0.6.0"]
+    (repo / "VERSION").unlink()
+
     # A path the tag does not hold reads as absent rather than raising.
     assert unt.tag_reader("v0.5.16", repo)("nested/child/template.yaml") is None
     assert unt.tag_reader("v0.6.0", repo)("nested/child/template.yaml") == _CHILD
@@ -320,9 +347,18 @@ def test_the_snapshot_reads_the_tree(snapshot):
         crs = record["customResources"]
         assert len(crs) > 20, version
         assert any("/" in cr for cr in crs), f"{version}: no nested custom resource"
-        assert crs["PATTERNSTACK/UpdateSchemaConfig"]["backers"] == [
-            "UpdateConfigurationFunction"
-        ], version
+        # Renamed with the G2 suffix in 0.7.0, when its function became an image.
+        schema = [
+            crs[cr]
+            for cr in (
+                "PATTERNSTACK/UpdateSchemaConfig",
+                "PATTERNSTACK/UpdateSchemaConfigG2",
+            )
+            if cr in crs
+        ]
+        assert [s["backers"] for s in schema] == [["UpdateConfigurationFunction"]], (
+            version
+        )
 
 
 # --- the template ------------------------------------------------------------------------
@@ -366,7 +402,9 @@ def test_every_old_custom_resource_that_receives_a_delete_is_covered(
     for cr, cls in result.classes.items():
         if cls == "kept":
             continue
-        missing = [b for b in result.backers[cr] if b not in targets]
+        # The backers of the releases whose upgrade changes it; a release that keeps
+        # it (an image still an image) sends no Delete, so its backer is no target.
+        missing = [b for b in result.changed_backers[cr] if b not in targets]
         if missing:
             uncovered.append(f"{cr} ({cls}) <- {missing}")
         if cr.rsplit("/", 1)[-1] in passed and cr not in unt.PASS_DELETES:
@@ -604,6 +642,8 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         "s3:ListBucketVersions",
         "s3:DeleteObjectVersion",
         "logs:DeleteLogGroup",
+        # Whether a group it may not delete exists, before it reports it (#2796).
+        "logs:DescribeLogGroups",
         "sns:Publish",
         "kms:GenerateDataKey",
         "kms:Decrypt",
@@ -620,6 +660,22 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
                 "lambda:ListFunctions",
                 "lambda:GetLayerVersion",
             }
+
+
+def test_the_log_group_existence_check_is_scoped_to_this_accounts_log_groups():
+    """DescribeLogGroups cannot name individual groups; it is held to this account's
+    and Region's log groups, never ``*``."""
+    statements = [
+        s for s in _role_statements() if "logs:DescribeLogGroups" in _actions(s)
+    ]
+    assert len(statements) == 1, statements
+    (statement,) = statements
+    assert statement["Effect"] == "Allow"
+    assert _actions(statement) == ["logs:DescribeLogGroups"]
+    assert statement["Resource"] == {
+        "!Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}"
+        ":log-group:*"
+    }
 
 
 def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):
@@ -707,6 +763,86 @@ def _release(projects):
 
 def _project(name, prefixed, default):
     return {"name": name, "nameHasStackPrefix": prefixed, "defaultLogGroup": default}
+
+
+def _fn(package):
+    return {"package": package}
+
+
+def test_a_custom_resource_is_classified_per_release_by_its_backers_package():
+    """An image backer that is still an image is updated in place under the same ARN,
+    so a custom resource every release backs that way is kept; one an older release
+    backs with a zip function changes its ServiceToken, and only that release's
+    backers become targets."""
+    snapshot = {
+        "releases": {
+            "0.6.0": {
+                "customResources": {
+                    "Converted": {"backers": ["OldZip"]},
+                    "ZipKept": {"backers": ["Boot"]},
+                },
+                "backingFunctions": {"OldZip": _fn("Zip"), "Boot": _fn("Zip")},
+            },
+            "0.7.0": {
+                "customResources": {
+                    "Converted": {"backers": ["NewImage"]},
+                    "ImageOnly": {"backers": ["NewImage"]},
+                    "ZipKept": {"backers": ["Boot"]},
+                },
+                "backingFunctions": {"NewImage": _fn("Image"), "Boot": _fn("Zip")},
+            },
+        }
+    }
+    current = unt.Tree()
+    image = unt.Function("Image", None, 0, False, None)
+    current.functions["NewImage"] = image
+    current.functions["Boot"] = unt.Function("Zip", "python3.12", 0, False, "i.h")
+    for cr in ("Converted", "ImageOnly"):
+        current.custom_resources[cr] = ["NewImage"]
+    current.custom_resources["ZipKept"] = ["Boot"]
+    result = unt.classify(snapshot, current, {})
+    assert result.classes == {
+        "Converted": "token-changes",
+        "ImageOnly": "kept",
+        "ZipKept": "kept",
+    }
+    assert result.targets == ["OldZip"]
+    assert result.changed_backers == {
+        "Converted": ["OldZip"],
+        "ImageOnly": [],
+        "ZipKept": [],
+    }
+    # An image backer that becomes a zip changes the ServiceToken too.
+    current.functions["NewImage"] = unt.Function("Zip", "python3.12", 0, False, "i.h")
+    assert unt.classify(snapshot, current, {}).classes["ImageOnly"] == "token-changes"
+
+
+def test_a_changed_function_name_changes_the_service_token():
+    """A fixed FunctionName that differs between a release and this one replaces the
+    function on upgrade, so its ARN and the custom resource's ServiceToken change even
+    though the logical id and the package type are the same (#2898)."""
+    old = _fn("Image")
+    old["functionName"] = "${AWS::StackName}-manager"
+    snapshot = {
+        "releases": {
+            "0.7.0": {
+                "customResources": {"Renamed": {"backers": ["Manager"]}},
+                "backingFunctions": {"Manager": old},
+            }
+        }
+    }
+    current = unt.Tree()
+    current.custom_resources["Renamed"] = ["Manager"]
+    current.functions["Manager"] = unt.Function(
+        "Image", None, 0, False, None, name="${AWS::StackName}-manager"
+    )
+    assert unt.classify(snapshot, current, {}).classes == {"Renamed": "kept"}
+    current.functions["Manager"] = unt.Function(
+        "Image", None, 0, False, None, name="${AWS::StackName}-manager-v2"
+    )
+    result = unt.classify(snapshot, current, {})
+    assert result.classes == {"Renamed": "token-changes"}
+    assert result.changed_backers == {"Renamed": ["Manager"]}
 
 
 def test_a_build_project_is_classified_by_its_name_and_logs_in_every_release():

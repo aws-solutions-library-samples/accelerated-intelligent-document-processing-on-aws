@@ -73,4 +73,10 @@ describe('useSectionEvaluation', () => {
     expect(result.current.canEditBaseline).toBe(false);
     expect(renderHook(() => useSectionEvaluation(options())).result.current.canEditBaseline).toBe(true);
   });
+
+  it("does not offer a Test Studio run's baseline for editing", async () => {
+    const { result } = renderHook(() => useSectionEvaluation(options({ testRunDocument: true })));
+    await waitFor(() => expect(result.current.baseline).not.toBeNull());
+    expect(result.current.canEditBaseline).toBe(false);
+  });
 });

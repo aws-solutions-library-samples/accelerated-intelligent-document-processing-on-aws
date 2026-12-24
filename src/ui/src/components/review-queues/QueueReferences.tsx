@@ -21,6 +21,9 @@ const messages = defineMessages<{
   profileColumn: NoMessageValues;
   revisionColumn: NoMessageValues;
   ruleColumn: NoMessageValues;
+  routingColumn: NoMessageValues;
+  routingOn: NoMessageValues;
+  routingOff: NoMessageValues;
   openProfile: { readonly profile: string };
   current: NoMessageValues;
   published: NoMessageValues;
@@ -58,6 +61,23 @@ const messages = defineMessages<{
     id: 'reviewQueues.references.ruleColumn',
     defaultMessage: 'Routing rule',
     description: 'Column header: the routing rule that sends documents to a review queue.',
+  },
+  routingColumn: {
+    id: 'reviewQueues.references.routingColumn',
+    defaultMessage: 'Review Routing',
+    description:
+      'Column header: whether the Review Routing switch is on in the configuration that holds the routing rule. Review Routing is the name of a processing step and of its switch.',
+  },
+  routingOn: {
+    id: 'reviewQueues.references.routingOn',
+    defaultMessage: 'On',
+    description: 'Review Routing column of a routing rule reference: the switch is on, so the rule is evaluated.',
+  },
+  routingOff: {
+    id: 'reviewQueues.references.routingOff',
+    defaultMessage: 'Off: not evaluated',
+    description:
+      'Review Routing column of a routing rule reference: the switch is off in that configuration, so the rule is not evaluated and sends no document to the queue.',
   },
   openProfile: {
     id: 'reviewQueues.references.openProfile',
@@ -199,7 +219,10 @@ interface QueueReferencesTableProps {
   empty?: React.ReactNode;
 }
 
-/** Profile (a link to its Routing Rules tab), revision and routing rule, in the order the server returns them. */
+/**
+ * Profile (a link to its Routing Rules tab), revision, routing rule, and whether Review Routing is
+ * on in that configuration (a rule is not evaluated while it is off), in the order the server returns them.
+ */
 export const QueueReferencesTable = ({ references, loading = false, empty }: QueueReferencesTableProps): React.JSX.Element => {
   const intl = useIntl();
   const columnDefinitions: TableProps.ColumnDefinition<QueueReference>[] = [
@@ -218,6 +241,16 @@ export const QueueReferencesTable = ({ references, loading = false, empty }: Que
     },
     { id: 'revision', header: intl.formatMessage(messages.revisionColumn), cell: (reference) => referenceRevisionText(intl, reference) },
     { id: 'rule', header: intl.formatMessage(messages.ruleColumn), cell: (reference) => referenceRuleText(intl, reference) },
+    {
+      id: 'routing',
+      header: intl.formatMessage(messages.routingColumn),
+      cell: (reference) =>
+        reference.reviewRoutingEnabled ? (
+          <StatusIndicator type="success">{intl.formatMessage(messages.routingOn)}</StatusIndicator>
+        ) : (
+          <StatusIndicator type="stopped">{intl.formatMessage(messages.routingOff)}</StatusIndicator>
+        ),
+    },
   ];
   return (
     <Table<QueueReference>

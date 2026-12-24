@@ -1214,7 +1214,12 @@ Resources:
     # Retain on delete: this role is only assumed by StartIngestionJobFunction
     # (also being deleted with the stack), so orphaning it is harmless. Retaining
     # decouples nested-stack delete from the deployer's iam:DeleteRole permission
-    # - see GitHub issue #315 for the failure mode this avoids.
+    # - see GitHub issue #315 for the failure mode this avoids, an update that
+    # removes the knowledge base. Deleting the whole deployment removes it:
+    # IdpDeleteWithDeployment makes idp-cli delete remove it once CloudFormation
+    # has skipped it, and makes the Terraform module destroy it (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -1318,15 +1323,14 @@ Resources:
       KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
 
+  # Each schedule below DependsOn its ingestion resource, so a delete removes the
+  # schedule first and only then sends this resource's Delete, which stops the
+  # running jobs; the data source, which this resource names, is deleted last.
+  # The other way round, a schedule that fired after the drain started a job the
+  # data source's delete was refused for.
   StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsWebDataSource
-    # DependsOn is the delete-order lever: CFN deletes in reverse, so this
-    # ensures the EventBridge schedule is gone before the Delete handler
-    # tries to drain in-progress jobs (otherwise the schedule could fire a
-    # new job mid-drain).
-    DependsOn:
-      - WebDataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1335,8 +1339,6 @@ Resources:
   StartS3IngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsS3DataSource
-    DependsOn:
-      - S3DataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1346,6 +1348,9 @@ Resources:
   S3DataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsS3DataSource
+    # Deleted before StartS3IngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartS3IngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB S3 datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
@@ -1367,6 +1372,9 @@ Resources:
   WebDataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsWebDataSource
+    # Deleted before StartWebIngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartWebIngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB Web datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
@@ -1390,7 +1398,10 @@ Resources:
     # Retain on delete: this role is only assumed by EventBridge Scheduler;
     # once the Schedule resources are gone (CFN deletes them before this),
     # nothing trusts it. Retaining decouples nested-stack delete from the
-    # deployer's iam:DeleteRole permission - see GitHub issue #315.
+    # deployer's iam:DeleteRole permission - see GitHub issue #315. Deleting
+    # the whole deployment removes it, as StartIngestionJobFunctionRole (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:

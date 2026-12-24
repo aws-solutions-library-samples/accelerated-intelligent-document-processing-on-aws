@@ -50,8 +50,10 @@ Create or Update (forward):
    the upgrade nor a stack delete removes them. The projects still exist at this
    point (cleanup removes them later), and no old Delete starts a build. For a
    project in ``UnscopedBuildProjects`` (a generated name, which the role cannot be
-   scoped to) the group's name is only logged. This step never fails the upgrade: a
-   group it cannot delete is logged and reported.
+   scoped to) the group's name is only logged, and only once ``DescribeLogGroups``
+   shows the group exists; a name it could not check is reported as a candidate
+   that was not checked. This step never fails the upgrade: a group it cannot delete
+   is logged and reported.
 
 A target that already carries the shim is left as it is, so a re-run is a no-op for
 it, and a stack with no zip target (a new stack, or one already upgraded) gets
@@ -140,9 +142,10 @@ BUILD_PROJECT_TYPE = "AWS::CodeBuild::Project"
 
 _CONFIG = Config(retries={"max_attempts": 10, "mode": "standard"})
 #: The log-group step is best effort and runs after every function is shimmed, so an
-#: unreachable CloudWatch Logs endpoint must cost at most about 80 s per group (4
+#: unreachable CloudWatch Logs endpoint must cost at most about 80 s per call (4
 #: attempts of 5 s to connect and 15 s to read). The deadline is checked before each
-#: group, so that stays inside the 120 s reserve.
+#: call (each delete, and each page of an existence check), so that stays inside the
+#: 120 s reserve.
 _LOGS_CONFIG = Config(
     connect_timeout=5, read_timeout=15, retries={"max_attempts": 3, "mode": "standard"}
 )
@@ -200,7 +203,11 @@ class Report:
     emptied: Dict[str, int] = field(default_factory=dict)
     #: CodeBuild-created log groups of older releases' build projects
     log_groups_deleted: List[str] = field(default_factory=list)
+    #: groups this role may not delete that were seen to exist: delete by hand
     log_groups_left: List[str] = field(default_factory=list)
+    #: groups this role may not delete whose existence could not be checked, each
+    #: ``<group>: <why>``: candidates, which may not exist
+    log_groups_unverified: List[str] = field(default_factory=list)
     log_group_errors: List[str] = field(default_factory=list)
     layer: Optional[str] = None
     seconds: float = 0.0
@@ -225,6 +232,11 @@ class Report:
             parts.append("deleted " + ", ".join(self.log_groups_deleted))
         if self.log_groups_left:
             parts.append("delete by hand " + ", ".join(self.log_groups_left))
+        if self.log_groups_unverified:
+            parts.append(
+                "delete by hand if it exists (not checked) "
+                + "; ".join(self.log_groups_unverified)
+            )
         if self.log_group_errors:
             parts.append("could not delete " + "; ".join(self.log_group_errors))
         return "; ".join(parts) or "nothing to do"
@@ -662,6 +674,59 @@ def legacy_cleanup(
                     raise
 
 
+#: Pages of DescribeLogGroups read for one group before giving up on it. The prefix is
+#: the whole group name, so only longer names sharing it come back, and a real
+#: account fits in the first page; the bound is there so no reply can loop the read.
+DESCRIBE_LOG_GROUPS_MAX_PAGES = 10
+
+
+def log_group_exists(
+    logs: Any, group: str, until: float = float("inf")
+) -> Tuple[Optional[bool], str]:
+    """``(True or False, "")`` once checked, or ``(None, why)`` when it could not be.
+
+    ``DescribeLogGroups`` with the name as the prefix returns that group and any
+    longer name starting with it, so the answer is an exact match among them. The
+    deadline is checked before every page, so a slow reply costs one call's
+    timeout at most past it, as a delete does.
+    """
+    token = None
+    try:
+        for _ in range(DESCRIBE_LOG_GROUPS_MAX_PAGES):
+            if time.monotonic() > until:
+                return None, "not reached in time"
+            kwargs: Dict[str, Any] = {"logGroupNamePrefix": group}
+            if token:
+                kwargs["nextToken"] = token
+            page = logs.describe_log_groups(**kwargs)
+            if any(g.get("logGroupName") == group for g in page.get("logGroups") or []):
+                return True, ""
+            token = page.get("nextToken")
+            if not isinstance(token, str) or not token:
+                return False, ""
+    except (ClientError, BotoCoreError) as error:
+        return None, str(error)
+    return None, f"more than {DESCRIBE_LOG_GROUPS_MAX_PAGES} pages of log groups"
+
+
+def report_left_group(
+    logs: Any, group: str, report: Report, until: float = float("inf")
+) -> None:
+    """Report a group this role may not delete, only if it exists (#2796).
+
+    The name is derived from the project's physical name, and the group exists only
+    if one of that project's builds wrote to it: a stack built from a development
+    commit can carry a project that never did. A group that is not there is left out
+    of the report, and one that could not be checked is reported as a candidate,
+    saying so, never as a leftover that was seen.
+    """
+    exists, why = log_group_exists(logs, group, until)
+    if exists:
+        report.log_groups_left.append(group)
+    elif exists is None:
+        report.log_groups_unverified.append(f"{group}: {why}")
+
+
 def legacy_build_log_groups(
     logs: Any,
     tree: List[Stack],
@@ -674,7 +739,9 @@ def legacy_build_log_groups(
 
     A project is identified by ``<path>/<logical id>`` in this tree and its group is
     named by the project's physical name, so nothing outside this stack's own older
-    projects is named. Best effort: a failure is reported, never raised."""
+    projects is named. A group this role may not delete is reported for deleting by
+    hand only when it exists (:func:`report_left_group`). Best effort: a failure is
+    reported, never raised."""
     deletable = set(deletable)
     unscoped = set(unscoped)
     prefix = stack_name_of(tree[0].stack_id) + "-"
@@ -688,7 +755,7 @@ def legacy_build_log_groups(
                 continue
             group = CODEBUILD_LOG_GROUP_PREFIX + name
             if ident in unscoped or not name.startswith(prefix):
-                report.log_groups_left.append(group)
+                report_left_group(logs, group, report, until)
                 continue
             if time.monotonic() > until:
                 report.log_group_errors.append(f"{group}: not reached in time")
@@ -713,6 +780,12 @@ def legacy_build_log_groups(
                 report.log_groups_left
                 + [e.split(":", 1)[0] for e in report.log_group_errors]
             ),
+        )
+    if report.log_groups_unverified:
+        LOG.warning(
+            "CodeBuild log groups of the previous release that may exist, to delete "
+            "by hand if they do (their existence was not checked): %s",
+            "; ".join(report.log_groups_unverified),
         )
 
 

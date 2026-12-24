@@ -124,6 +124,8 @@ def test_failed_attempts_are_added_to_the_completing_attempt():
     persisted = persistence.load("sec", 0, 2)
     assert persisted is not None and persisted["metering"] == _usage(7)
     _merged, merged_metering, _conflicts = merge_shard_dicts([persisted], _Model)
+    # The merge also records the shard trace (#2801); the token usage is the rest.
+    assert merged_metering.pop("_shard_process_trace")["num_shards"] == 1
     assert merged_metering == _usage(7)
 
 

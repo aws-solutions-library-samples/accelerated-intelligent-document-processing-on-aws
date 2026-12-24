@@ -25,6 +25,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     ConfigurationValidationError,
@@ -38,13 +39,14 @@ from idp_common.review_queues import (
     ReviewValidationError,
     routing_step,
 )
-from idp_common.review_queues.annotators import annotator_emails
+from idp_common.review_queues.annotators import annotator_candidates, annotator_emails
 from idp_common.review_queues.api_models import (
     ClaimNextArgs,
     CompleteArgs,
     CreateQueueArgs,
     ItemCycleArgs,
     ItemKeyArgs,
+    ListAnnotatorsArgs,
     ListMyWorkArgs,
     ListQueueItemsArgs,
     ListQueuesArgs,
@@ -164,8 +166,7 @@ _DIRECT_INVOKE_KEY = "iam:direct-invoke"
 
 def _groups(event: dict) -> list:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_context(event: dict) -> CallerContext:
@@ -198,6 +199,36 @@ def _system_caller() -> CallerContext:
         is_admin=True,
         allowed_versions=None,
     )
+
+
+def _tracking_table() -> Any:
+    """The tracking table, for :func:`_refuse_hidden_test_run_document`'s reads."""
+    return _DYNAMODB.Table(os.environ["TRACKING_TABLE"])
+
+
+def _refuse_hidden_test_run_document(caller: CallerContext, object_key: Any) -> None:
+    """Refuse a caller without Test Studio an operation on a Test Studio run's document.
+
+    Review queues are meant for production documents (routing and Send to review
+    leave out any run's document, by the rule of ``document_scope``), so this
+    answers an operation that names a run's document as every other read of a
+    document does: with its refusal, before the item is looked up. A caller holding
+    Admin, Author or Annotator is answered with no read. The listing operations,
+    and Claim next, name no document; the service leaves such items out of them
+    item by item (``ReviewQueueService._test_run_item_filter``).
+    """
+    if not isinstance(object_key, str) or not object_key:
+        return
+    from idp_common import document_scope
+
+    if document_scope.hides_test_run_document(
+        caller.groups, object_key, tracking_table=_tracking_table
+    ):
+        logger.warning(
+            "Denied a review-queue operation: the document was submitted by a Test "
+            "Studio run, and the caller has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
 
 
 def _ref(profile, name):
@@ -406,12 +437,24 @@ def _queue_view(d: QueueDefinition) -> dict:
 
 def _list_annotators(c, args):
     """The members of the Cognito Annotator group: who HITL work can be assigned to.
-    Reviewers are never assigned work; they claim it."""
-    NoArgs.model_validate(args)
+    Reviewers are never assigned work; they claim it.
+
+    With ``items`` (the Assign dialog's selection), only the Annotators every one of
+    them can be assigned to: listed on the item's queue, with a configuration scope
+    that admits the item's profile. ``reassignReviewItem`` decides the same way, and
+    still refuses anyone else with ``ASSIGNEE_NOT_ELIGIBLE``.
+    """
+    a = ListAnnotatorsArgs.model_validate(args)
     pool = os.environ.get("USER_POOL_ID", "")
     if not pool:
         raise ValueError("BAD_CONFIGURATION: USER_POOL_ID is not set")
-    return annotator_emails(pool)
+    if a.items is None:
+        return annotator_emails(pool)
+    return _SERVICE.eligible_assignees(
+        c,
+        [(i.object_key, i.cycle_id) for i in a.items],
+        annotator_candidates(pool),
+    )
 
 
 def _list_queues(c, args):
@@ -614,6 +657,7 @@ def handler(event, context):
     if _SERVICE is None:
         raise RuntimeError("Review queues are not configured")
     caller = _system_caller() if direct else _caller_context(event)
+    _refuse_hidden_test_run_document(caller, args.get("objectKey"))
     try:
         return fn(caller, args)
     except ValidationError as e:

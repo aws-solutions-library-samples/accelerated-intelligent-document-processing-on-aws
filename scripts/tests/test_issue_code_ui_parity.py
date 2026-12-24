@@ -459,14 +459,14 @@ def test_both_sides_are_derived_at_full_strength():
     do not lower one without naming the code that stopped being raised.
     """
     section_codes = _section_codes()
-    assert len(section_codes) >= 36, (
+    assert len(section_codes) >= 42, (
         f"derived only {len(section_codes)} section issue codes "
-        f"({sorted(section_codes)}); the tree raises at least 36 on sections, so the "
+        f"({sorted(section_codes)}); the tree raises at least 42 on sections, so the "
         "walk is missing some"
     )
-    assert len(_ui_entries()) >= 36, (
+    assert len(_ui_entries()) >= 42, (
         f"read only {len(_ui_entries())} issueCodeMessages entries from "
-        f"{UI_MODULE.relative_to(REPO_ROOT)}; the map has at least 36"
+        f"{UI_MODULE.relative_to(REPO_ROOT)}; the map has at least 42"
     )
 
 

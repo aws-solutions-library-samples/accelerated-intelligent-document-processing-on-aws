@@ -120,7 +120,13 @@ rolls back as it was. Update in two steps instead:
    for example [v0.5 to v0.6](./migration-v05-to-v06.md) from a v0.5 stack and
    [v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) from v0.6.12 or earlier; measured
    from v0.5.16 and from v0.6.8, the step completed in 37 and 22 minutes and the stack
-   processed documents afterwards.
+   processed documents afterwards. Before the next step, wait until the table and every
+   index are `ACTIVE` (`aws dynamodb describe-table`), because CloudFormation reports
+   the update complete before DynamoDB has finished building the index. From v0.6.14 or
+   earlier this step also modifies the pattern stack's image repository; if the pattern
+   functions then fail with `Lambda does not have permission to access the provided
+   code artifact`, see
+   [Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
 
 The direct update is refused before the table changes, in one of two places:
@@ -322,9 +328,14 @@ aws logs delete-log-group --log-group-name "/aws/codebuild/$PROJECT"
 
 For the `idp-data-generator` extension, run the last two commands with the extension
 stack's name in place of `$NESTED`, after updating the extension. The main stack's
-neutraliser also logs the multi-document group's name. If the delete answers
-`ResourceNotFoundException`, the stack never ran that build without a log group of its
-own, and there is nothing to remove.
+neutraliser also names the multi-document group for deleting by hand (`delete by
+hand` in the custom resource's reason, `to delete by hand` in its log), but only
+after it has checked with `DescribeLogGroups` that the group exists; a stack that
+never ran that build without a log group of its own has none, and then the group
+is not named. If the check itself fails, the name is given with the reason the check
+failed, under `delete by hand if it exists (not checked)` in the reason and as a group
+whose existence was not checked in the log. If the delete answers
+`ResourceNotFoundException`, there is nothing to remove.
 
 ## Publishing from source
 
@@ -521,8 +532,89 @@ An `idp-cli` of v0.6.18 or earlier running a plain `idp-cli deploy` (no transfor
 the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the stack's own
 `ImageBootstrapPreflight` still refuses the export case at the start of the update.
 
+## Extensions read host values from Parameter Store
+
+A v0.7.0 main stack with the Feature Platform publishes the values extensions read, such
+as its User Pool, its bucket names and its key, as String parameters at
+`/idp/<StackName>/<Name>`, plus `/idp/<StackName>/ContractVersion` (`1`). `<Name>` is the
+suffix of the `<StackName>-<Name>` export of the same value, and the exports stay, so an
+extension of v0.6.18 or earlier keeps working. The list of names is in the
+[developer guide](./feature-platform-developer-guide.md#2-implement-the-host-contract).
+
+- **The v0.7.0 extensions take a `HostValueSource` parameter**, `exports` (the default) or
+  `ssm`, and read every host value from the source it names. The default is `exports`
+  because a v0.6.18 main stack publishes no parameters and its install links pass no
+  value, which is what keeps the upgrade order above working: a v0.7.0 extension updated
+  on a v0.6.18 main stack reads its exports.
+- **The v0.7.0 installers pass `ssm`.** `idp-feature-cli deploy` does when the host has
+  `/idp/<StackName>/ContractVersion`, and the v0.7.0 web UI's **Install** and **Update**
+  links do for an extension that accepts it. An extension updated before the main stack
+  therefore keeps reading exports until it is next updated after the main stack.
+  **Action:** after updating the main stack, have each extension read the parameters, so
+  that it no longer holds imports of the main stack's exports. From `idp-cli` 0.7.1 this
+  is automatic when the main stack is updated with `idp-cli deploy --wait`: once the main
+  stack publishes `ContractVersion`, every extension still on `HostValueSource=exports`
+  is applied again with `ssm`, which replaces nothing while the values are equal. After
+  an update made in the console, `idp-cli upgrade reapply-extensions --stack-name
+  <StackName>` does the same. Updating each extension again from its page, or with
+  `idp-feature-cli deploy`, also switches it.
+- **The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`** on
+  `arn:<partition>:ssm:<region>:<account>:parameter/idp/<StackName>/*`, on a v0.6.18
+  main stack as well as a v0.7.0 one, and also when it passes a CloudFormation
+  service role with `--role-arn`, because it reads `ContractVersion` itself before it
+  installs anything. Without the grant the command stops, naming the permission and
+  the identity, and installs nothing; an install that worked with v0.6.18's
+  `idp-feature-cli` can stop here. The `PassRolePolicy` of the example CloudFormation
+  service role's stack grants it for the stacks that role may deploy; a stack of that
+  template deployed earlier gets it by a stack update with this release's template,
+  which adds the statement to the existing policy. **Action:**
+  add the grant to each identity that runs `idp-feature-cli deploy`, including CI
+  roles.
+- **The principal CloudFormation creates the extension as needs `ssm:GetParameters`**
+  on the same ARN, because CloudFormation resolves the values with its credentials:
+  the service role passed with `--role-arn`, or else the identity itself. The example
+  CloudFormation service role grants it. **Action:** if you install extensions with a
+  service role of your own, or with none, add the grant.
+- ⚠️ **CloudFormation does not stop a main-stack update that changes a value an
+  extension reads from Parameter Store; `idp-cli` does.** An imported export cannot
+  change value, so CloudFormation refused such an update; a parameter can, and the
+  extension keeps the value it resolved until an update changes the text carrying the
+  reference, which resubmitting its template unchanged does not do. `idp-cli deploy` (CloudFormation or `--terraform`) and
+  `idp-cli upgrade check --template-url` now name the extensions an update affects,
+  from a change set or plan of the update; `idp-cli deploy --wait` refuses the update
+  when one cannot be applied again afterwards (`--allow-stale-extensions` overrides
+  that and prints what stays stale), and after the update applies each affected
+  extension again with the template its stack runs now. An update made in the
+  CloudFormation console, including from the web UI's **Update** link, does none of
+  this. **Action:** update the main stack with `idp-cli deploy --wait`; after an
+  update made in the console, run `idp-cli upgrade reapply-extensions --stack-name
+  <StackName>`. Give the principal that runs it the permissions listed in
+  [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value).
+  Do not uninstall and reinstall an extension instead, which deletes the data its stack
+  holds.
+- ⚠️ **An extension reading parameters does not stop the main stack being deleted.**
+  **Action:** uninstall the extensions before deleting the main stack.
+- **A Terraform deployment of v0.7.0 publishes the same parameters**, and has no exports.
+  `idp-feature-cli deploy` installs a v0.7.0 extension there with `HostValueSource=ssm`,
+  and refuses an extension that reads exports only, and a Terraform deployment of an
+  earlier release, which publishes no parameters.
+
 ## Terraform
 
+- ⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
+  release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
+  cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+  Upgrade it in this order:
+  1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
+  2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
+     empty. From 0.6.15, one extra run is needed to restore an inline policy the
+     first apply removes
+     ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+  3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
+  From 0.7.1, `idp-cli deploy --terraform` upgrades a 0.6.15 or 0.6.16 deployment
+  directly, and restores the inline policy itself.
+  See [Upgrading to the release whose functions are container images](terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
   renames custom resources, and the module forgets each old one with a `removed` block
   carrying `lifecycle { destroy = false }`, so Terraform drops it from the state without
@@ -541,6 +633,16 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   before you apply it.
 - A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
   not part of the module.
+- **The module needs the `hashicorp/random` provider, and keeps secret values out of
+  plan and apply output.** It generates the MCP caller signing secret's value with a
+  `random_password` resource, and reads the external OIDC identity provider's client
+  secret with a data source, so neither value appears in a plan or apply log. No
+  secret value changes on the upgrade: the MCP caller signing secret keeps its value
+  and the MCP callers keep working. **Action:** if you install providers from a
+  mirror, add `hashicorp/random` 3.9.1 or later to it; with an external OIDC identity
+  provider, give the deploying credentials `secretsmanager:GetSecretValue` on the
+  client secret (and `kms:Decrypt` on its customer managed key, if it has one). See
+  [What an upgrade does to the module's secret values](./terraform.md#what-an-upgrade-does-to-the-modules-secret-values).
 - **A failed upgrade plan leaves the state as it was.** The upgrade adopts the
   deployment's `awscc` resources by taking them out of state and importing them in the
   plan. When the plan fails, or the deploy's check refuses it, `idp-cli deploy
@@ -553,6 +655,27 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   wrote), and a state that another apply, from someone sharing the backend, changed in
   between. **Action:** after a deploy that was killed, whose apply failed, or that logs
   that it could not put the state back, deploy again before you delete the deployment.
+- **An upgrade from 0.6.15 imports the stack KMS key and its alias at `[0]`.** 0.6.15
+  declared them through `awscc` with no `count`; v0.7.0 declares them with `count`,
+  created only while `CustomerManagedKmsKeyArn` is empty, so each `import` block now
+  names the instance key the new module declares rather than the one the state had.
+  If you set `CustomerManagedKmsKeyArn` in the same upgrade, the new module has no key
+  to import into, so Terraform refuses the plan with `Configuration for import target
+  does not exist` and the state is put back as it was: the key is neither destroyed
+  nor removed from state. `CustomerManagedKmsKeyArn` is a creation-time choice that no
+  update can change, so the upgrade would be refused for it regardless. **Action:**
+  upgrade with `CustomerManagedKmsKeyArn` as it was (empty). See
+  [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
+- **An email subscription SNS deleted no longer stops the upgrade.** SNS deletes an
+  email subscription to the alerts topic that is not confirmed within 48 hours, and
+  Terraform then refuses to import it. The deploy leaves out the import of such a
+  subscription, names it, and the plan creates it anew, so the alerts address gets a
+  new confirmation message. Any other adopted resource that no longer exists is
+  refused, naming it, because Terraform reports a wrong import id the same way and a
+  stateful resource created anew would hide lost data. **Action:** if the deploy
+  refuses one, find out what happened to it before you remove its earlier address
+  from state. See
+  [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not
   size its own default of 256 KiB. A queue keeps the size it was created with, so an

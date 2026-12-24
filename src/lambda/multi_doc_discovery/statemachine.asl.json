@@ -76,6 +76,14 @@
           "IntervalSeconds": 10,
           "MaxAttempts": 6,
           "BackoffRate": 2.5
+        },
+        {
+          "ErrorEquals": [
+            "HookOnlyPolicyUnconfirmed"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -226,6 +234,14 @@
           "IntervalSeconds": 10,
           "MaxAttempts": 6,
           "BackoffRate": 2.5
+        },
+        {
+          "ErrorEquals": [
+            "HookOnlyPolicyUnconfirmed"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -248,6 +264,7 @@
           }
         },
         "UpdateExpression": "SET #s = :s, currentStep = :step, discoveredClasses = :classes, reflectionReport = :report, updatedAt = :ts",
+        "ConditionExpression": "attribute_exists(jobId)",
         "ExpressionAttributeNames": {
           "#s": "status"
         },
@@ -269,6 +286,14 @@
           }
         }
       },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException"
+          ],
+          "Next": "JobDeleted"
+        }
+      ],
       "End": true
     },
     "FailJob": {
@@ -282,6 +307,7 @@
           }
         },
         "UpdateExpression": "SET #s = :s, currentStep = :step, errorMessage = :err, updatedAt = :ts",
+        "ConditionExpression": "attribute_exists(jobId)",
         "ExpressionAttributeNames": {
           "#s": "status"
         },
@@ -300,7 +326,19 @@
           }
         }
       },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException"
+          ],
+          "Next": "JobDeleted"
+        }
+      ],
       "End": true
+    },
+    "JobDeleted": {
+      "Type": "Succeed",
+      "Comment": "The job's row was deleted while it ran; its status is not written back"
     }
   }
 }

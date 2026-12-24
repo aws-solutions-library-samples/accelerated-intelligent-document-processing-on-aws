@@ -89,8 +89,8 @@ make fastcommit         # fastlint (skip UI) + auto-commit + push
 
 ### Translations
 - [ ] New or edited text is a react-intl message with an `id`, `defaultMessage` and `description`, and `make ui-i18n-extract` was run
-- [ ] Its French is in the same change (`make ui-i18n-todo`, then `make ui-i18n-ingest`), or its stale entries were dropped (`make ui-i18n-drop-stale`); a new product term has its row in `glossary.fr-CA.csv`
-- [ ] The French meets the review criteria in [ui-i18n.md](../ui-i18n/SKILL.md#reviewing-a-changes-translations), and `make check-ui-i18n-catalog` passes
+- [ ] Its French (Canada) and Korean are in the same change (`make ui-i18n-todo`, then `make ui-i18n-ingest`, once with `LOCALE=fr-CA` and once with `LOCALE=ko`), or that locale's stale entries were dropped (`make ui-i18n-drop-stale`); a new product term has its row in `glossary.fr-CA.csv` and `glossary.ko.csv`
+- [ ] The translations meet the review criteria in [ui-i18n.md](../ui-i18n/SKILL.md#reviewing-a-changes-translations), and `make check-ui-i18n-catalog` passes
 
 ## Infrastructure Review
 
@@ -198,6 +198,7 @@ version, another language parsing the same JSON.
 ## Git Workflow
 - [ ] Branch from `develop` using prefix: `feature/`, `fix/`, `docs/`
 - [ ] Focused, single-issue changes
+- [ ] Every finding against this change's own diff (from the advisory AI review, a nested reviewer, a live test or my own check) is fixed in this PR before it merges, or refuted on the PR with a measurement. Only a defect that pre-dates the diff and lies outside its scope becomes a new issue (see ground rule 7 in [pr-review.md](../pr-review/SKILL.md))
 - [ ] Version bump if needed: `make version V=x.y.z` (PEP 440 compliant)
 
 ### Commit messages and PR descriptions are public and permanent

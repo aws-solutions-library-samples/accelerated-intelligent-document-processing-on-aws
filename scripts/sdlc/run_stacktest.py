@@ -69,6 +69,7 @@ MAKE_TARGETS = {
     "tenancy": "stacktest-tenancy",
     "noocrproj": None,
     "piitok": "stacktest-pii-tokenize",
+    "ecrrepo": None,
 }
 
 #: Probes whose validator changes what is installed on the stack it is given, so
@@ -80,6 +81,11 @@ NO_EXISTING_STACK = {
         "it installs the PII Anonymization extension on the stack. Against an "
         "existing stack, run make stacktest-pii-tokenize STACK_NAME=<stack>, "
         "adding INSTALL=1 only if installing the extension there is intended"
+    ),
+    "ecrrepo": (
+        "it checks a stack against the repository the probe itself created and "
+        "published into, which an existing stack was not deployed from. Run it in "
+        "self-deploy mode"
     ),
 }
 
@@ -135,6 +141,11 @@ def main():
     # because of this.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("suffix", nargs="?", help="stack-test name (see --list)")
