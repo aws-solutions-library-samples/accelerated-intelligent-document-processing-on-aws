@@ -804,7 +804,11 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `release_reasons` (`DEFAULT_RELEASE_REASONS` unless the queue sets its own;
   `REASON_REQUIRED` or `BAD_ARGUMENT` otherwise) and an optional `reviewNote`, both
   recorded as a `released` result and in the `released` history event.
-  `getReviewItem` returns the list as `releaseReasons`.
+  `getReviewItem` returns the list as `releaseReasons`. `claim_next` (**Next item**)
+  orders an item this caller released in the last `RECENT_RELEASE_MS` (fifteen
+  minutes) after every other candidate, and does not count such items towards its
+  peek, so releasing an item moves the caller on to the next one; the released item
+  is offered first again once the window lapses, and to anyone else at once.
 - An Annotator listed on a queue may open its items read-only (`getReviewItem`);
   saving, completing and rejecting need the claim. `getReviewItem` also returns
   `queueName`, the queue's display name, for the web UI's breadcrumbs. The holder keeps access to their
@@ -816,8 +820,13 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   scoped caller. It applies to the per-item operations and to every listing
   (`list_queue_items` for one queue or all of the caller's, `get_my_queues`,
   `list_my_work`, `claim_next`). A listing that leaves items out still pages
-  forward, so a page can be short; `claim_next` reads past the items it leaves out,
-  up to `CLAIM_NEXT_MAX_PAGES` pages of a queue. `QueueDirectory.in_scope` is for a
+  forward, so a page can be short. `list_queue_items` for one queue reads on until
+  the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than
+  the page still lacks, so the token resumes after the last item read and a page is
+  short only behind a longer run of items the caller cannot see. `claim_next` reads
+  past the items it leaves out: its first read is the `CLAIM_NEXT_TIER_PEEK` peek,
+  then up to `CLAIM_NEXT_MAX_PAGES` reads in all, each of `CLAIM_NEXT_SCAN_PAGE`
+  items after the first. `QueueDirectory.in_scope` is for a
   queue reference, which has no profile, never for an item. `get_my_queues` applies
   the same decision to every count: for a scoped caller, a queue's depth, unclaimed
   and claimed counts, its oldest enqueue time, and the caller's own `claimedByMe` and
