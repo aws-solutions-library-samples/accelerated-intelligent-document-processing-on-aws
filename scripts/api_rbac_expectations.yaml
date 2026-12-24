@@ -878,6 +878,8 @@ operations:
     groups: [Admin, Author]
     kind: mutation
     ownership: true
+    scope_checked: true
+    scope_enforced_in: _delete_discovery_job
     enforced_in: *ddb
     args: { jobId: "__nope__" }
     note: >-
