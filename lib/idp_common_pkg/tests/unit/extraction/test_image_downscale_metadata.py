@@ -227,7 +227,11 @@ def test_agentic_mode_counts_what_one_request_carries_not_the_whole_section():
     12-page section is sent as shards of at most 5 pages — 10 blocks after
     doubling, under the threshold. Counting the section instead would downscale
     all 12 pages for a limit no request comes close to."""
-    svc = _agentic_service(max_concurrent_batches=4, max_pages_per_shard=5)
+    # Pinned to always shard: under the default single_agent_token_limit (#2873)
+    # a 12-page section this short goes to one agent, and this is about shards.
+    svc = _agentic_service(
+        max_concurrent_batches=4, max_pages_per_shard=5, single_agent_token_limit=0
+    )
     assert svc._agentic_images_per_request(12, _uniform_texts(12)) == 5
     images = _load(svc, 12, _uniform_texts(12))
     assert len(images) == 12
@@ -378,7 +382,12 @@ def test_a_section_with_no_ocr_text_is_not_over_clamped():
 
     Above 50 pages the repack fires for real (``ceil(51/5) > 10``), so the large
     tail shard is genuine and the clamp there is correct, not conservatism."""
-    svc = _agentic_service(max_concurrent_batches=10, max_pages_per_shard=5)
+    # Pinned to always shard: under the default single_agent_token_limit (#2873)
+    # an image-only section of up to max_images_per_agent pages goes to one agent,
+    # and this is about how the shard planner bounds images.
+    svc = _agentic_service(
+        max_concurrent_batches=10, max_pages_per_shard=5, single_agent_token_limit=0
+    )
     for pages in (20, 30, 50):
         assert svc._agentic_images_per_request(pages, [""] * pages) == 5
         assert svc._agentic_images_per_request(pages, ["ab"] * pages) == 5

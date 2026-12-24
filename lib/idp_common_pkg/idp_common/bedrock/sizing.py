@@ -43,6 +43,12 @@ logger = logging.getLogger(__name__)
 # ~(w*h)/750; a full-page image lands around this figure.
 _TOKENS_PER_IMAGE = 1600
 
+
+def image_reserve_tokens(images: int) -> int:
+    """Input tokens to reserve for ``images`` attached page images."""
+    return int(images) * _TOKENS_PER_IMAGE
+
+
 # --- Per-row confidence OUTPUT token estimate -------------------------------
 # These used to be duplicated: this module carried a flat per-ROW figure (40, or
 # 120 under bbox geometry) while assessment.batching carried a per-CELL figure
@@ -534,7 +540,7 @@ def compute_sizing_plan(
     output_reserve = min(
         usable_output, int(usable_input * _MAX_OUTPUT_RESERVE_FRACTION_OF_INPUT)
     )
-    image_reserve = int(max_images_per_agent) * _TOKENS_PER_IMAGE
+    image_reserve = image_reserve_tokens(max_images_per_agent)
     prompt_overhead = max(0, int(prompt_overhead_tokens or 0))
     derived_shard_budget = max(
         _MIN_SHARD_TOKEN_BUDGET,

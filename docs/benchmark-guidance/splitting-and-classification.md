@@ -20,7 +20,7 @@ works.
 
 ![Four ways to find the documents in a packet and classify each one: page by page, holistic, split then an LLM classifies each section, and split then a decision model classifies each section](../../images/benchmark-guidance/figures/splitting-approaches.svg)
 
-**Finding:** Holistic classification with Claude Haiku 5.5 is a good place to start. On DocSplit packets it got 74% of sections exactly right for $25.6 of classification per 1,000 packets; no approach under $200 got measurably more right. With Claude Sonnet 5.5 it got the most right, 91%, for $200, 7.8 times as much. Reading text only, without page images, does better still ([SC-02](#page-images-in-the-classification-prompt)). Test it on your own packets.
+**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:e1360a6b069e`): Holistic classification with Claude Haiku 5.5 is a good place to start. On DocSplit packets it got 74% of sections exactly right for $25.6 of classification per 1,000 packets; no approach under $200 got measurably more right. With Claude Sonnet 5.5 it got the most right, 91%, for $200, 7.8 times as much. Reading text only, without page images, does better still ([SC-02](#page-images-in-the-classification-prompt)). Test it on your own packets.
 
 **The economics:** On DocSplit packets, Claude Sonnet 5.5 instead of Claude Haiku 5.5 adds $175 of classification per 1,000 packets and gets 671 more sections right, so it costs $0.26 per section it saves. Choose it when finding and fixing a misfiled or mis-split document costs you more than $0.26.
 
@@ -133,7 +133,7 @@ A packet longer than that is not a reason to switch to page by page: the acceler
 | Split, LLM classifies · Sonnet 5.5 | +$290 | +562 | $0.51 |
 | Split, Decider 2B classifies · Sonnet 5.5 | +$179 | +429 | $0.42 |
 
-*DocSplit packets, N = 90–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*DocSplit packets, N = 90–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 **DocSplit packets: where sections were lost**
 
@@ -335,7 +335,7 @@ Failed packets per run: DocSplit — Holistic · Claude Haiku 5.5: 1, 0, 1; DocS
 
 *The [baseline setup](index.md#baseline-setup) is *Holistic* with *Claude Haiku 5.5*. A bold figure beats every other in its table by more than twice the combined standard error.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -398,7 +398,7 @@ Full definitions: [Document Split Classification Metrics](../evaluation.md#docum
 
 *Bands show ±2 standard errors.*
 
-**Finding:** Holistic classification is a good place to start. On 20 packets, Claude Sonnet 5.5 got 91% of sections exactly right holistically, against 76% page by page, for $201 of classification per 1,000 packets. Claude Haiku 5.5 reading text only got 88% on 98 packets for $2.58 ([SC-02](#page-images-in-the-classification-prompt)). [Splitting approaches by model](#splitting-approaches-by-model) compares the approaches on 100 packets. Test it on your own packets.
+**Finding** (0.6.15.dev1, November 2026; data `sha256:fd3b171818ea`): Holistic classification is a good place to start. On 20 packets, Claude Sonnet 5.5 got 91% of sections exactly right holistically, against 76% page by page, for $201 of classification per 1,000 packets. Claude Haiku 5.5 reading text only got 88% on 98 packets for $2.58 ([SC-02](#page-images-in-the-classification-prompt)). [Splitting approaches by model](#splitting-approaches-by-model) compares the approaches on 100 packets. Test it on your own packets.
 
 **The economics:** Claude Sonnet 5.5 instead of Claude Haiku 5.5 adds $177 of classification per 1,000 packets and gets 710 more sections right, so it costs $0.25 per section it saves. Choose it when finding and fixing a misfiled or mis-split document costs you more than $0.25.
 
@@ -416,7 +416,7 @@ Full definitions: [Document Split Classification Metrics](../evaluation.md#docum
 | Two steps, page by page · Sonnet 5.5 | +$326 | +287 | $1.13 |
 | Two steps, holistic · Sonnet 5.5 | +$302 | +600 | $0.50 |
 
-*DocSplit packets, N = 14–20 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*DocSplit packets, N = 14–20 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
@@ -489,7 +489,7 @@ Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by pag
 
 *The [baseline setup](index.md#baseline-setup) is *Holistic* with *Claude Haiku 5.5*. A bold figure beats every other in its table by more than twice the combined standard error.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -499,7 +499,7 @@ Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by pag
 
 *Bands show ±2 standard errors.*
 
-**Finding:** Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 75% with page images as well and 65% with images alone. It also cost a tenth as much: $2.58 against $26 of classification per 1,000 packets. Test it on your own packets.
+**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:d65e3cbc02a5`): Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 75% with page images as well and 65% with images alone. It also cost a tenth as much: $2.58 against $26 of classification per 1,000 packets. Test it on your own packets.
 
 **The economics:** Text only instead of text and images saves $23.1 of classification per 1,000 packets and gets 551 more sections right.
 
@@ -508,7 +508,7 @@ Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by pag
 | Text only | −$23.1 | +551 | more right, for less |
 | Images only | −$16.8 | −395 | saves $0.04 per extra wrong section |
 
-*DocSplit packets, N = 99–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*DocSplit packets, N = 99–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
@@ -533,7 +533,7 @@ Failed packets per run: Text and images (baseline): 1, 0, 1.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -543,7 +543,7 @@ Failed packets per run: Text and images (baseline): 1, 0, 1.
 
 *Bands show ±2 standard errors.*
 
-**Finding:** Holistic classification reads a long packet in overlapping windows of pages. On packets of 30 to 60 pages with Claude Haiku 5.5, a 10-page window is a good place to start. It got the most sections exactly right, 67% against 62% with the default 20 pages, and cost 60% less: $39 against $103 of classification per 1,000 packets. The saving comes from pricing: a 20-page window with page images usually goes over 100,000 tokens, and Claude Haiku 5.5 charges more above that. A 15-page window cost about the same as 10 but got no more right than 20; a 40-page window cost the most. Test it on your own packets.
+**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:6179dd46c856`): Holistic classification reads a long packet in overlapping windows of pages. On packets of 30 to 60 pages with Claude Haiku 5.5, a 10-page window is a good place to start. It got the most sections exactly right, 67% against 62% with the default 20 pages, and cost 60% less: $39 against $103 of classification per 1,000 packets. The saving comes from pricing: a 20-page window with page images usually goes over 100,000 tokens, and Claude Haiku 5.5 charges more above that. A 15-page window cost about the same as 10 but got no more right than 20; a 40-page window cost the most. Test it on your own packets.
 
 **The economics:** 10 pages instead of 20 pages saves $64.4 of classification per 1,000 packets and gets 599 more sections right.
 
@@ -553,7 +553,7 @@ Failed packets per run: Text and images (baseline): 1, 0, 1.
 | 15 pages | −$67.7 | no measurable difference | cheaper, no measurable loss |
 | 40 pages | +$20.1 | no measurable difference | no measurable gain |
 
-*Long packets, N = 38–40 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*Long packets, N = 38–40 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
@@ -581,7 +581,7 @@ Failed packets per run: 20 pages (default): 2, 0, 0.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -591,7 +591,7 @@ Failed packets per run: 20 pages (default): 2, 0, 0.
 
 *Bands show ±2 standard errors.*
 
-**Finding:** Claude Haiku 5.5 is a good place to start for classifying sections. The Strands Decider 2B comes close if you give each class a one-line description of what its pages look like and send it the first two page images. It then gave the right class to 95% of correctly split sections, against 98% for Claude Haiku 5.5 with the same descriptions, at about the same cost ($31 per 1,000 packets). With the preset's longer class descriptions, written for an LLM, it got 77%. Both got about the same share of sections exactly right (77% and 78%), because most errors come from finding where each section starts, which Claude Haiku 5.5 does in every row. Test it on your own packets.
+**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:4f9a688fb733`): Claude Haiku 5.5 is a good place to start for classifying sections. The Strands Decider 2B comes close if you give each class a one-line description of what its pages look like and send it the first two page images. It then gave the right class to 95% of correctly split sections, against 98% for Claude Haiku 5.5 with the same descriptions, at about the same cost ($31 per 1,000 packets). With the preset's longer class descriptions, written for an LLM, it got 77%. Both got about the same share of sections exactly right (77% and 78%), because most errors come from finding where each section starts, which Claude Haiku 5.5 does in every row. Test it on your own packets.
 
 **The economics:** The Strands Decider 2B, reading the first two page images with one-line class descriptions, and Claude Haiku 5.5 show no measurable difference in cost or accuracy.
 
@@ -603,7 +603,7 @@ Failed packets per run: 20 pages (default): 2, 0, 0.
 | Decider 2B · first 2 page images · short desc. | no measurable difference | no measurable difference | — |
 | Decider 2B · first page image and text · short desc. | no measurable difference | no measurable difference | — |
 
-*DocSplit packets, N = 90–100 packets × 2–3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*DocSplit packets, N = 90–100 packets × 2–3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
@@ -633,7 +633,7 @@ Failed packets per run: LLM · Claude Haiku 5.5: 8, 10; LLM · Claude Haiku 5.5 
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -647,7 +647,7 @@ See [Approach comparison](#approach-comparison).
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding:** On packets of 30 to 60 pages with Claude Haiku 5.5, holistic classification with a 10-page window is a good place to start ([SC-04](#holistic-window-size-on-long-packets)). It got 67% of sections exactly right, as many as splitting first and then classifying each section, for $39 of classification per 1,000 packets, against $125 for split-then-classify and $45 for page by page. With the default 20-page window, holistic and page by page both got 62%. Holistic grouped pages better (grouping score 0.88 against 0.82) but cost 2.3 times as much ($103), because its calls went over the 100,000 tokens above which Claude Haiku 5.5 charges more. Every approach did worse on long packets than on packets of 5 to 20 pages. Test it on your own packets.
+**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:54e1341f4f26`): On packets of 30 to 60 pages with Claude Haiku 5.5, holistic classification with a 10-page window is a good place to start ([SC-04](#holistic-window-size-on-long-packets)). It got 67% of sections exactly right, as many as splitting first and then classifying each section, for $39 of classification per 1,000 packets, against $125 for split-then-classify and $45 for page by page. With the default 20-page window, holistic and page by page both got 62%. Holistic grouped pages better (grouping score 0.88 against 0.82) but cost 2.3 times as much ($103), because its calls went over the 100,000 tokens above which Claude Haiku 5.5 charges more. Every approach did worse on long packets than on packets of 5 to 20 pages. Test it on your own packets.
 
 <details>
 <summary>Details</summary>
@@ -677,7 +677,7 @@ Failed packets per run: DocSplit — Holistic · Claude Haiku 5.5: 1, 0, 1; DocS
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 

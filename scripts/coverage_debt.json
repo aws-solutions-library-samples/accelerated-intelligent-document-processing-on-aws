@@ -260,6 +260,7 @@
         "idp_common/extraction/agent_request_size.py": 96.15,
         "idp_common/extraction/agentic_idp.py": 63.86,
         "idp_common/extraction/coercion.py": 93.74,
+        "idp_common/extraction/correction_pass.py": 94.23,
         "idp_common/extraction/failure.py": 100.0,
         "idp_common/extraction/forced_tool.py": 96.0,
         "idp_common/extraction/instance_probe.py": 97.78,
