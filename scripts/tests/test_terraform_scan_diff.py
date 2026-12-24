@@ -206,7 +206,8 @@ def test_the_baseline_was_measured_with_the_pinned_checkov():
         assert e["reason"].strip(), check
         assert e["counts"], check
         for rtype, n in e["counts"].items():
-            assert rtype.startswith("aws_") and isinstance(n, int) and n > 0, (
+            bare = rtype.split("/", 1)[1] if rtype.startswith("extension:") else rtype
+            assert bare.startswith("aws_") and isinstance(n, int) and n > 0, (
                 check,
                 rtype,
                 n,
@@ -459,3 +460,175 @@ def test_checkov_is_started_through_its_interpreter_not_its_launcher(
     gate.check_policies(exe, "terraform")
     interpreter = str(exe.parent / "python")
     assert [argv[:2] for argv in calls] == [[interpreter, str(exe)]] * 2
+
+
+# ------------------------------------------------- extension modules (#2560)
+def test_every_in_tree_extension_is_a_subject_after_the_main_template(gate):
+    """Derived from the translator's extension list, so a new extension is
+    scanned without being listed here or in the gate."""
+    sys.path.insert(0, str(REPO_ROOT / "terraform" / "translator"))
+    from idp_tf.cli import extension_templates
+
+    subjects = gate.subjects()
+    assert subjects[0] == gate.Subject(gate.MAIN, REPO_ROOT / "template.yaml")
+    assert not subjects[0].extension
+    expected = extension_templates(REPO_ROOT)
+    assert expected
+    assert [s.template for s in subjects[1:]] == [REPO_ROOT / t for t in expected]
+    assert [s.label for s in subjects[1:]] == [
+        "extension:" + Path(t).parent.name for t in expected
+    ]
+    assert all(s.extension for s in subjects[1:])
+    # The labels terraform_check.py gives the same modules.
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import terraform_check
+
+    assert [s.label for s in subjects[1:]] == [
+        terraform_check.extension_label(t) for t in expected
+    ]
+
+
+EXT = "extension:sample-feature"
+
+
+def ext_classes(gate, cfn_reports, tf_reports, conditional=()):
+    return gate.qualify(classify(gate, cfn_reports, tf_reports, conditional), EXT)
+
+
+def test_an_extension_finding_is_named_after_its_module(gate):
+    classes = ext_classes(
+        gate,
+        [cfn("passed", "AWS::S3::Bucket.InputBucket", "CKV_AWS_18")],
+        [
+            tf("aws_s3_bucket_versioning.input_bucket_versioning", "CKV_AWS_18"),
+            tf("aws_s3_bucket.input_bucket", "CKV_AWS_272"),
+        ],
+    )
+    (softer,) = classes["softer"]
+    assert softer["resource"] == f"{EXT}/InputBucket"
+    assert softer["module"] == EXT
+    (only,) = classes["terraform-only check"]
+    assert only["resourceType"] == f"{EXT}/aws_s3_bucket"
+    # The main module's findings are left as they are.
+    main = gate.qualify(
+        classify(gate, [], [tf("aws_s3_bucket.input_bucket", "CKV_AWS_272")]),
+        gate.MAIN,
+    )
+    assert main["terraform-only check"][0]["resourceType"] == "aws_s3_bucket"
+    assert "module" not in main["terraform-only check"][0]
+
+
+def test_a_main_baseline_entry_does_not_cover_an_extensions_resource(gate):
+    """Logical ids are per template: the main module's entry for InputBucket says
+    nothing about an extension's resource of the same name."""
+    classes = ext_classes(
+        gate,
+        [cfn("passed", "AWS::S3::Bucket.InputBucket", "CKV_AWS_18")],
+        [tf("aws_s3_bucket_versioning.input_bucket_versioning", "CKV_AWS_18")],
+    )
+    entry = {"check": "CKV_AWS_18", "resource": "InputBucket", "reason": "r"}
+    base = {"checkovVersion": "1", "notEvaluatedCount": 0, "entries": [entry]}
+    problems = gate.verdict(classes, base, "1")
+    assert any(f"[{EXT}/InputBucket]" in p for p in problems)
+    assert any(p.startswith("stale baseline entry") for p in problems)
+    own = dict(entry, resource=f"{EXT}/InputBucket")
+    assert gate.verdict(classes, dict(base, entries=[own]), "1") == []
+
+
+def test_an_extensions_bridge_is_judged_on_its_own(gate):
+    """The bridge follows the template it is generated for, so an entry for the
+    main module's bridge does not answer for an extension's (and an extension's
+    entry does not answer for the main module's)."""
+    classes = {}
+    gate.merge(
+        classes,
+        classify(
+            gate, [], [tf("module.documentkb.aws_s3_bucket.cfn_bridge", "CKV_AWS_18")]
+        ),
+    )
+    gate.merge(
+        classes, ext_classes(gate, [], [tf("aws_s3_bucket.cfn_bridge", "CKV_AWS_18")])
+    )
+    resources = [f["resource"] for f in classes["translator-added"]]
+    assert resources == ["aws_s3_bucket.cfn_bridge", f"{EXT}/aws_s3_bucket.cfn_bridge"]
+    main = {
+        "check": "CKV_AWS_18",
+        "resource": "aws_s3_bucket.cfn_bridge",
+        "reason": "r",
+    }
+    base = {"checkovVersion": "1", "notEvaluatedCount": 0, "entries": [main]}
+    (problem,) = gate.verdict(classes, base, "1")
+    assert f"[{EXT}/aws_s3_bucket.cfn_bridge]" in problem
+    ext = dict(main, resource=f"{EXT}/aws_s3_bucket.cfn_bridge")
+    (problem,) = gate.verdict(classes, dict(base, entries=[ext]), "1")
+    assert "[aws_s3_bucket.cfn_bridge]" in problem
+    assert gate.verdict(classes, dict(base, entries=[main, ext]), "1") == []
+
+
+def test_an_extensions_not_evaluated_count_is_pinned_on_its_own(gate):
+    classes = {}
+    gate.merge(
+        classes,
+        classify(
+            gate,
+            [],
+            [tf("aws_lambda_function.optional", "CKV_AWS_116")],
+            [("", "Optional")],
+        ),
+    )
+    gate.merge(
+        classes,
+        ext_classes(
+            gate,
+            [],
+            [tf("aws_lambda_function.optional", "CKV_AWS_116")],
+            [("", "Optional")],
+        ),
+    )
+    base = {"checkovVersion": "1", "notEvaluatedCount": 1, "entries": []}
+    (problem,) = gate.verdict(classes, base, "1")
+    assert problem.startswith(f"{EXT}: ") and "pinned at None" in problem
+    pinned_base = dict(base, extensionNotEvaluatedCounts={EXT: 1})
+    assert gate.verdict(classes, pinned_base, "1") == []
+    # The main module's pin does not absorb the extension's finding.
+    assert gate.verdict(classes, dict(base, notEvaluatedCount=2), "1")
+    stale = dict(base, extensionNotEvaluatedCounts={EXT: 1, "extension:gone": 3})
+    (problem,) = gate.verdict(classes, stale, "1")
+    assert problem.startswith("extension:gone: ") and "(remove the key)" in problem
+
+
+def test_an_extensions_terraform_only_count_is_pinned_on_its_own(gate):
+    findings = list(tf_only(gate, *TWO_BUCKETS))
+    findings += ext_classes(gate, [], [tf("aws_s3_bucket.cfn_bridge", "CKV_AWS_144")])[
+        "terraform-only check"
+    ]
+    base = pinned({"aws_s3_bucket": 2})
+    (problem,) = gate.tf_only_verdict(findings, base, "1")
+    assert f"now fails on 1 {EXT}/aws_s3_bucket" in problem
+    both = pinned({"aws_s3_bucket": 2, f"{EXT}/aws_s3_bucket": 1})
+    assert gate.tf_only_verdict(findings, both, "1") == []
+
+
+def test_the_baselines_name_only_extensions_that_exist(gate):
+    """A pin or entry for an extension that is no longer in the tree would match
+    nothing; the gate reports it as stale, and this keeps the names honest offline."""
+    labels = {s.label for s in gate.subjects()}
+    base = json.loads(
+        (REPO_ROOT / "scripts" / "terraform_scan_baseline.json").read_text()
+    )
+    named = {
+        e["resource"].split("/", 1)[0]
+        for e in base["entries"]
+        if e["resource"].startswith(gate.EXTENSION_LABEL_PREFIX)
+    } | set(base.get("extensionNotEvaluatedCounts", {}))
+    tf_only_base = json.loads(
+        (REPO_ROOT / "scripts" / "terraform_scan_tf_only_baseline.json").read_text()
+    )
+    named |= {
+        rtype.split("/", 1)[0]
+        for entry in tf_only_base["checks"].values()
+        for rtype in entry["counts"]
+        if rtype.startswith(gate.EXTENSION_LABEL_PREFIX)
+    }
+    assert named, "the baselines record no extension finding"
+    assert named <= labels

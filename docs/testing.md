@@ -384,7 +384,10 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
    failing on a Terraform finding the CloudFormation side does not have unless
    `scripts/terraform_scan_baseline.json` explains it. Findings on checks with no
    CloudFormation counterpart are pinned per check and resource type in
-   `scripts/terraform_scan_tf_only_baseline.json`, so a new one fails too.
+   `scripts/terraform_scan_tf_only_baseline.json`, so a new one fails too. Every
+   in-tree feature-platform extension is compared the same way, its template with
+   the module `--extension` generates from it, and its findings are named
+   `extension:<dir>/...` in both baselines.
 6. It runs `make terraform-replay-releases`: the current translator, offline, over the
    template tree of every release listed in `terraform/tools/replay_releases.json`,
    each read with `git archive` from the commit recorded there. Any translation
