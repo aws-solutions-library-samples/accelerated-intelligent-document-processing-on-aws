@@ -41,6 +41,7 @@
         "idp_common/agents/analytics/query_scope.py": 98.64,
         "idp_common/agents/analytics/query_validation.py": 100.0,
         "idp_common/agents/analytics/sandbox_code_checks.py": 100.0,
+        "idp_common/agents/analytics/sandbox_runtime_guard.py": 100.0,
         "idp_common/agents/analytics/schema_provider.py": 59.39,
         "idp_common/agents/analytics/tools/__init__.py": 100.0,
         "idp_common/agents/analytics/tools/athena_tool.py": 10.87,
