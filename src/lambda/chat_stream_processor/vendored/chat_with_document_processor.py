@@ -71,6 +71,7 @@ from idp_common.chat_models import (
     invoke_chat_lambda_hook,
     load_offered_chat_models,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config import get_config
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -533,10 +534,7 @@ def _allowed_config_versions_for_event(event: dict) -> list[str] | None:
 
 def _caller_groups(identity: dict) -> list[str]:
     """``cognito:groups`` from verified claims, as a list whichever shape it arrived in."""
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [g.strip() for g in groups.strip("[]").replace(",", " ").split()]
-    return [str(g) for g in groups]
+    return groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
 
 
 #: Opens each page's text in the cached full text. The summarization step writes

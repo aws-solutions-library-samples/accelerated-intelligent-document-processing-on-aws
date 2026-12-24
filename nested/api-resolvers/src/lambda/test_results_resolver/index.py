@@ -27,6 +27,7 @@ from botocore.exceptions import ConnectionError as BotoConnectionError
 
 from idp_common import document_scope
 from idp_common import testrun_status as trs
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.migrations import migrate_config
 from idp_common.config_scope import scope_allows
 from idp_common.dynamodb import DynamoDBClient, DynamoDBError
@@ -286,9 +287,7 @@ def _caller_groups(event):
     """Extract the caller's Cognito groups from the (normalized) identity."""
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return list(groups)
 
 

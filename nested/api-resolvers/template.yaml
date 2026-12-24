@@ -4679,11 +4679,14 @@ Resources:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
         # An assignee must be in the Cognito Annotator group (looked up by email).
+        # ListUsersInGroup is the Inbox's group expansion, which a function with
+        # USER_POOL_ID can reach (scripts/tests/test_cognito_grants.py).
         - Statement:
             - Effect: Allow
               Action:
                 - cognito-idp:ListUsers
                 - cognito-idp:AdminListGroupsForUser
+                - cognito-idp:ListUsersInGroup
               Resource: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
         # Test Studio document summaries and assignments (TSDOC# items) in
         # HITLTable; OwnerIndex lists an Annotator's assigned documents.
