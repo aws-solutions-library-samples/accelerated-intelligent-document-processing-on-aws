@@ -235,6 +235,69 @@ class TestGetBatchInfo:
 
         assert "Error retrieving batch metadata" in caplog.text
 
+    def test_a_test_run_is_read_from_its_tracking_record(
+        self, processor, tracking_table
+    ):
+        """#2912: a test run has no CLI batch metadata, only its ``testrun#`` record.
+
+        Its document ids are the input keys the file copier writes,
+        ``<test run id>/<file>``, and the run's status comes back with them so that
+        ``get_status`` can tell a run still copying from one that has ended.
+        """
+        tracking_table.put_item(
+            Item={
+                "PK": "testrun#fake-w2-20261224-120000",
+                "SK": "metadata",
+                "TestSetId": "fake-w2",
+                "Status": "RUNNING",
+                "FilesCount": 2,
+                "Files": ["W2_1000.pdf", "sub/W2_1001.pdf"],
+                "CreatedAt": "2026-12-24T12:00:00.000000Z",
+            }
+        )
+
+        info = processor.get_batch_info("fake-w2-20261224-120000")
+
+        assert info["document_ids"] == [
+            "fake-w2-20261224-120000/W2_1000.pdf",
+            "fake-w2-20261224-120000/sub/W2_1001.pdf",
+        ]
+        assert info["queued"] == 2
+        assert info["timestamp"] == "2026-12-24T12:00:00.000000Z"
+        assert info["test_run_status"] == "RUNNING"
+        assert info["source"] == "test-set:fake-w2"
+
+    def test_a_test_run_still_queued_has_no_documents_yet(
+        self, processor, tracking_table
+    ):
+        tracking_table.put_item(
+            Item={
+                "PK": "testrun#run-1",
+                "SK": "metadata",
+                "Status": "QUEUED",
+                "FilesCount": 5,
+                "Files": [],
+            }
+        )
+
+        info = processor.get_batch_info("run-1")
+
+        assert info["document_ids"] == []
+        assert (info["queued"], info["test_run_status"]) == (5, "QUEUED")
+
+    def test_cli_batch_metadata_wins_over_a_test_run_of_the_same_id(
+        self, processor, s3, tracking_table
+    ):
+        record = _store_batch(s3, "same-id", ["same-id/a.pdf"])
+        tracking_table.put_item(
+            Item={"PK": "testrun#same-id", "SK": "metadata", "Files": ["b.pdf"]}
+        )
+
+        assert processor.get_batch_info("same-id") == record
+
+    def test_no_test_run_on_a_stack_without_a_tracking_table(self, tableless_processor):
+        assert tableless_processor.get_batch_info("run-1") is None
+
 
 @pytest.mark.unit
 @pytest.mark.batch

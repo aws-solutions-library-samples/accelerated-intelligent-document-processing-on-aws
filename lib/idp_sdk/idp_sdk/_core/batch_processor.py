@@ -913,11 +913,56 @@ class BatchProcessor:
             metadata = json.loads(response["Body"].read())
             return metadata
         except self.s3.exceptions.NoSuchKey:
-            logger.warning(f"Batch metadata not found: {batch_id}")
-            return None
+            # A test run is a batch the stack's test runner started, so it has no
+            # metadata here; its documents are on its own tracking-table record.
+            test_run = self.get_test_run_batch_info(batch_id)
+            if test_run is None:
+                logger.warning(f"Batch metadata not found: {batch_id}")
+            return test_run
         except Exception as e:
             logger.error(f"Error retrieving batch metadata: {e}")
             return None
+
+    def get_test_run_batch_info(self, test_run_id: str) -> Optional[Dict]:
+        """
+        A test run's documents, in the shape ``get_batch_info`` returns for a batch
+
+        ``process --test-set`` and Test Studio start a run through the test runner,
+        which records it as ``testrun#<id>`` in the tracking table; the file copier
+        then writes the run's ``Files`` and copies each one to
+        ``<test run id>/<file>`` in the input bucket, which is its document id. The
+        record also carries the run's ``Status``, which ``batch.get_status`` reads
+        to tell a run still copying its files from one that has ended.
+
+        Args:
+            test_run_id: Test run identifier (the batch id ``process`` printed)
+
+        Returns:
+            The batch metadata, with ``test_run_status`` and ``test_run_error``, or
+            None when no such run exists or the tracking table cannot be read
+        """
+        try:
+            table = self.dynamodb.Table(
+                tracking_table_name(self.resources, self.stack_name)
+            )
+            item = table.get_item(
+                Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"}
+            ).get("Item")
+        except Exception as e:
+            logger.error(f"Error retrieving test run {test_run_id}: {e}")
+            return None
+        if not item:
+            return None
+        files = [str(f) for f in item.get("Files") or []]
+        return {
+            "batch_id": test_run_id,
+            "document_ids": [f"{test_run_id}/{f}" for f in files],
+            "queued": int(item.get("FilesCount") or len(files)),
+            "timestamp": item.get("CreatedAt"),
+            "source": f"test-set:{item.get('TestSetId') or ''}",
+            "test_run_status": str(item.get("Status") or ""),
+            "test_run_error": item.get("Error"),
+        }
 
     def list_batches(self, limit: int = 10, next_token: Optional[str] = None):
         """

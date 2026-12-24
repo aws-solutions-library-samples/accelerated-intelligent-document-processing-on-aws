@@ -717,10 +717,21 @@ print(f"Documents queued: {result.queued}")
 Get processing status for all documents in a batch.
 
 **Parameters:**
-- `batch_id` (str, required): Batch identifier
+- `batch_id` (str, required): Batch identifier, or the id of a test run (the
+  `testRunId` that `process --test-set` and Test Studio start)
 - `stack_name` (str, optional): Stack name override
 
 **Returns:** `BatchStatus` with `batch_id`, `documents` (list of DocumentStatus), `total`, `completed`, `failed`, `in_progress`, `queued`, `awaiting_review`, `success_rate`, and `all_complete`
+
+**A test run is read from its record in the tracking table.** It has no batch
+metadata, so its documents are the files the run's file copier lists,
+`<test run id>/<file>`. Until the copier has listed them the status has no
+documents and `all_complete` is false. While the run's own status is `QUEUED` or
+`RUNNING`, a document with no tracking row is reported under `queued` however long
+the copying takes; once the run has ended it settles as described below. A run
+that ended before any file was listed raises `IDPProcessingError` with the run's
+status and error. `batch.get_document_ids`, `download_results` and the other
+batch-id operations read a test run the same way.
 
 ⚠️ **`all_complete` is the only correct thing to poll on.** It is
 `completed + failed + awaiting_review == total` — true once no document is

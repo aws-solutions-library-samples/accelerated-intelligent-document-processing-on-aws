@@ -37,6 +37,11 @@ from idp_sdk.models import (
 logger = logging.getLogger(__name__)
 
 
+#: Test run statuses under which its documents may still be on their way: the run
+#: is queued for the file copier, or the copier is copying (``RUNNING``).
+TEST_RUN_IN_PROGRESS = frozenset({"QUEUED", "RUNNING"})
+
+
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     """Return when a batch was submitted, from its stored metadata.
 
@@ -648,6 +653,24 @@ class BatchOperation:
             raise IDPResourceNotFoundError(f"Batch not found: {batch_id}")
 
         document_ids = batch_info["document_ids"]
+        batch_started_at = _batch_started_at(batch_info)
+
+        # A test run (see BatchProcessor.get_test_run_batch_info). Its file copier
+        # lists the documents and then copies them one by one, which for a large
+        # set takes longer than the grace window measured from the run's creation,
+        # so a document not copied yet would read as failed. While the run says it
+        # is still in progress every missing document is reported as queued; once
+        # it has ended, a missing document settles as it does for a batch.
+        run_status = batch_info.get("test_run_status")
+        if run_status:
+            if run_status in TEST_RUN_IN_PROGRESS:
+                batch_started_at = datetime.now(timezone.utc)
+            elif not document_ids:
+                error = batch_info.get("test_run_error")
+                raise IDPProcessingError(
+                    f"Test run {batch_id} ended with status {run_status} before "
+                    "any document was queued" + (f": {error}" if error else "")
+                )
 
         monitor = ProgressMonitor(
             stack_name=name, resources=processor.resources, region=self._client._region
@@ -657,7 +680,7 @@ class BatchOperation:
         # Without it every poll in the first seconds after an upload reports the
         # batch complete-and-failed; see NOT_FOUND_GRACE_SECONDS.
         status_data = monitor.get_batch_status(
-            document_ids, batch_started_at=_batch_started_at(batch_info)
+            document_ids, batch_started_at=batch_started_at
         )
         stats = monitor.calculate_statistics(status_data)
 

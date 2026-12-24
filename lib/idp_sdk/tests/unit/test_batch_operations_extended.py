@@ -1093,6 +1093,97 @@ class TestGetStatus:
 
         assert status.documents[0].bucket is DocumentBucket.FAILED
 
+    @staticmethod
+    def _store_test_run(idp_stack, run_id, status, files, **extra):
+        table = boto3.resource("dynamodb", region_name=idp_stack).Table(TRACKING_TABLE)
+        table.put_item(
+            Item={
+                "PK": f"testrun#{run_id}",
+                "SK": "metadata",
+                "TestSetId": "fake-w2",
+                "Status": status,
+                "FilesCount": len(files) or 3,
+                "Files": files,
+                "CreatedAt": "2026-01-01T00:00:00.000000Z",
+                **extra,
+            }
+        )
+
+    @staticmethod
+    def _idle_monitor(monitor_cls, total):
+        monitor = Mock()
+        monitor.get_batch_status.return_value = {
+            "completed": [],
+            "running": [],
+            "queued": [],
+            "failed": [],
+            "all_complete": False,
+            "total": total,
+        }
+        monitor.calculate_statistics.return_value = {"total": total}
+        monitor_cls.return_value = monitor
+        return monitor
+
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_a_test_run_is_monitored_through_its_tracking_record(
+        self, monitor_cls, client, idp_stack
+    ):
+        """#2912: ``process --test-set --monitor`` asked for a batch that did not exist.
+
+        A run still in progress passes the time of the call as the submission time,
+        so a document the copier has not reached yet reads as queued however long the
+        copying takes, rather than as failed once the grace window after the run's
+        creation has passed.
+        """
+        self._store_test_run(idp_stack, "run-1", "RUNNING", ["a.pdf", "b.pdf"])
+        monitor = self._idle_monitor(monitor_cls, 2)
+        before = datetime.now(timezone.utc)
+
+        assert client.batch.get_status("run-1").total == 2
+
+        args, kwargs = monitor.get_batch_status.call_args
+        assert args == (["run-1/a.pdf", "run-1/b.pdf"],)
+        assert kwargs["batch_started_at"] >= before
+
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_an_ended_test_run_settles_from_its_creation_time(
+        self, monitor_cls, client, idp_stack
+    ):
+        self._store_test_run(idp_stack, "run-1", "COMPLETE", ["a.pdf"])
+        monitor = self._idle_monitor(monitor_cls, 1)
+
+        client.batch.get_status("run-1")
+
+        monitor.get_batch_status.assert_called_once_with(
+            ["run-1/a.pdf"],
+            batch_started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_a_test_run_not_yet_copied_is_still_in_progress(
+        self, monitor_cls, client, idp_stack
+    ):
+        self._store_test_run(idp_stack, "run-1", "QUEUED", [])
+        self._idle_monitor(monitor_cls, 0)
+
+        status = client.batch.get_status("run-1")
+
+        assert status.all_complete is False
+
+    @pytest.mark.parametrize("run_status", ["FAILED", "ABORTED"])
+    def test_a_test_run_that_ended_before_copying_is_reported(
+        self, client, idp_stack, run_status
+    ):
+        """An empty run that has ended would otherwise be watched forever."""
+        self._store_test_run(
+            idp_stack, "run-1", run_status, [], Error="No input files found"
+        )
+
+        with pytest.raises(IDPProcessingError, match=run_status) as raised:
+            client.batch.get_status("run-1")
+
+        assert "No input files found" in str(raised.value)
+
 
 @pytest.mark.unit
 @pytest.mark.batch
