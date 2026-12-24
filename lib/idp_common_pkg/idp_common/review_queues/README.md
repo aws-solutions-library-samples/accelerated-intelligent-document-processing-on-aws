@@ -1275,7 +1275,7 @@ conditional on the job still being active, so a cancel is never overwritten.
 `delete_job` deletes a finished job's `META` (conditional on a final status), its two
 list entries, every chunk and result row (paginated), its request-id row, and the lock
 if the job still holds it; an active job is refused (`JOB_ACTIVE`). `META` goes first,
-and the counter writes and every progress write are conditional on it, so a worker
+and every counter and progress write is conditional on it, so a worker
 still finishing the page of a cancelled job writes no header back: its next write
 fails, it removes the result row it had just put, releases the lock and stops. A step
 that finds `META` gone also releases the lock.

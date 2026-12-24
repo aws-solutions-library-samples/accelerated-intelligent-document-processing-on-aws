@@ -118,3 +118,34 @@ def test_the_multi_document_save_step_reads_whether_its_job_was_deleted(
     )
     assert mod.job_was_deleted("live") is False
     assert mod.job_was_deleted("deleted") is True
+
+
+def _update_item_tasks(states):
+    for name, state in states.items():
+        if str(state.get("Resource", "")).endswith(":dynamodb:updateItem"):
+            yield name, state
+        for branch in state.get("Branches", []):
+            yield from _update_item_tasks(branch["States"])
+        iterator = state.get("Iterator") or state.get("ItemProcessor")
+        if iterator:
+            yield from _update_item_tasks(iterator["States"])
+
+
+def test_the_multi_document_state_machine_writes_an_existing_row_only():
+    import json
+
+    path = _repo_root() / "src/lambda/multi_doc_discovery/statemachine.asl.json"
+    definition = json.loads(path.read_text())
+    tasks = dict(_update_item_tasks(definition["States"]))
+    assert tasks, "the state machine writes the job row directly"
+    for name, task in tasks.items():
+        assert (
+            task["Parameters"].get("ConditionExpression") == "attribute_exists(jobId)"
+        ), name
+        caught = [
+            catch
+            for catch in task.get("Catch", [])
+            if "DynamoDB.ConditionalCheckFailedException" in catch["ErrorEquals"]
+        ]
+        assert caught, name
+        assert definition["States"][caught[0]["Next"]]["Type"] == "Succeed", name

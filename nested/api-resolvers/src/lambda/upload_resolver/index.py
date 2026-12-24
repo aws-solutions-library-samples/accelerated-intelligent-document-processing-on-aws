@@ -684,8 +684,8 @@ def assert_named_configuration_exists(version, revision=None, exists_cache=None)
     The name is stamped on the object as ``config-version`` and the document is
     processed under it, so a name that does not exist fails the document in the
     workflow, after it has replaced whatever the key held. ``reprocessDocument``
-    refuses the same request (``PROFILE_NOT_FOUND``); this is that refusal for the
-    upload routes. Called after ``resolve_destination``, so a scoped caller learns
+    refuses a profile that does not exist; this is that refusal for the upload
+    routes. Called after ``resolve_destination``, so a scoped caller learns
     nothing here about a profile outside their scope, which that check has already
     refused. A revision is checked only where revision history is kept.
     """
@@ -717,8 +717,8 @@ def assert_replaceable_document(event, object_key):
     An upload to an existing document's key replaces its file and processes it
     again, so it is held to what ``reprocessDocument`` holds a document to: the
     document's own profile must be inside the caller's scope, refused with the
-    message an out-of-scope document artifact gets so the answer does not say
-    which documents exist, and a document in a review queue is refused
+    message an out-of-scope document artifact gets so the answer does not name
+    the document's profile, and a document in a review queue is refused
     (``QUEUE_MANAGED``) for every role, since its reviewer's claim would be left
     on a run that no longer exists. A key with no tracking row is a new document
     and passes.

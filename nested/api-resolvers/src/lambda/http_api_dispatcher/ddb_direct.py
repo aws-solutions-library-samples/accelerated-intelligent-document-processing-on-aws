@@ -521,9 +521,13 @@ DISCOVERY_JOB_RUNNING_REFUSAL = (
 
 #: How long a job that has not finished may go without a status write before it is
 #: treated as no longer running, so a job whose processing stopped without
-#: recording an end can still be deleted. Every step of either discovery pipeline
-#: writes its status at least once per Lambda invocation, which is bounded by the
-#: 15-minute Lambda limit.
+#: recording an end can still be deleted. Single-document discovery writes its
+#: status at the start of every attempt and before every stage, and an attempt is
+#: bounded by the 15-minute Lambda limit and the queue's 15-minute visibility
+#: timeout, so a running job is never this quiet. Multi-document discovery writes no
+#: status while it analyzes clusters, which can take longer; a job deleted then is
+#: deleted for good: the save step saves nothing into the profile for it and no
+#: status write recreates its row.
 _DISCOVERY_JOB_STALE_SECONDS = 3600
 
 
