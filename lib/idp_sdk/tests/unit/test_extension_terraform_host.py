@@ -405,6 +405,50 @@ def test_no_command_or_backend_holds_a_placeholder(action, runner):
     assert ("--destroy" in out["cliCommand"]) == (action == "uninstall")
 
 
+def _generated_runner_backend(tmp_path: Path) -> Tuple[Path, str]:
+    """The directory an admin pastes the generated runner configuration into,
+    holding its backend.tf (with the host's comment header), and the stack."""
+    out = host.generate_configuration(
+        _module(), action="update", host="xc-host", runner=RUNNER
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "backend.tf").write_text(files["backend.tf"])
+    return directory, out["stackName"]
+
+
+def test_the_generated_runner_backend_is_the_same_state_location(tmp_path):
+    """The dialog's configuration, then the dialog's own
+    `idp-feature-cli deploy --terraform --terraform-state runner` in the same
+    directory: the backend differs from the CLI's only in its comment header, so
+    it is the same location, and no state is moved or refused as a second one."""
+    directory, stack_name = _generated_runner_backend(tmp_path)
+    deployment = ext.ExtensionDeployment(
+        directory=directory,
+        region=REGION,
+        stack_name=stack_name,
+        state=RUNNER.location(stack_name, REGION),
+        may_move_state=True,
+    )
+    assert (directory / "backend.tf").read_text() != deployment.state.backend_tf()
+    assert deployment.state_kept_elsewhere() is False
+    deployment.write(
+        _zip(MANIFEST), "u", {"MainStackName": "xc-host", "FeatureBucket": "b"}
+    )
+    assert deployment.moves_state is False
+
+
+def test_a_backend_naming_another_key_is_a_state_elsewhere(tmp_path):
+    directory, stack_name = _generated_runner_backend(tmp_path)
+    location = RUNNER.location(stack_name, REGION)
+    location.key = "extensions/another/terraform.tfstate"
+    deployment = ext.ExtensionDeployment(
+        directory=directory, region=REGION, stack_name=stack_name, state=location
+    )
+    assert deployment.state_kept_elsewhere() is True
+
+
 def test_with_the_runner_every_path_shares_the_runners_state():
     out = host.generate_configuration(
         _module(), action="update", host="xc-host", runner=RUNNER

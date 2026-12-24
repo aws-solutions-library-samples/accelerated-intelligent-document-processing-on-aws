@@ -958,6 +958,10 @@ class _RunnerStateMode:
                     "the directory it was installed from (its state then moves to "
                     "the runner's), or update it the way it was installed"
                 )
+        # The destination was checked above and holds no state, so a state kept
+        # elsewhere in the directory may be moved to it (only this caller allows
+        # that move; ExtensionDeployment.may_move_state).
+        self.deployment.may_move_state = not there
         if there and not (self.deployment.directory / tf.LOCAL_MODULE_DIR).is_dir():
             previous = self._recorded_module()
             if previous is not None:
