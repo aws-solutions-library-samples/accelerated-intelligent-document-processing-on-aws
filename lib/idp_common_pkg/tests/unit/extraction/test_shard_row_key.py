@@ -357,3 +357,29 @@ class TestTheServiceWiring:
         scalar["properties"]["title"] = {"type": "string", "x-aws-idp-row-key": "x"}
         with pytest.raises(ValueError, match="not an array"):
             IDPConfig(classes=[scalar])
+
+
+def test_the_config_checks_a_key_declared_through_a_ref():
+    from idp_common.config.models import IDPConfig
+
+    schema = {
+        "$id": "Grant",
+        "type": "object",
+        "x-aws-idp-document-type": "Grant",
+        "$defs": {
+            "History": {
+                "type": "array",
+                "x-aws-idp-row-key": "award_no",
+                "items": {
+                    "type": "object",
+                    "properties": {"award_number": {"type": "string"}},
+                },
+            }
+        },
+        "properties": {"history": {"$ref": "#/$defs/History"}},
+    }
+    with pytest.raises(ValueError, match="award_no"):
+        IDPConfig(classes=[schema])
+    schema["$defs"]["History"]["x-aws-idp-row-key"] = "award_number"
+    IDPConfig(classes=[schema])
+    assert runtime.row_keys_from_schema(schema) == {"history": ("award_number",)}

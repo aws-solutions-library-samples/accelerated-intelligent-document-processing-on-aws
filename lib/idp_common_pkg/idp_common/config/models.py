@@ -6414,9 +6414,18 @@ class IDPConfig(BaseModel):
             if not isinstance(properties, dict):
                 continue
             for name, spec in properties.items():
-                if not isinstance(spec, dict) or X_AWS_IDP_ROW_KEY not in spec:
+                if not isinstance(spec, dict):
                     continue
-                declared = spec.get(X_AWS_IDP_ROW_KEY)
+                # Read through a $ref too, as the merge does
+                # (runtime.row_keys_from_schema), so a key on a referenced array
+                # definition is checked rather than honoured unchecked.
+                resolved = deref_schema(spec, doc_class)
+                if X_AWS_IDP_ROW_KEY in spec:
+                    declared = spec.get(X_AWS_IDP_ROW_KEY)
+                elif X_AWS_IDP_ROW_KEY in resolved:
+                    declared = resolved.get(X_AWS_IDP_ROW_KEY)
+                else:
+                    continue
                 fields = [declared] if isinstance(declared, str) else declared
                 if (
                     not isinstance(fields, list)
@@ -6427,7 +6436,6 @@ class IDPConfig(BaseModel):
                         f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' must be a field "
                         f"name or a list of field names, got {declared!r}"
                     )
-                resolved = deref_schema(spec, doc_class)
                 if resolved.get(SCHEMA_TYPE) != TYPE_ARRAY:
                     raise ValueError(
                         f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', which is "
