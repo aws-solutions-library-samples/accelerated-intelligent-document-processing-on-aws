@@ -360,8 +360,14 @@ class TestGetMinimalConfig:
 
         minimal = get_minimal_config(source, pattern="pattern-2")
 
-        assert minimal["use_aws_blueprints"] is True
-        assert "ocr" not in get_diff_dict(load_system_defaults("pattern-2"), source)
+        # The diff against the Pipeline defaults `pattern` names, plus the mode
+        # keys written from the configuration itself.
+        assert minimal == {
+            **get_diff_dict(load_system_defaults("pattern-2"), source),
+            "use_aws_blueprints": True,
+            "blueprint_service": source["blueprint_service"],
+            "notes": source["notes"],
+        }
 
     def test_an_empty_config_is_empty(self):
         from idp_common.config.merge_utils import get_minimal_config

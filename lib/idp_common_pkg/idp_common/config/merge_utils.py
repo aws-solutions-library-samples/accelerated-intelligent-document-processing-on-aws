@@ -284,7 +284,10 @@ def pattern_for_config(config: Dict[str, Any]) -> str:
     """The system-defaults pattern a configuration's processing mode selects.
 
     The one reading of that rule for every caller that has to pick the defaults
-    a file is merged over, validated against or diffed against.
+    a file is merged over, validated against or diffed against. The mode comes
+    from the flag only, never inferred from other sections: an earlier sniff of
+    ``classification.classificationMethod == "bda"`` matched a value nothing
+    wrote, and was removed in config format 0.8.
 
     Blueprint mode is ``use_aws_blueprints`` (or ``use_bda``, its former name),
     read through ``flag_is_true`` because a YAML, DynamoDB or UI round-trip can
