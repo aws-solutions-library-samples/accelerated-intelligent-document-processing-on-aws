@@ -1700,6 +1700,11 @@ Delete an IDP CloudFormation stack.
 
 **Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, and `cleanup_result`
 
+Before the delete, any running Glue crawler in the stack or its nested stacks is
+stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
+running crawler; this needs `glue:GetCrawler` and `glue:StopCrawler`, and a crawler
+that cannot be stopped is logged and the delete is attempted anyway.
+
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
 
 ```python

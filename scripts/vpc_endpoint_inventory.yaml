@@ -225,10 +225,10 @@ entries:
   - name: events
     endpoint: events
     type: Interface
-    boto3: []
-    purpose: EventBridge
-    used_by: []
-    used_by_note: Offered by default by both tools; no function in the scanned code calls EventBridge through boto3.
+    boto3: [events]
+    purpose: EventBridge; the workflow tracker's document status events
+    used_by:
+      - src/lambda/workflow_tracker
     template: {parameter: CreateEventsEndpoint, default: true}
     create_script: default
 
