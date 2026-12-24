@@ -2001,7 +2001,7 @@ one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers
 and deletes the file at the end of the deploy whose apply leaves no `awscc` resource in
 state, so the directory no longer declares the `awscc` provider once the upgrade is
 done. The file stays when the state cannot be read after the apply, or still holds an
-`awscc` resource, and the deploy's output then ends with a warning that names the file,
+`awscc` resource, and the deploy's output then includes a warning that names the file,
 the reason and any remaining `awscc` addresses (the SDK returns it in
 `StackDeploymentResult.notes`). The next deploy decides again and removes the file once
 the state holds no `awscc` resource.
