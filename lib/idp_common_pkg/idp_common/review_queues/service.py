@@ -757,17 +757,22 @@ class ReviewQueueService:
         return self._profile_index_ready
 
     def _scoped_profiles(
-        self, caller: CallerContext, ref: QueueRef, client: Any = None
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        client: Any = None,
+        usable: Optional[bool] = None,
     ) -> Optional[list[str]]:
         """The profiles of ``ref``'s items the caller's scope admits, when the read
         can go through ``QueueProfileIndex``; ``None`` to read the whole queue.
 
         ``None`` for an Admin or an unscoped caller, whose reads admit every item,
-        and until the index holds every item.
+        and until the index holds every item. A caller fanning out over threads
+        passes ``usable``, decided once, with each thread's own ``client``.
         """
         if caller.is_admin or not normalize_scope(caller.allowed_versions):
             return None
-        if not self._profile_index_usable():
+        if not (self._profile_index_usable() if usable is None else usable):
             return None
         return [
             p
@@ -841,6 +846,8 @@ class ReviewQueueService:
         # item (one projected pass per queue); Admins and unscoped callers keep the
         # cheap whole-queue counts.
         scoped = not caller.is_admin and bool(normalize_scope(caller.allowed_versions))
+        # Decided once, here: the threads below each read with their own client.
+        use_index = scoped and self._profile_index_usable()
         owned = [
             r
             for r in self.store.all_owned(caller.reviewer_key)
@@ -853,7 +860,11 @@ class ReviewQueueService:
         def summarise(entry) -> ReviewQueueSummary:
             ref, definition, rq = entry
             client = self.store.thread_client()
-            profiles = self._scoped_profiles(caller, ref, client) if scoped else None
+            profiles = (
+                self._scoped_profiles(caller, ref, client, usable=True)
+                if use_index
+                else None
+            )
             if profiles is not None:
                 # Counted per admitted profile (``QueueProfileIndex``), so the
                 # count costs the caller's items, not the whole queue's.
