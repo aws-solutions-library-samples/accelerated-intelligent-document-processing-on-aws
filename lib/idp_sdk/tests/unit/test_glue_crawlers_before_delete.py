@@ -180,6 +180,43 @@ def test_a_failed_state_read_keeps_the_crawler_waited_for():
     assert Throttled.reads >= 4
 
 
+def test_a_failed_first_state_read_is_retried_and_the_crawler_stopped():
+    """The read that decides whether to stop a crawler can fail too: the crawler is
+    read again during the wait, stopped once it reads RUNNING, and waited for to
+    READY, rather than reported and left running (#2981)."""
+
+    class FirstReadThrottled(FakeGlue):
+        reads = 0
+
+        def get_crawler(self, Name: str):  # noqa: N803
+            FirstReadThrottled.reads += 1
+            if FirstReadThrottled.reads == 1:
+                raise _ClientError("ThrottlingException")
+            return super().get_crawler(Name)
+
+    glue = FirstReadThrottled({"c": "RUNNING"}, polls_to_stop=1)
+    assert stop_crawlers(glue, ["c"], sleep=_no_sleep) == []
+    assert glue.stops == ["c"]
+    assert glue.states["c"] == "READY"
+
+
+def test_a_crawler_never_readable_is_reported_at_the_deadline():
+    """A crawler whose state cannot be read at all is waited for until the
+    deadline and reported then, never stopped blind."""
+
+    class Unreadable(FakeGlue):
+        def get_crawler(self, Name: str):  # noqa: N803
+            raise _ClientError("ThrottlingException")
+
+    ticks = iter(range(0, 10_000, 100))
+    glue = Unreadable({"c": "RUNNING"})
+    findings = stop_crawlers(
+        glue, ["c"], wait_seconds=300, sleep=_no_sleep, clock=lambda: next(ticks)
+    )
+    assert glue.stops == []
+    assert len(findings) == 1 and "state unreadable" in findings[0]
+
+
 def test_an_unreadable_nested_stack_does_not_stop_the_parents_crawler():
     from idp_sdk._core.glue_crawlers import stop_stack_crawlers
 

@@ -109,28 +109,45 @@ def stop_crawlers(
     """Stop each running crawler and wait until all are READY. Never raises.
 
     Every crawler is asked to stop first and they are then waited on together.
-    Returns findings (a state that could not be read, a refused stop, a crawler
-    not READY by the deadline), each also logged as a warning.
+    A crawler whose state cannot be read at first is read again during the wait
+    and stopped then if it is running. Returns findings (a refused stop, a
+    crawler not READY by the deadline, including one whose state could still not
+    be read by then), each also logged as a warning.
     """
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     findings: List[str] = []
     waiting: List[str] = []
+    # Crawlers whose state has not been read yet, so whether to stop them is still
+    # open. A failed first read (a throttle, most likely) says nothing about the
+    # crawler, so it is read again during the wait and stopped then if it is
+    # running, rather than dropped (#2981).
+    unread: set = set()
+
+    def _stop(name: str) -> None:
+        try:
+            glue.stop_crawler(Name=name)
+            logger.info(f"Stopping running Glue crawler {name}")
+        except Exception as exc:
+            if not _is_code(exc, _NOTHING_TO_STOP):
+                raise
+
     for name in crawlers:
         try:
             state = _state(glue, name)
-            if state is None or state == "READY":
-                continue
-            if state == "RUNNING":
-                try:
-                    glue.stop_crawler(Name=name)
-                    logger.info(f"Stopping running Glue crawler {name}")
-                except Exception as exc:
-                    if not _is_code(exc, _NOTHING_TO_STOP):
-                        raise
+        except Exception:  # noqa: BLE001 - read again during the wait
+            unread.add(name)
             waiting.append(name)
-        except Exception as exc:  # noqa: BLE001 - reported per crawler
-            findings.append(f"Glue crawler {name} not stopped: {exc}")
+            continue
+        if state is None or state == "READY":
+            continue
+        if state == "RUNNING":
+            try:
+                _stop(name)
+            except Exception as exc:  # noqa: BLE001 - reported per crawler
+                findings.append(f"Glue crawler {name} not stopped: {exc}")
+                continue
+        waiting.append(name)
     deadline = clock() + wait_seconds
     while waiting:
         pending = []
@@ -142,6 +159,14 @@ def stop_crawlers(
                 # the crawler, so it stays waited for; only the deadline reports it.
                 pending.append((name, f"state unreadable: {exc}"))
                 continue
+            if name in unread:
+                unread.discard(name)
+                if state == "RUNNING":
+                    try:
+                        _stop(name)
+                    except Exception as exc:  # noqa: BLE001 - reported per crawler
+                        findings.append(f"Glue crawler {name} not stopped: {exc}")
+                        continue
             if state not in (None, "READY"):
                 pending.append((name, state))
         if not pending:
