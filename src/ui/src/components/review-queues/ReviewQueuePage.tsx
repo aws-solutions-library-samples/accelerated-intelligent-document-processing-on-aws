@@ -562,8 +562,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         // the list is just this page, and the page count is reset to the one page read.
         if (mode === 'poll' && pages > 1 && first.nextToken != null) {
           // Replace the first page and keep the later pages, and their token, as shown.
-          // A refused-token state (the Load from the start prompt) is left as it is too:
-          // the only recovery from a refused token is the full re-read that prompt runs.
+          // A refused-token prompt (Load from the start) is left up too: a poll showing more
+          // than the first page does not clear it, while a single-page poll re-reads and
+          // clears it by itself.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
           // there, or if it now sorts at or after the last item of the first page read: an item
@@ -581,6 +582,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // says nothing about the items shown, so they all stay.
           const lastAt = firstItems.at(-1)?.enqueuedAt ?? null;
           const pushedOff = (item: WorkItem) => lastAt == null || (item.enqueuedAt != null && item.enqueuedAt >= lastAt);
+          // `fresh.has` matters only to the selection: the row filter below has already
+          // set aside the rows of the fresh first page.
           const stays = (item: WorkItem) => fresh.has(item.id) || !previousFirst.has(item.id) || pushedOff(item);
           setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i))]);
           setSelected((prev) => prev.filter((sel) => stays(sel)));
