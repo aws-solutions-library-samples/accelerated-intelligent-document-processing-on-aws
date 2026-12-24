@@ -426,6 +426,9 @@ def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch)
     key = f"{DOC}/pages/1/rawText.json"
     earlier = s3.put_object(Bucket=OUTPUT, Key=key, Body=b"earlier run")["VersionId"]
     s3.delete_object(Bucket=OUTPUT, Key=key)  # the reprocess purge
+    # The sleeps put the start time strictly between the earlier run's versions and
+    # this run's: S3 (and moto) stamp LastModified to the second, and the cleanup
+    # tells the two apart only by that stamp.
     time.sleep(1.1)
     started = datetime.now(timezone.utc).isoformat()
     time.sleep(1.1)
