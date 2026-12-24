@@ -2747,28 +2747,22 @@ def _process_impl(
 
         # Handle test set processing
         if test_set:
-            batch_result = _process_test_set(
-                stack_name=stack_name,
-                test_set_name=test_set,
+            # The SDK starts the run; this command prints what it reports.
+            # `--config-revision` is forwarded too, or `--test-set --config-profile v2
+            # --config-revision 7` would run under whatever v2 currently holds while
+            # the run is recorded, and later compared, as r7.
+            result = client.batch.process_test_set(
+                test_set,
                 context=context,
-                region=region,
-                client=client,
                 number_of_files=number_of_files,
                 config_version=config_version,
-                # Pin the revision on this path too. `_process_test_set` has always
-                # forwarded it into the test-runner payload; only this call site
-                # dropped it, so `--test-set --config-profile v2 --config-revision 7`
-                # ran under whatever v2 currently held while the run was recorded,
-                # and later compared, as r7.
                 config_revision=config_revision,
+                progress=_print_test_set_progress,
             )
-            # test_set path returns legacy dict — extract fields
-            result_batch_id = batch_result["batch_id"]
-            result_queued = batch_result.get(
-                "queued", batch_result.get("documents_queued", 0)
-            )
-            result_uploaded = batch_result.get("uploaded", 0)
-            result_failed = batch_result.get("failed", 0)
+            result_batch_id = result.batch_id
+            result_queued = result.documents_queued
+            result_uploaded = result.documents_uploaded
+            result_failed = result.documents_failed
         else:
             # Handle manifest/directory/S3 processing via IDPClient
             if manifest:
@@ -4754,9 +4748,7 @@ def generate_manifest(
 
         if test_set:
             # Auto-register test set in tracking table
-            _client2 = IDPClient(stack_name=stack_name, region=region)
-            resources = _client2._get_stack_resources(stack_name)
-            _invoke_test_set_resolver(stack_name, test_set, region, resources)
+            _invoke_test_set_resolver(stack_name, test_set, region)
 
             console.print(
                 f"[green]✓ Test set '{test_set}' created successfully[/green]"
@@ -5242,209 +5234,77 @@ def _monitor_progress(
     return display.derive_exit_code(status_data, stats)
 
 
-def _process_test_set(
-    stack_name: str,
-    test_set_name: str,
-    context: Optional[str],
-    region: Optional[str],
-    client,
-    number_of_files: Optional[int] = None,
-    config_version: Optional[str] = None,
-    config_revision: Optional[int] = None,
-):
-    """Common function to process test sets"""
-    # Resolve resources dict from IDPClient for Lambda helper functions
-    _resources_obj = client.stack.get_resources()
-    resources = {
-        "InputBucket": _resources_obj.input_bucket,
-        "OutputBucket": _resources_obj.output_bucket,
-        "DocumentsTable": _resources_obj.documents_table,
-        "TestSetBucket": getattr(_resources_obj, "test_set_bucket", None),
-        "StateMachineArn": getattr(_resources_obj, "state_machine_arn", None),
-        "DocumentQueue": getattr(_resources_obj, "document_queue", None),
-    }
-
-    # Auto-detect test set using test_set_resolver lambda
-    _invoke_test_set_resolver(stack_name, test_set_name, region, resources)
-
-    # Invoke test runner lambda
-    test_run_result = _invoke_test_runner(
-        stack_name,
-        test_set_name,
-        context,
-        region,
-        resources,
-        number_of_files,
-        config_version,
-        config_revision,
-    )
-    batch_id = test_run_result["testRunId"]
-
-    # Get document IDs from test set for monitoring
-    document_ids = _get_test_set_document_ids(
-        stack_name, test_set_name, batch_id, region, resources
-    )
-
-    # If numberOfFiles was specified, limit document_ids to match actual queued count
-    if (
-        number_of_files is not None
-        and len(document_ids) > test_run_result["filesCount"]
-    ):
-        document_ids = document_ids[: test_run_result["filesCount"]]
-
-    # Create mock batch_result for monitoring
-    batch_result = {
-        "batch_id": batch_id,
-        "documents_queued": test_run_result["filesCount"],
-        "documents": [],  # Test runner handles document tracking
-        "document_ids": document_ids,
-        "uploaded": 0,  # No files uploaded by CLI for test sets
-        "skipped": 0,
-        "failed": 0,
-        "queued": test_run_result["filesCount"],  # Files queued by test runner
-    }
-
-    return batch_result
-
-
-def _invoke_test_set_resolver(
-    stack_name: str, test_set_name: str, region: Optional[str], resources: dict
-):
-    """Invoke test set resolver lambda for auto-detection"""
-    import json
-
-    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
-
-    lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
-    cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
-
-    # Read from the stack's own resources, never by scanning every function in the
-    # account, which throttles in a busy one (#2894).
-    try:
-        test_set_resolver_function = api_resolver_function(
-            cfn, stack_name, "TestSetResolverFunction"
-        )
-    except Exception as e:
+def _print_test_set_progress(event: str, details: dict) -> None:
+    """Print what `client.batch.process_test_set` reports while it starts a run."""
+    if event == "resolver_lookup_failed":
         console.print(
-            f"[yellow]Warning: Could not look up TestSetResolverFunction ({e}), "
-            "skipping auto-detection[/yellow]"
+            f"[yellow]Warning: Could not look up TestSetResolverFunction "
+            f"({escape(str(details['error']))}), skipping auto-detection[/yellow]"
         )
-        return
-
-    if not test_set_resolver_function:
+    elif event == "resolver_not_found":
         console.print(
             "[yellow]Warning: TestSetResolverFunction not found, skipping auto-detection[/yellow]"
         )
-        return
+    elif event == "resolver_started":
+        if details.get("test_set"):
+            console.print(
+                f"[bold blue]Auto-detecting test set: {escape(str(details['test_set']))}[/bold blue]"
+            )
+        else:
+            console.print("[bold blue]Auto-detecting test sets[/bold blue]")
+    elif event == "resolver_completed":
+        console.print("[green]✓ Test set auto-detection completed[/green]")
+    elif event == "resolver_failed":
+        console.print(
+            f"[yellow]Warning: Test set resolver failed ({escape(str(details['error_type']))}): "
+            f"{escape(str(details['error_message']))}[/yellow]"
+        )
+    elif event == "resolver_status":
+        console.print(
+            f"[yellow]Warning: Test set resolver invocation failed with status "
+            f"{escape(str(details['status_code']))}[/yellow]"
+        )
+    elif event == "resolver_error":
+        console.print(
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(details['error']))}[/yellow]"
+        )
+    elif event == "run_starting":
+        console.print(
+            f"[bold blue]Starting test run for test set: {escape(str(details['test_set']))}[/bold blue]"
+        )
+        if details.get("number_of_files"):
+            console.print(
+                f"[blue]Limiting to {escape(str(details['number_of_files']))} files[/blue]"
+            )
+    elif event == "run_started":
+        console.print(
+            f"[green]✓ Test run started: {escape(str(details['test_run_id']))}[/green]"
+        )
+    elif event == "document_ids_failed":
+        console.print(
+            f"[yellow]Warning: Could not get document IDs from test set: "
+            f"{escape(str(details['error']))}[/yellow]"
+        )
 
-    # Call getTestSets to trigger auto-detection and registration
-    payload = {"info": {"fieldName": "getTestSets"}, "arguments": {}}
 
-    console.print(f"[bold blue]Auto-detecting test set: {test_set_name}[/bold blue]")
+def _invoke_test_set_resolver(
+    stack_name: str, test_set_name: str, region: Optional[str]
+) -> None:
+    """Have the stack register a newly uploaded test set (SDK `batch.detect_test_sets`).
+
+    Best-effort: every failure is printed as a warning and nothing is raised, because
+    it runs after `generate-manifest --test-set` has already uploaded the files.
+    """
+    from idp_sdk import IDPClient
 
     try:
-        response = lambda_client.invoke(
-            FunctionName=test_set_resolver_function, Payload=json.dumps(payload)
+        IDPClient(stack_name=stack_name, region=region).batch.detect_test_sets(
+            test_set_name, progress=_print_test_set_progress
         )
-
-        result = json.loads(response["Payload"].read())
-
-        # Check for Lambda function errors (AWS returns StatusCode=200 for invocation success,
-        # but function errors are indicated by errorMessage in the payload)
-        if "errorMessage" in result:
-            error_type = result.get("errorType", "Unknown")
-            error_msg = result["errorMessage"]
-            console.print(
-                f"[yellow]Warning: Test set resolver failed ({error_type}): {error_msg}[/yellow]"
-            )
-            return
-
-        if response["StatusCode"] == 200:
-            console.print("[green]✓ Test set auto-detection completed[/green]")
-        else:
-            console.print(
-                f"[yellow]Warning: Test set resolver invocation failed with status {response['StatusCode']}[/yellow]"
-            )
-
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not auto-detect test set: {e}[/yellow]")
-
-
-def _invoke_test_runner(
-    stack_name: str,
-    test_set: str,
-    context: Optional[str],
-    region: Optional[str],
-    resources: dict,
-    number_of_files: Optional[int] = None,
-    config_version: Optional[str] = None,
-    config_revision: Optional[int] = None,
-):
-    """Invoke test runner lambda to start test set processing"""
-    import json
-
-    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
-
-    # Read from the stack's own resources, never by scanning every function in the
-    # account, which throttles in a busy one (#2894).
-    lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
-    cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
-    test_runner_function = api_resolver_function(cfn, stack_name, "TestRunnerFunction")
-
-    if not test_runner_function:
-        raise ValueError(f"TestRunnerFunction not found for stack {stack_name}")
-
-    # Prepare payload
-    payload = {
-        "arguments": {
-            "input": {
-                "testSetId": test_set,
-            }
-        }
-    }
-
-    # Add context if provided
-    if context:
-        payload["arguments"]["input"]["context"] = context
-
-    # Add numberOfFiles if provided
-    if number_of_files is not None:
-        payload["arguments"]["input"]["numberOfFiles"] = number_of_files
-
-    # Add configVersion if provided
-    if config_version:
-        payload["arguments"]["input"]["configVersion"] = config_version
-    # Pin the revision too, or the run records a profile while actually using
-    # whatever that profile currently holds.
-    if config_revision is not None:
-        payload["arguments"]["input"]["configRevision"] = int(config_revision)
-
-    console.print(f"[bold blue]Starting test run for test set: {test_set}[/bold blue]")
-    if number_of_files:
-        console.print(f"[blue]Limiting to {number_of_files} files[/blue]")
-
-    # Invoke test runner lambda
-    response = lambda_client.invoke(
-        FunctionName=test_runner_function, Payload=json.dumps(payload)
-    )
-
-    # Parse response
-    result = json.loads(response["Payload"].read())
-
-    # Check for Lambda function errors (AWS returns StatusCode=200 for invocation success,
-    # but function errors are indicated by errorMessage in the payload)
-    if "errorMessage" in result:
-        error_type = result.get("errorType", "Unknown")
-        error_msg = result["errorMessage"]
-        raise ValueError(f"Test runner execution failed ({error_type}): {error_msg}")
-
-    if response["StatusCode"] != 200:
-        raise ValueError(
-            f"Test runner invocation failed with status {response['StatusCode']}"
+        console.print(
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(e))}[/yellow]"
         )
-
-    console.print(f"[green]✓ Test run started: {result['testRunId']}[/green]")
-    return result
 
 
 #: The most keys one `DeleteObjects` request may carry. A request over this limit is
@@ -5549,52 +5409,6 @@ def _copy_s3_baseline(
             copied += 1
 
     return copied
-
-
-def _get_test_set_document_ids(
-    stack_name: str,
-    test_set: str,
-    batch_id: str,
-    region: Optional[str],
-    resources: dict,
-):
-    """Get document IDs from test set for monitoring"""
-
-    # Get test set bucket from resources
-    test_set_bucket = resources.get("TestSetBucket")
-    if not test_set_bucket:
-        raise ValueError("TestSetBucket not found in stack resources")
-
-    # List files in test set input directory
-    s3_client = boto3.client("s3", region_name=region)
-
-    try:
-        # Paginated: a single `list_objects_v2` response stops at 1000 keys, and these
-        # ids are what the monitor waits for — a short list makes the run look complete
-        # while the documents it omits are still being processed, and any evaluation
-        # computed from it is scored on a subset without saying so.
-        paginator = s3_client.get_paginator("list_objects_v2")
-
-        document_ids = []
-        for page in paginator.paginate(
-            Bucket=test_set_bucket, Prefix=f"{test_set}/input/"
-        ):
-            for obj in page.get("Contents", []):
-                key = obj["Key"]
-                if key.endswith("/"):  # Skip directories
-                    continue
-                # Create document_id as batch_id/filename
-                filename = key.split("/")[-1]
-                doc_id = f"{batch_id}/{filename}"
-                document_ids.append(doc_id)
-
-        return document_ids
-
-    except Exception as e:
-        console.print(
-            f"[yellow]Warning: Could not get document IDs from test set: {e}[/yellow]"
-        )
-        return []  # Return empty list if we can't get IDs
 
 
 def _manifest_has_baselines(manifest_path: str) -> bool:

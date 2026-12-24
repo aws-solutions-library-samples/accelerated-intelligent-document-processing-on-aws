@@ -729,8 +729,11 @@ def classify(
     neutralise: list[dict[str, Any]] | None = None,
 ) -> Classification:
     backers: dict[str, set[str]] = {}
-    #: ``custom resource -> [(its backers, their package types) in each release]``
-    declared: dict[str, list[tuple[frozenset[str], dict[str, str]]]] = {}
+    #: ``custom resource -> [(its backers, each one's (package type, fixed
+    #: FunctionName)) in each release]``
+    declared: dict[
+        str, list[tuple[frozenset[str], dict[str, tuple[str, str | None]]]]
+    ] = {}
     releases: dict[str, list[str]] = {}
     functions: dict[str, dict[str, Any]] = {}
     old_buckets: dict[str, str] = {}
@@ -748,7 +751,10 @@ def classify(
                 (
                     frozenset(body["backers"]),
                     {
-                        b: str(record["backingFunctions"][b]["package"])
+                        b: (
+                            str(record["backingFunctions"][b]["package"]),
+                            record["backingFunctions"][b].get("functionName"),
+                        )
                         for b in body["backers"]
                     },
                 )
@@ -767,18 +773,21 @@ def classify(
             cls = "removed"
         else:
             # Per release: an upgrade from a release whose backers are the current
-            # ones, each with the package type it has now, keeps every function and
-            # so the ServiceToken. A zip function is kept as a zip; an image function
-            # (every one from 0.7.0) is updated in place under the same ARN.
+            # ones, each with the package type and the fixed FunctionName it has
+            # now, keeps every function and so the ServiceToken. A zip function is
+            # kept as a zip; an image function (every one from 0.7.0) is updated in
+            # place under the same ARN. A changed FunctionName replaces the
+            # function, so its ARN and the ServiceToken change (#2898).
             now = set(current.custom_resources[cr])
             changes = [
                 ids
-                for ids, packages in declared[cr]
+                for ids, shapes in declared[cr]
                 if not (
                     ids == now
                     and all(
                         b in current.functions
-                        and current.functions[b].package == packages[b]
+                        and (current.functions[b].package, current.functions[b].name)
+                        == shapes[b]
                         for b in ids
                     )
                 )

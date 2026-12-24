@@ -18,6 +18,7 @@ from idp_common.docs_service import create_document_service
 from idp_common.lambda_deadline import lambda_deadline_scope, set_lambda_deadline_epoch
 from idp_common.models import Document, Status
 from idp_common.ocr.recovery import completed_pages
+from idp_common.run_plan.mode import blueprint_fallback_error
 from idp_common.utils import calculate_lambda_metering, merge_metering_data
 from idp_common.utils.transient_errors import (
     TransientError,
@@ -240,6 +241,19 @@ def _handle(event, context):
     config_version = getattr(document, 'config_version', None)
     config_revision = getattr(document, 'config_revision', None)
     config = get_config(as_model=True, version=config_version, revision=config_revision)
+    # A Blueprint-mode profile with no blueprint project linked falls back to this
+    # branch; when it has no Pipeline classification prompt either, the run cannot
+    # succeed, so it fails here, before any OCR is paid for, with the profile, the
+    # service and the remedy rather than a missing-prompt error at classification
+    # (#2891). Not when every page is already classified: then nothing needs one.
+    # A document arriving at OCR usually has no pages yet (OCR creates them), and
+    # that is the case this is for.
+    pages = list(document.pages.values())
+    if not pages or any(not (page.classification or "").strip() for page in pages):
+        fallback_error = blueprint_fallback_error(config, config_version)
+        if fallback_error is not None:
+            logger.error(str(fallback_error))
+            raise fallback_error
     backend = config.ocr.backend
     
     logger.info(f"Initializing OCR with backend: {backend}")
