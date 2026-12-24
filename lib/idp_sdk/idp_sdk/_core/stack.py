@@ -1085,6 +1085,15 @@ class StackDeployer:
         if empty_buckets and bucket_info:
             self._empty_buckets(bucket_info)
 
+        # CloudFormation cannot delete a running Glue crawler, and the stack's
+        # crawler runs daily, so stop any that is running first (#2774). Never
+        # raises; what it could not do is logged and the delete goes ahead.
+        from idp_sdk._core.glue_crawlers import stop_stack_crawlers
+
+        stop_stack_crawlers(
+            self.cfn, boto3.client("glue", region_name=self.region), stack_name
+        )
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)

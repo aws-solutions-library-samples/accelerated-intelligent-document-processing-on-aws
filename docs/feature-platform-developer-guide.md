@@ -1624,6 +1624,11 @@ idp-feature-cli publish ./my-feature \                 # images + sam package + 
     --bucket-basename <bucket> --region us-east-1        # region appended automatically (matches `idp-cli publish`)
 ```
 
+The bucket is created before anything is written to it if it does not exist yet,
+with S3 Block Public Access on and the `EnforceSSLOnly` policy (`--public` relaxes
+the two public-policy flags, as on the default bucket). A bucket that already
+exists is used as it is.
+
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on
   the next stack create/update.

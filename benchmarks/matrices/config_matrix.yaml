@@ -178,7 +178,8 @@ axes:
     nova_lite:    {extraction.model: us.amazon.nova-lite-v1:0}
     # Claude Opus 5 — the most capable Claude, selectable in the product since it
     # shipped, and until now absent from every model axis in this file, so no
-    # published guidance covered it. 200K context / 128K output ($5/$25 per 1M),
+    # published guidance covered it. 200K context / 128K output ($5.50/$27.50 per
+    # 1M at the `us.` regional band, $5/$25 at `global.`),
     # which makes it the natural mid-point between Sonnet 5 and Astra: the "is a
     # premium model worth it?" question has two candidate answers, not one, and a
     # guide that omits this one cannot recommend Astra honestly.
@@ -186,8 +187,9 @@ axes:
     # Claude Opus 5.5. The reason it needs its own arm rather than inheriting Opus
     # 5's numbers is that the launch claim is a RATIO and every term of it moved:
     # $4/$20 per 1M in/out against Opus 5's $5/$25 at the `global.` band (the band
-    # both `us.` rows carried when the recorded runs were priced; the opus55 `us.`
-    # row carries $4.40/$22.00 since #2812), a cache read at 0.05x input
+    # both `us.` rows carried when the recorded runs were priced; both `us.` rows
+    # now carry the regional band, $4.40/$22.00 and $5.50/$27.50, since #2812 and
+    # #2852), a cache read at 0.05x input
     # ($0.20/1M) where every other model here is 0.1x, and "fewer tokens for the
     # same task". Cheaper per token AND fewer tokens AND cheaper cache reads
     # compound, so the cost delta cannot be predicted from the rate card alone —

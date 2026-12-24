@@ -770,6 +770,13 @@ idp-cli delete [OPTIONS]
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
 - A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`). See [The Knowledge Base roles](#the-knowledge-base-roles)
 
+**Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
+stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
+stops every running crawler in the stack and its nested stacks and waits up to ten
+minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopCrawler`
+on the stack's crawlers. If a crawler cannot be read or stopped, or is not `READY` in
+time, the CLI logs a warning and still attempts the delete.
+
 **Force Delete All Behavior:**
 
 The `--force-delete-all` flag performs a comprehensive cleanup AFTER CloudFormation deletion completes:

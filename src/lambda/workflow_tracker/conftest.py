@@ -29,6 +29,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 _CANONICAL_SANITIZER = "idp_common.utils.log_sanitizer"
 
 
@@ -63,3 +65,16 @@ for _name, _relative in _REAL_BY_PATH.items():
     _module = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_module)
     sys.modules[_name] = _module
+
+
+@pytest.fixture(autouse=True)
+def _status_event_publish_is_stubbed(request, monkeypatch):
+    """The handler's tests stub boto3 with one shared MagicMock, whose put_events
+    answer reads as a refused entry, so without this every call would make three
+    publish attempts, sleep between them and count a failure metric. The status
+    event's own suite exercises the real publish."""
+    if Path(str(request.node.fspath)).name == "test_status_change_event.py":
+        return
+    import status_event
+
+    monkeypatch.setattr(status_event, "publish", lambda *_a, **_k: True)

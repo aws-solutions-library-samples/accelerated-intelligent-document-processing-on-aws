@@ -229,6 +229,35 @@ describe('useSchemaDesigner unknown-extension preservation', () => {
     expect(cls!['x-aws-idp-policy-uploads']).toEqual(UPLOADS);
   });
 
+  it.each([
+    ['as an array of classes', (cls: Record<string, unknown>) => [cls]],
+    ['as a single schema object', (cls: Record<string, unknown>) => cls],
+  ])('a loaded class keeps its x-aws-idp-decision-model-description %s', (_label, wrap) => {
+    // The decision-model section labeler reads this key instead of the class
+    // description (#2040); each import path and the export has its own allow-list.
+    const visual = 'a typed formal letter with a salutation and a signature';
+    const letter = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: 'Letter',
+      'x-aws-idp-document-type': 'Letter',
+      'x-aws-idp-decision-model-description': visual,
+      type: 'object',
+      description: 'Formal correspondence between parties.',
+      properties: { sender: { type: 'string' } },
+    };
+    const { result } = renderHook(() => useSchemaDesigner(wrap(letter)));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateClass(classId, { description: 'A letter.' });
+    });
+
+    const exported = result.current.exportSchema();
+    const cls = exported!.find((c) => c.$id === 'Letter');
+    expect(cls).toBeDefined();
+    expect(cls!['x-aws-idp-decision-model-description']).toBe(visual);
+    expect(cls!.description).toBe('A letter.');
+  });
+
   it('updateAttribute removes a key when the update value is undefined', () => {
     // Documents the existing semantics so we don't accidentally regress them
     // when changing the preservation behavior above.

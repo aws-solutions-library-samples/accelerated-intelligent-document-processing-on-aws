@@ -817,6 +817,34 @@ def test_a_custom_resource_is_classified_per_release_by_its_backers_package():
     assert unt.classify(snapshot, current, {}).classes["ImageOnly"] == "token-changes"
 
 
+def test_a_changed_function_name_changes_the_service_token():
+    """A fixed FunctionName that differs between a release and this one replaces the
+    function on upgrade, so its ARN and the custom resource's ServiceToken change even
+    though the logical id and the package type are the same (#2898)."""
+    old = _fn("Image")
+    old["functionName"] = "${AWS::StackName}-manager"
+    snapshot = {
+        "releases": {
+            "0.7.0": {
+                "customResources": {"Renamed": {"backers": ["Manager"]}},
+                "backingFunctions": {"Manager": old},
+            }
+        }
+    }
+    current = unt.Tree()
+    current.custom_resources["Renamed"] = ["Manager"]
+    current.functions["Manager"] = unt.Function(
+        "Image", None, 0, False, None, name="${AWS::StackName}-manager"
+    )
+    assert unt.classify(snapshot, current, {}).classes == {"Renamed": "kept"}
+    current.functions["Manager"] = unt.Function(
+        "Image", None, 0, False, None, name="${AWS::StackName}-manager-v2"
+    )
+    result = unt.classify(snapshot, current, {})
+    assert result.classes == {"Renamed": "token-changes"}
+    assert result.changed_backers == {"Renamed": ["Manager"]}
+
+
 def test_a_build_project_is_classified_by_its_name_and_logs_in_every_release():
     snapshot = {
         "releases": {
