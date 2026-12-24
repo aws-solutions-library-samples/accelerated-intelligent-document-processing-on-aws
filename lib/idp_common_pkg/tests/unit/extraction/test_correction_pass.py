@@ -143,6 +143,10 @@ class TestApplyingCorrections:
             merged, [_c("rows", [{"ref": "r1", "amount": 1.0}])], Report
         )
         assert outcome.status == "applied" and corrected["rows"][0]["ref"] == "r1"
+        # The metadata counts a filled list rather than storing it a second time.
+        recorded = outcome.to_metadata()["applied"][0]
+        assert recorded["value"] == {"type": "list", "items": 1}
+        assert recorded["old"] == {"type": "list", "items": 0}
         assert empty_paths({"a": {}, "b": [None]}) == ["a", "b[0]"]
 
     def test_the_multi_instance_probe_is_neither_shown_nor_corrected(self):
@@ -331,6 +335,20 @@ class TestRescoringWhatChanged:
         assert assessment["rows"][1]["amount"]["confidence"] is None
         assert assessment["well"]["confidence"] == 0.9
         assert assessment["rows"][0]["amount"]["confidence"] == 0.9
+
+    def test_a_top_level_attribute_named_confidence_is_not_taken_for_a_score(self):
+        svc = _service()
+
+        class WithConfidence(BaseModel):
+            confidence: str | None = None
+
+        _, svc._correction_outcome = apply_corrections(
+            {"confidence": None}, [_c("confidence", "high")], WithConfidence
+        )
+        assessment = {"confidence": {"confidence": 0.9, "confidence_reason": "r"}}
+        svc._invalidate_corrected_confidence(assessment)
+        assert set(assessment) == {"confidence"}
+        assert assessment["confidence"]["confidence"] is None
 
     def test_a_row_scored_as_a_whole_loses_its_score(self):
         svc = _service()

@@ -10212,8 +10212,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             return False
         for tokens in outcome.locations:
             node: Any = assessment
-            for token in tokens:
-                if isinstance(node, dict) and "confidence" in node:
+            for depth, token in enumerate(tokens):
+                if depth and isinstance(node, dict) and "confidence" in node:
                     # A row or group scored as a whole: its one score covered
                     # the old value too, so it is the score to clear.
                     break

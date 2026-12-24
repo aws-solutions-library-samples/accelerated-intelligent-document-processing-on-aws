@@ -262,10 +262,30 @@ class CorrectionOutcome:
         if self.reason:
             record["reason"] = self.reason
         if self.applied:
-            record["applied"] = self.applied[:MAX_RECORDED_CORRECTIONS]
+            record["applied"] = [
+                _summarised(c) for c in self.applied[:MAX_RECORDED_CORRECTIONS]
+            ]
         if self.rejected:
-            record["rejected"] = self.rejected[:MAX_RECORDED_CORRECTIONS]
+            record["rejected"] = [
+                _summarised(c) for c in self.rejected[:MAX_RECORDED_CORRECTIONS]
+            ]
         return record
+
+
+def _summarised(record: dict[str, Any]) -> dict[str, Any]:
+    """A correction record for the metadata, with object and list values counted.
+
+    A filled list is already in the result; storing it again under the metadata
+    would double the section's stored size for a diagnostic field.
+    """
+    out = dict(record)
+    for key in ("value", "old"):
+        value = out.get(key)
+        if isinstance(value, list):
+            out[key] = {"type": "list", "items": len(value)}
+        elif isinstance(value, dict):
+            out[key] = {"type": "object", "keys": len(value)}
+    return out
 
 
 def apply_corrections(
