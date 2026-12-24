@@ -280,8 +280,11 @@ def get_diff_dict(base: Dict[str, Any], modified: Dict[str, Any]) -> Dict[str, A
     return diff
 
 
-def _pattern_for_config(config: Dict[str, Any]) -> str:
+def pattern_for_config(config: Dict[str, Any]) -> str:
     """The system-defaults pattern a configuration's processing mode selects.
+
+    The one reading of that rule for every caller that has to pick the defaults
+    a file is merged over, validated against or diffed against.
 
     Blueprint mode is ``use_aws_blueprints`` (or ``use_bda``, its former name),
     read through ``flag_is_true`` because a YAML, DynamoDB or UI round-trip can
@@ -370,7 +373,7 @@ def get_minimal_config(
 
     if not config:
         return {}
-    pattern = pattern or _pattern_for_config(config)
+    pattern = pattern or pattern_for_config(config)
     defaults = load_system_defaults(pattern)
     other = load_system_defaults("pattern-2" if pattern == "pattern-1" else "pattern-1")
 
@@ -913,10 +916,11 @@ def generate_config_template(
 
     # Always include notes
     template["notes"] = "My IDP Configuration - customize as needed"
-    # A Blueprint-mode template has to say so: every reader that merges it
-    # (an upload over the stack's default profile, a deploy's custom
-    # configuration, validation) otherwise reads it as Pipeline mode, the same
-    # silent mode switch as a minimal download without the flag (#2905). A
+    # A Blueprint-mode template has to say so: an upload, a deploy's custom
+    # configuration and validation all pick the defaults from that flag
+    # (`pattern_for_config`), so without it the template is read and stored as
+    # Pipeline mode, the same silent mode switch as a minimal download without
+    # the flag (#2905). A
     # Pipeline-mode template leaves the flag out, so uploading it over a
     # Blueprint-mode profile keeps that profile's mode.
     if pattern == "pattern-1":

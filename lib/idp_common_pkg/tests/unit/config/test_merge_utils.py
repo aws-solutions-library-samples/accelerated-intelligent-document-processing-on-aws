@@ -381,7 +381,7 @@ class TestGetMinimalConfig:
 
 
 def test_a_blueprint_mode_template_selects_blueprint_mode():
-    """``config-create --pattern pattern-1`` wrote no ``use_aws_blueprints``, so
+    """``config.create(pattern="pattern-1")`` wrote no ``use_aws_blueprints``, so
     the template uploaded or deployed as Pipeline mode (#2905)."""
     import yaml
 

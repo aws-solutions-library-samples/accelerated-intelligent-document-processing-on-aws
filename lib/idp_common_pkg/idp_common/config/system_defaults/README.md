@@ -232,8 +232,13 @@ built-in table. The header comment lists the sections the file
 copies, switches off and leaves out.
 
 A Blueprint-mode template (`pattern="pattern-1"`) also writes
-`use_aws_blueprints: true`. Every reader that merges a file picks the defaults from
-that flag, so without it the template was read as Pipeline mode. A Pipeline-mode
+`use_aws_blueprints: true`. `pattern_for_config(config)` is the one reading of that
+flag into a pattern, and the readers that are not given a pattern use it: the SDK's
+`config.upload` validation and `deploy --custom-config` merge, the stack's
+`UpdateConfiguration` custom resource (its own copy of the rule), and
+`get_minimal_config` below. `validate_config` itself merges over the pattern its
+caller passes. The flag also lands in the stored profile, which is what the pipeline
+branches on, so without it the template was stored as Pipeline mode. A Pipeline-mode
 template leaves the flag out, so uploading it over a Blueprint-mode profile keeps that
 profile's mode.
 

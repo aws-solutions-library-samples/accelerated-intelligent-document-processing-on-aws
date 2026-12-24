@@ -702,7 +702,7 @@ class ConfigOperation:
                 )
 
         if format == "minimal":
-            # One implementation in idp_common: it picks the defaults the
+            # The minimal form is computed in idp_common: it picks the defaults the
             # configuration's processing mode selects (`use_aws_blueprints`,
             # formerly `use_bda`) unless `pattern` names them, and it always keeps
             # the keys that select those defaults, so the file uploads back to the
@@ -830,13 +830,21 @@ class ConfigOperation:
         # `config-validate`, never the command that stores the configuration.
         validation_warnings: list[str] = []
         if validate:
+            from idp_common.config.merge_utils import pattern_for_config
             from idp_sdk._core.region import resolve_region
 
             # The Region the stack is looked up in (see _configure_config_env), so
             # a model ID that Region cannot call is refused before it is stored.
+            # Validated against the defaults the file's own processing mode
+            # selects unless `pattern` names them: a Blueprint-mode file checked
+            # against the Pipeline defaults is checked as a configuration it will
+            # not run as (#2905).
             result = self.validate(
                 config_file,
-                pattern=pattern or "pattern-2",
+                pattern=pattern
+                or pattern_for_config(
+                    user_config if isinstance(user_config, dict) else {}
+                ),
                 region=resolve_region(self._client._region),
             )
             validation_warnings = list(result.warnings)

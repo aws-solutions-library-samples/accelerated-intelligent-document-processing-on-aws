@@ -1678,7 +1678,8 @@ class TestMinimalDownloadRoundTrip:
     stack's default profile. A Blueprint-mode minimal file used to leave out
     `use_aws_blueprints`, because Blueprint mode's defaults already set it to true,
     so uploading the file produced a Pipeline-mode profile with no warning, while
-    `blueprint_service` survived and made the file look like Blueprint mode.
+    `blueprint_service` survived for a profile on Textract Insights and made the
+    file look like Blueprint mode.
 
     Each case runs the whole round trip against a stack whose default profile is
     what a deployment seeds, the Pipeline-mode system defaults: create the source
@@ -1776,6 +1777,59 @@ class TestMinimalDownloadRoundTrip:
 
         copy = operation.download(config_profile="copy").config
         assert copy["use_aws_blueprints"] is False
+
+    @mock_aws
+    def test_a_blueprint_minimal_file_uploads_with_validation_as_blueprint_mode(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The path a user takes: `config-upload` validates before it stores.
+
+        Validation is now done against the defaults the file's own mode selects,
+        so the Blueprint-mode file is checked as the configuration it will run
+        as, and the upload stores it in Blueprint mode.
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                use_aws_blueprints=True,
+                blueprint_service="textract-insights",
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+
+        validated_with = []
+        real_validate = operation.validate
+
+        def _spy(config_file, pattern="pattern-2", **kwargs):
+            validated_with.append(pattern)
+            return real_validate(config_file, pattern=pattern, **kwargs)
+
+        with patch.object(operation, "validate", side_effect=_spy):
+            uploaded = operation.upload(
+                config_file=str(minimal_file), config_profile="copy", validate=True
+            )
+
+        assert uploaded.success, uploaded.error
+        assert validated_with == ["pattern-1"]
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is True
+        assert copy["blueprint_service"] == "textract-insights"
 
 
 # --------------------------------------------------------------------------

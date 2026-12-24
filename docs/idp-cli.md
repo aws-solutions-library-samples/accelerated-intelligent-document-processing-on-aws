@@ -3242,11 +3242,13 @@ configuration.
 
 **A minimal file states its processing mode.** `--format minimal` writes only what
 differs from the system defaults of the profile's mode, and `config-upload` merges a
-file over the stack's default profile, so the file always carries `use_aws_blueprints`,
-and in Blueprint mode `blueprint_service`, even where they equal those defaults.
-Without them a Blueprint-mode file uploaded as a Pipeline-mode profile. Every other
-value equal to the defaults takes the value of the configuration the file is uploaded
-over; download `--format full` for an exact copy of a profile.
+file over the stack's default profile when it creates a profile (or over the profile's
+current configuration when the profile exists), so the file always carries
+`use_aws_blueprints`, and in Blueprint mode `blueprint_service`, even where they equal
+those defaults. Without them a Blueprint-mode file uploaded as a new profile became a
+Pipeline-mode profile. Every other value equal to the defaults takes the value of the
+configuration the file is merged over; download `--format full` for an exact copy of a
+profile. `config-upload` validates a file against the defaults of the mode it states.
 
 ---
 
