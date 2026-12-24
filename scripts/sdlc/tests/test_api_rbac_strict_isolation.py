@@ -401,6 +401,8 @@ def test_the_unscoped_author_arms_run_once_the_author_is_scoped(monkeypatch):
     assert "author-token" in calls
     assert outcomes["author(create)"]["outcome"] != "SKIP"
     assert not outcomes["author(create)"]["passed"]
+    # The detail names the branch of the create rule the arm exercised.
+    assert "pattern-scoped Author" in outcomes["author(create)"]["detail"]
 
 
 # ===========================================================================

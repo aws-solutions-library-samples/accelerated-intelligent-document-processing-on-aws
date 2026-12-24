@@ -3260,12 +3260,15 @@ def run_profile_create_suite(ctx, tokens, results):
 
     On a stack that refuses an unscoped non-admin every profile
     (``ctx["unscoped_denied"]``: Strict isolation, or tenants granted from
-    outside) the two unscoped-Author arms are recorded as skipped and not called,
-    since the scope check refuses that Author whatever the create rule says; the
-    scoped arms still run.
+    outside) the harness scopes the Author to :data:`MATRIX_SCOPE`
+    (``ctx["matrix_scope"]``), so the first two arms exercise the create rule's
+    pattern-scope branch rather than its unscoped one, and say so in their detail.
+    Where it could not scope its users, those two arms are recorded as skipped and
+    not called, since the scope check refuses that Author whatever the create rule
+    says; the scoped arms run either way.
 
-    The pattern-scoped case is a unit-tested function of the name and the scope
-    (``test_profile_create_rule.py``); this suite has no pattern-scoped user.
+    The pattern-scoped case is also a unit-tested function of the name and the
+    scope (``test_profile_create_rule.py``).
     """
     print("\n=== PROFILE CREATE ===")
     field = "updateConfiguration"
@@ -3327,6 +3330,11 @@ def run_profile_create_suite(ctx, tokens, results):
     # With the matrix users scoped (seed_matrix_scopes) the Author reaches every
     # profile through its pattern scope, so its arms run.
     reason = None if ctx.get("matrix_scope") else ctx.get("unscoped_denied")
+    author = (
+        f"pattern-scoped Author ({ctx['matrix_scope']})"
+        if ctx.get("matrix_scope")
+        else "unscoped Author"
+    )
     if reason:
         # The unscoped Author is refused every profile here, so neither of its arms
         # can show the create rule answering: the create would be refused and the
@@ -3348,7 +3356,7 @@ def run_profile_create_suite(ctx, tokens, results):
         "author(create)",
         save_as(tokens["Author"], created),
         True,
-        f"unscoped Author creates '{created}'",
+        f"{author} creates '{created}'",
     ):
         names = _profile_names(ctx, tokens["Admin"]) or set()
         _record(
@@ -3368,7 +3376,7 @@ def run_profile_create_suite(ctx, tokens, results):
             "author(stack-managed-name)",
             save_as(tokens["Author"], _MANAGED_PROFILE_NAME),
             False,
-            f"unscoped Author creates '{_MANAGED_PROFILE_NAME}'",
+            f"{author} creates '{_MANAGED_PROFILE_NAME}'",
         )
         is True
         and managed_absent
@@ -3430,10 +3438,14 @@ def run_document_bytes_scope_suite(ctx, tokens, results):
     the stack, so it SKIPs where the other three still reach a verdict. Folding it
     in would make one suite answer two availability questions.
 
-    The group matrix cannot assert this either. Every principal it drives is
-    unscoped, and ``document_scope.assert_document_in_scope`` is a documented no-op
-    for an unscoped caller, so the matrix's nonexistent-key argument never reaches
-    the control at all — which is also why ``object_scoped_roles:`` is the wrong
+    The group matrix cannot assert this either. Where isolation is off every
+    principal it drives is unscoped, and ``document_scope.assert_document_in_scope``
+    is a documented no-op for an unscoped caller, so the matrix's nonexistent-key
+    argument never reaches the control at all. Where the harness scopes its users
+    (``seed_matrix_scopes``) the control does refuse that argument, but a refusal of
+    a key no document has says nothing about a real document's bytes, so those
+    cells are skipped (``strict_refusal: unrecorded_object``) — which is also why
+    ``object_scoped_roles:`` is the wrong
     vehicle for these fields: that key declares a ROLE the per-object control
     refuses, and the axis here is ``allowedConfigVersions``, not a group.
 

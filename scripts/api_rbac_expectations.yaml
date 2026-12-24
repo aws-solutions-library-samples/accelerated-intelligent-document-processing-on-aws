@@ -152,6 +152,10 @@
 #                                       record of (its bogus id), and a scoped
 #                                       caller is refused an object whose
 #                                       configuration profile cannot be read.
+#                                       Any argument naming a document key, S3
+#                                       URI, test run or job that does not
+#                                       exist, on an op that checks the scope
+#                                       of what it names.
 #   known_gap:     GAP-NN — enforcement intentionally weaker than ideal or a
 #                  tracked deficiency. Mismatches become WARN, not FAIL. Every
 #                  id must exist in the known_gaps register at the bottom;
