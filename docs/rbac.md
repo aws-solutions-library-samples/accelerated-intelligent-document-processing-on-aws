@@ -1387,7 +1387,10 @@ checked when a profile is edited and saved from the web UI (an edit, Save as
 Profile, Save as Default), for an Admin as for an Author: a save that sets or changes
 one of them to a function without the prefix is refused as a `ValidationError`
 naming the setting, instead of being stored and failing on the first document. A
-value already stored is not re-checked by a save that leaves it unchanged. A revision
+value already stored in the profile is not re-checked by a save that leaves it
+unchanged. Save as Default compares the profile with the stored `default`, so a
+non-prefixed value the profile already holds is refused there until it is corrected,
+which keeps it from spreading to every profile that inherits `default`. A revision
 restore and Reset to default are not checked, because they are the ways back from a
 bad profile; for those, and for a CLI or SDK upload, the call itself still refuses
 such a name when a document is processed.

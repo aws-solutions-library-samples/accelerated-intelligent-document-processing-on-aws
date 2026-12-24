@@ -153,6 +153,22 @@ class TestFunctionNamesAreCheckedOnSave:
         assert result["success"] is True
         assert _stored(stack).notes == "unrelated"
 
+    def test_save_as_default_refuses_a_stored_name_it_would_spread(self, stack):
+        """Save as Default compares with the stored default, so the value is new there."""
+        stored = IDPConfig()
+        stored.summarization.model_lambda_hook_arn = BAD
+        stack.save_configuration(CONFIG_TYPE_CONFIG, stored, version=PROFILE)
+
+        # The editor sends the profile's whole configuration to become the default.
+        promoted = stored.model_dump(mode="json")
+        promoted["saveAsDefault"] = True
+        result = _save(promoted, "Admin")
+
+        assert result["success"] is False
+        assert "summarization.model_lambda_hook_arn" in result["error"]["message"]
+        default = stack.get_configuration(CONFIG_TYPE_CONFIG, "default")
+        assert default.summarization.model_lambda_hook_arn != BAD
+
     def test_a_restore_of_a_revision_holding_another_function_is_allowed(self, stack):
         """A restore is a way out of a bad profile, so it is not held to the rule."""
         stored = IDPConfig()
