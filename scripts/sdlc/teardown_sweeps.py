@@ -192,6 +192,42 @@ def _crawler_state(glue: Any, name: str) -> Optional[str]:
     return str(crawler.get("State") or "READY")
 
 
+#: GetCrawler answers worth reading again within the wait: throttles and service
+#: faults. Any other answer with a code (``AccessDeniedException``, say) will not
+#: change by waiting, so it is reported at once and the delete goes ahead (#2981).
+_TRANSIENT_READ_CODES = (
+    "ThrottlingException",
+    "Throttling",
+    "TooManyRequestsException",
+    "InternalServiceException",
+    "InternalFailure",
+    "ServiceUnavailable",
+    "ServiceUnavailableException",
+    "OperationTimeoutException",
+    "RequestTimeout",
+    "RequestTimeoutException",
+)
+#: How an error that carries its code only in its message reads as permanent.
+_PERMANENT_READ_HINTS = (
+    "AccessDenied",
+    "UnauthorizedOperation",
+    "InvalidInputException",
+    "ValidationException",
+)
+
+
+def _read_is_transient(exc: BaseException) -> bool:
+    """Whether a failed GetCrawler is worth reading again: a throttle or service
+    fault, or an error with no code (a connection error, a timeout)."""
+    code = _error_code(exc)
+    if code:
+        return code in _TRANSIENT_READ_CODES
+    text = str(exc)
+    if any(c in text for c in _TRANSIENT_READ_CODES):
+        return True
+    return not any(h in text for h in _PERMANENT_READ_HINTS)
+
+
 def _is_tolerated_stop_error(exc: BaseException) -> bool:
     code = _error_code(exc)
     if code:
@@ -241,7 +277,10 @@ def stop_crawlers(
     for name in sorted(set(crawlers)):
         try:
             state = _crawler_state(glue, name)
-        except Exception:  # noqa: BLE001 - read again during the wait
+        except Exception as e:  # noqa: BLE001 - read again, or reported
+            if not _read_is_transient(e):
+                findings.append(f"Glue crawler {name} not stopped: {e}")
+                continue
             unread.add(name)
             waiting.append(name)
             continue

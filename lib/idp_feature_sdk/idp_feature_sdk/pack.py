@@ -1096,7 +1096,12 @@ def public_read_sid(prefix: str) -> str:
 
 
 def grant_public_read_on_prefix(
-    s3: Any, bucket: str, prefix: str, *, console: Optional[Console] = None
+    s3: Any,
+    bucket: str,
+    prefix: str,
+    *,
+    console: Optional[Console] = None,
+    already_uploaded: bool = False,
 ) -> None:
     """Grant anonymous ``s3:GetObject`` on ``s3://bucket/<prefix>/*`` and nothing
     wider, through the bucket policy (#2980).
@@ -1113,6 +1118,11 @@ def grant_public_read_on_prefix(
     give effect to any other public statement the bucket's policy holds. The
     statement is identified by :func:`public_read_sid`, so a re-publish replaces
     only its own and every other statement is kept as it is.
+
+    ``already_uploaded`` is for a caller that grants after writing (the host
+    accelerator, which ``idp-cli publish`` uploads first): the refusal then says
+    the artifacts are in the bucket but not public, rather than that nothing was
+    uploaded.
 
     Raises ``ValueError`` for an empty or wildcard prefix and ``RuntimeError``
     when the grant cannot be made.
@@ -1137,6 +1147,12 @@ def grant_public_read_on_prefix(
             ) from exc
         pab = {}
     blocking = [k for k in ("BlockPublicPolicy", "RestrictPublicBuckets") if pab.get(k)]
+    outcome = (
+        f"The artifacts under {clean}/ are uploaded but not public; grant read "
+        "and publish again, or delete them."
+        if already_uploaded
+        else "Nothing was uploaded."
+    )
     if blocking:
         raise RuntimeError(
             f"--public cannot make s3://{bucket}/{clean}/ readable: the bucket has "
@@ -1146,7 +1162,7 @@ def grant_public_read_on_prefix(
             f"{' and '.join(blocking)} off on {bucket} yourself (the grant this "
             f"publish adds covers only {clean}/*), publish to a new "
             "--bucket-basename (created ready for --public), or publish without "
-            "--public. Nothing was uploaded."
+            f"--public. {outcome}"
         )
     statement = {
         "Sid": public_read_sid(clean),
@@ -1177,7 +1193,7 @@ def grant_public_read_on_prefix(
     except Exception as exc:
         raise RuntimeError(
             f"Could not grant public read on s3://{bucket}/{clean}/ through the "
-            f"bucket policy: {exc}. Nothing was uploaded."
+            f"bucket policy: {exc}. {outcome}"
         ) from exc
     cons.log(
         f"[green]✓[/green] public read granted on s3://{bucket}/{clean}/* "
@@ -1366,7 +1382,11 @@ def publish_host_accelerator(
         if owner:
             bind_expected_bucket_owner(s3, artifacts_bucket, owner)
         grant_public_read_on_prefix(
-            s3, artifacts_bucket, artifacts_prefix, console=cons
+            s3,
+            artifacts_bucket,
+            artifacts_prefix,
+            console=cons,
+            already_uploaded=True,
         )
         anon = anonymous_s3_client
         if anon is None:

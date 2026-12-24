@@ -340,3 +340,40 @@ def test_a_public_host_publish_that_is_not_readable_fails(
                 s3_client=s3,
                 anonymous_s3_client=_Denied(),
             )
+
+
+def test_a_refused_host_grant_says_the_artifacts_are_already_uploaded(
+    tmp_path, aws_credentials, monkeypatch
+):
+    """`idp-cli publish` has written the host accelerator before the grant, so a
+    refusal must not claim that nothing was uploaded."""
+    from idp_feature_sdk.pack import publish_host_accelerator
+
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run", lambda cmd, cwd=None, check=None: None
+    )
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(Bucket=BUCKET)
+        s3.put_public_access_block(
+            Bucket=BUCKET,
+            PublicAccessBlockConfiguration={
+                "BlockPublicAcls": True,
+                "IgnorePublicAcls": True,
+                "BlockPublicPolicy": True,
+                "RestrictPublicBuckets": True,
+            },
+        )
+        with pytest.raises(RuntimeError) as caught:
+            publish_host_accelerator(
+                source_dir=tmp_path,
+                artifacts_bucket=BUCKET,
+                artifacts_prefix="host",
+                region=REGION,
+                make_public=True,
+                s3_client=s3,
+                anonymous_s3_client=_AnonOK(),
+            )
+    assert "uploaded but not public" in str(caught.value)
+    assert "Nothing was uploaded" not in str(caught.value)

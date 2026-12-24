@@ -992,9 +992,11 @@ def cleanup_stale_textract_insights():
     `<stack>-test-textract-insights` and each class's blueprint
     `<stack>-<class>-<hash>`, the stack's Textract Insights OCR project is
     `<stack>-ocr`, and a CI stack is named `idp-MMDD-HHMMSS[-suffix]`, so each of
-    those opens with its run's prefix. Neither a stack delete nor
-    `idp-cli delete --force-delete-all` removes them (#2809), and the blueprints
-    count against an account quota that, once full, refuses every new blueprint.
+    those opens with its run's prefix. A CloudFormation stack delete removes none
+    of them (#2809); `idp-cli delete --wait` removes the projects the stack's
+    configuration table records and their blueprints (#2978), but only when that
+    delete is waited for and succeeds, and the blueprints count against an account
+    quota that, once full, refuses every new blueprint.
 
     Listings first, stacks second, for the BDA sweep's reason: a project or
     blueprint is created by a stack that already exists, so a stack listing taken
@@ -1110,8 +1112,9 @@ def delete_textract_insights_project(stack_name, config_version):
 
     `idp-cli config-sync-blueprints` names the project
     `<stack>-<config_version>` and pins one version of each class's blueprint in
-    it, and nothing the stack or `idp-cli delete` does removes either (#2809). So
-    Step 18 calls this from its own teardown: the project first, since it holds a
+    it. A CloudFormation stack delete removes neither (#2809), and
+    `idp-cli delete --wait` does so only when that delete is waited for and
+    succeeds (#2978), so Step 18 calls this from its own teardown: the project first, since it holds a
     version of each blueprint, then every blueprint it pinned. Best effort and
     never raises; what it misses is the Step 0 sweep's on a later run. Returns the
     number of blueprints deleted, or None when there was no such project or the

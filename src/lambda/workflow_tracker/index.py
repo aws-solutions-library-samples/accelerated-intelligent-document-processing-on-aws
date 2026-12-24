@@ -70,8 +70,9 @@ else:
 
 # The function's timeout is 30 s, and botocore's default read timeout is 60 s, so
 # one hung call could outlast the invocation before the counter decrement and the
-# status event run. Every client here gets explicit timeouts well inside it; the
-# retry settings are left at their defaults (#2979).
+# status event run. Every client here gets explicit per-attempt timeouts; the
+# retry settings are left at their defaults, so one call can still take a few
+# attempts' worth, and only the reporting call is held to one attempt (#2979).
 _CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
 dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.

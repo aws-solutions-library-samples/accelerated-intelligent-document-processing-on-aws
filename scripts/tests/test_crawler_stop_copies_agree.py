@@ -87,3 +87,42 @@ def test_both_copies_retry_a_crawler_whose_first_read_fails():
     )
     assert "stop" in sdk_glue.calls
     assert sdk_glue.calls == harness_glue.calls
+
+
+class _FirstReadDenied:
+    """Every GetCrawler is refused for lack of permission."""
+
+    def __init__(self):
+        self.calls = []
+
+    def get_crawler(self, Name):  # noqa: N803 - boto3 shape
+        self.calls.append("get")
+        err = Exception("AccessDeniedException")
+        err.response = {"Error": {"Code": "AccessDeniedException"}}  # type: ignore[attr-defined]
+        raise err
+
+    def stop_crawler(self, Name):  # noqa: N803 - boto3 shape
+        self.calls.append("stop")
+
+
+def test_both_copies_report_a_permanent_first_read_failure_at_once():
+    """Only a throttle or service fault is worth waiting on; a permission
+    refusal is reported at once, with no wait, in both copies (#2981)."""
+    sdk = _load("lib/idp_sdk/idp_sdk/_core/glue_crawlers.py", "_sdk_glue_crawlers")
+    harness = _load("scripts/sdlc/teardown_sweeps.py", "_harness_teardown_sweeps")
+    assert set(sdk._TRANSIENT_READ_CODES) == set(harness._TRANSIENT_READ_CODES)
+    assert set(sdk._PERMANENT_READ_HINTS) == set(harness._PERMANENT_READ_HINTS)
+    slept = []
+    sdk_glue, harness_glue = _FirstReadDenied(), _FirstReadDenied()
+    sdk_findings = sdk.stop_crawlers(sdk_glue, ["c"], sleep=slept.append)
+    harness_findings = harness.stop_crawlers(
+        harness_glue, ["c"], "S", log=lambda _m: None, sleep=slept.append
+    )
+    assert len(sdk_findings) == len(harness_findings) == 1
+    assert "AccessDeniedException" in sdk_findings[0]
+    assert sdk_glue.calls == harness_glue.calls == ["get"]
+    assert slept == []
+    # An error carrying its code only in its message reads the same way.
+    assert not sdk._read_is_transient(Exception("AccessDeniedException: no"))
+    assert sdk._read_is_transient(Exception("Read timeout on endpoint URL"))
+    assert harness._read_is_transient(Exception("ThrottlingException: slow down"))

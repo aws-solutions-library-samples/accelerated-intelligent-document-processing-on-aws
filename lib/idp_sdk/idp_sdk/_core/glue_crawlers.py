@@ -35,6 +35,29 @@ POLL_SECONDS = 15
 #: StopCrawler answers these when there is nothing left to stop.
 _NOTHING_TO_STOP = ("CrawlerNotRunningException", "CrawlerStoppingException")
 
+#: GetCrawler answers worth reading again within the wait: throttles and service
+#: faults. Any other answer with a code (``AccessDeniedException``, say) will not
+#: change by waiting, so it is reported at once and the delete goes ahead (#2981).
+_TRANSIENT_READ_CODES = (
+    "ThrottlingException",
+    "Throttling",
+    "TooManyRequestsException",
+    "InternalServiceException",
+    "InternalFailure",
+    "ServiceUnavailable",
+    "ServiceUnavailableException",
+    "OperationTimeoutException",
+    "RequestTimeout",
+    "RequestTimeoutException",
+)
+#: How an error that carries its code only in its message reads as permanent.
+_PERMANENT_READ_HINTS = (
+    "AccessDenied",
+    "UnauthorizedOperation",
+    "InvalidInputException",
+    "ValidationException",
+)
+
 
 def _error_code(exc: BaseException) -> str:
     response = getattr(exc, "response", None) or {}
@@ -48,6 +71,18 @@ def _is_code(exc: BaseException, codes: tuple) -> bool:
     if code:
         return code in codes
     return any(c in str(exc) for c in codes)
+
+
+def _read_is_transient(exc: BaseException) -> bool:
+    """Whether a failed GetCrawler is worth reading again: a throttle or service
+    fault, or an error with no code (a connection error, a timeout)."""
+    code = _error_code(exc)
+    if code:
+        return code in _TRANSIENT_READ_CODES
+    text = str(exc)
+    if any(c in text for c in _TRANSIENT_READ_CODES):
+        return True
+    return not any(h in text for h in _PERMANENT_READ_HINTS)
 
 
 def stack_crawlers(
@@ -135,7 +170,10 @@ def stop_crawlers(
     for name in crawlers:
         try:
             state = _state(glue, name)
-        except Exception:  # noqa: BLE001 - read again during the wait
+        except Exception as exc:  # noqa: BLE001 - read again, or reported
+            if not _read_is_transient(exc):
+                findings.append(f"Glue crawler {name} not stopped: {exc}")
+                continue
             unread.add(name)
             waiting.append(name)
             continue

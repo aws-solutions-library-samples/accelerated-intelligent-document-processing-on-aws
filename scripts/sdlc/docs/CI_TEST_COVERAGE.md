@@ -3209,9 +3209,12 @@ it.
   skipping it.
 
 - **Cleans up** in a `finally`: the sync's project (`<stack>-test-textract-insights`)
-  and then every blueprint it pinned, versions first, because neither a stack
-  delete nor `idp-cli delete` removes them and each run's six blueprints count
-  against the account's blueprint quota. A run that dies before this point leaves
+  and then every blueprint it pinned, versions first, because a CloudFormation
+  stack delete removes neither and each run's six blueprints count against the
+  account's blueprint quota. `idp-cli delete --wait` removes what the stack's
+  configuration table records (#2978), but the step does not rely on how the
+  stack is later deleted: a delete made any other way, or one that fails or is
+  not waited for, leaves them. A run that dies before this point leaves
   them to the Step 0 Textract Insights reaper.
 
 **Implementation**: `test_step18_textract_insights_blueprint_mode` in
