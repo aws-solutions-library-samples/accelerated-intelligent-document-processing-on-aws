@@ -269,7 +269,9 @@ document applies, `document_scope.is_test_run_document_key`: a `test_set_id`, a
 run with a `testrun#<id>` record. The markers come from the document itself
 (`has_test_studio_marker`, no read) and are checked first; the folder is checked
 only when the answer would otherwise be `"queues"`, so a document whose review is
-off, or a key with no folder, costs no read. The run record is read once per folder
+off, or a key with no folder, costs no read. A run's document whose item is
+`FINALIZING` (placed before routing read the folder) stays `"queues"`, so its
+finalize run completes. The run record is read once per folder
 per process (a "no" is read again after `RUN_RECORD_NEGATIVE_TTL_SECONDS`), from
 `TRACKING_TABLE`, and a failed read raises rather than being taken for either
 answer. Test runs are

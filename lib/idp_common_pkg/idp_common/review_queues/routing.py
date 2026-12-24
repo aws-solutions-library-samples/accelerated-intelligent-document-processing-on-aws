@@ -257,11 +257,13 @@ def review_mode(
         return "legacy"
     default = default_queue(store)
     hitl = review_routing_enabled(config)
-    if (hitl and default is not None and default.enabled) or (
-        document is not None and _finalizing(store, document)
-    ):
-        if document is not None and is_test_studio_document(document):
-            return "legacy"
+    if hitl and default is not None and default.enabled:
+        if document is None or not is_test_studio_document(document):
+            return "queues"
+        # An item placed under a run's folder before routing read the folder is
+        # still finished in queue mode, so its finalize run completes.
+        return "queues" if _finalizing(store, document) else "legacy"
+    if document is not None and _finalizing(store, document):
         return "queues"
     logger.debug(
         "event=review_mode_legacy reason=%s",

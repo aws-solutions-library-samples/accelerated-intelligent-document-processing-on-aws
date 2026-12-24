@@ -73,6 +73,7 @@ class TestRoutingRecognisesARunsFolder:
         use_tracking_table(monkeypatch, RunTable({RUN}))
         _queues_on(monkeypatch)
         store = MagicMock()
+        store.get_item.return_value = None  # no item: a fresh run, not a finalize
         document = _document(f"{RUN}/w2.pdf")
 
         assert routing.review_mode(CONFIG, store, document) == "legacy"
@@ -81,7 +82,19 @@ class TestRoutingRecognisesARunsFolder:
         )
 
         assert decision.mode == "legacy" and not decision.hold
-        assert store.get_item.call_count == 0
+        # The only store call is the finalize check; nothing is written.
+        assert {c[0] for c in store.method_calls} == {"get_item"}
+
+    @pytest.mark.parametrize("queues_on", [True, False], ids=["queues", "hitl_off"])
+    def test_a_finalizing_item_under_a_runs_folder_stays_in_queue_mode(
+        self, monkeypatch, queues_on
+    ):
+        """An item placed before routing read the folder is still finished."""
+        use_tracking_table(monkeypatch, RunTable({RUN}))
+        _queues_on(monkeypatch, hitl=queues_on)
+        monkeypatch.setattr(routing, "_finalizing", lambda store, document: True)
+        document = _document(f"{RUN}/w2.pdf")
+        assert routing.review_mode(CONFIG, MagicMock(), document) == "queues"
 
     def test_a_production_document_still_reads_queues(self, monkeypatch):
         runs = use_tracking_table(monkeypatch, RunTable({RUN}))
