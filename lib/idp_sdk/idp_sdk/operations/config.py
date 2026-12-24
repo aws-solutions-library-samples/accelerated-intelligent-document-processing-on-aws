@@ -798,7 +798,11 @@ class ConfigOperation:
             config_file: Path to configuration file
             config_version: Configuration profile to upload to (e.g., "default", "v1", "v2").
                 Use "default" to update the base default configuration.
-                If the version doesn't exist, it will be created.
+                If the profile doesn't exist it is created, from the `default`
+                profile with the file applied over it. Only a read that
+                succeeds and finds nothing counts as "doesn't exist": any other
+                read failure refuses the upload with `success=False` and writes
+                nothing (#2930).
             config_profile: Configuration profile (the current name for
                 config_version; either may be given, not both with different values).
             stack_name: Optional stack name override

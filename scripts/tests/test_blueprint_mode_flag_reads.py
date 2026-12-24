@@ -29,10 +29,10 @@ holds a bool there.
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 
 import pytest
+from repo_files import tracked_paths
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -43,18 +43,15 @@ SHIPPED_TREES = ("lib", "src", "nested", "patterns", "feature-platform")
 
 
 def _shipped_python_files() -> list[Path]:
-    out = subprocess.run(
-        ["git", "ls-files", "--", *(f"{t}/*.py" for t in SHIPPED_TREES)],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
-    return [
-        REPO / p
-        for p in out
-        if "/tests/" not in f"/{p}" and not Path(p).name.startswith("test_")
-    ]
+    out = []
+    for path in tracked_paths(REPO, "*.py"):
+        rel = path.relative_to(REPO).as_posix()
+        if rel.split("/", 1)[0] not in SHIPPED_TREES:
+            continue
+        if "/tests/" in f"/{rel}" or path.name.startswith("test_"):
+            continue
+        out.append(path)
+    return out
 
 
 def _is_flag_constant(node: ast.AST) -> bool:
@@ -137,7 +134,7 @@ def test_the_scanner_passes_the_tolerant_reads(snippet):
 
 def test_no_shipped_code_reads_the_mode_flag_by_truthiness():
     files = _shipped_python_files()
-    assert files, "git ls-files found no shipped Python files"
+    assert files, "found no shipped Python files"
     findings = []
     for path in files:
         source = path.read_text(encoding="utf-8")
