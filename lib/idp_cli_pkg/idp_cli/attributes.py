@@ -197,7 +197,8 @@ def backfill_index(
         return
     verb = "would write" if dry_run else "wrote"
     err_console.print(
-        f"{result.documents} document(s) examined; {verb} {result.written} lookup "
-        f"item(s), {'would delete' if dry_run else 'deleted'} {result.deleted}; "
-        f"{result.skipped_values} value(s) too large to index."
+        f"{escape(str(result.documents))} document(s) examined; {verb} "
+        f"{escape(str(result.written))} lookup item(s), "
+        f"{'would delete' if dry_run else 'deleted'} {escape(str(result.deleted))}; "
+        f"{escape(str(result.skipped_values))} value(s) too large to index."
     )

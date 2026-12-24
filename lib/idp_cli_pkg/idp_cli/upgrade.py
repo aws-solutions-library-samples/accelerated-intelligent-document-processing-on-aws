@@ -478,7 +478,8 @@ def restore_shims(stack_name: str, yes: bool, region: Optional[str]):
     failed = [r for r in restored if r.get("status") != "Successful"]
     for record in restored:
         console.print(
-            f"  {escape(record['name'])}: handler {escape(record['handler'])} ({record.get('status')})"
+            f"  {escape(record['name'])}: handler {escape(record['handler'])} "
+            f"({escape(str(record.get('status')))})"
         )
     if failed:
         console.print(f"[red]✗ {len(failed)} restores did not complete.[/red]")

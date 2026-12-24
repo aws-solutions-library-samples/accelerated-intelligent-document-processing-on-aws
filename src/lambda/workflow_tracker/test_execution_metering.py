@@ -146,6 +146,8 @@ def env(monkeypatch):
             return {"Payload": io.BytesIO(json.dumps(response).encode())}
 
         tracker.lambda_client = MagicMock()
+        # The synchronous reporting call has its own client (#2979).
+        tracker._reporting_lambda_client = lambda _timeout: tracker.lambda_client
         tracker.lambda_client.invoke.side_effect = _invoke
         tracker.cloudwatch = MagicMock()
         monkeypatch.setattr(tracker, "notify_circuit_breaker_success", MagicMock())

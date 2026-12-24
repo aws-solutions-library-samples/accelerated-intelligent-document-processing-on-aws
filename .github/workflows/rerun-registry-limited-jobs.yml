@@ -4,27 +4,32 @@
 name: Rerun Registry-Limited Jobs
 
 # Reruns a "Developer Tests" run whose failed jobs were all refused by Amazon ECR
-# Public's anonymous data limit (#2939). ECR Public allows an unauthenticated
-# client 500 GB a month, counted per address; GitHub-hosted runners share
-# addresses with every other GitHub customer, and a pull from one whose address
-# has used it up fails with "Data limit exceeded" whatever the change. Retrying
-# on the same runner cannot help, and a rerun, on a new runner, passes. The
-# "Image Build Smoke" job is the one still exposed: its arm64 Lambda base images
-# exist on ECR Public only, and a fork pull request has no credentials to pull
-# them authenticated. ("DMN Engine Build and Tests" no longer pulls an image.)
+# Public's anonymous pull limits (#2939, #3039). ECR Public allows an
+# unauthenticated client 500 GB a month, counted per address; GitHub-hosted runners
+# share addresses with every other GitHub customer, and a pull from one whose
+# address has used it up fails with "Data limit exceeded", or from a busy one with
+# "Rate exceeded", whatever the change. Retrying on the same runner cannot help,
+# and a rerun, on a new runner, passes. The "Image Build Smoke" job is the one
+# still exposed: its arm64 Lambda base images exist on ECR Public only, and a
+# fork pull request has no credentials to pull them authenticated. ("DMN Engine Build and Tests" no longer pulls an image.)
 #
 # What scripts/sdlc/rerun_registry_limited_jobs.py decides, and its bounds: it
 # reruns the failed jobs only when every failed job is one that pulls from ECR
-# Public (today only "Image Build Smoke") and its log carries that message, so a
-# run with a real failure is never rerun, and never from the third attempt
-# of a run, so one push gets at most two reruns. GitLab needs no counterpart:
-# its runners run in AWS, and ECR Public transfers to AWS compute are not metered.
+# Public (today only "Image Build Smoke") and its log carries one of those
+# messages as the refusal that ended it, so a run with a real failure is never
+# rerun, and never from the third attempt of a run, so one push gets at most two
+# reruns. A rate refusal counts only as BuildKit's final error, because BuildKit
+# retries a 429 and a build can survive one and fail later. It fires only when the
+# whole "Developer Tests" run completes, because a run still in progress cannot
+# be rerun, so the rerun starts some time after the smoke job failed. GitLab
+# needs no counterpart: its runners run in AWS, and ECR Public transfers to AWS
+# compute are not metered.
 #
 # TRUST. `workflow_run` runs in this repository's context, with a write token,
 # even for a run a fork pull request started. That is safe here because nothing
 # from the pull request is executed: `actions/checkout` checks out the default
 # branch, and the job logs, which a pull request can write into, are only
-# searched for a fixed string. `actions: write` is the narrowest permission that
+# searched for fixed strings. `actions: write` is the narrowest permission that
 # allows a rerun, and it also allows cancelling runs, deleting runs, logs,
 # artifacts and caches, and approving a fork's run. What limits this job to a
 # rerun is the job itself: it runs one script from the default branch, which
@@ -58,7 +63,7 @@ jobs:
           sparse-checkout: scripts/sdlc/rerun_registry_limited_jobs.py
           sparse-checkout-cone-mode: false
 
-      - name: Rerun the run if ECR Public's data limit is its only failure
+      - name: Rerun the run if an ECR Public pull limit is its only failure
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}

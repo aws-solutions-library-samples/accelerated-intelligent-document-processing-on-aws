@@ -19,6 +19,14 @@ records under) and expire whatever id the subscription minted.
 Env vars mirror subscribe_feature's, plus DEFAULT_BUYER_ACCOUNT_ID and the
 marketplace-entitlement endpoint for the account-resolution lookup. See
 subscribe_feature / check_feature_entitlement for docs.
+
+SIMULATOR_CONTROL_ENDPOINT (the host's FeaturePlatformSimulatorControlEndpoint)
+is the simulator's IAM-authorized control endpoint, a Lambda function URL. When
+it is set the expire call goes there, SigV4-signed for service ``lambda`` with
+this function's role (``simulator_auth``, a byte-identical copy of
+``idp_feature_sdk.simulator_auth``); the role holds lambda:InvokeFunctionUrl and
+lambda:InvokeFunction on that one function. When it is empty the call goes to
+SIMULATOR_ADMIN_ENDPOINT unsigned, as before.
 """
 
 import json
@@ -34,11 +42,15 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
+from simulator_auth import SimulatorAuthError, function_url_region, sign
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 
 _SIMULATOR_ADMIN_ENDPOINT = os.environ.get("SIMULATOR_ADMIN_ENDPOINT", "").rstrip("/")
+_SIMULATOR_CONTROL_ENDPOINT = (
+    os.environ.get("SIMULATOR_CONTROL_ENDPOINT", "").strip().rstrip("/")
+)
 _DEFAULT_CUSTOMER_IDENTIFIER = os.environ.get("DEFAULT_CUSTOMER_IDENTIFIER", "")
 _DEFAULT_BUYER_ACCOUNT_ID = os.environ.get("DEFAULT_BUYER_ACCOUNT_ID", "111122223333")
 _ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
@@ -174,7 +186,9 @@ def _resolve_customer_identifier(event: Dict[str, Any]) -> Optional[str]:
     return _DEFAULT_CUSTOMER_IDENTIFIER or None
 
 
-def _post_json(url: str, body: Dict[str, Any]) -> Dict[str, Any]:
+def _post_json(
+    url: str, body: Dict[str, Any], signing_region: Optional[str] = None
+) -> Dict[str, Any]:
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -182,11 +196,26 @@ def _post_json(url: str, body: Dict[str, Any]) -> Dict[str, Any]:
         method="POST",
         headers={"Content-Type": "application/json"},
     )
+    if signing_region:
+        try:
+            sign(req, signing_region)
+        except SimulatorAuthError as exc:
+            raise UnsubscribeError(str(exc)) from None
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 — admin API is trusted-env  # nosec B310 - SIMULATOR_ADMIN_ENDPOINT is a deployment-set env var, not user input
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500] if exc.fp else ""
+        if signing_region and exc.code == 403:
+            raise UnsubscribeError(
+                "The simulator control endpoint refused the signed request (403). "
+                "This function's role needs lambda:InvokeFunctionUrl and "
+                "lambda:InvokeFunction on the endpoint's function: check that "
+                "FeaturePlatformSimulatorControlFunctionArn names the function "
+                "behind the URL (with its alias qualifier when the URL is on an "
+                "alias), and, for a function in another account, that its "
+                "resource policy allows this role."
+            ) from exc
         raise UnsubscribeError(
             f"Simulator admin API returned {exc.code}: {detail}"
         ) from exc
@@ -201,21 +230,43 @@ def _post_json(url: str, body: Dict[str, Any]) -> Dict[str, Any]:
 def _expire_entitlement(
     customer_identifier: str, product_code: str, feature_id: str
 ) -> Dict[str, Any]:
-    """Call the simulator's admin endpoint to expire the entitlement."""
-    if not _SIMULATOR_ADMIN_ENDPOINT:
+    """Call the simulator's admin endpoint to expire the entitlement.
+
+    With SIMULATOR_CONTROL_ENDPOINT set the call goes to that endpoint, signed;
+    otherwise to SIMULATOR_ADMIN_ENDPOINT, unsigned.
+    """
+    signing_region: Optional[str] = None
+    if _SIMULATOR_CONTROL_ENDPOINT:
+        signing_region = function_url_region(_SIMULATOR_CONTROL_ENDPOINT)
+        if signing_region is None:
+            # The stack parameter's pattern admits only a function URL, so this
+            # is a hand-edited environment. Refuse rather than send the call
+            # unsigned to an endpoint that was named as needing a signature.
+            raise UnsubscribeError(
+                "SIMULATOR_CONTROL_ENDPOINT is not an https Lambda function URL."
+            )
+        base = _SIMULATOR_CONTROL_ENDPOINT
+    elif _SIMULATOR_ADMIN_ENDPOINT:
+        base = _SIMULATOR_ADMIN_ENDPOINT
+    else:
         raise UnsubscribeError(
             "SIMULATOR_ADMIN_ENDPOINT is not configured; unsubscribeFeature "
             "requires a running simulator (or a real Marketplace redirect in "
             "production)."
         )
-    url = f"{_SIMULATOR_ADMIN_ENDPOINT}/admin/entitlements/expire"
+    url = f"{base}/admin/entitlements/expire"
     body = {
         "customerIdentifier": customer_identifier,
         "productCode": product_code,
         "featureId": feature_id,
     }
-    logger.info("Simulator expire entitlement: POST %s body=%s", url, body)
-    return _post_json(url, body)
+    logger.info(
+        "Simulator expire entitlement: POST %s signed=%s body=%s",
+        url,
+        bool(signing_region),
+        body,
+    )
+    return _post_json(url, body, signing_region)
 
 
 def _iso(value: Any) -> Optional[str]:
