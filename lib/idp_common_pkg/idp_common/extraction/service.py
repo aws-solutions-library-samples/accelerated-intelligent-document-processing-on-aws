@@ -10192,7 +10192,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         A score given to the value the pass replaced says nothing about the new
         one, so it is set to None, which the missing-row and missing-field retry
-        reads as unscored work. Returns whether anything was cleared.
+        reads as unscored work. Returns whether the pass applied anything,
+        cleared or not: a corrected value with no assessment leaf still needs the
+        retry.
         """
         outcome = getattr(self, "_correction_outcome", None)
         if outcome is None or not getattr(outcome, "locations", None):
