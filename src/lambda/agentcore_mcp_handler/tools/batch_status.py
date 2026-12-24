@@ -15,6 +15,7 @@ from .base import (
     IDPTool,
     config_version_lookup,
     tool_error_text,
+    tracking_table_resource,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,17 +92,23 @@ class BatchStatusTool(IDPTool):
             }
             all_complete = status.all_complete
 
-            if caller is not None and caller.scope is not None:
-                # Count and list only the documents in the caller's scope. A batch
-                # with none in scope is answered exactly as one that does not
-                # exist, so the answer does not say whether it does.
-                allowed = set(
-                    mcp_access.document_keys_in_scope(
-                        caller,
-                        [doc.document_id for doc in documents],
-                        config_version_of=config_version_lookup(),
-                    )
+            withholds = mcp_access.withholds_test_run_documents(caller)
+            if caller.scope is not None or withholds:
+                # Count and list only the documents the caller may see: those in
+                # its scope, less a Test Studio run's documents for a caller with
+                # no Test Studio role. A batch with none visible is answered
+                # exactly as one that does not exist, so the answer does not say
+                # whether it does.
+                visible = mcp_access.document_keys_in_scope(
+                    caller,
+                    [doc.document_id for doc in documents],
+                    config_version_of=config_version_lookup(),
                 )
+                if visible and withholds:
+                    visible = mcp_access.document_keys_not_withheld(
+                        caller, visible, tracking_table=tracking_table_resource()
+                    )
+                allowed = set(visible)
                 documents = [d for d in documents if d.document_id in allowed]
                 if not documents:
                     from idp_sdk.exceptions import IDPResourceNotFoundError

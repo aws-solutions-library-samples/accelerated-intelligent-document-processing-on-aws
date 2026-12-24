@@ -330,6 +330,12 @@ Retrieve processing results and extracted metadata for documents. Two addressing
 
 Exactly one of `batch_id` or `document_id` must be provided; passing neither returns a `missing_identifier` error.
 
+Results are limited to the documents the caller may read, as `getDocument` limits
+them: a document outside the caller's configuration scope is refused or left out,
+and so, for a Viewer or Reviewer, is a document a Test Studio run submitted (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)). A batch holding
+none the caller may read is reported as not found.
+
 **Input Schema:**
 ```json
 {
@@ -526,6 +532,11 @@ the reviewer's email address in `submitted_by.user`, as it does on the REST API.
 ### status
 
 Query batch and document processing status.
+
+The counts and the document list cover only the documents the caller may read:
+those in the caller's configuration scope, less, for a Viewer or Reviewer, the
+documents a Test Studio run submitted. A batch holding none of them is reported
+as not found.
 
 **Input Schema:**
 ```json

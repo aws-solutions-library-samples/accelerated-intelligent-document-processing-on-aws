@@ -16,6 +16,7 @@ from .base import (
     config_version_lookup,
     document_id_from_ref,
     tool_error_text,
+    tracking_table_resource,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,8 @@ class GetResultsTool(IDPTool):
 
             client = IDPClient(stack_name=self.stack_name)
 
-            scoped = caller is not None and caller.scope is not None
+            scoped = caller.scope is not None
+            withholds = mcp_access.withholds_test_run_documents(caller)
 
             if document_id and not batch_id:
                 if scoped:
@@ -90,6 +92,14 @@ class GetResultsTool(IDPTool):
                         caller,
                         [document_id_from_ref(document_id)],
                         config_version_of=config_version_lookup(),
+                    )
+                if withholds:
+                    # A Test Studio run's document, refused as getDocument refuses
+                    # it to a caller with no Test Studio role.
+                    mcp_access.require_document_keys_not_withheld(
+                        caller,
+                        [document_id_from_ref(document_id)],
+                        tracking_table=tracking_table_resource(),
                     )
                 logger.info(
                     f"Retrieving results for document: {document_id}, "
@@ -121,7 +131,7 @@ class GetResultsTool(IDPTool):
                 f"section: {section_id}, limit: {limit}"
             )
 
-            if scoped:
+            if scoped or withholds:
                 return self._scoped_batch_results(
                     client, caller, batch_id, section_id, limit, next_token
                 )
@@ -169,12 +179,13 @@ class GetResultsTool(IDPTool):
     def _scoped_batch_results(
         self, client, caller, batch_id, section_id, limit, next_token
     ) -> Dict[str, Any]:
-        """Batch results over the documents in ``caller``'s scope only.
+        """Batch results over the documents ``caller`` may see only.
 
-        Pagination, counts and the page size all run over the in-scope documents,
-        so neither ``total_in_batch`` nor a short page says how many documents of
-        the batch the caller cannot see. A batch with none in scope is reported as
-        not found, as a batch that does not exist is.
+        Those are the documents in the caller's scope, less a Test Studio run's
+        documents for a caller with no Test Studio role. Pagination, counts and the
+        page size all run over them, so neither ``total_in_batch`` nor a short page
+        says how many documents of the batch the caller cannot see. A batch with
+        none visible is reported as not found, as a batch that does not exist is.
         """
         import base64
 
@@ -185,6 +196,10 @@ class GetResultsTool(IDPTool):
             client.batch.get_document_ids(batch_id=batch_id),
             config_version_of=config_version_lookup(),
         )
+        if keys and mcp_access.withholds_test_run_documents(caller):
+            keys = mcp_access.document_keys_not_withheld(
+                caller, keys, tracking_table=tracking_table_resource()
+            )
         if not keys:
             raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))
         offset = 0

@@ -153,7 +153,9 @@ none: the server decides where the run starts, and
   `_editHistory`, writes the baseline at the same key when it changed, records the
   edit in the document's history, and returns the saved text and its hash for the
   next save. A reviewer-only caller saves the prediction with `saveSectionReviewEdits`
-  and no baseline.
+  and no baseline. A Test Studio run's document (`isTestRunDocument`) offers no
+  baseline editing, because its baseline is the test set's ground truth and the
+  server refuses a save that carries one.
 - **Reload.** A Production item is read again every 60 seconds
   (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
   saved as the reviewer types.

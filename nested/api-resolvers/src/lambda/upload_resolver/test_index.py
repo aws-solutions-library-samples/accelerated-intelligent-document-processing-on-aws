@@ -1662,7 +1662,7 @@ class TestATestRunDocumentsBaselineIsNotWritable:
                 )
             )
 
-        assert str(excinfo.value) == index._TEST_RUN_BASELINE_REFUSAL
+        assert str(excinfo.value) == index.TEST_RUN_BASELINE_REFUSAL
         assert minted == []
 
     @pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
@@ -1691,7 +1691,7 @@ class TestATestRunDocumentsBaselineIsNotWritable:
                 )
             )
 
-        assert str(excinfo.value) == index._TEST_RUN_BASELINE_REFUSAL
+        assert str(excinfo.value) == index.TEST_RUN_BASELINE_REFUSAL
         assert minted == []
 
     def test_a_folder_that_is_not_a_run_is_still_accepted(self, artifacts):

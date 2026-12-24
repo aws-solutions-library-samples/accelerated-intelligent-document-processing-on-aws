@@ -252,7 +252,7 @@ def _claim_session_or_403(session_id: str, claims: dict) -> None:
         raise refusal
 
 
-def _check_chat_model_or_400(model_id: str, object_key: str) -> None:
+def _check_chat_model_or_400(model_id: str, object_key: str, groups: list[str]) -> None:
     """Refuse a document chat turn on a model the chat panel does not offer.
 
     Raised in the route, before the stream is committed, so the refusal is a real
@@ -264,6 +264,7 @@ def _check_chat_model_or_400(model_id: str, object_key: str) -> None:
             model_id,
             object_key,
             tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+            caller_groups=groups,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -405,7 +406,9 @@ async def chat_document(
     identity = _caller_identity(claims)
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
-    _check_chat_model_or_400(body.modelId, body.s3Uri)
+    _check_chat_model_or_400(
+        body.modelId, body.s3Uri, identity["claims"]["cognito:groups"]
+    )
 
     q: "queue.Queue" = queue.Queue()
 

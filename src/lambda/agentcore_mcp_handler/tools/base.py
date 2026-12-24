@@ -81,6 +81,15 @@ class IDPTool(ABC):
         pass
 
 
+def tracking_table_resource() -> Any:
+    """The stack's tracking table, for the document checks the tools share."""
+    import boto3
+
+    return boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION")).Table(
+        os.environ["TRACKING_TABLE_NAME"]
+    )
+
+
 def config_version_lookup(
     tracking_table: Optional[Any] = None,
 ) -> Callable[[str], Any]:
@@ -91,11 +100,7 @@ def config_version_lookup(
     from idp_common.document_scope import tracked_config_version
 
     if tracking_table is None:
-        import boto3
-
-        tracking_table = boto3.resource(
-            "dynamodb", region_name=os.environ.get("AWS_REGION")
-        ).Table(os.environ["TRACKING_TABLE_NAME"])
+        tracking_table = tracking_table_resource()
     memo: Dict[str, Any] = {}
 
     def lookup(key: str) -> Any:

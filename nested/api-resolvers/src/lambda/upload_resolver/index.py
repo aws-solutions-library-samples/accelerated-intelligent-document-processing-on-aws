@@ -44,6 +44,7 @@ from idp_common.document_scope import (
     CONFIG_VERSION_ATTRIBUTES,
     DOCUMENT_PK_PREFIX,
     DOCUMENT_SK,
+    TEST_RUN_BASELINE_REFUSAL,
     config_version_of_item,
     is_absent,
     tracked_config_version,
@@ -177,12 +178,6 @@ _OWNER_ROW_ATTRIBUTES = (
     "HITLStatus",
 )
 
-# The same refusal, word for word, that copyToBaseline gives for such a document.
-_TEST_RUN_BASELINE_REFUSAL = (
-    "A Test Studio run's document cannot be used as an evaluation "
-    "baseline; edit the test set's ground truth instead"
-)
-
 
 def _owner_row(candidate):
     """The tracking row of ``candidate``, projected, or None when it has none."""
@@ -284,7 +279,8 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
             "Rejecting an Evaluation Baseline upload: the owning document is a "
             "Test Studio run's"
         )
-        raise ValueError(_TEST_RUN_BASELINE_REFUSAL)
+        # The same refusal, word for word, that copyToBaseline gives.
+        raise ValueError(TEST_RUN_BASELINE_REFUSAL)
 
 
 _PLACEMENT_REFUSAL = "Unauthorized: that location is reserved and cannot be written to."

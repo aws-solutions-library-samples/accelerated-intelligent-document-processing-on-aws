@@ -269,6 +269,35 @@ def lookup(monkeypatch):
         module = importlib.import_module(f"tools.{name}")
         monkeypatch.setattr(module, "config_version_lookup", factory)
     monkeypatch.setattr(base, "config_version_lookup", factory)
+    for name in ("batch_status", "batch_results"):
+        module = importlib.import_module(f"tools.{name}")
+        monkeypatch.setattr(module, "tracking_table_resource", lambda: TRACKING)
+    TRACKING.run_documents.clear()
+    TRACKING.reads.clear()
+
+
+class FakeTracking:
+    """The tracking table's document rows and ``testrun#`` records, as the Test
+    Studio rule reads them: a key in ``run_documents`` is a row carrying
+    ``TestSetId``, every other key a row with no Test Studio marker, and no test
+    run has a record."""
+
+    def __init__(self):
+        self.run_documents = set()
+        self.reads = []
+
+    def get_item(self, Key, **_kwargs):
+        self.reads.append(Key["PK"])
+        pk = Key["PK"]
+        if pk.startswith("testrun#"):
+            return {}
+        item = {"PK": pk}
+        if pk[len("doc#") :] in self.run_documents:
+            item["TestSetId"] = "ts-1"
+        return {"Item": item}
+
+
+TRACKING = FakeTracking()
 
 
 SCOPED = caller(scope=["acme-*"])
@@ -331,6 +360,90 @@ def test_get_results_batch_with_nothing_in_scope_reads_as_missing(sdk, lookup):
     hidden = tool.execute(batch_id="x", caller=OTHER)
     missing = tool.execute(batch_id="missing", caller=OTHER)
     assert hidden["message"].replace("x", "missing") == missing["message"]
+
+
+# --- Test Studio run documents ---------------------------------------------------
+#
+# A Viewer or Reviewer is withheld a Test Studio run's documents, as getDocument
+# withholds them; an Admin or Author is not. Here b.pdf is a run's document.
+
+WITHHELD = [caller(roles=("Viewer",)), caller(roles=("Reviewer",))]
+SEES_RUNS = [caller(roles=("Admin",)), caller(roles=("Author",))]
+
+
+@pytest.mark.parametrize("who", WITHHELD + [caller(roles=("Viewer",), scope=["*"])])
+def test_get_results_refuses_a_test_run_document_to_a_role_without_test_studio(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="s3://out/b.pdf/", caller=who)
+    assert out["success"] is False and out["message"].startswith("Unauthorized")
+    assert ("get_document_results", "b.pdf") not in sdk.calls
+
+
+@pytest.mark.parametrize("who", SEES_RUNS)
+def test_get_results_serves_a_test_run_document_to_a_role_with_test_studio(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="b.pdf", caller=who)
+    assert out["success"] is True and out["documents"][0]["document_id"] == "b.pdf"
+    assert TRACKING.reads == []
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_get_results_batch_leaves_out_test_run_documents(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(batch_id="x", caller=who)
+    assert out["total_in_batch"] == 2
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert ("get_document_results", "b.pdf") not in sdk.calls
+    assert not [c for c in sdk.calls if c[0] == "get_results"]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_get_results_batch_of_only_test_run_documents_reads_as_missing(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.update({"a.pdf", "b.pdf", "g.pdf"})
+    tool = tool_module("batch_results").GetResultsTool()
+    hidden = tool.execute(batch_id="x", caller=who)
+    missing = tool.execute(batch_id="missing", caller=who)
+    assert hidden["success"] is False
+    assert hidden["message"].replace("x", "missing") == missing["message"]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_leaves_out_test_run_documents(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=who)
+    assert out["status"]["total"] == 2
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_of_only_test_run_documents_reads_as_missing(sdk, lookup, who):
+    TRACKING.run_documents.update({"a.pdf", "b.pdf", "g.pdf"})
+    tool = tool_module("batch_status").BatchStatusTool()
+    hidden = tool.execute(batch_id="x", caller=who)
+    missing = tool.execute(batch_id="missing", caller=who)
+    assert hidden == {
+        **missing,
+        "batch_id": "x",
+        "error": missing["error"].replace("missing", "x"),
+    }
+
+
+@pytest.mark.parametrize("who", SEES_RUNS)
+def test_status_counts_test_run_documents_for_a_role_with_test_studio(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    assert tool.execute(batch_id="x", caller=who)["status"]["total"] == 3
+    assert TRACKING.reads == []
 
 
 # --- the reprocess tool ----------------------------------------------------------

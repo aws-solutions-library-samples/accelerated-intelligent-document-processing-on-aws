@@ -1242,6 +1242,20 @@ def save_document_section_edits(event):
         )
         raise _refusal(_QUEUE_MANAGED_MESSAGE)
     _assert_caller_may_process(event, object_key, document, edit_only=True)
+    if args.get("baselineData") is not None:
+        # A Test Studio run's baseline is its test set's ground truth, edited in
+        # Test Studio; copyToBaseline refuses such a document for every role, with
+        # this text, and so does this save when it carries a baseline.
+        from idp_common import document_scope
+
+        if document_scope.is_test_run_document_key(
+            object_key, tracking_table=_tracking_table_resource
+        ):
+            logger.warning(
+                "Rejecting saveDocumentSectionEdits with a baseline: the document "
+                "is a Test Studio run's"
+            )
+            raise _refusal(document_scope.TEST_RUN_BASELINE_REFUSAL)
     status = str(getattr(document.status, "value", document.status) or "").upper()
     if status not in _EDITABLE_STATUSES:
         logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")
