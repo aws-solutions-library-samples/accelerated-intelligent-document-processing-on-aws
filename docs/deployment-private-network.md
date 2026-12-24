@@ -847,12 +847,24 @@ Lambda gives the functions on the same subnets and security groups one shared ne
 interface per subnet, and deletes it some time after the last of those functions is
 gone, up to 20 minutes later according to the Lambda Developer Guide. It deletes it
 with the permissions of the execution role of the function that created it, the one
-its description names (`AWS Lambda VPC ENI-<function>`). A CloudFormation stack delete
-deletes each function's role seconds after the function, so when Lambda comes to
-delete the interface the role is already gone, and the interface is left behind as an
-orphaned interface: type `interface`, status `available`. It keeps an address in the
-subnet and keeps the subnet and the security group from being deleted, and nothing
-removes it.
+its description names (`AWS Lambda VPC ENI-<function>`). If that role is gone by then,
+the interface is left behind as an orphaned interface: type `interface`, status
+`available`. It keeps an address in the subnet and keeps the subnet and the security
+group from being deleted, and nothing removes it.
+
+CloudFormation waits for the release only for the function it deletes last on an
+interface: in a test in December 2026 it took 20 minutes to delete the image bootstrap
+function, the last function of the root stack, until Lambda had deleted both of its
+interfaces, and only then deleted its role. Every other function's role goes seconds
+after the function. So an interface is left behind when the function that created it
+is not the last one to go:
+
+- an update replaced or removed that function while the other functions kept using its
+  interface, as an upgrade that replaces the functions does, so the interface is named
+  for a function the stack no longer holds; or
+- in the delete itself, that function was deleted while another function of the stack
+  still used the interface, which can happen on subnets the image bootstrap function
+  does not use (`LambdaSubnetIds`, `EgressSubnetIds`).
 
 The template cannot keep the roles long enough itself. CloudFormation has no resource
 that waits on delete (`AWS::CloudFormation::WaitCondition` waits only on create), so a
@@ -863,16 +875,18 @@ function outside the VPC is not an option either: an account can require every
 function to be in a VPC with the `lambda:VpcIds` condition key.
 
 So `idp-cli delete` removes them once the stack is gone. For a stack with
-`DeployInVPC=true` it reads the name of every function in the stack and its nested
-stacks before the delete. When the delete is waited for (`--wait`, which
-`--force-delete-all` implies) and completes, it then waits up to 25 minutes, only
-while one of those functions' interfaces is still attached, and deletes each interface
-whose description names one of them exactly once it is `available`. This runs last,
-after the other cleanups the command makes. It never selects an interface by a name prefix, so another stack whose
-name starts with this one's is not touched, and it never detaches one. After a delete
-that fails it makes one pass without waiting. This needs
-`ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`; what it cannot do is
-printed as a warning and does not change the result of the delete.
+`DeployInVPC=true` it reads, before the delete, the name of every function the stack
+and its nested stacks hold, and from the stacks' events every function an earlier
+update replaced or removed. When the delete is waited for (`--wait`, which
+`--force-delete-all` implies) and completes, it deletes each interface whose
+description names one of those functions exactly once it is `available`, waiting up to
+25 minutes while one of them is still attached. This runs last, after the other
+cleanups the command makes. It never selects an interface by a name prefix, so another
+stack whose name starts with this one's is not touched, and it never detaches one.
+After a delete that fails it makes one pass without waiting. This needs
+`cloudformation:DescribeStackEvents`, `ec2:DescribeNetworkInterfaces` and
+`ec2:DeleteNetworkInterface`; what it cannot do is printed as a warning and does not
+change the result of the delete.
 
 Two cases are left to you:
 

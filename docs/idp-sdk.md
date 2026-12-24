@@ -1773,11 +1773,13 @@ delete fails or is not waited for. The permissions are listed under
 
 With `wait`, and `DeployInVPC=true` on the stack, the network interfaces Lambda left
 behind for the stack's functions are deleted too, last, after the `force_delete_all`
-cleanup: the functions of the stack and its nested stacks are read before the delete, and once the stack is `DELETE_COMPLETE` the interfaces whose description
-names one of them exactly are deleted as each becomes `available`, waiting up to 25
-minutes while one is still attached; after a failed delete, one pass is made without
-waiting (`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one
-that would not delete, is listed in `warnings`. See
+cleanup: the functions the stack and its nested stacks hold, and from their events
+those an earlier update replaced or removed, are read before the delete, and once the
+stack is `DELETE_COMPLETE` the interfaces whose description names one of them exactly
+are deleted as each becomes `available`, waiting up to 25 minutes while one is still
+attached; after a failed delete, one pass is made without waiting
+(`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one that
+would not delete, is listed in `warnings`. See
 [Network interfaces after a delete](./deployment-private-network.md#network-interfaces-after-a-delete).
 
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).

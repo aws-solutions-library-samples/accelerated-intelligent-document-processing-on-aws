@@ -32,12 +32,41 @@ class _ClientError(Exception):
 
 
 class FakeCfn:
-    """list_stack_resources over a tree, paginated one resource per page."""
+    """list_stack_resources and describe_stack_events over a tree, paginated one
+    row per page. ``events`` holds each stack's events; a stack with none has
+    one row per resource it holds, as a stack whose resources were never
+    replaced does, plus the stack's own row."""
 
-    def __init__(self, tree: Dict[str, List[Dict[str, str]]], broken=()):
+    def __init__(
+        self,
+        tree: Dict[str, List[Dict[str, str]]],
+        broken=(),
+        events: Optional[Dict[str, List[Dict[str, str]]]] = None,
+        broken_events=(),
+    ):
         self.tree = tree
         self.broken = set(broken)
+        self.events = events or {}
+        self.broken_events = set(broken_events)
         self.calls: List[str] = []
+
+    def describe_stack_events(self, StackName: str, NextToken: Optional[str] = None):  # noqa: N803
+        self.calls.append(f"events:{StackName}")
+        if StackName in self.broken_events:
+            raise _ClientError("Throttling")
+        rows = self.events.get(StackName)
+        if rows is None:
+            rows = [
+                {
+                    "ResourceType": "AWS::CloudFormation::Stack",
+                    "PhysicalResourceId": StackName,
+                }
+            ] + list(self.tree.get(StackName, []))
+        index = int(NextToken or 0)
+        page: Dict[str, Any] = {"StackEvents": rows[index : index + 1]}
+        if index + 1 < len(rows):
+            page["NextToken"] = str(index + 1)
+        return page
 
     def list_stack_resources(self, StackName: str, NextToken: Optional[str] = None):  # noqa: N803
         self.calls.append(f"list:{StackName}")
@@ -148,6 +177,45 @@ def test_functions_are_read_from_the_stack_and_every_nested_stack():
         "S1-PATTERN-OcrFunction-BBB",
         "S1-DEEP-Fn-CCC",
     ]
+
+
+def test_functions_an_update_replaced_are_read_from_the_events():
+    """An upgrade replaces a function while the others keep using the interface it
+    created, which is then named for a function the stack no longer holds; so is
+    a function of a nested stack an update removed."""
+    events = {
+        "arn:S1": [
+            {
+                "ResourceType": "AWS::CloudFormation::Stack",
+                "PhysicalResourceId": "arn:S1",
+            },
+            _fn("S1-OldQueueSender-ZZZ"),
+            _fn(""),  # a CREATE_IN_PROGRESS row has no physical id yet
+            _nested("arn:S1-OLDPATTERN"),
+            _fn("S1-ImageBootstrapFunction-AAA"),
+        ],
+    }
+    tree = dict(TREE, **{"arn:S1-OLDPATTERN": [_fn("S1-OLDPATTERN-Fn-YYY")]})
+    functions, findings = stack_functions(FakeCfn(tree, events=events), "arn:S1")
+    assert findings == []
+    assert functions == [
+        "S1-ImageBootstrapFunction-AAA",
+        "S1-OldQueueSender-ZZZ",
+        "S1-PATTERN-OcrFunction-BBB",
+        "S1-OLDPATTERN-Fn-YYY",
+        "S1-DEEP-Fn-CCC",
+    ]
+
+
+def test_unreadable_events_are_a_finding_and_the_current_functions_are_kept():
+    cfn = FakeCfn(TREE, broken_events={"arn:S1"})
+    functions, findings = stack_functions(cfn, "arn:S1")
+    assert functions == [
+        "S1-ImageBootstrapFunction-AAA",
+        "S1-PATTERN-OcrFunction-BBB",
+        "S1-DEEP-Fn-CCC",
+    ]
+    assert len(findings) == 1 and "arn:S1" in findings[0]
 
 
 def test_an_unreadable_nested_stack_is_a_finding_and_the_rest_is_read():

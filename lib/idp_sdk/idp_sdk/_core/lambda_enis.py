@@ -8,12 +8,19 @@ Lambda gives the functions on the same subnets and security groups one shared
 Hyperplane network interface per subnet, and deletes it some time after the last
 of those functions is gone (up to 20 minutes, according to the Lambda Developer
 Guide), with the permissions of the execution role of the function that created
-it, the one its description names (``AWS Lambda VPC ENI-<function>``). A stack
-delete deletes each role seconds after its function, so by the time Lambda comes
-to delete the interface the role is gone, and the interface is left as an
-orphaned interface: type ``interface``, status ``available``. It keeps an
-address in its subnet and keeps the subnet and the security group from being
-deleted, and nothing removes it (#3071).
+it, the one its description names (``AWS Lambda VPC ENI-<function>``). If that
+role is gone by then, the interface is left as an orphaned interface: type
+``interface``, status ``available``. It keeps an address in its subnet and keeps
+the subnet and the security group from being deleted, and nothing removes it
+(#3071).
+
+CloudFormation waits for the release only while it deletes the last function
+using an interface (20 minutes for the image bootstrap function in a live delete
+in December 2026), and deletes that function's role afterwards; every other role
+goes seconds after its function. So an interface is left behind when the
+function that created it went first: replaced or removed by an earlier update
+while the other functions kept using its interface, or deleted in the same
+delete while another function still used it.
 
 The template cannot keep the roles long enough itself. CloudFormation has no
 resource that waits on delete (``AWS::CloudFormation::WaitCondition`` waits only
@@ -24,10 +31,11 @@ they cannot be released until it is deleted, and its role goes with it. The
 Terraform module waits with a ``time_sleep`` instead (#3044).
 
 So ``idp-cli delete`` removes them once the stack is gone.
-:func:`stack_functions` reads the name of every Lambda function in the stack and
-its nested stacks **before** the delete, and :func:`release_stack_enis` then
-waits for the interfaces whose description names one of those functions exactly
-to come free, and deletes each one once it is ``available``. Nothing is selected
+:func:`stack_functions` reads the name of every Lambda function the stack and
+its nested stacks hold, or held before an update replaced it, **before** the
+delete, and :func:`release_stack_enis` then deletes each interface whose
+description names one of those functions exactly once it is ``available``,
+waiting for those still attached to come free. Nothing is selected
 by a name prefix, so the interfaces of a stack whose name starts with this one's
 are never touched, and an interface still attached is never forced.
 
@@ -83,18 +91,49 @@ def _stack_resources(cfn: Any, stack: str) -> List[Dict[str, Any]]:
         kwargs["NextToken"] = token
 
 
-def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
-    """The physical names of every Lambda function in the stack tree.
+def _stack_events(cfn: Any, stack: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    kwargs: Dict[str, Any] = {"StackName": stack}
+    while True:
+        page = cfn.describe_stack_events(**kwargs)
+        out += page.get("StackEvents") or []
+        token = page.get("NextToken")
+        if not token:
+            return out
+        kwargs["NextToken"] = token
 
-    Call it before the delete, with the stack's id: afterwards a nested stack can
-    still be read by its id, but this is the record of which functions were the
-    stack's own. Returns ``(functions, findings)``; a nested stack that cannot be
-    read is a finding, and the rest of the tree is still read. Never raises.
+
+def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
+    """The physical names of every Lambda function the stack tree has held.
+
+    That is the functions it holds now and, from its events, every function an
+    earlier update replaced or removed, in every nested stack it holds or held:
+    an interface is named for the function that created it, which an update can
+    replace while the other functions keep using the interface (an upgrade that
+    turns the functions into images replaces all of them), and Lambda then
+    releases it at the delete with a role that went with that function.
+
+    Call it before the delete, with the stack's id: a deleted nested stack can
+    still be read by its id, but the root's resources are the record of which
+    stacks were its own. Returns ``(functions, findings)``; a stack whose
+    resources or events cannot be read is a finding, and the rest of the tree is
+    still read. Never raises.
     """
     functions: List[str] = []
+    named = set()
     findings: List[str] = []
     pending = [stack_id]
     seen = set()
+
+    def _add(kind: Any, physical: str) -> None:
+        if not physical:
+            return
+        if kind == "AWS::CloudFormation::Stack":
+            pending.append(physical)
+        elif kind == "AWS::Lambda::Function" and physical not in named:
+            named.add(physical)
+            functions.append(physical)
+
     while pending:
         stack = pending.pop(0)
         if stack in seen:
@@ -106,14 +145,17 @@ def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
             findings.append(f"functions of {stack} not read: {e}")
             continue
         for res in resources:
-            physical = res.get("PhysicalResourceId") or ""
-            if not physical:
-                continue
-            kind = res.get("ResourceType")
-            if kind == "AWS::CloudFormation::Stack":
-                pending.append(physical)
-            elif kind == "AWS::Lambda::Function":
-                functions.append(physical)
+            _add(res.get("ResourceType"), res.get("PhysicalResourceId") or "")
+        try:
+            events = _stack_events(cfn, stack)
+        except Exception as e:  # noqa: BLE001 - the current functions are read
+            findings.append(
+                f"functions earlier updates of {stack} replaced not read: {e}"
+            )
+            continue
+        for event in events:
+            # A stack's own rows name the stack itself, which ``seen`` holds.
+            _add(event.get("ResourceType"), event.get("PhysicalResourceId") or "")
     return functions, findings
 
 
