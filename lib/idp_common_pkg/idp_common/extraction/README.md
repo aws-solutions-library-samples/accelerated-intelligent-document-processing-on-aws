@@ -2250,8 +2250,9 @@ Key behaviors:
   one that would empty a populated value; then validates the corrected result with the shard transport
   model and discards every correction if it fails. The pass never raises: it is
   skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
-  does not fit the model's window, the published Lambda deadline is moved
-  `RESERVE_SECONDS` (150 s) earlier while the agent runs so its deadline guard stops
+  does not fit the model's window, the Lambda deadline is moved
+  `RESERVE_SECONDS` (150 s) earlier for the agent (`lambda_deadline.earlier_deadline`, restored on
+  exit) so its deadline guard stops
   it with that left, and a failed or time-limited agent changes nothing. Its usage is
   metered under the `ExtractionCorrection` context, and `metadata.correction_pass`
   records the outcome. `_attach_explainability` then clears the confidence of each
