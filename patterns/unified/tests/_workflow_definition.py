@@ -30,8 +30,10 @@ PLAN_PATH_PREFIX = "$$.Execution.Input.runPlan."
 
 #: Where a state inside a section's child execution finds the document execution's
 #: input. Each iteration of a DISTRIBUTED Map is a child execution whose
-#: ``$$.Execution`` is its own, so ``ProcessSections``' ItemSelector carries the
-#: document execution's input in the child's input under ``execution_input``.
+#: ``$$.Execution`` is its own, so ``ProcessSectionsDistributed``' ItemSelector
+#: carries the document execution's input in the child's input under
+#: ``execution_input``. The INLINE ``ProcessSections`` runs in the document's own
+#: execution and needs no such key.
 CHILD_EXECUTION_INPUT = "$$.Execution.Input.execution_input"
 
 #: The run-plan prefix as a state inside a section's child execution reads it.

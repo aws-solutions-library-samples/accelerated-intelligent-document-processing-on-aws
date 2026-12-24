@@ -330,10 +330,11 @@ def test_the_hook_states_are_found():
 def test_every_hook_is_told_about_the_run(qualified):
     """The document execution's input, read where the hook's state can read it.
 
-    A hook inside a section's child execution (``PostExtractionHook``) reads it from
-    the child's input, where ``ProcessSections``' ItemSelector puts it: there
-    ``$$.Execution.Input`` is the section's input, and its ``runPlan`` is absent, so
-    the hook would be told every run is ``unplanned``.
+    A hook inside a section's child execution (``PostChildExtractionHook``) reads it
+    from the child's input, where ``ProcessSectionsDistributed``' ItemSelector puts
+    it: there ``$$.Execution.Input`` is the section's input, and its ``runPlan`` is
+    absent, so the hook would be told every run is ``unplanned``. The INLINE
+    ``PostExtractionHook`` reads ``$$.Execution.Input`` directly.
     """
     payload = STATES[qualified]["Parameters"]["Payload"]
     expected = execution_input_path(DEFINITION, qualified)
