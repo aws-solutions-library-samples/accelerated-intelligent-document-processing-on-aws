@@ -61,6 +61,10 @@ whose fields otherwise show tokens such as `[PII_NAME_0001]`.
 
 Users can belong to multiple groups. Permissions are the **union** of all group permissions. For example, a user in both `Author` and `Reviewer` groups can both write documents and perform HITL reviews.
 
+### Group names
+
+A group name must not contain a comma, whitespace, a square bracket (`[` or `]`) or a double quote (`"`). The `cognito:groups` claim reaches the server as a string an authorizer builds from the list: the REST API's Cognito authorizer joins the names with commas (`Admin,Reviewer`), and the HTTP API JWT authorizer that extension backends use sends `[Admin Reviewer]`. Every reader parses that string with `idp_common.cognito_groups.groups_from_claim`, which also reads a JSON-encoded list (`["Admin","Reviewer"]`), so those characters are syntax there: a group named `Admin,Reviewer` would read as the two groups `Admin` and `Reviewer` and be granted what both grant. Cognito itself allows them, so keeping to letters, digits, hyphens and underscores is up to the administrator who creates a group in the Cognito console or API. The groups the stack creates follow the rule, and `scripts/tests/test_cognito_groups_vendored.py` checks them. The external identity provider mapping (`ExternalIdP*GroupName`) only adds users to those groups, so an identity provider's own group names never reach the claim.
+
 ## The Annotator Role
 
 `Annotator` exists so ground-truth labeling can be delegated to people who should

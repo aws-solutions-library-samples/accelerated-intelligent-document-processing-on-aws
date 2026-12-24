@@ -14,11 +14,19 @@ transport in front of a Lambda does not always deliver that array intact:
   bracketed, space-separated string: ``"[Admin]"``, ``"[Admin Reviewer]"``, and
   ``"[]"`` for no groups.
 
-:func:`groups_from_claim` accepts all of them and is the one parser both
-:mod:`idp_common.api_adapter` (the REST dispatcher's event adapter) and
-:mod:`idp_common.document_scope` (the shared document and caller checks, which
-extensions behind either API call directly) use, so the two cannot disagree about
-who a caller is.
+It also accepts a JSON-encoded list, ``'["Admin","Reviewer"]'``. None of the
+transports in front of this solution is known to send that form; it is read so
+that a value which is unambiguously a list of names is not refused.
+
+:func:`groups_from_claim` accepts all of them and is the one parser every reader of
+the claim uses: :mod:`idp_common.api_adapter` (the REST dispatcher's event
+adapter), :mod:`idp_common.document_scope` (the shared document and caller checks,
+which extensions behind either API call directly), and every resolver, Lambda and
+extension backend that reads the claim itself, so none of them can disagree about
+who a caller is. A function that carries no ``idp_common`` imports a
+byte-identical copy of this file instead, so it must stay standard-library only;
+``scripts/tests/test_cognito_groups_vendored.py`` fails if a copy drifts, if a
+function that needs one lacks it, or if a reader parses the claim by hand.
 
 The parse is deliberately literal, because every group it returns is matched
 exactly and case-sensitively against the names that grant access:
@@ -47,8 +55,9 @@ string encodings above cannot always represent unambiguously:
   not well formed and yields nothing, and for a name that starts with a double
   quote it can read as the JSON-encoded list form.
 
-Only an administrator can create a group, so keep group names to letters,
-digits, hyphens and underscores.
+Only an administrator can create a group, and a group name must not contain a
+comma, whitespace, a square bracket or a double quote (``docs/rbac.md``, "Group
+names"). Keep group names to letters, digits, hyphens and underscores.
 """
 
 from __future__ import annotations

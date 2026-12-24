@@ -19,6 +19,7 @@ import boto3
 
 from idp_common import document_scope
 from idp_common.api_adapter import ReportedServerError, ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.delete_documents import delete_single_document
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -118,9 +119,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

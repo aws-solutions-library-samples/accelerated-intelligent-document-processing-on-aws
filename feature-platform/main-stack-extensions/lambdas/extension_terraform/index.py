@@ -44,6 +44,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_sdk import IDPClient
 from idp_sdk.exceptions import IDPError
@@ -130,9 +131,7 @@ class ReportedServerError(Exception):
 # --------------------------------------------------------------------- helpers
 def _assert_admin(event: Dict[str, Any]) -> str:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if _ADMIN_GROUP not in groups:
         raise AuthorizationError(
             f"{(event.get('info') or {}).get('fieldName')} requires membership in "

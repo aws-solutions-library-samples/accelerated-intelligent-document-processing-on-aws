@@ -367,7 +367,9 @@ edges:
       lookup (idp_common.config_scope.find_scope_row): the Cognito sub first, through
       its pointer item, then every email row, chosen by rank, and failing closed. It
       restates the claim and matching rules, which must agree with the host's, or a
-      pointer can widen a scope rather than only tighten it. It reads
+      pointer can widen a scope rather than only tighten it. It reads the
+      caller's groups with the host's claim parser (idp_common.cognito_groups),
+      so every claim form reads as it does on the host. It reads
       the host's tenant isolation mode and grant source at run time from the
       parameters the host publishes, so that a change to either applies without
       redeploying the extension.
@@ -378,6 +380,8 @@ edges:
         detail: how a reader resolves and normalises allowedConfigVersions
       - kind: library-import
         detail: idp_common.config_scope (find_scope_row)
+      - kind: library-import
+        detail: idp_common.cognito_groups (groups_from_claim)
       - kind: host-parameter
         detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
     sides:
@@ -385,17 +389,21 @@ edges:
         - feature-platform/pii-anonymizer/feature-api/handler.py
       profile-scoping:
         - lib/idp_common_pkg/idp_common/config_scope.py
+        - lib/idp_common_pkg/idp_common/cognito_groups.py
         - feature-platform/main-stack-extensions/template.yaml
         - src/lambda/user_management/index.py
         - src/lambda/chat_with_document_processor/index.py
         - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
     sites:
       - import:pii-anonymizer:idp_common.config_scope
+      - import:pii-anonymizer:idp_common.cognito_groups
     docs:
       - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
+      - docs/rbac.md#group-names
       - docs/extensions/pii-anonymizer.md#rbac--how-access-works
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
+      - scripts/tests/test_cognito_groups_vendored.py
 
   bulk-skip-lists-profiles:
     between: [review-queues, configuration]

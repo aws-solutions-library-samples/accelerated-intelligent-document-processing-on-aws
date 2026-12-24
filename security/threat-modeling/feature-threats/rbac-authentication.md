@@ -137,11 +137,14 @@ Authorization is enforced at multiple layers:
 > check by reading as "no groups". Two things it does not decide: the REST
 > encoding cannot represent a group **name** containing a comma (it reads as two
 > names), and an HTTP API name beginning with `[` or ending with `]` reads as
-> nothing; only an Admin creates groups, and the module's docstring says to keep
-> names to letters, digits, hyphens and underscores. `testrun_documents.groups_from_claims`
-> and its vendored copies read only claims the adapter has already normalized. The
-> extension feature APIs that ship without `idp_common` (for example the PII
-> Anonymization extension's, PII.T04) parse the claim with their own code. Evidence:
+> nothing; only an Admin creates groups, and `docs/rbac.md` ("Group names") states
+> that a group name must not contain a comma, whitespace, a square bracket or a
+> double quote. Every other reader of the claim calls the same parser: resolvers,
+> Lambdas and extension feature APIs whose image carries no `idp_common` import a
+> byte-identical copy of `cognito_groups.py`, and
+> `scripts/tests/test_cognito_groups_vendored.py` fails on a drifted copy, on a
+> claim read that does not pass through the parser, and on a stack group whose name
+> holds one of those characters. Evidence:
 > `lib/idp_common_pkg/tests/unit/test_cognito_groups.py::test_document_scope_and_adapter_read_the_claim_identically`,
 > `lib/idp_common_pkg/tests/unit/test_cognito_groups.py::test_no_malformed_or_lookalike_claim_is_unscoped`,
 > `scripts/tests/test_api_adapter_identity_provenance.py::test_an_asserted_group_claim_that_cannot_be_read_is_refused`.
