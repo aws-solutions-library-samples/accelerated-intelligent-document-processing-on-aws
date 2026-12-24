@@ -47,6 +47,25 @@ ACTIVE_POINTER_KEY = f"{CONFIG_TYPE_CONFIG}#{ACTIVE_POINTER_VERSION}"
 # and overwrite the active-profile pointer.
 RESERVED_VERSION_NAMES = frozenset({ACTIVE_POINTER_VERSION})
 
+# The names a stack deployment writes as stack-managed profiles: one per directory
+# of config_library/managed_config. A stack writes only the ones its parameters
+# turn on, so a name can be absent from a deployment today and written by its next
+# update. Creating a profile under one of these names is therefore Admin-only even
+# while no profile of that name exists (see `admin_only_write_reason`).
+# `test_stack_managed_profile_names` keeps this set equal to that directory.
+STACK_MANAGED_PROFILE_NAMES = frozenset(
+    {
+        "docsplit",
+        "extractbenchpro",
+        "fake-w2",
+        "lending-package-bda",
+        "lending-package-pipeline",
+        "lending-package-textract-insights",
+        "ocr-benchmark",
+        "realkie-fcc-verified",
+    }
+)
+
 # Notes of the revision ConfigurationManager records, on the first save after
 # revision history is enabled, of what the profile held before that save. The
 # Terraform migration's restore-config reads revisions by this text.

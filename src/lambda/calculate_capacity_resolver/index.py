@@ -7,6 +7,7 @@ import os
 from typing import Any, Dict, List
 
 import boto3
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -23,9 +24,9 @@ def _caller_in_groups(event, allowed):
     abort_test_runs / abort_workflow_resolver) so a Reviewer calling
     /op/calculateCapacity directly is rejected (closes GAP-05).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

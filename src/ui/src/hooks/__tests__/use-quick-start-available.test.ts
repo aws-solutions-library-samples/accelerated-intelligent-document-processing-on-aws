@@ -28,7 +28,7 @@ describe('useQuickStartAvailable', () => {
     expect(available('true', true)).toBe(true);
   });
 
-  it('offers it to nobody else, since only an Admin may create a profile', () => {
+  it('offers it to nobody else, since Quick Start is Admin-only whoever may create a profile', () => {
     expect(available('true', false)).toBe(false);
   });
 
