@@ -44,6 +44,9 @@ def client(monkeypatch):
     monkeypatch.setattr(c.upgrade, "_staging_bucket", lambda: "bucket")
     monkeypatch.setattr(c.upgrade, "_cfn_for", lambda region: cfn)
     monkeypatch.setattr(drift, "versions", lambda ssm, host: {"UserPoolClientId": 2})
+    # A host that publishes no Parameter Store contract unless a test says so, so
+    # that no extension on HostValueSource=exports is switched to ssm (#2883).
+    monkeypatch.setattr(drift, "publishes_contract", lambda ssm, host: False)
     return c
 
 
@@ -464,3 +467,161 @@ def test_an_extension_in_another_region_is_rehearsed_and_reapplied_there(monkeyp
         ("reapply", "eu-west-1", "us-west-2"),
         ("rehearse", "eu-west-1", "us-west-2"),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Switching extensions still on HostValueSource=exports to ssm once the host
+# publishes the Parameter Store contract (#2883).
+# ---------------------------------------------------------------------------
+
+
+def _recording_reapply(monkeypatch, outcome="updated", detail="UPDATE_COMPLETE"):
+    calls: List[Dict[str, Any]] = []
+
+    def fake(cfn, s3, bucket, region, extension, names, source=None, pins=None):
+        calls.append(
+            {"feature": extension.feature_id, "source": source, "names": names}
+        )
+        return drift.ReapplyResult(
+            extension.feature_id, extension.stack_name, outcome, detail, names=names
+        )
+
+    monkeypatch.setattr(drift, "reapply", fake)
+    return calls
+
+
+def _after_update(client, monkeypatch, extensions, contract=True, **kwargs):
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: extensions)
+    monkeypatch.setattr(drift, "publishes_contract", lambda ssm, host: contract)
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "same"}
+    )
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "same"})
+    return client.upgrade.reapply_extensions(stack_name="H", plan=plan, **kwargs)
+
+
+def test_after_a_host_update_an_exports_extension_is_switched_to_ssm(
+    client, monkeypatch
+):
+    calls = _recording_reapply(monkeypatch)
+    results = _after_update(
+        client, monkeypatch, [_ext("on-ssm"), _ext("on-exports", source="exports")]
+    )
+    # No value changed, so only the switch is applied.
+    assert calls == [
+        {"feature": "on-exports", "source": "ssm", "names": ["UserPoolClientId"]}
+    ]
+    (result,) = results
+    assert result.ok and result.outcome == "updated"
+    assert result.detail.startswith("switched to HostValueSource=ssm")
+
+
+def test_no_switch_while_the_host_publishes_no_contract(client, monkeypatch):
+    calls = _recording_reapply(monkeypatch)
+    results = _after_update(
+        client, monkeypatch, [_ext("on-exports", source="exports")], contract=False
+    )
+    assert calls == [] and results == []
+
+
+def test_switch_to_ssm_false_leaves_exports_extensions(client, monkeypatch):
+    calls = _recording_reapply(monkeypatch)
+    _after_update(
+        client,
+        monkeypatch,
+        [_ext("on-exports", source="exports")],
+        switch_to_ssm=False,
+    )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        # A template before 0.7.0 declares no HostValueSource and cannot switch.
+        _ext("pre-070", source=None),
+        _ext("tf", source="exports"),
+    ],
+    ids=["no-parameter", "terraform"],
+)
+def test_an_extension_that_cannot_switch_is_left_alone(client, monkeypatch, extension):
+    if extension.feature_id == "tf":
+        extension.deployer = drift.DEPLOYER_TERRAFORM
+    calls = _recording_reapply(monkeypatch)
+    _after_update(client, monkeypatch, [extension])
+    assert calls == []
+
+
+def test_named_extensions_are_never_switched_implicitly(client, monkeypatch):
+    calls = _recording_reapply(monkeypatch)
+    monkeypatch.setattr(
+        client.upgrade, "_extensions", lambda *a: [_ext("x", source="exports")]
+    )
+    monkeypatch.setattr(drift, "publishes_contract", lambda ssm, host: True)
+    client.upgrade.reapply_extensions(stack_name="H", extension_ids=["x"])
+    assert [c["source"] for c in calls] == [None]
+
+
+def test_the_stale_sweep_switches_exports_extensions_too(client, monkeypatch):
+    calls = _recording_reapply(monkeypatch)
+    monkeypatch.setattr(
+        client.upgrade,
+        "_extensions",
+        lambda *a: [_ext("on-exports", source="exports")],
+    )
+    monkeypatch.setattr(drift, "publishes_contract", lambda ssm, host: True)
+    monkeypatch.setattr(drift, "stale_extensions", lambda ssm, host, exts: [])
+    client.upgrade.reapply_extensions(stack_name="H", stale=True)
+    assert [(c["feature"], c["source"]) for c in calls] == [("on-exports", "ssm")]
+
+
+@pytest.mark.parametrize("outcome", ["failed", "refused"])
+def test_a_switch_that_fails_is_a_warning_not_a_failure(client, monkeypatch, outcome):
+    """The extension keeps reading the exports, which works, so the host update
+    must not be reported as failed because of it."""
+    _recording_reapply(monkeypatch, outcome=outcome, detail="AccessDenied")
+    (result,) = _after_update(
+        client, monkeypatch, [_ext("on-exports", source="exports")]
+    )
+    assert result.outcome == "skipped" and result.ok
+    assert "not switched to HostValueSource=ssm" in result.detail
+    assert "AccessDenied" in result.detail
+    assert "--stack-name H --extension on-exports --host-value-source ssm" in (
+        result.detail
+    )
+
+
+def test_a_contract_that_cannot_be_read_leaves_exports_extensions(client, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    def denied(ssm, host):
+        raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetParameter")
+
+    calls = _recording_reapply(monkeypatch)
+    monkeypatch.setattr(
+        client.upgrade,
+        "_extensions",
+        lambda *a: [_ext("on-exports", source="exports")],
+    )
+    monkeypatch.setattr(drift, "publishes_contract", denied)
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "same"}
+    )
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "same"})
+    assert client.upgrade.reapply_extensions(stack_name="H", plan=plan) == []
+    assert calls == []
+
+
+def test_a_switch_cloudformation_found_nothing_to_update_is_not_reported_as_done(
+    client, monkeypatch
+):
+    _recording_reapply(
+        monkeypatch,
+        outcome="unchanged",
+        detail="CloudFormation found nothing to update",
+    )
+    (result,) = _after_update(
+        client, monkeypatch, [_ext("on-exports", source="exports")]
+    )
+    assert result.outcome == "skipped" and result.ok
+    assert result.detail.startswith("not switched to HostValueSource=ssm (unchanged:")

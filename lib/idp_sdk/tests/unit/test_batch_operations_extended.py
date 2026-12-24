@@ -482,8 +482,10 @@ class _FakeLambda:
     """A stand-in for the Lambda client ``_process_test_set`` builds.
 
     moto cannot invoke a Lambda without Docker, so the two invocations are
-    recorded and answered here. ``function_names`` decides what ``list_functions``
-    reports, which is how the operation locates the resolver and the runner.
+    recorded and answered here. ``function_names`` are the functions the stack's
+    API-resolver nested stack owns; the ``fake_lambda`` fixture answers the
+    operation's stack lookup from them. ``get_paginator`` raises, because the
+    operation must never list every function in the account (#2894).
     """
 
     def __init__(self, function_names, runner_result=None, resolver_error=None):
@@ -491,13 +493,13 @@ class _FakeLambda:
         self.runner_result = runner_result or {"testRunId": "run-1", "filesCount": 2}
         self.resolver_error = resolver_error
         self.invocations = []
+        self.lookups = []
 
     def get_paginator(self, operation_name):
-        assert operation_name == "list_functions"
-        pages = [
-            {"Functions": [{"FunctionName": name} for name in self.function_names]}
-        ]
-        return Mock(paginate=Mock(return_value=pages))
+        raise AssertionError(
+            f"get_paginator({operation_name!r}): the test-set functions must be read "
+            "from the stack's resources, not by listing the account's functions"
+        )
 
     def invoke(self, FunctionName, Payload):  # noqa: N803 - boto3 parameter name
         self.invocations.append((FunctionName, json.loads(Payload)))
@@ -512,7 +514,15 @@ class _FakeLambda:
 @pytest.fixture
 def fake_lambda(monkeypatch, idp_stack):
     """Route ``boto3.client("lambda")`` to a fake and leave every other service on
-    moto, so the S3 listing in ``_process_test_set`` is a real one."""
+    moto, so the S3 listing in ``_process_test_set`` is a real one.
+
+    The stack lookup (``api_resolver_function``, unit-tested on its own in
+    ``test_stack_info.py``) is answered from the fake's
+    function names, a name counting as the stack's when it starts with the stack's
+    name: moto's stack has no API-resolver nested stack to describe.
+    """
+    from idp_sdk._core import stack_info
+
     real_client = boto3.client
     holder = {}
 
@@ -521,7 +531,19 @@ def fake_lambda(monkeypatch, idp_stack):
             return holder["fake"]
         return real_client(service_name, *args, **kwargs)
 
+    def lookup(cfn, stack_name, logical_id):
+        holder["fake"].lookups.append((stack_name, logical_id))
+        return next(
+            (
+                name
+                for name in holder["fake"].function_names
+                if name.startswith(f"{stack_name}-") and logical_id in name
+            ),
+            None,
+        )
+
     monkeypatch.setattr(boto3, "client", dispatch)
+    monkeypatch.setattr(stack_info, "api_resolver_function", lookup)
 
     def install(function_names, **kwargs):
         holder["fake"] = _FakeLambda(function_names, **kwargs)
@@ -668,11 +690,27 @@ class TestProcessTestSet:
                 number_of_files=None,
             )
 
+    def test_both_functions_are_looked_up_in_this_stack(self, client, fake_lambda):
+        """The resolver and the runner are read from this stack's resources, by
+        logical id, and nothing lists the account's functions (#2894)."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+
+        client.batch._process_test_set(
+            processor=Mock(resources={"TestSetBucket": TESTSET_BUCKET}),
+            test_set="set-a",
+            context=None,
+            number_of_files=None,
+        )
+
+        assert lambda_client.lookups == [
+            (STACK_NAME, "TestSetResolverFunction"),
+            (STACK_NAME, "TestRunnerFunction"),
+        ]
+
     def test_a_function_belonging_to_another_stack_is_not_used(
         self, client, fake_lambda
     ):
-        """Function discovery matches on the stack name being a substring of the
-        function name, so a second deployment's runner must not be picked up."""
+        """A second deployment's runner must not be picked up."""
         fake_lambda(["other-stack-TestRunnerFunction-xyz"])
 
         with pytest.raises(IDPResourceNotFoundError, match="TestRunnerFunction"):
