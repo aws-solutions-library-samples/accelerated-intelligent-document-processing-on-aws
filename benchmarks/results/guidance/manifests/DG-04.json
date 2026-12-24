@@ -1,39 +1,44 @@
 {
   "ablation": "DG-04",
-  "verdict": "300 DPI is a good place to start: 200 and 150 DPI scored no better on RealKIE invoices and cost no less. Test it on your own documents.",
+  "verdict": "300 DPI is a good place to start: on RealKIE invoices, 200 and 150 DPI scored no better (0.79 to 0.80 for all three). The cost differences between resolutions are small and not stable: on this release 150 DPI cost $24 per 1,000 invoices against $26 at 300 DPI, and on 0.6.15.dev1 it cost more. Test it on your own documents.",
   "runs": {
     "realkie": {
       "300 DPI (preset default)": [
-        "RealKIE-FCC-Verified-20261116-182703",
-        "RealKIE-FCC-Verified-20261116-182716",
-        "RealKIE-FCC-Verified-20261116-182726"
+        "RealKIE-FCC-Verified-20261224-082016",
+        "RealKIE-FCC-Verified-20261224-082022",
+        "RealKIE-FCC-Verified-20261224-082028"
       ],
       "200 DPI": [
-        "RealKIE-FCC-Verified-20261116-182750",
-        "RealKIE-FCC-Verified-20261116-182800",
-        "RealKIE-FCC-Verified-20261116-182737"
+        "RealKIE-FCC-Verified-20261224-082034",
+        "RealKIE-FCC-Verified-20261224-082230",
+        "RealKIE-FCC-Verified-20261224-082246"
       ],
       "150 DPI": [
-        "RealKIE-FCC-Verified-20261116-183044",
-        "RealKIE-FCC-Verified-20261116-183106",
-        "RealKIE-FCC-Verified-20261116-183129"
+        "RealKIE-FCC-Verified-20261224-082252",
+        "RealKIE-FCC-Verified-20261224-082258",
+        "RealKIE-FCC-Verified-20261224-082443"
       ]
     }
   },
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:69e2d31dd868"
+  },
   "max_failed": {},
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
   "cache_isolated": [
-    "RealKIE-FCC-Verified-20261116-182703",
-    "RealKIE-FCC-Verified-20261116-182716",
-    "RealKIE-FCC-Verified-20261116-182726",
-    "RealKIE-FCC-Verified-20261116-182737",
-    "RealKIE-FCC-Verified-20261116-182750",
-    "RealKIE-FCC-Verified-20261116-182800",
-    "RealKIE-FCC-Verified-20261116-183044",
-    "RealKIE-FCC-Verified-20261116-183106",
-    "RealKIE-FCC-Verified-20261116-183129"
+    "RealKIE-FCC-Verified-20261224-082016",
+    "RealKIE-FCC-Verified-20261224-082022",
+    "RealKIE-FCC-Verified-20261224-082028",
+    "RealKIE-FCC-Verified-20261224-082034",
+    "RealKIE-FCC-Verified-20261224-082230",
+    "RealKIE-FCC-Verified-20261224-082246",
+    "RealKIE-FCC-Verified-20261224-082252",
+    "RealKIE-FCC-Verified-20261224-082258",
+    "RealKIE-FCC-Verified-20261224-082443"
   ]
 }

@@ -921,7 +921,7 @@ request. The resulting thresholds — note `max_concurrent_batches` caps the sha
 | Advanced, **shipped defaults** (`max_concurrent_batches: 10`, `max_pages_per_shard: 5`) | ~101+ pages |
 | Advanced, `max_concurrent_batches: 5` / `2` | ~51+ / ~21+ pages |
 | Advanced, sharding off (`max_concurrent_batches: 1`) | 11+ pages (`min(pages, max_images_per_agent=20) * 2 > 20`) |
-| Advanced, `single_agent_token_limit` set and the section within it | 11+ pages, as sharding off: the section is not sharded |
+| Advanced, a section that goes to one agent (`_section_fits_one_agent`: within `single_agent_token_limit` and the page rules) | 11+ pages, as sharding off: the section is not sharded |
 | Advanced, `max_images_per_agent` ≤ 10 | never |
 
 The doubling is a heuristic and deliberately pessimistic — clamping to 2,000 px
@@ -2229,7 +2229,7 @@ Key behaviors:
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
 - **A section one agent can read is not sharded, when asked** (#2873).
-  `single_agent_token_limit` (default `0`, off) sends a section whose whole OCR text
+  `single_agent_token_limit` (default `12000`; `0` turns it off) sends a section whose whole OCR text
   (`estimate_tokens` over every page) is within the limit to the single-agent path,
   whatever its page count: `_build_shard_payloads` returns no shards, and both
   runtimes plan through it. `_single_agent_token_limit` lowers the configured value
@@ -2237,7 +2237,52 @@ Key behaviors:
   context_buffer)` less the output, image and prompt-overhead reserves), ignoring a
   `shard_token_budget` override, which bounds a shard rather than one agent. The
   many-image estimate (`_agentic_images_per_request`) treats such a section as
-  unsharded. Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
+  unsharded. The default is below the clamp on every selectable model (Claude
+  Sonnet 5 and Opus 5.5 leave about 18,400 tokens), so it means the same on each;
+  the measurement behind it is in `docs/extraction-and-confidence.md`. A release
+  before 0.7.1 validates a configuration carrying the key and never reads it.
+  `_section_fits_one_agent` also applies two page rules, because the limit counts
+  OCR text only and a long section of scanned or chart pages counts as almost
+  nothing: a section with more pages than `single_agent_page_limit` (default 30,
+  0 = none; the largest measured section that gained) is sharded, and so is one in
+  which more pages carry under `_LOW_TEXT_PAGE_TOKENS` (100) than
+  `max_images_per_agent` lets one agent open. Each refusal is logged.
+  Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
+- **The opt-in correction pass** (#2876, `extraction.agentic.correction_pass`).
+  After a sharded section's merge, `ExtractionService._run_correction_pass` runs one
+  more agent (`structured_output` with `correction_pass.CorrectionPassResult` as the
+  data format, `view_image` capped at `MAX_PAGE_IMAGES`, table parsing off) over the
+  section text, the class schema, the merged result, `empty_paths` of it and the
+  merge's conflicts, and gets back a list of `{path, value, reason}`. Both runtimes
+  call it: the in-process branch after `concurrent_structured_output_async` and the
+  probe read (not after a time-limited shard) and `merge_section_shards`. `apply_corrections` rejects
+  a path that does not resolve (`resolve_path` reads `a[2].b` and `a[k=v].b`; a
+  malformed selector is a miss, not an error), a correction to the multi-instance
+  probe (also left out of the prompt), a correction that would replace a non-empty
+  object or list (an empty one may be filled, as the measured prototype allowed), and
+  one that would empty a populated value; then validates the corrected result with the shard transport
+  model and discards every correction if it fails. The pass never raises: it is
+  skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
+  does not fit the model's window, the Lambda deadline is moved
+  `RESERVE_SECONDS` (150 s) earlier for the agent (`lambda_deadline.earlier_deadline`, restored on
+  exit) so its deadline guard stops
+  it with that left, and a failed or time-limited agent changes nothing. Its usage is
+  metered under the `ExtractionCorrection` context, and `metadata.correction_pass`
+  records the outcome. `_attach_explainability` then clears the confidence of each
+  changed value (`_invalidate_corrected_confidence`) and runs
+  `_retry_missing_integrated_rows`, which re-scores those rows and fields (and any
+  other row or field the section still has unscored), in
+  either confidence mode. A value the retry cannot score stays at `confidence:
+  None` and the coverage audit reports it, rather than keeping the replaced value's
+  score; this was seen live on a group field whose confidence reply the model
+  returns in the wrong shape. Known limits: the locations are list indexes and
+  keys resolved when the corrections are applied, so a later step that inserts or
+  drops rows before `_attach_explainability` (none does today) would clear the
+  wrong leaf; an attribute whose name holds `.`, `[` or `]` cannot be addressed by
+  a path, so a correction to it is recorded as rejected ("path not in the
+  result"); and the retry stops at the same grounding deadline grounding uses, so
+  a retry that runs to it leaves grounding no time and grounding records
+  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.

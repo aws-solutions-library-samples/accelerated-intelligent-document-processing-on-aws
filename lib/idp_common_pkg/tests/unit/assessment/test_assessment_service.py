@@ -364,6 +364,92 @@ class TestAssessmentService:
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_the_row_a_cut_off_reply_ends_in_is_left_for_the_retry(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """The salvage keeps the fields of the cut row that were complete before
+        the cut. Its other fields used to get no leaf at all, so the row looked
+        scored and the missing-row retry never re-scored them; they now carry a
+        null leaf, which is what that retry re-scores. The scores the row has are
+        kept, no alert is raised for the unscored leaf, and only the cut row is
+        marked."""
+        from idp_common.assessment.batching import _missing_row_indices
+        from idp_common.assessment.service import CUT_ROW_REASON
+
+        partial = (
+            '{"transactions": ['
+            '{"date": {"confidence": 0.97}, "amount": {"confidence": 0.95}}, '
+            '{"date": {"confidence": 0.92}, "amount": {"confi'  # cut off here
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        rows = [
+            {"date": "1/1", "amount": "10", "memo": None},
+            {"date": "1/2", "amount": "20", "memo": None},
+            {"date": "1/3", "amount": "30", "memo": None},
+        ]
+
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={"transactions": rows},
+            document_text="text",
+            page_images=[],
+        )
+
+        tx = core.enhanced_assessment["transactions"]
+        assert len(tx) == 2
+        assert tx[1]["date"]["confidence"] == 0.92
+        assert tx[1]["amount"] == {
+            "confidence": None,
+            "confidence_reason": CUT_ROW_REASON,
+        }
+        assert "memo" not in tx[1]  # an empty value needs no score
+        assert set(tx[0]) == {"date", "amount"}  # a complete row is unchanged
+        assert not any(
+            a["attribute_name"].startswith("transactions[1].amount")
+            for a in core.confidence_threshold_alerts
+        )
+        assert _missing_row_indices(tx, rows) == [1]
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_list_the_reply_finished_is_not_marked(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """When the reply goes on past the list, the list is complete, and a row
+        the model wrote without a populated key is the model's choice, not a cut."""
+        partial = (
+            '{"transactions": [{"date": {"confidence": 0.97}}], '
+            '"account": {"confidence": 0.9}, "holder": {"confi'
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [{"date": "1/1", "amount": "10"}],
+                "account": "A1",
+                "holder": "Jane",
+            },
+            document_text="text",
+            page_images=[],
+        )
+        assert "amount" not in core.enhanced_assessment["transactions"][0]
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
     def test_ref_wrapped_array_gets_per_row_leaves_and_subfield_thresholds(
         self, mock_invoke_model, mock_extract_text
     ):
