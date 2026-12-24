@@ -593,7 +593,8 @@ when its name starts with this stack's name (this stack created it) and no other
 a profile links or this deployment created uses it. Anything that cannot be read is left
 in place, and the delete's message says what happened to the project and its blueprints.
 The project is deleted only after the profile is, so a profile that cannot be deleted,
-such as the active one, keeps a working project.
+such as the active one, keeps a working project. Both refuse a profile that a prefix
+mapping or attribute mapping names, before anything is deleted.
 
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
 

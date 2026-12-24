@@ -160,6 +160,74 @@ def test_the_owned_project_and_its_blueprints_are_deleted(stack):
     assert "Deleted 2 of its blueprints." in result.message
 
 
+class TestAMappedProfileIsRefused:
+    """A profile a prefix or attribute mapping names is not deleted, by any caller.
+
+    The refusal lives in the shared delete so that the web UI and
+    `idp-cli config-delete` cannot disagree; nothing is read from or deleted in
+    the blueprint service first.
+    """
+
+    def test_a_prefix_mapping_refuses(self, stack):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        manager, table, world = stack
+        PrefixMappingStore(table).put("acme/", "a", enabled=False)
+
+        with pytest.raises(profile_delete.ProfileDeleteRefused) as refused:
+            _delete(manager, world, "a")
+
+        assert refused.value.error_type == "ValidationError"
+        assert refused.value.message == (
+            "Cannot delete profile 'a': it is assigned by 1 configuration "
+            "mapping(s) (acme/). Delete or repoint them first on the Prefix "
+            "Mappings page, which lists both kinds."
+        )
+        assert _exists(manager, "a")
+        assert world.deleted_projects == []
+        assert world.deleted_blueprints == []
+
+    def test_an_attribute_mapping_refuses_naming_only_the_key(self, stack):
+        from idp_common.config.attribute_mappings import AttributeMappingStore
+
+        manager, table, world = stack
+        AttributeMappingStore(table).put("document_type", "bordereau", "a")
+
+        with pytest.raises(profile_delete.ProfileDeleteRefused) as refused:
+            _delete(manager, world, "a")
+
+        assert "attribute 'document_type'" in refused.value.message
+        assert "bordereau" not in refused.value.message
+        assert _exists(manager, "a")
+        assert world.deleted_projects == []
+
+    def test_a_mapping_to_another_profile_does_not_refuse(self, stack):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        manager, table, world = stack
+        PrefixMappingStore(table).put("acme/", "b")
+
+        result = _delete(manager, world, "a")
+
+        assert not _exists(manager, "a")
+        assert result.project_deleted is True
+
+    def test_unreadable_mappings_refuse(self, stack):
+        manager, _, world = stack
+
+        class _Unreadable:
+            def list(self):
+                raise RuntimeError("throttled")
+
+        with pytest.raises(profile_delete.ProfileDeleteRefused) as refused:
+            _delete(manager, world, "a", prefix_mapping_store=_Unreadable())
+
+        assert refused.value.error_type == "Error"
+        assert "Could not confirm" in refused.value.message
+        assert _exists(manager, "a")
+        assert world.deleted_projects == []
+
+
 def test_a_blueprint_another_project_uses_is_kept(stack):
     manager, table, world = stack
     world.projects[ARN_B] = [_bp("own-2")]
@@ -301,8 +369,8 @@ def test_the_default_service_is_built_for_the_project(stack, monkeypatch):
     class _Service:
         blueprint_name_prefix = PREFIX
 
-        def __init__(self, dataAutomationProjectArn=None, region=None):
-            built.append((dataAutomationProjectArn, region))
+        def __init__(self, dataAutomationProjectArn=None, region=None, stack_name=None):
+            built.append((dataAutomationProjectArn, region, stack_name))
             self.blueprint_creator = FakeCreator(World())
 
         def delete_project(self, arn: Optional[str]) -> bool:
@@ -312,10 +380,13 @@ def test_the_default_service_is_built_for_the_project(stack, monkeypatch):
 
     monkeypatch.setattr(service, "BlueprintService", _Service)
 
-    result = profile_delete.delete_profile(manager, "a", region="eu-west-1")
+    result = profile_delete.delete_profile(
+        manager, "a", region="eu-west-1", stack_name=PREFIX
+    )
 
     assert result.project_deleted is True
-    assert (ARN_A, "eu-west-1") in built
+    # The stack name is handed to the service, not read from the environment.
+    assert (ARN_A, "eu-west-1", PREFIX) in built
 
 
 def test_a_failed_listing_of_this_stacks_blueprints_keeps_them(stack, monkeypatch):
@@ -398,7 +469,9 @@ class TestOrphanCleanupKeepsBlueprintsInUse:
             deleted.append(arn) or True
         )
         monkeypatch.setattr(
-            profile_delete, "_service_for", lambda arn, region: FakeService(world, arn)
+            profile_delete,
+            "_service_for",
+            lambda arn, region, stack_name=None: FakeService(world, arn),
         )
         return svc, deleted
 
