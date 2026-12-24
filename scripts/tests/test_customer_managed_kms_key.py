@@ -184,6 +184,9 @@ DEFAULT_FORM_BY_PROPERTY = {
     ): "arn",
     # A statement present only under another condition.
     ("AWS::Serverless::Function", "/Policies[]/!If[]/Statement[]/Resource"): "arn",
+    # New with section vector search (#2176), so no stack has an earlier form; the
+    # S3 Vectors API accepts only a key ARN here.
+    ("AWS::S3Vectors::VectorBucket", "/EncryptionConfiguration/KmsKeyArn"): "arn",
     (
         "AWS::Glue::SecurityConfiguration",
         "/EncryptionConfiguration/S3Encryptions[]/KmsKeyArn",

@@ -38,6 +38,7 @@ call that uses it:
 | `combined` | `combined` | `granularity`, `page`, `packet`, `llm` (class-assigning model settings) |
 | `split_then_classify.splitting` | `split_then_classify` | `method`, `llm` (`granularity`, `page`, `packet`, `boundary_hints`, model settings), `boundary_model` (declared, not implemented) |
 | `split_then_classify.section_classification` | `split_then_classify` | `method`, `pages`, `k`, `llm` (prompts + class-assigning model settings), `embeddings`, `decision_model`, `low_confidence` |
+| `section_vectors` | always (Pipeline mode) | `enabled`, `max_pages`, `max_image_dimension`: store an embedding of each final section for agent search, after classification and outside this service (the classification function calls `idp_common.section_vectors.store_after_classification`; see `idp_common/section_vectors/README.md`) |
 | `document_shape` | always | `sectionSplitting`, `maxPagesForClassification` |
 
 A model-settings block (`ClassificationModelSettings`) is the model, its

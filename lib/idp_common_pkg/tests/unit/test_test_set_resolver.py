@@ -15827,3 +15827,308 @@ class TestAnnotationStructureEdits:
         assert missed.metrics["recall"] < 1.0
         assert found.metrics["recall"] == pytest.approx(1.0)
         assert any(k.startswith("LineItems[1]") for k in row_keys(found, True))
+
+
+_SCHEMA_CONFIG = {
+    "classes": [
+        {
+            "$id": "Invoice",
+            "type": "object",
+            "properties": {
+                "total": {"type": "string"},
+                "lines": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+            },
+            "required": ["total"],
+        }
+    ]
+}
+
+
+def _invoice(inference_result, **extra):
+    return {
+        "document_class": {"type": "Invoice"},
+        "inference_result": inference_result,
+        **extra,
+    }
+
+
+@pytest.mark.unit
+class TestLabelSchemaCheck:
+    """Saved labels are held to their class schema on the server (#2995).
+
+    The editor refuses a save whose labels newly break the class schema's list sizes
+    or required fields; the server did not check at all, so labels written by the
+    JSON Editor of another client, or through the API, were stored as sent.
+    """
+
+    @pytest.fixture
+    def schema_env(self, drafts_env, monkeypatch):
+        _table, s3, _store, _label = drafts_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(_invoice({"total": "1", "lines": [{}]})).encode(),
+        )
+        monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
+        loads = []
+
+        def load(version):
+            loads.append(version)
+            return _SCHEMA_CONFIG
+
+        with (
+            patch.object(test_set_index, "_label_schema_config", side_effect=load),
+            patch.object(test_set_index, "_caller_config_scope", return_value=None),
+        ):
+            yield s3, loads
+
+    def test_a_draft_that_newly_breaks_the_schema_is_refused_and_not_written(
+        self, schema_env
+    ):
+        s3, _loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA") as refused:
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert "lines needs at least 1 item" in str(refused.value)
+        assert "missing the required field total" in str(refused.value)
+        assert _draft_keys(s3) == []
+
+    def test_a_reviewed_save_that_newly_breaks_the_schema_is_refused(self, schema_env):
+        s3, _loads = schema_env
+        before = _stored_label(s3)
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"):
+            test_set_index.save_test_set_document_section(
+                {
+                    "testSetId": "ts1",
+                    "objectKey": "a.pdf",
+                    "sectionId": "1",
+                    "data": json.dumps(_invoice({"total": "2", "lines": []})),
+                },
+                _caller("ann@example.com", "Annotator"),
+            )
+        assert _stored_label(s3) == before
+
+    def test_problems_the_stored_label_already_had_do_not_block(self, schema_env):
+        s3, _loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(_invoice({"lines": []})).encode(),
+        )
+        data = json.dumps(_invoice({"lines": [], "note": "fixed elsewhere"}))
+        assert test_set_index.handler(_draft_event(["Annotator"], data=data), None)
+        result = test_set_index.save_test_set_document_section(
+            {"testSetId": "ts1", "objectKey": "a.pdf", "sectionId": "1", "data": data},
+            _caller("ann@example.com", "Annotator"),
+        )
+        assert result["reviewed"] is True
+
+    def test_the_schema_comes_from_the_stored_stamp_then_the_declared_profile(
+        self, schema_env, drafts_env
+    ):
+        table, *_ = drafts_env
+        s3, loads = schema_env
+        good = _invoice({"total": "2", "lines": [{}]})
+        # A stamp on the labels sent is never read (review of #2995).
+        sent = json.dumps({**good, "metadata": {"config_version": "sent-stamp"}})
+        test_set_index.handler(_draft_event(["Annotator"], data=sent), None)
+        table.update_item(
+            Key={"PK": "testset#ts1", "SK": "metadata"},
+            UpdateExpression="SET configVersion = :v",
+            ExpressionAttributeValues={":v": "declared"},
+        )
+        test_set_index.handler(
+            _draft_event(["Annotator"], data=json.dumps(good), baseRevision=1), None
+        )
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]}, metadata={"config_version": "stored"}
+                )
+            ).encode(),
+        )
+        test_set_index.handler(
+            _draft_event(["Annotator"], data=json.dumps(good), baseRevision=2), None
+        )
+        assert loads == [None, "declared", "stored"]
+
+    def test_a_profile_outside_the_writers_scope_is_not_loaded(self, schema_env):
+        """The refusal names its fields, so it is not read for a writer outside it."""
+        s3, loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]},
+                    metadata={"config_version": "other-tenant"},
+                )
+            ).encode(),
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", return_value=["mine-*"]
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_scoped_writer_is_not_checked_against_the_active_profile(
+        self, schema_env
+    ):
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", return_value=["mine-*"]
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_the_sets_declared_profile_is_checked_for_a_scoped_writer(
+        self, schema_env, drafts_env
+    ):
+        table, *_ = drafts_env
+        _s3, loads = schema_env
+        table.update_item(
+            Key={"PK": "testset#ts1", "SK": "metadata"},
+            UpdateExpression="SET configVersion = :v",
+            ExpressionAttributeValues={":v": "declared"},
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with (
+            patch.object(
+                test_set_index, "_caller_config_scope", side_effect=AssertionError
+            ),
+            pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"),
+        ):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["declared"]
+
+    def test_a_scope_that_cannot_be_resolved_skips_the_check(self, schema_env):
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", side_effect=PermissionError("x")
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_an_unreadable_stored_label_skips_the_check(self, schema_env):
+        """Without the baseline no violation can be called new, so none is refused."""
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        labels = test_set_index._labels()
+        real = labels.read_label
+        calls = []
+
+        def first_read_fails(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError("throttled")
+            return real(*args)
+
+        with patch.object(labels, "read_label", side_effect=first_read_fails):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_problem_the_current_draft_already_had_does_not_block_a_draft(
+        self, schema_env, drafts_env
+    ):
+        """The editor compares with what it loaded, which is the draft."""
+        _table, s3, store, _label = drafts_env
+        _s3, _loads = schema_env
+        key = "ts1/drafts/a.pdf/sections/1/000001-seed.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(_invoice({"total": "1", "lines": []})).encode(),
+        )
+        with patch.object(
+            test_set_index._labels(),
+            "drafts",
+            return_value=[
+                test_set_index.SectionDraft(
+                    section_id="1", revision=1, s3_key=key, updated_at="t"
+                )
+            ],
+        ):
+            data = json.dumps(_invoice({"total": "1", "lines": [], "note": "x"}))
+            with patch.object(test_set_index._labels(), "save_draft") as saved:
+                saved.return_value = test_set_index.SectionDraft(
+                    section_id="1", revision=2, s3_key=key, updated_at="t"
+                )
+                test_set_index.handler(
+                    _draft_event(["Annotator"], data=data, baseRevision=1), None
+                )
+            assert saved.called
+
+    def test_process_changes_accepts_what_the_draft_already_had(self, schema_env):
+        """Process Changes sends the draft, which is what the editor compared with."""
+        s3, _loads = schema_env
+        key = "ts1/drafts/a.pdf/sections/1/000001-seed.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(_invoice({"total": "1", "lines": []})).encode(),
+        )
+        draft = test_set_index.SectionDraft(
+            section_id="1", revision=1, s3_key=key, updated_at="t"
+        )
+        data = json.dumps(_invoice({"total": "2", "lines": []}))
+        with patch.object(test_set_index._labels(), "drafts", return_value=[draft]):
+            result = test_set_index.save_test_set_document_section(
+                {
+                    "testSetId": "ts1",
+                    "objectKey": "a.pdf",
+                    "sectionId": "1",
+                    "data": data,
+                },
+                _caller("ann@example.com", "Annotator"),
+            )
+        assert result["reviewed"] is True
+
+    def test_a_draft_labeled_sets_own_profile_is_checked_for_a_scoped_writer(
+        self, schema_env
+    ):
+        """The set's profile is recognised whichever tier records it, here the drafting run."""
+        s3, loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]},
+                    metadata={"config_version": "drafted"},
+                )
+            ).encode(),
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with (
+            patch.object(
+                test_set_index,
+                "_resolve_set_config_version",
+                return_value=("drafted", "drafting-run"),
+            ),
+            patch.object(
+                test_set_index, "_caller_config_scope", return_value=["mine-*"]
+            ),
+            pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"),
+        ):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["drafted"]
+
+    def test_nothing_is_checked_without_the_configuration_table(
+        self, schema_env, monkeypatch
+    ):
+        _s3, loads = schema_env
+        monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
+        bad = json.dumps(_invoice({"lines": []}))
+        assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_malformed_section_id_reaches_the_write_unread(self, schema_env):
+        _s3, loads = schema_env
+        with pytest.raises(ValueError):
+            test_set_index.handler(_draft_event(["Admin"], sectionId="../1"), None)
+        assert loads == []

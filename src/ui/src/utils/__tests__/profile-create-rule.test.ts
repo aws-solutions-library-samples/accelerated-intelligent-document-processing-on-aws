@@ -58,6 +58,20 @@ describe('profileCreateRule', () => {
     expect(canCreateProfiles(rule)).toBe(false);
   });
 
+  it('gives an Author the server resolves to no profile nothing to create, though the stored scope is empty', () => {
+    // TenantIsolationMode=Strict, or an external tenant grant (#2992): the server's
+    // rule then refuses every name, `[STRICT_UNSCOPED_DENY]` in the Python cases.
+    const rule = profileCreateRule({ ...author(null), configScopeDenied: true });
+    expect(rule).toEqual({ kind: 'noTenant' });
+    expect(canCreateProfiles(rule)).toBe(false);
+    expect(ruleAllowsName(rule, 'claims-auto')).toBe(false);
+    // An Admin is never denied, and a scoped Author the server denies creates nothing either.
+    expect(profileCreateRule({ isAdmin: true, isAuthor: true, allowedConfigVersions: null, configScopeDenied: true })).toEqual({
+      kind: 'any',
+    });
+    expect(profileCreateRule({ ...author(['claims-*']), configScopeDenied: true })).toEqual({ kind: 'noTenant' });
+  });
+
   it('gives a role that cannot write configuration nothing to create', () => {
     const rule = profileCreateRule({ isAdmin: false, isAuthor: false, allowedConfigVersions: null });
     expect(rule).toEqual({ kind: 'role' });

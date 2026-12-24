@@ -155,6 +155,30 @@ describe('FormFieldRenderer value provenance', () => {
     expect(screen.getAllByText('Ground truth:')).toHaveLength(2);
     expect(screen.queryByText('Predicted:')).not.toBeInTheDocument();
   });
+
+  it('marks an edit below the top level, given the edited paths at the root', () => {
+    // The ground-truth editor passes editedFieldPaths at the root only. Neither
+    // recursion forwarded it, so a nested edit fell back to the collapsed
+    // predictionChanges key, which that editor never fills: the edited cell kept
+    // "Predicted:" and the model's confidence.
+    const explainability = [{ Holder: { Name: { confidence: 1.0 }, City: { confidence: 1.0 } } }];
+    render(
+      <FormFieldRenderer
+        fieldKey="Document Data"
+        value={{ Holder: { Name: 'Ann', City: 'Lyon' } }}
+        onChange={vi.fn()}
+        isReadOnly={false}
+        path={[]}
+        explainabilityInfo={explainability}
+        editedFieldPaths={new Set(['Holder.Name'])}
+      />,
+      { wrapper: English },
+    );
+
+    expect(screen.getAllByText('Your value:')).toHaveLength(1);
+    expect(screen.getAllByText('Predicted:')).toHaveLength(1);
+    expect(screen.getAllByText(/Confidence: 100\.0%/)).toHaveLength(1);
+  });
 });
 
 describe('valueSourceLabel', () => {

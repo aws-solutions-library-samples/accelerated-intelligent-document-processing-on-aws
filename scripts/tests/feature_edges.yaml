@@ -901,6 +901,42 @@ edges:
     flows:
       - QS.1
 
+  section-search-vectors-follow-documents:
+    between: [processing-pipeline, agent-analysis, profile-scoping, test-studio]
+    summary: >-
+      The classification step writes one section vector per section with the
+      document's object key, hash, profile, class, pages, embedding identity and
+      expiry, and the Analytics agent's search_document_sections tool reads that
+      metadata back: it filters on the embedding identity and expires_at, filters
+      the query on a literal-only profile scope, matches a pattern scope against
+      each hit's config_version with the host's scope rule, and passes every hit's
+      document_id through authorize_document, which applies the document's own
+      profile and the Test Studio run rule. A renamed key, or a profile written
+      differently by the writer, silently changes what a scoped caller sees.
+    contract:
+      - kind: shared-record
+        detail: the section vector metadata (document_id, doc, config_version, class,
+          embedding, expires_at) the writer stores and the tool filters and checks
+      - kind: shared-rule
+        detail: how the caller's scope is matched against a profile (config_scope)
+          and which documents a Test Studio run submitted (authorize_document)
+    sides:
+      processing-pipeline:
+        - lib/idp_common_pkg/idp_common/section_vectors/__init__.py
+        - patterns/unified/src/classification_function/index.py
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/tools/section_search_tool.py
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+    docs:
+      - docs/section-search.md#who-sees-what
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_search_tool.py
+      - lib/idp_common_pkg/tests/unit/section_vectors/test_section_vectors.py
+
   analytics-queries-apply-profile-scope:
     between: [agent-analysis, profile-scoping]
     summary: >-

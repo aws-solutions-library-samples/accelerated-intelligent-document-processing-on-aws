@@ -1426,6 +1426,7 @@ export const getMyProfile = /* GraphQL */ `
       allowedTestSets
       scopeTenant
       eligibleTenants
+      configScopeDenied
     }
   }
 ` as GeneratedQuery<GetMyProfileQueryVariables, GetMyProfileQuery>;

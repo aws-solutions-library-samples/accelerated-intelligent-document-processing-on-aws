@@ -338,6 +338,11 @@ type User @aws_cognito_user_pools {
   # of the Annotator group whatever their persona (the highest role they hold).
   # Returned by listUsers only, and absent when the group could not be read.
   isAnnotator: Boolean
+  # Returned by getMyProfile only: true when the server resolves the caller's
+  # configuration scope to one no profile matches, as it does for an unscoped
+  # non-admin under TenantIsolationMode=Strict or an external tenant grant, or when
+  # the scope cannot be evaluated. allowedConfigVersions is the stored scope.
+  configScopeDenied: Boolean
 }
 
 type UserList @aws_cognito_user_pools {
