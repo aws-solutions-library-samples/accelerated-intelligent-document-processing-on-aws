@@ -1135,6 +1135,94 @@ def grant_public_read_on_prefix(
             f"refusing a public-read grant on prefix {prefix!r}: it must name one "
             "published prefix, with no wildcard"
         )
+    # A caller that uploads first (the host accelerator, through `idp-cli
+    # publish`) cannot be helped by a new --bucket-basename: that command creates
+    # the bucket with Block Public Access on. The default artifacts bucket, which
+    # --public sets up, is the alternative there.
+    _put_public_read_statement(
+        s3,
+        bucket,
+        sid=public_read_sid(clean),
+        resource=f"{clean}/*",
+        what=f"{clean}/",
+        outcome=(
+            f"The artifacts under {clean}/ are uploaded but not public; grant read "
+            "and publish again, or delete them."
+            if already_uploaded
+            else "Nothing was uploaded."
+        ),
+        elsewhere=(
+            "omit --bucket-basename to use this account's default artifacts "
+            "bucket, which --public sets up"
+            if already_uploaded
+            else "publish to a new --bucket-basename (created ready for --public)"
+        ),
+        console=cons,
+    )
+
+
+def grant_public_read_on_object(
+    s3: Any,
+    bucket: str,
+    key: str,
+    *,
+    console: Optional[Console] = None,
+    requested_by: str = "seller-service publish-endpoint",
+    opt_out: str = "pass --private",
+) -> None:
+    """Grant anonymous ``s3:GetObject`` on the one object ``s3://bucket/<key>``,
+    through the bucket policy, before the object is written (#3059).
+
+    The same rules as :func:`grant_public_read_on_prefix`: no object ACL, so it
+    works on buckets with ``BucketOwnerEnforced`` Object Ownership; Block Public
+    Access is never changed, and a bucket whose ``BlockPublicPolicy`` or
+    ``RestrictPublicBuckets`` is on is refused before anything is written; the
+    statement's Sid is :func:`public_read_sid` of the key, so a re-publish
+    replaces only its own statement. Used for the activation pointer
+    ``seller-service publish-endpoint`` writes, which is public while the
+    extension's other artifacts beside it may not be.
+
+    Raises ``ValueError`` for an empty key, a key ending in ``/`` or one holding
+    a wildcard, and ``RuntimeError`` when the grant cannot be made.
+    """
+    clean = key.lstrip("/")
+    if not clean or clean.endswith("/") or any(ch in clean for ch in "*?"):
+        raise ValueError(
+            f"refusing a public-read grant on object {key!r}: it must name one "
+            "object, with no wildcard"
+        )
+    _put_public_read_statement(
+        s3,
+        bucket,
+        sid=public_read_sid(clean),
+        resource=clean,
+        what=clean,
+        outcome="Nothing was written.",
+        elsewhere="publish to a bucket that allows a public policy",
+        console=console or Console(),
+        requested_by=requested_by,
+        opt_out=opt_out,
+    )
+
+
+def _put_public_read_statement(
+    s3: Any,
+    bucket: str,
+    *,
+    sid: str,
+    resource: str,
+    what: str,
+    outcome: str,
+    elsewhere: str,
+    console: Console,
+    requested_by: str = "--public",
+    opt_out: str = "publish without --public",
+) -> None:
+    """Add (or replace, by ``sid``) one statement granting anonymous
+    ``s3:GetObject`` on ``bucket/<resource>``, after checking that the bucket's
+    Block Public Access lets a public policy take effect. ``what`` names the
+    grant in messages; ``outcome``, ``elsewhere`` and ``opt_out`` finish a
+    refusal, which opens with ``requested_by``, the option that asked for it."""
     try:
         pab = s3.get_public_access_block(Bucket=bucket)[
             "PublicAccessBlockConfiguration"
@@ -1143,42 +1231,27 @@ def grant_public_read_on_prefix(
         if "NoSuchPublicAccessBlockConfiguration" not in str(exc):
             raise RuntimeError(
                 f"Could not read Block Public Access on {bucket!r} before granting "
-                f"public read on {clean}/: {exc}"
+                f"public read on {what}: {exc}"
             ) from exc
         pab = {}
     blocking = [k for k in ("BlockPublicPolicy", "RestrictPublicBuckets") if pab.get(k)]
-    outcome = (
-        f"The artifacts under {clean}/ are uploaded but not public; grant read "
-        "and publish again, or delete them."
-        if already_uploaded
-        else "Nothing was uploaded."
-    )
-    # A caller that uploads first (the host accelerator, through `idp-cli
-    # publish`) cannot be helped by a new --bucket-basename: that command creates
-    # the bucket with Block Public Access on. The default artifacts bucket, which
-    # --public sets up, is the alternative there.
-    elsewhere = (
-        "omit --bucket-basename to use this account's default artifacts bucket, "
-        "which --public sets up"
-        if already_uploaded
-        else "publish to a new --bucket-basename (created ready for --public)"
-    )
     if blocking:
         raise RuntimeError(
-            f"--public cannot make s3://{bucket}/{clean}/ readable: the bucket has "
+            f"{requested_by} cannot make s3://{bucket}/{what} readable: the bucket "
+            "has "
             f"{' and '.join(blocking)} on, and this tool does not change Block "
             "Public Access on a bucket it did not create, since that would also "
             "give effect to any other public statement in its policy. Turn "
             f"{' and '.join(blocking)} off on {bucket} yourself (the grant this "
-            f"publish adds covers only {clean}/*), {elsewhere}, or publish "
-            f"without --public. {outcome}"
+            f"publish adds covers only {resource}), {elsewhere}, or {opt_out}. "
+            f"{outcome}"
         )
     statement = {
-        "Sid": public_read_sid(clean),
+        "Sid": sid,
         "Effect": "Allow",
         "Principal": "*",
         "Action": "s3:GetObject",
-        "Resource": f"arn:{_partition_for_client(s3)}:s3:::{bucket}/{clean}/*",
+        "Resource": f"arn:{_partition_for_client(s3)}:s3:::{bucket}/{resource}",
     }
     try:
         try:
@@ -1201,11 +1274,11 @@ def grant_public_read_on_prefix(
             s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(merged))
     except Exception as exc:
         raise RuntimeError(
-            f"Could not grant public read on s3://{bucket}/{clean}/ through the "
+            f"Could not grant public read on s3://{bucket}/{what} through the "
             f"bucket policy: {exc}. {outcome}"
         ) from exc
-    cons.log(
-        f"[green]✓[/green] public read granted on s3://{bucket}/{clean}/* "
+    console.log(
+        f"[green]✓[/green] public read granted on s3://{bucket}/{resource} "
         f"(statement {statement['Sid']})"
     )
 

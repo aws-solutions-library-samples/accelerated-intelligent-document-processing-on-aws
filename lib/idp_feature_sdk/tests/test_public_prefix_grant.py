@@ -25,6 +25,7 @@ from moto import mock_aws
 from idp_feature_sdk.pack import (
     apply_public_artifacts_policy,
     ensure_artifacts_bucket,
+    grant_public_read_on_object,
     grant_public_read_on_prefix,
     public_read_sid,
 )
@@ -104,6 +105,59 @@ def test_the_grant_names_the_prefix_and_nothing_wider(s3):
         "Action": "s3:GetObject",
         "Resource": f"arn:aws:s3:::{BUCKET}/{PREFIX}/*",
     }
+
+
+# --- grant_public_read_on_object (the activation pointer, #3059) -------------
+
+
+POINTER = f"{PREFIX}/activation.json"
+
+
+def test_an_object_grant_names_that_object_only(s3):
+    s3.create_bucket(Bucket=BUCKET)
+    grant_public_read_on_object(s3, BUCKET, f"/{POINTER}")
+    grant_public_read_on_object(s3, BUCKET, POINTER)
+    (statement,) = _statements(s3, BUCKET)
+    assert statement == {
+        "Sid": public_read_sid(POINTER),
+        "Effect": "Allow",
+        "Principal": "*",
+        "Action": "s3:GetObject",
+        "Resource": f"arn:aws:s3:::{BUCKET}/{POINTER}",
+    }
+
+
+def test_an_object_grant_sits_beside_the_prefix_grant(s3):
+    s3.create_bucket(Bucket=BUCKET)
+    grant_public_read_on_prefix(s3, BUCKET, PREFIX)
+    grant_public_read_on_object(s3, BUCKET, POINTER)
+    sids = sorted(st["Sid"] for st in _statements(s3, BUCKET))
+    assert sids == sorted([public_read_sid(PREFIX), public_read_sid(POINTER)])
+
+
+@pytest.mark.parametrize("key", ["", "/", f"{PREFIX}/", f"{PREFIX}/*", "a?b"])
+def test_an_object_grant_refuses_anything_but_one_object(s3, key):
+    s3.create_bucket(Bucket=BUCKET)
+    with pytest.raises(ValueError):
+        grant_public_read_on_object(s3, BUCKET, key)
+
+
+def test_an_object_grant_on_a_bucket_blocking_public_policies_is_refused(s3):
+    s3.create_bucket(Bucket=BUCKET)
+    s3.put_public_access_block(
+        Bucket=BUCKET,
+        PublicAccessBlockConfiguration={
+            "BlockPublicAcls": True,
+            "IgnorePublicAcls": True,
+            "BlockPublicPolicy": True,
+            "RestrictPublicBuckets": False,
+        },
+    )
+    with pytest.raises(RuntimeError, match="publish-endpoint cannot make") as exc:
+        grant_public_read_on_object(s3, BUCKET, POINTER)
+    assert "--private" in str(exc.value)
+    with pytest.raises(s3.exceptions.ClientError):
+        s3.get_bucket_policy(Bucket=BUCKET)
 
 
 def test_a_republish_replaces_its_own_statement_and_keeps_the_rest(s3):

@@ -301,7 +301,15 @@ class TestPublishEndpointPointer:
             result = self._invoke(monkeypatch)
         assert result.exit_code == 0, result.output
         requests = _to_bucket(recorded)
-        assert [name for name, _ in requests] == ["HeadBucket", "PutObject"]
+        # The public-read grant is a bucket-policy statement written before the
+        # pointer (#3059), and every one of those requests carries the owner too.
+        assert [name for name, _ in requests] == [
+            "HeadBucket",
+            "GetPublicAccessBlock",
+            "GetBucketPolicy",
+            "PutBucketPolicy",
+            "PutObject",
+        ]
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
 
