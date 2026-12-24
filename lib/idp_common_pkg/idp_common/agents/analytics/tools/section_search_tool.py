@@ -100,6 +100,7 @@ def search_sections(
         client=client,
     )
     results: List[Dict[str, Any]] = []
+    decided: Dict[str, bool] = {}
     withheld = 0
     for hit in hits:
         meta = hit.get("metadata") or {}
@@ -110,9 +111,14 @@ def search_sections(
         if scope is not None and not scope_allows(scope, meta.get("config_version")):
             withheld += 1
             continue
-        try:
-            caller_context.authorize_document(object_key)
-        except PermissionError:
+        if object_key not in decided:
+            # Once per document: several of its sections often match.
+            try:
+                caller_context.authorize_document(object_key)
+                decided[object_key] = True
+            except PermissionError:
+                decided[object_key] = False
+        if not decided[object_key]:
             withheld += 1
             continue
         distance = hit.get("distance")

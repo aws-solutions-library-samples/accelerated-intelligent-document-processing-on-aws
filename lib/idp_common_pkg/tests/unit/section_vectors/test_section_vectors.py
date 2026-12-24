@@ -176,6 +176,30 @@ class TestWrite:
         assert result["written"] == 0
         embedder.bedrock.generate_embedding.assert_not_called()
 
+    def test_no_image_anywhere_keeps_the_previous_vectors(self):
+        client = FakeS3Vectors()
+        _write(_doc(), client)
+        before = dict(client.vectors)
+        doc = _doc()
+        for page in doc.pages.values():
+            page.image_uri = None
+        embedder = sv.SectionEmbedder(bedrock_client=MagicMock())
+        result = sv.write_document_sections(
+            doc, ON, arn=ARN, client=client, embedder=embedder, tracking_table=_Table()
+        )
+        assert result["deleted"] == 0 and client.vectors == before
+
+    def test_the_embedding_budget_stops_the_store_and_keeps_the_previous_vectors(
+        self, monkeypatch
+    ):
+        client = FakeS3Vectors()
+        _write(_doc(), client)
+        before = dict(client.vectors)
+        monkeypatch.setattr(sv, "EMBED_BUDGET_SECONDS", -1)
+        with pytest.raises(TimeoutError):
+            _write(_doc(sections=(("1", "Letter", ["1"]),)), client)
+        assert client.vectors == before
+
     def test_more_sections_than_one_batch(self):
         sections = tuple((str(i), "Form", [str(i)]) for i in range(1, 651))
         client = FakeS3Vectors()
@@ -222,6 +246,20 @@ class TestSectionEmbedder:
                 "totalTokens": 1980,
             }
         }
+
+    def test_a_first_page_without_an_image_does_not_drop_the_section(self):
+        bedrock = MagicMock()
+        bedrock.generate_embedding.return_value = [1.0] + [0.0] * 1023
+        e = sv.SectionEmbedder(bedrock_client=bedrock)
+        doc = _doc(sections=(("1", "W2", ["1", "2"]),))
+        doc.pages["1"].image_uri = None
+        with (
+            patch("idp_common.image.prepare_image", return_value=b"img") as prep,
+            patch("idp_common.image.resize_image", return_value=b"small"),
+        ):
+            vec = e.embed_section(doc, ["1", "2"], SectionVectorsConfig(enabled=True))
+        assert vec is not None
+        prep.assert_called_once_with("s3://w/2.png")
 
     def test_a_vector_of_another_dimension_is_refused(self):
         bedrock = MagicMock()

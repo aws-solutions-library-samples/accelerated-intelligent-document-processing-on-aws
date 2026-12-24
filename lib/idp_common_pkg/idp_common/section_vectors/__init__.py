@@ -85,6 +85,11 @@ NON_FILTERABLE_KEYS = ("document_id", "page_ids")
 
 #: Sections embedded at once. Each is one Bedrock call per embedded page.
 EMBED_WORKERS = 8
+#: Seconds a document's embedding may take. It runs inside the classification
+#: step's 900-second budget, so past this the store gives up (keeping the
+#: document's previous vectors) rather than risk the step's own timeout. At the
+#: measured ~1 s per call and 8 at a time, this is about 2,000 embedded pages.
+EMBED_BUDGET_SECONDS = 240
 #: Vectors per PutVectors or DeleteVectors call (the service limit).
 BATCH_SIZE = 500
 #: Results per QueryVectors page (the service limit).
@@ -292,10 +297,16 @@ class SectionEmbedder:
 
         side = int(cfg.max_image_dimension)
         vectors: List[List[float]] = []
-        for page_id in sorted(page_ids, key=_page_sort_key)[: int(cfg.max_pages)]:
-            page = document.pages.get(page_id)
-            if page is None or not page.image_uri:
-                continue
+        # The first max_pages pages that have an image, so a section whose first
+        # page has none is still embedded from the next.
+        with_images = [
+            page_id
+            for page_id in sorted(page_ids, key=_page_sort_key)
+            if document.pages.get(page_id) is not None
+            and document.pages[page_id].image_uri
+        ]
+        for page_id in with_images[: int(cfg.max_pages)]:
+            page = document.pages[page_id]
             data = image.resize_image(image.prepare_image(page.image_uri), side, side)
             vectors.append(self.embed(image_bytes=data, input_type=DOCUMENT_INPUT_TYPE))
         return mean_unit_vector(vectors) if vectors else None
@@ -387,11 +398,18 @@ def build_section_records(
         for section in document.sections or []
     ]
     sections = [(section, page_ids) for section, page_ids in sections if page_ids]
+    deadline = time.monotonic() + EMBED_BUDGET_SECONDS
+
+    def embed(page_ids: List[str]) -> Optional[List[float]]:
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"embedding the sections took more than {EMBED_BUDGET_SECONDS} s; "
+                "no section vector of this document was replaced"
+            )
+        return embedder.embed_section(document, page_ids, cfg)
+
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as pool:
-        futures = [
-            pool.submit(embedder.embed_section, document, page_ids, cfg)
-            for _, page_ids in sections
-        ]
+        futures = [pool.submit(embed, page_ids) for _, page_ids in sections]
     # Leaving the block waited for every call; .result() re-raises the first error.
     vectors = [future.result() for future in futures]
     records: List[Dict[str, Any]] = []
@@ -460,6 +478,15 @@ def write_document_sections(
         )
     finally:
         result["metering"] = embedder.metering
+    if not records and document.sections:
+        # Sections exist and none produced a vector (no page image anywhere).
+        # Replacing would delete every vector the document had, so keep them.
+        logger.warning(
+            "Section vectors: no section of %s has a page image; its existing "
+            "vectors are left in place",
+            object_key,
+        )
+        return result
     sv = _client(client=client)
     for i in range(0, len(records), BATCH_SIZE):
         sv.put_vectors(indexArn=resolved, vectors=records[i : i + BATCH_SIZE])

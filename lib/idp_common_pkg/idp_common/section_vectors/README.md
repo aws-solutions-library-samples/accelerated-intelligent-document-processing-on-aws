@@ -27,6 +27,11 @@ profile's `classification.section_vectors.enabled` (`SectionVectorsConfig` in
 | `build_filter(identity=..., document_class=..., profiles=...)` | the search tool | this model's vectors, unexpired, and the options |
 | `sweep_expired(...)` | `src/lambda/section_vector_sweep` | lists the index (or one segment) and deletes vectors past `expires_at` |
 
+Sections are embedded `EMBED_WORKERS` (8) at a time within `EMBED_BUDGET_SECONDS`
+(240) per document, from the first `max_pages` pages that have an image. A document
+whose sections produce no vector at all, or that runs out of budget, keeps its
+previous vectors rather than having them deleted.
+
 `SectionEmbedder` makes the embedding calls through `BedrockClient.generate_embedding`
 with the pinned model (`model_id()`: `SECTION_VECTOR_MODEL_ID`, or the Region's
 Cohere Embed v4 profile), refuses a vector that is not `DIMENSION` (1,024) long, and

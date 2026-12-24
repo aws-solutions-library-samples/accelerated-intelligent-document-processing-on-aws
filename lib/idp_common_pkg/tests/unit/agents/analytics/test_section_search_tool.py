@@ -195,6 +195,30 @@ def test_a_short_list_after_withholding_says_it_may_be_incomplete(index):
     assert "incomplete" not in _search(ADMIN, max_results=10)
 
 
+def test_each_document_is_authorized_once_however_many_sections_match(index):
+    client = index
+    for key in list(client.vectors):
+        meta = client.vectors[key]["metadata"]
+        for extra in ("2", "3"):
+            copy = {
+                **client.vectors[key],
+                "key": f"{key}-{extra}",
+                "metadata": {**meta, "section_id": extra},
+            }
+            client.vectors[copy["key"]] = copy
+    seen = []
+    real = tool.caller_context.authorize_document
+
+    def spy(key):
+        seen.append(key)
+        return real(key)
+
+    with patch.object(tool.caller_context, "authorize_document", spy):
+        result = _search(SCOPED, max_results=25)
+    assert result["count"] == 6  # 3 sections of each of the two readable documents
+    assert sorted(seen) == sorted(set(seen))
+
+
 def test_a_viewer_is_not_shown_a_test_studio_run_document(index):
     assert "run-1/c.pdf" not in _docs(_search(VIEWER))
     assert "run-1/c.pdf" in _docs(_search(ADMIN))

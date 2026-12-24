@@ -164,6 +164,16 @@ The bucket and index translate to `aws_s3vectors_vector_bucket` and
 `aws_s3vectors_index` in the generated module, under the same `SectionVectorSearch`
 variable. See [Terraform Deployment](terraform.md).
 
+## Time added to classification
+
+The embedding runs in the classification step, after the sections are decided,
+eight sections at a time. A page took about one second to embed when measured, so a
+document adds roughly one second per eight embedded pages: a few seconds for a
+typical packet. Embedding is given at most 240 seconds per document, inside the
+step's 900-second limit. A document that would take longer (on the order of 2,000
+embedded pages) stores no new vectors, keeps any it had, and is processed normally,
+with the failure logged and counted as above.
+
 ## Limits
 
 - An index holds up to 2 billion vectors, and S3 Vectors accepts up to 2,500 vectors
