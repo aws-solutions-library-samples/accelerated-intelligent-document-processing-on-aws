@@ -84,6 +84,15 @@ def test_the_transforms_leave_nothing_of_it(template, transformer):
     assert out["Conditions"][SECTION_VECTORS_CONDITION] == FALSE
     assert not [n for n in out["Resources"] if n.startswith("SectionVector")]
     assert "SectionVectorIndexArn" not in out.get("Outputs", {})
+    # Nothing is left for the parameter to select, so it is not offered.
+    assert "SectionVectorSearch" not in out["Parameters"]
+    interface = out["Metadata"]["AWS::CloudFormation::Interface"]
+    assert "SectionVectorSearch" not in interface.get("ParameterLabels", {})
+    assert not any(
+        "SectionVectorSearch" in (g.get("Parameters") or [])
+        or g["Label"]["default"] == "Section Search"
+        for g in interface["ParameterGroups"]
+    )
     # No reference to a removed resource survives, in an Fn::If or anywhere else.
     assert _names_section_vectors(out["Resources"]) == []
     assert _names_section_vectors(out.get("Outputs", {})) == []

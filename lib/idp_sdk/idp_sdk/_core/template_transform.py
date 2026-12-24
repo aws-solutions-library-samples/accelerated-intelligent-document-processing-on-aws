@@ -95,6 +95,8 @@ def check_transform_format(template: Dict[str, Any], variant: str) -> None:
 
 #: The condition that creates section vector search's resources (#2176).
 SECTION_VECTORS_CONDITION = "ShouldCreateSectionVectors"
+#: The stack parameter that sets it.
+SECTION_VECTORS_PARAMETER = "SectionVectorSearch"
 
 
 def _collapse_section_vector_ifs(node: Any) -> Any:
@@ -143,6 +145,23 @@ def force_section_vectors_off(template: Dict[str, Any]) -> None:
         if section in template:
             template[section] = _collapse_section_vector_ifs(template[section])
     conditions[SECTION_VECTORS_CONDITION] = {"Fn::Equals": ["false", "true"]}
+    # The parameter now selects nothing: offering it would invite a setting that
+    # is silently ignored. The condition reads it, so it is pinned there instead.
+    parameters = template.get("Parameters") or {}
+    if SECTION_VECTORS_PARAMETER in parameters:
+        del parameters[SECTION_VECTORS_PARAMETER]
+    interface = (template.get("Metadata") or {}).get(
+        "AWS::CloudFormation::Interface"
+    ) or {}
+    interface.get("ParameterLabels", {}).pop(SECTION_VECTORS_PARAMETER, None)
+    if interface.get("ParameterGroups"):
+        for group in interface["ParameterGroups"]:
+            names = group.get("Parameters") or []
+            if SECTION_VECTORS_PARAMETER in names:
+                names.remove(SECTION_VECTORS_PARAMETER)
+        interface["ParameterGroups"] = [
+            g for g in interface["ParameterGroups"] if g.get("Parameters")
+        ]
     logger.info(f"Removed section vector search ({SECTION_VECTORS_CONDITION})")
 
 
