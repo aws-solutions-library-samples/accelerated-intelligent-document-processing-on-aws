@@ -103,7 +103,9 @@ def build_segments_schema(
 
     Every property is required and none is nullable, which is the point: a
     segment without its pages is unusable, and a required confidence is what the
-    call's ``confidence.mode`` asked for.
+    call's ``confidence.mode`` asked for. With no confidence asked for, the combined
+    call's schema still allows ``candidates`` and ``confidence`` as optional keys,
+    because the packet parser reads them whenever a reply carries them.
 
     Args:
         class_names: The configured classes, in authored order. Ignored when
@@ -111,10 +113,12 @@ def build_segments_schema(
         require_class: True for the combined call, False for the splitting call,
             which is asked for page ranges only.
         confidence_mode: The call's ``confidence.mode``: ``topk`` adds a
-            ``candidates`` array, ``verbalized`` a ``confidence`` number, ``off``
-            nothing. Only read when ``require_class`` is True.
+            required ``candidates`` array, ``verbalized`` a required
+            ``confidence`` number, anything else both as optional keys. Only
+            read when ``require_class`` is True.
     """
     names = list(dict.fromkeys(class_names or ()))
+    optional: Dict[str, Any] = {}
     type_schema: Dict[str, Any] = {"type": "string"}
     if names:
         type_schema["enum"] = names
@@ -135,28 +139,35 @@ def build_segments_schema(
             "type": "string",
             "description": "The evidence that places this document's start and end.",
         }
-        if confidence_mode == "topk":
-            properties["candidates"] = {
-                "type": "array",
-                "minItems": 1,
-                "description": (
-                    "The most likely document types for this segment, most "
-                    "likely first; the first is the reported type."
-                ),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "class": dict(type_schema),
-                        "probability": {"type": "number"},
-                    },
-                    "required": ["class", "probability"],
+        candidates = {
+            "type": "array",
+            "minItems": 1,
+            "description": (
+                "The most likely document types for this segment, most "
+                "likely first; the first is the reported type."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "class": dict(type_schema),
+                    "probability": {"type": "number"},
                 },
-            }
+                "required": ["class", "probability"],
+            },
+        }
+        confidence = {
+            "type": "number",
+            "description": "Probability, from 0.0 to 1.0, that the type is correct.",
+        }
+        if confidence_mode == "topk":
+            properties["candidates"] = candidates
         elif confidence_mode == "verbalized":
-            properties["confidence"] = {
-                "type": "number",
-                "description": "Probability, from 0.0 to 1.0, that the type is correct.",
-            }
+            properties["confidence"] = confidence
+        else:
+            # No confidence is asked for by the configuration, but the packet
+            # parser reads either key whenever a reply carries it (a custom
+            # prompt may ask for one), so both stay allowed, as optional keys.
+            optional = {"candidates": candidates, "confidence": confidence}
     else:
         properties["boundary_reason"] = {
             "type": "string",
@@ -171,7 +182,7 @@ def build_segments_schema(
                 "minItems": 1,
                 "items": {
                     "type": "object",
-                    "properties": properties,
+                    "properties": {**properties, **optional},
                     "required": list(properties),
                 },
             }
@@ -185,8 +196,9 @@ def prepare_segments_schema(schema: Dict[str, Any]) -> PreparedSchema:
 
     ``max_union=0``: the preparation would otherwise spend its union allowance
     making required scalars nullable, so the page numbers could come back
-    ``null`` — a segment the parser would drop. This schema has no optional
-    property to fit, so nothing else changes.
+    ``null`` — a segment the parser would drop. The only optional properties are
+    the two confidence keys of a call that asks for no confidence, which stay
+    optional (well inside the optional-property limit) rather than nullable.
     """
     return prepare_schema(schema, max_union=0)
 

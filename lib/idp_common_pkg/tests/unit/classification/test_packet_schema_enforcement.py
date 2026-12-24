@@ -273,14 +273,25 @@ class TestSchema:
         assert candidate["properties"]["class"]["enum"] == list(CLASSES)
         assert candidate["required"] == ["class", "probability"]
 
-    def test_confidence_off_adds_no_confidence_key(self):
+    def test_confidence_off_requires_no_confidence_but_still_allows_one(self):
+        """Enforcement must not remove a key the packet parser reads: with no
+        confidence asked for, both keys stay allowed, as optional ones."""
         items = self._items(
             schema_enforcement.build_segments_schema(
                 CLASSES, require_class=True, confidence_mode="off"
             )
         )
-        assert "confidence" not in items["properties"]
-        assert "candidates" not in items["properties"]
+        assert "confidence" not in items["required"]
+        assert "candidates" not in items["required"]
+        assert {"confidence", "candidates"} <= set(items["properties"])
+        prepared = schema_enforcement.prepare_segments_schema(
+            schema_enforcement.build_segments_schema(
+                CLASSES, require_class=True, confidence_mode="off"
+            )
+        )
+        segment = prepared.schema["properties"]["segments"]["items"]
+        assert "confidence" in segment["properties"]
+        assert "confidence" not in segment["required"]
 
     def test_the_splitting_schema_asks_for_ranges_only(self):
         items = self._items(
@@ -381,8 +392,11 @@ class TestRequest:
         fmt = invoke.call_args.kwargs["output_config"]["textFormat"]
         sent = json.loads(fmt["structure"]["jsonSchema"]["schema"])
         items = sent["properties"]["segments"]["items"]
-        assert "confidence" not in items["properties"]
-        assert "candidates" not in items["properties"]
+        # Not required, since the prompt asks for none, but still allowed: the
+        # packet parser reads either key whenever a reply carries it.
+        assert "confidence" not in items["required"]
+        assert "candidates" not in items["required"]
+        assert {"confidence", "candidates"} <= set(items["properties"])
 
     def test_the_splitting_call_gets_the_ranges_only_schema(self):
         service = _splitting_service("native")
