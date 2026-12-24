@@ -6,6 +6,7 @@ tests can monkeypatch. Importing it has no side effects — all AWS/subprocess
 work lives inside functions guarded by `if __name__ == "__main__"`.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -43,12 +44,20 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: tests inherit them too, and a test calling main() would then act as the weekly
 #: run it is sitting in: on the eu-central-1 schedule, `IDP_TEST_REGION` made six
 #: tests fail and the run never reached its deploy. A test that needs one sets it.
-#: Every variable a `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule in
-#: .gitlab-ci.yml reads belongs here; test_ci_run_selectors.py derives that set
-#: from the file and fails on one this list misses, which is how the weekly
-#: Terraform-upgrade schedule's own variable once failed five tests in its run.
+#:
+#: Every variable named `IDP_*` is cleared by prefix (CI_RUN_SELECTOR_PREFIXES),
+#: not only the names listed here. A schedule's variables live in the GitLab
+#: project's settings, outside this tree, and a list could only ever name the
+#: ones some rule in .gitlab-ci.yml happens to read: the weekly Terraform VPC
+#: schedule's `IDP_TERRAFORM_VPC` is read by the drivers alone, so it was missing
+#: from the list and failed the tests that read it in that schedule's first run.
+#: The list still names each selector the CI configuration reads, and is the only
+#: route for one outside the prefix. test_ci_run_selectors.py derives the
+#: `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule variables from the file
+#: and fails on one neither the prefix nor the list covers.
 CI_RUN_SELECTORS = (
     "CI_PIPELINE_SOURCE",
+    "CI_PIPELINE_SCHEDULE_DESCRIPTION",
     "IDP_TEST_REGION",
     "IDP_RUN_PROBES",
     "IDP_IAC",
@@ -58,12 +67,27 @@ CI_RUN_SELECTORS = (
     "IDP_RUN_CFN_UPGRADE",
     "IDP_RUN_LOAD_PROBE",
     "IDP_EDGE_SWEEP",
+    "IDP_TERRAFORM_VPC",
 )
+
+#: Every environment variable whose name starts with one of these is cleared
+#: before each test. `IDP_` is this project's namespace for every setting the
+#: drivers and the product read, so no test here may depend on one it did not set.
+CI_RUN_SELECTOR_PREFIXES = ("IDP_",)
+
+
+def inherited_run_selectors(environ):
+    """The names in ``environ`` the autouse fixture below clears."""
+    return sorted(
+        name
+        for name in environ
+        if name in CI_RUN_SELECTORS or name.startswith(CI_RUN_SELECTOR_PREFIXES)
+    )
 
 
 @pytest.fixture(autouse=True)
 def _no_inherited_run_selectors(monkeypatch):
-    for name in CI_RUN_SELECTORS:
+    for name in inherited_run_selectors(os.environ):
         monkeypatch.delenv(name, raising=False)
 
 

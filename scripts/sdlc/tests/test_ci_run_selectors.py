@@ -6,6 +6,8 @@ scheduled run, or a schedule's own variable leaks into the fast-check jobs that
 run these tests and makes them act as that scheduled run."""
 
 import ast
+import importlib.util
+import os
 import re
 from pathlib import Path
 
@@ -26,6 +28,17 @@ def _read_selectors():
 
 
 CI_RUN_SELECTORS = _read_selectors()
+
+
+def _conftest():
+    # Loaded by path under a private name, for _read_selectors' reason.
+    spec = importlib.util.spec_from_file_location(
+        "_sdlc_tests_conftest_under_test", HERE / "conftest.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 SCHEDULED = re.compile(r'\$CI_PIPELINE_SOURCE\s*==\s*"schedule"')
 IDP_VARIABLE = re.compile(r"\$\{?(IDP_[A-Z0-9_]+)")
@@ -60,14 +73,36 @@ def test_a_selector_is_found_in_any_condition_order(tmp_path, monkeypatch):
 
 
 def test_every_schedule_selector_is_cleared_for_tests():
-    missing = schedule_selectors() - set(CI_RUN_SELECTORS)
+    conftest = _conftest()
+    found = schedule_selectors()
+    cleared = set(conftest.inherited_run_selectors({name: "x" for name in found}))
+    missing = found - cleared
     assert not missing, (
         f"add {sorted(missing)} to CI_RUN_SELECTORS in scripts/sdlc/tests/conftest.py"
     )
 
 
-def test_a_schedule_variable_does_not_reach_a_test():
-    import os
+def test_a_variable_only_a_schedule_carries_is_cleared_by_its_prefix():
+    # A schedule's variables are GitLab project settings, not in this tree, so no
+    # list derived from the tree can name them all. IDP_TERRAFORM_VPC was such a
+    # variable: no rule in .gitlab-ci.yml reads it, only the drivers do.
+    conftest = _conftest()
+    environ = {
+        "IDP_TERRAFORM_VPC": "true",
+        "IDP_A_SCHEDULE_VARIABLE_NOT_YET_WRITTEN": "true",
+        "CI_PIPELINE_SOURCE": "schedule",
+        "CI_JOB_ID": "1",
+        "PATH": "/usr/bin",
+    }
+    assert conftest.inherited_run_selectors(environ) == [
+        "CI_PIPELINE_SOURCE",
+        "IDP_A_SCHEDULE_VARIABLE_NOT_YET_WRITTEN",
+        "IDP_TERRAFORM_VPC",
+    ]
 
+
+def test_a_schedule_variable_does_not_reach_a_test():
     for name in CI_RUN_SELECTORS:
         assert name not in os.environ, name
+    leaked = [name for name in os.environ if name.startswith("IDP_")]
+    assert not leaked, leaked
