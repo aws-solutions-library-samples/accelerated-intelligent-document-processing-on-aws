@@ -818,8 +818,8 @@ def _mark_annotator_members(users, items):
     ``persona`` is the highest role a user holds, so a Reviewer who is also an
     Annotator reads as a Reviewer, and the test sets they are scoped to were hidden
     from User Management (#2896). Left out when the group cannot be listed, so the
-    page falls back to the persona rather than reading a failure as "not an
-    Annotator".
+    page falls back to the persona, or to a scope already granted, rather than
+    reading a failure as "not an Annotator".
     """
     members = _annotator_group_members()
     if members is None:
@@ -828,7 +828,7 @@ def _mark_annotator_members(users, items):
     for user, item in zip(users, items):
         # The sub when the row records one, since an address can be shared or
         # change; the email only for a row the sub back-fill has not reached.
-        sub = item.get(USERS_TABLE_SUB_ATTRIBUTE)
+        sub = str(item.get(USERS_TABLE_SUB_ATTRIBUTE) or "").strip()
         member = sub in subs if sub else str(item.get("email", "")).lower() in emails
         user["isAnnotator"] = item.get("persona") == "Annotator" or member
 
