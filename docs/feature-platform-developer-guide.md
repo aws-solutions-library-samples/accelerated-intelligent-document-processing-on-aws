@@ -1686,7 +1686,10 @@ with `extensions/*` among its resources: that statement grants read on every
 extension in the bucket and is kept as it is, so that artifacts already published
 under it stay readable. After uploading, the publish requests the
 template with no credentials and stops before moving `latest.json` if that request is
-refused, which is how account-level Block Public Access shows up.
+refused, which is how account-level Block Public Access shows up. The grant needs
+`s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` and `s3:PutBucketPolicy` on the
+bucket, and on a bucket the publish creates or this account's default bucket also
+`s3:PutBucketPublicAccessBlock`; `s3:PutObjectAcl` is no longer used.
 
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on

@@ -74,8 +74,8 @@ else:
 # bound one attempt, not one call: the retry settings are left at their
 # defaults, and the tracking-table client keeps the library's six attempts, so a
 # call against an endpoint that accepts connections and never answers can still
-# take most of the invocation. Only the reporting call is held to one attempt and
-# to the remaining time (#2979).
+# take most of the invocation. The reporting and status-event calls are each held
+# to one attempt, the reporting one also to the remaining time (#2979).
 _CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
 dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.

@@ -1155,7 +1155,12 @@ class StackDeployer:
 
                         textract = textract_client(region=self.region)
                     except Exception as e:  # noqa: BLE001 - the stack is deleted
-                        logger.warning(f"Textract Insights cleanup skipped: {e}")
+                        logger.warning(
+                            f"Textract Insights cleanup skipped ({e}), so the "
+                            f"{len(ti_projects)} project(s) of {stack_name} and "
+                            "their blueprints are left in place: "
+                            + ", ".join(p.name for p in ti_projects)
+                        )
                     else:
                         ti_cleanup.delete_owned_projects(
                             textract, stack_name, ti_projects

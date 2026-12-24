@@ -357,7 +357,7 @@ def test_a_delete_not_waited_for_deletes_no_project(monkeypatch):
 
 
 def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
-    monkeypatch,
+    monkeypatch, caplog
 ):
     """The stack is already deleted by then, so the cleanup only logs, as it
     does for a botocore without the insights operations, which the factory
@@ -373,10 +373,16 @@ def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     monkeypatch.setattr(
         "idp_common.blueprints.textract_insights.textract_client", _refuse
     )
-    result = deployer.delete_stack(STACK, wait=True)
+    with caplog.at_level("WARNING"):
+        result = deployer.delete_stack(STACK, wait=True)
     assert result["status"] == "DELETE_COMPLETE"
     assert events[:2] == ["delete_stack", "waited:DELETE_COMPLETE"]
     assert not any(c.startswith("delete_") for c in textract.calls)
+    # The table went with the stack, so the warning is the last list of them.
+    skipped = [
+        r.getMessage() for r in caplog.records if "cleanup skipped" in r.getMessage()
+    ]
+    assert len(skipped) == 1 and "S1-default" in skipped[0] and "S1-v2" in skipped[0]
 
 
 def test_the_cleanup_uses_the_blueprint_syncs_client(monkeypatch):
