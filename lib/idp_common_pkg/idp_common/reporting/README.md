@@ -643,6 +643,34 @@ All files use a unique timestamp-based naming convention to prevent overwrites:
 
 This ensures that if the same document is processed multiple times in the same day, each processing attempt creates a separate file, preserving all data for analysis and debugging.
 
+`{escaped_doc_id}` and every other name part come from `object_names.py`, and each
+mapping there is injective, so no two documents share an object:
+
+- `encode_name_component` keeps `A-Z a-z 0-9 . -` and writes every other UTF-8 byte,
+  and a leading `.`, as `~XX`. It never emits `_`, which is why `_` can separate the
+  parts of a name (`<doc>_section_<id>.parquet`, `<doc>_<timestamp>_results.parquet`,
+  `<doc>_exec_<execution name>_results.parquet`). A key of kept characters only keeps
+  the name earlier releases gave it; they wrote `/` and `\` as `_`, which made
+  `a/b.pdf` and `a_b.pdf` one object.
+- `section_type_prefix` lowercases the class and writes `/ \ : * ? " < > | ~` as
+  `~XX`, so classes that differ other than by case get distinct prefixes. Other
+  classes keep their earlier prefix.
+- `legacy_section_table_name` is the earlier table name and cannot be injective,
+  because Athena table names hold only `a-z 0-9 _`. `_create_or_update_glue_table`
+  treats a table as the class's own only when its location's key path is the class's
+  prefix (the bucket may differ, and a trailing `/` is ignored); otherwise it uses
+  `alternate_section_table_name` (the legacy name plus 12 hex digits of a SHA-256 of
+  the lowercased class) and never repoints the other class's table.
+
+`_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
+the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
+replace an object that holds another document's rows. An object written by an earlier
+release has no such metadata, so its `document_id` column is read instead. When
+`legacy_key` (the name an earlier release used) differs from the new key and holds only
+this document's rows, it is deleted, so a reprocessed document is not counted twice.
+The sections, document-review and rule-validation writers pass a `legacy_key`; the
+evaluation and metering writers do not, because each run writes a new object there.
+
 This structure is designed to be compatible with AWS Glue and Amazon Athena for analytics. The document sections are partitioned by `section_type` (classification) as the first partition level, followed by a single date-based partition using the format `YYYY-MM-DD`. Each file is uniquely named with the document ID and section ID to avoid conflicts, and the document ID is included as a column in the Parquet data for filtering and analysis.
 
 ### Partition Structure Benefits

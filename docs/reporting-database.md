@@ -428,6 +428,16 @@ The table's columns accumulate across documents. A field that one document of a 
 
 **Important:** Section type names are normalized to lowercase for consistency with case-sensitive S3 paths. For example, a section classified as "W2" will create a table named `document_sections_w2` with data stored in `document_sections/w2/`.
 
+### Object and table names
+
+Every document gets reporting files of its own, and every class (compared ignoring case) gets an S3 prefix of its own.
+
+- **File names.** The document key is written with letters, digits, `.` and `-` as they are and every other byte as `~` and two hex digits, so `folder/W2_2024.pdf` becomes `folder~2FW2~5F2024.pdf_section_1.parquet` and no two keys share a file name. A key made only of the kept characters, such as `invoice-123.pdf`, keeps the file name earlier releases gave it. Each file records the document it belongs to in its S3 metadata (`idp-document-id-sha256`), and the reporting step does not replace a file that holds another document's rows. The `document_id` column holds the key as it is, so queries do not change.
+- **Prefixes.** A class name is lowercased, and `/ \ : * ? " < > | ~` are written as `~` and two hex digits. Every other class keeps the prefix it had.
+- **Tables.** A class's table is `document_sections_` plus the lowercased name with `-` and those characters turned into `_`, as before. Two classes can share that name (`bank-statement` and `bank_statement`), so the table belongs to the class whose prefix it points at, and the reporting step never points it at a different prefix. The other class gets `document_sections_<name>_<12 hex digits>`, a name fixed for that class. Only the bucket in a table's location may change, so a table still follows a replaced reporting bucket.
+
+Files written by an earlier release stay where they are, and the tables still read them. When a document is processed again, the file it had under the earlier name is removed if that file holds only this document's rows, so the document is not counted twice; a file holding any other document's rows is left in place. The rows of a class whose name contains one of the escaped characters stay under its earlier prefix and table.
+
 ### Table and Column Descriptions
 
 Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.

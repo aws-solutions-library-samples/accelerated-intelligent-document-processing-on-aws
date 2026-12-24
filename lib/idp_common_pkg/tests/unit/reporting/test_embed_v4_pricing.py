@@ -75,7 +75,7 @@ def _writer_rows(config, metering):
     document.metering = metering
     saved = {}
 
-    def capture(records, key, schema):
+    def capture(records, key, schema, **_kwargs):
         saved["records"] = records
 
     with (

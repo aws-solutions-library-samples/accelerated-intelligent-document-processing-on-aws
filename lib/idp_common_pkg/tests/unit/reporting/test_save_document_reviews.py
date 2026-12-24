@@ -75,7 +75,7 @@ class TestSaveDocumentReviews:
         result = SaveReportingData("rep").save_document_reviews(doc, _review())
 
         key, table = _written(s3)
-        assert key == "document_reviews/date=2025-07-07/batch_a.pdf.parquet"
+        assert key == "document_reviews/date=2025-07-07/batch~2Fa.pdf.parquet"
         assert result == {
             "statusCode": 200,
             "body": f"Saved document review row to s3://rep/{key}",
@@ -178,7 +178,7 @@ class TestSaveDocumentReviews:
         )
         SaveReportingData("rep").save_document_reviews(doc, _review())
         key, _ = _written(s3)
-        assert key == "document_reviews/date=2025-01-02/x_y.pdf.parquet"
+        assert key == "document_reviews/date=2025-01-02/x~5Cy.pdf.parquet"
 
 
 @pytest.mark.unit

@@ -64,7 +64,7 @@ def _run_writer():
     document.metering = METERING
     saved = {}
 
-    def capture(records, key, schema):
+    def capture(records, key, schema, **_kwargs):
         saved["records"] = records
 
     with (
