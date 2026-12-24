@@ -302,6 +302,68 @@ class TestAssessmentService:
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_long_truncated_reply_is_salvaged_without_stalling(
+        self, mock_invoke_model, mock_extract_text, service, monkeypatch
+    ):
+        """#2921: a reply cut off at the confidence model's output limit (about
+        40 KB) is salvaged with a bounded amount of work, so the call returns to the
+        batcher, whose retries are bounded by the invocation's deadline.
+
+        The cut falls after a comma inside a row, where closing the open structures
+        does not parse. The repair this replaced then re-parsed every shorter prefix
+        and never found one for a list inside an object, which kept a shard's
+        Lambda function busy until its 900-second timeout.
+        """
+        row = (
+            '{"date": {"confidence": 0.97, "confidence_reason": "Printed on the '
+            'statement line."}, "amount": {"confidence": 0.95, "confidence_reason": '
+            '"Printed in the amount column."}}'
+        )
+        partial = '{"transactions": [' + ", ".join([row] * 300)
+        partial += ', {"date": {"confidence": 0.8,'  # cut off here
+        assert len(partial) > 40_000
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        real_loads = json.loads
+        calls = {"n": 0}
+
+        class TooManyParses(BaseException):
+            """Not an Exception, so the salvage's best-effort handler lets it out."""
+
+        def counting_loads(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] > 200:
+                raise TooManyParses(
+                    "json.loads ran over 200 times assessing this reply"
+                )
+            return real_loads(*args, **kwargs)
+
+        monkeypatch.setattr(json, "loads", counting_loads)
+
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [{"date": "1/1", "amount": "10"}] * 302
+            },
+            document_text="text",
+            page_images=[],
+        )
+
+        assert core.truncated is True  # the batcher retries the remainder
+        tx = core.enhanced_assessment.get("transactions")
+        assert isinstance(tx, list)
+        # The 300 complete rows keep their real scores, not the 0.5 default.
+        assert [r["date"]["confidence"] for r in tx[:300]] == [0.97] * 300
+        assert tx[299]["amount"]["confidence"] == 0.95
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
     def test_ref_wrapped_array_gets_per_row_leaves_and_subfield_thresholds(
         self, mock_invoke_model, mock_extract_text
     ):
