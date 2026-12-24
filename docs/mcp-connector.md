@@ -161,8 +161,8 @@ The connector dynamically discovers and exposes all tools from the IDP MCP Serve
 |------|-------------|
 | `search` | Natural language queries on processed document analytics (e.g., "How many invoices failed last week?") |
 | `process` | Submit documents for processing from an S3 URI |
-| `reprocess` | Process documents again, starting at a chosen pipeline step and optionally skipping later optional steps |
-| `status` | Check processing status of a batch (total, completed, in-progress, failed, queued and awaiting-review counts). Documents held in a review queue count as `awaiting_review`: the batch reads as complete while they wait, and the response then carries a message saying how many await human review |
+| `reprocess` | Process documents again, starting at a chosen pipeline step and optionally skipping later optional steps. Returns the ids of the documents it queued, which `status` takes as `document_ids` |
+| `status` | Check processing status of a batch, or of documents named by id (total, completed, in-progress, failed, queued and awaiting-review counts). Documents held in a review queue count as `awaiting_review`: the batch reads as complete while they wait, and the response then carries a message saying how many await human review |
 | `get_results` | Retrieve extracted fields, confidence scores, and metadata for processed documents |
 
 ---
