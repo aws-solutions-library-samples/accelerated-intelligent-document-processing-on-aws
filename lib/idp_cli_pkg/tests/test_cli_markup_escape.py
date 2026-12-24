@@ -16,15 +16,18 @@ Two kinds of test. The behavioural ones run commands of `cli.py`, `chat.py` and
 of every module of `idp_cli` and fails on any value interpolated into Rich markup
 without `escape(...)`, because the defect is a property of every print site and the
 behavioural tests only see a few of them. Counts and other numbers need no escape, so
-a value with a format spec, a `len(...)` or arithmetic is not reported; everything
-else is, whatever its type, since the source does not say which names hold text, with
-two exceptions the source does settle: a name every binding of which is a literal or
-an `escape(...)`, and a Rich renderable.
+a value with a format spec, a `len(...)` or arithmetic in the format slot is not
+reported; everything else is, whatever its type, since the source does not say which
+names hold text, with two exceptions the source does settle: a name every binding of
+which is a literal or an `escape(...)`, and a Rich renderable. A count that reaches
+markup through a variable is therefore escaped, because the scan cannot prove it is a
+count. A name's kind is decided over the whole module, so one binding of it to
+anything else, anywhere in the module, makes every print of it a finding.
 
 What the scan does not see: a string built into a variable first and printed later
 is checked only where it is printed, as a bare value, so its interpolations are not
-read; and a print function reached through a name other than those in
-`MARKUP_CALLS` is not recognised.
+read, and a variable handed to a `Panel` is not checked at all; and a print function
+reached through a name other than those in `MARKUP_CALLS` is not recognised.
 """
 
 from __future__ import annotations
@@ -47,7 +50,9 @@ UNOPENED_CLOSE = "run-[/INST]-1"
 
 PACKAGE = Path(__file__).resolve().parents[1] / "idp_cli"
 # Every module of the package, so a module added later is checked without an edit.
-CHECKED_MODULES = tuple(sorted(p.name for p in PACKAGE.glob("*.py")))
+CHECKED_MODULES = tuple(
+    sorted(p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py"))
+)
 
 
 @pytest.fixture
@@ -497,7 +502,20 @@ def unescaped_markup_values(source: str) -> list[str]:
 
 def test_every_module_of_the_package_is_checked():
     """The scan below covers every module, so a new one is checked unasked."""
-    assert set(CHECKED_MODULES) == {p.name for p in PACKAGE.glob("*.py")}
+    import pkgutil
+
+    import idp_cli
+
+    # Every module Python can import from the package, found by the import
+    # system rather than by the glob that builds CHECKED_MODULES, subpackages
+    # included.
+    importable = {
+        info.name.split(".", 1)[1].replace(".", "/")
+        + ("/__init__.py" if info.ispkg else ".py")
+        for info in pkgutil.walk_packages(idp_cli.__path__, "idp_cli.")
+    }
+    assert importable, "no module of idp_cli was found"
+    assert importable <= set(CHECKED_MODULES), sorted(importable - set(CHECKED_MODULES))
     assert "chat.py" in CHECKED_MODULES and "display.py" in CHECKED_MODULES
 
 
