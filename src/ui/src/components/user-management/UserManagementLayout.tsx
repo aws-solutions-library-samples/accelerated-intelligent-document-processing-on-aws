@@ -788,6 +788,9 @@ const UserManagementLayout = (): React.JSX.Element => {
                   tokenLimit={3}
                 />
               </FormField>
+              {/* Shown to anyone holding Annotator; the no-test-set note below stays
+                  Annotator-only, because it says the user works only the Production
+                  queues that list them, which is not true of a higher role. */}
               {editingUser && testSetScopeApplies(editingUser) && (
                 <FormField
                   label={intl.formatMessage(messages.testSetsLabel)}
