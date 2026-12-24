@@ -12,6 +12,10 @@ one String parameter each in AWS Systems Manager Parameter Store:
     /idp/<host name>/<Name>              one per name in CLIENT_VALUE_NAMES,
                                          for idp-cli and the SDK (revisions 2
                                          and 3)
+    /idp/<host name>/FeaturePlatformSimulatorControlEndpoint
+                                         SIMULATOR_CONTROL_ENDPOINT_NAME, for
+                                         idp-feature-cli, only when set
+                                         (revision 5)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -109,8 +113,9 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
 #: The revision a host of this release publishes. Revision 4 adds the host value
-#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`).
-CONTRACT_REVISION = "4"
+#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), and revision 5
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
+CONTRACT_REVISION = "5"
 #: The revision that added the host value ``LoggingBucketName``.
 LOGGING_BUCKET_REVISION = "4"
 #: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
@@ -157,6 +162,16 @@ RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
 #: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
 #: runner's state never removes it from those roles.
 RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
+#: ``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``: the marketplace
+#: simulator's IAM-authorized control endpoint (a Lambda function URL), from the
+#: host's parameter of the same name, which ``idp-feature-cli`` signs its simulator
+#: control calls for (``idp_feature_sdk.simulator_auth``). A contract value from
+#: revision 5, like ``HostDeploymentTool``: it has no export, no extension reads
+#: it, and a host publishes it only when the parameter is set, because a Parameter
+#: Store value cannot be empty. Read its absence as "no control endpoint".
+SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
+#: The revision that added :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
+SIMULATOR_CONTROL_ENDPOINT_REVISION = "5"
 #: Every name under ``/idp/<host>/`` that is not a host value.
 CONTRACT_NAMES = (
     CONTRACT_VERSION_NAME,
@@ -165,6 +180,7 @@ CONTRACT_NAMES = (
     *CLIENT_VALUE_NAMES,
     RUNNER_STATE_BUCKET_NAME,
     RUNNER_PERMISSIONS_BOUNDARY_NAME,
+    SIMULATOR_CONTROL_ENDPOINT_NAME,
 )
 
 #: The extension template parameter that selects the source, and its values.
@@ -742,6 +758,21 @@ def published_contract_revision(ssm: Any, host: str) -> int:
         return int(value)
     except ValueError:
         raise HostValueSourceError(f"{name} is {value!r}, not a number") from None
+
+
+def published_simulator_control_endpoint(ssm: Any, host: str) -> Optional[str]:
+    """The marketplace simulator's IAM-authorized control endpoint the host
+    publishes (:data:`SIMULATOR_CONTROL_ENDPOINT_NAME`), without a trailing slash,
+    or None when it publishes none: a host of a contract revision earlier than
+    :data:`SIMULATOR_CONTROL_ENDPOINT_REVISION`, or one whose parameter is empty.
+    Read only from a host whose ``ContractRevision`` is that revision or later.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(
+        SIMULATOR_CONTROL_ENDPOINT_REVISION
+    ):
+        return None
+    value = _read_optional(ssm, parameter_name(host, SIMULATOR_CONTROL_ENDPOINT_NAME))
+    return (value or "").strip().rstrip("/") or None
 
 
 def published_logging_bucket(ssm: Any, host: str) -> Optional[str]:

@@ -22,8 +22,13 @@ from idp_common.config.hook_only import (
     HookOnlyPolicyUnconfirmed,
     refuse_if_active_profile_is_hook_only,
 )
-from idp_common.config_scope import unscoped_is_denied
-from idp_common.document_scope import assert_not_hidden_test_run_document
+from idp_common.config_scope import scope_allows, unscoped_is_denied
+from idp_common.document_scope import (
+    assert_not_hidden_test_run_document,
+    is_absent,
+    resolve_caller_scope,
+    tracked_config_version,
+)
 from idp_common.testrun_documents import (
     groups_from_claims,
     may_read_test_run_documents,
@@ -75,9 +80,17 @@ DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
 
 _dynamodb = boto3.resource("dynamodb")
 
-# The tracking table, read to tell whether a cited document was submitted by a Test
-# Studio run (see _apply_test_run_rule).
+# The tracking table, read for each cited document's configuration profile and to
+# tell whether a Test Studio run submitted it (see _apply_document_rules).
 TRACKING_TABLE = os.environ.get("TRACKING_TABLE", "")
+
+# The caller's allowedConfigVersions (see _caller_scope).
+USERS_TABLE_NAME = os.environ.get("USERS_TABLE_NAME", "")
+_user_scope_cache = {}
+
+#: A cited object key with more segments than this is not looked up and its
+#: answer is withheld: every segment is one tracking-table read.
+MAX_CITED_KEY_SEGMENTS = 32
 
 #: Returned in place of an answer that drew on a document the caller cannot open.
 WITHHELD_ANSWER = (
@@ -399,28 +412,81 @@ def _cited_s3_uris(kb_response):
             yield reference, uri
 
 
-def _apply_test_run_rule(event, kb_response):
-    """Withhold an answer that cites a Test Studio run document from a caller without Test Studio.
+def _caller_scope(event):
+    """The caller's configuration scope, ``None`` when unrestricted, or a refusal.
 
-    A caller holding none of the groups that have Test Studio (a Viewer or a
-    Reviewer) is not shown the documents a Test Studio run submitted and cannot
-    read one (``docs/rbac.md``). The knowledge base indexes the whole Output
-    bucket, run documents included, so the answer Bedrock generates may draw on
-    them. When any cited reference is such a document, the references to those
+    An invocation with no ``identity`` is the IAM-gated backend path and is not
+    scoped. An Admin is unrestricted and is not looked up. For anyone else the
+    scope is read from the UsersTable, failing closed: a scope that cannot be
+    evaluated refuses the request (``document_scope.resolve_caller_scope``).
+    """
+    identity = event.get("identity")
+    if identity is None:
+        return None
+    claims = (identity.get("claims") if isinstance(identity, dict) else None) or {}
+    return resolve_caller_scope(
+        claims,
+        users_table_name=USERS_TABLE_NAME,
+        dynamodb=lambda: _dynamodb,
+        cache=_user_scope_cache,
+    )
+
+
+def _cited_document_profile(uri, table, memo):
+    """The configuration profile of the document a cited object belongs to.
+
+    The knowledge base indexes the Output bucket, whose objects sit under their
+    document's key (``<key>/pages/1/result.json``, ``<key>/summary/summary.md``).
+    The owner is the longest ancestor of the object key that has a tracking row,
+    so nothing about the artifact layout is assumed. Returns the profile, ``None``
+    when the document records none, or ``ABSENT`` when no ancestor is tracked.
+    """
+    key = re.sub(r"^s3://[^/]+/", "", uri)
+    segments = [segment for segment in key.split("/") if segment]
+    if not segments or len(segments) > MAX_CITED_KEY_SEGMENTS:
+        raise LookupError("a cited reference has no usable object key")
+    version = None
+    for n in range(len(segments), 0, -1):
+        candidate = "/".join(segments[:n])
+        if candidate not in memo:
+            memo[candidate] = tracked_config_version(table, candidate)
+        version = memo[candidate]
+        if not is_absent(version):
+            return version
+    return version
+
+
+def _apply_document_rules(event, kb_response, scope):
+    """Withhold an answer that cites a document the caller cannot open.
+
+    The knowledge base indexes the whole Output bucket, so the answer Bedrock
+    generates may draw on any processed document. Two rules decide which cited
+    documents the caller may see, the same two the document APIs apply:
+
+    - **Configuration scope.** A caller whose ``allowedConfigVersions`` is set
+      (``scope`` is not ``None``) sees only documents processed under a profile
+      the scope allows. A document with no profile recorded, or no tracked
+      document at all, is outside every scope.
+    - **Test Studio run documents.** A caller holding none of the groups that have
+      Test Studio (a Viewer or a Reviewer) is not shown the documents a Test
+      Studio run submitted (``docs/rbac.md``).
+
+    When any cited reference is such a document, the references to those
     documents are removed and the generated text is withheld, because it was
-    written from them; the citations' generated-text spans go with it. A
-    reference that cannot be decided (no S3 location, or a tracking-table read
-    that fails) withholds the answer too.
+    written from them; the citations' generated-text spans go with it. A reference
+    that cannot be decided (no S3 location, or a tracking-table read that fails)
+    withholds the answer too.
 
     Returns ``True`` when the answer was withheld. An invocation with no
-    ``identity`` is the IAM-gated backend path and is not checked; a caller who
-    holds a Test Studio group returns at once, with no read.
+    ``identity`` is the IAM-gated backend path and is not checked; an unscoped
+    caller who holds a Test Studio group returns at once, with no read.
     """
     identity = event.get("identity")
     if identity is None:
         return False
     claims = (identity.get("claims") if isinstance(identity, dict) else None) or {}
-    if may_read_test_run_documents(groups_from_claims(claims)):
+    check_test_runs = not may_read_test_run_documents(groups_from_claims(claims))
+    if scope is None and not check_test_runs:
         return False
     references = list(_cited_s3_uris(kb_response))
     if not references:
@@ -428,21 +494,32 @@ def _apply_test_run_rule(event, kb_response):
 
     hidden_ids = set()
     decided = {}
+    profiles = {}
+    test_run_hidden = {}
     message = None
     try:
         for reference, uri in references:
             if not uri:
                 raise LookupError("a cited reference has no S3 location")
-            document_id = extract_document_id(uri)
-            if document_id not in decided:
-                try:
-                    assert_not_hidden_test_run_document(
-                        claims, document_id, tracking_table=_tracking_table
-                    )
-                    decided[document_id] = False
-                except PermissionError:
-                    decided[document_id] = True
-            if decided[document_id]:
+            if uri not in decided:
+                hidden = False
+                if scope is not None:
+                    profile = _cited_document_profile(uri, _tracking_table(), profiles)
+                    hidden = is_absent(profile) or not scope_allows(scope, profile)
+                if not hidden and check_test_runs:
+                    # Decided once per document, whichever of its objects is cited.
+                    document_id = extract_document_id(uri)
+                    if document_id not in test_run_hidden:
+                        try:
+                            assert_not_hidden_test_run_document(
+                                claims, document_id, tracking_table=_tracking_table
+                            )
+                            test_run_hidden[document_id] = False
+                        except PermissionError:
+                            test_run_hidden[document_id] = True
+                    hidden = test_run_hidden[document_id]
+                decided[uri] = hidden
+            if decided[uri]:
                 hidden_ids.add(id(reference))
         if hidden_ids:
             message = WITHHELD_ANSWER
@@ -457,9 +534,9 @@ def _apply_test_run_rule(event, kb_response):
         return False
 
     logger.warning(
-        "Withheld a knowledge base answer: it cites a document submitted by a "
-        "Test Studio run, or one that could not be checked, and the caller has "
-        "no Test Studio role."
+        "Withheld a knowledge base answer: it cites a document outside the "
+        "caller's configuration scope, a document submitted by a Test Studio run "
+        "to a caller with no Test Studio role, or one that could not be checked."
     )
     kept = []
     for citation in kb_response.get("citations") or []:
@@ -510,10 +587,13 @@ def handler(event, context):
         json.dumps(sanitize_event_for_logging(event, extra_deny_keys=["input"])),
     )
     _refuse_non_admin_when_unscoped_is_denied(event)
+    # Resolved before Bedrock is called, so a scope that cannot be evaluated
+    # refuses the request without spending a query.
+    scope = _caller_scope(event)
     query = event["arguments"]["input"]
     sessionId = _session_to_continue(event, event["arguments"].get("sessionId") or None)
     kb_response = get_kb_response(query, sessionId, context)
-    if _apply_test_run_rule(event, kb_response):
+    if _apply_document_rules(event, kb_response, scope):
         # The withheld answer stays in the Bedrock session, so the session is
         # neither handed back nor left continuable.
         kb_response.pop("sessionId", None)

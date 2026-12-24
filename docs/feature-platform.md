@@ -63,6 +63,39 @@ created), regardless of the above.
 | `''` *(default)* | Calls go to real AWS Marketplace. |
 | `https://…` | Base URL of a marketplace-simulator. Used for the buyer-console redirect **and** as the endpoint override for the emulated AWS APIs (`AWS_ENDPOINT_URL_MARKETPLACE_AGREEMENT` / `…_MARKETPLACE_ENTITLEMENT_SERVICE`), so a simulator can back either mode. |
 
+### A simulator with an IAM-authorized control endpoint
+
+A simulator can serve its control routes (`/admin/*` and `/buyer/*`) only through
+a separate **control endpoint**: a Lambda function URL with `AuthType: AWS_IAM`.
+Its public endpoint then answers those routes with HTTP 403 and
+`{"__type": "ControlPlaneNotServedHere"}`. Two optional parameters, next to
+`FeaturePlatformSimulatorEndpoint`, point the host at it:
+
+| Parameter | Terraform variable | Value |
+|---|---|---|
+| `FeaturePlatformSimulatorControlEndpoint` | `feature_platform_simulator_control_endpoint` | The control endpoint's function URL, `https://<url-id>.lambda-url.<region>.on.aws/`. Nothing else is accepted. |
+| `FeaturePlatformSimulatorControlFunctionArn` | `feature_platform_simulator_control_function_arn` | The ARN of the function behind that URL, with its alias qualifier when the URL is on an alias. Required with the endpoint, and refused without it. |
+
+When both are set, the **Unsubscribe** call (`/admin/entitlements/expire`) goes to
+the control endpoint with a SigV4 signature for service `lambda`, made with the
+Feature Platform resolver role. That role is then granted `lambda:InvokeFunctionUrl`
+and `lambda:InvokeFunction` on that one function ARN and nothing else; with the
+parameters empty it holds no Lambda invoke permission at all. Both actions are
+what the [Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html)
+requires for a function URL with `AuthType: AWS_IAM`, and `lambda:InvokeFunction`
+also lets the role invoke that one function directly; a simulator that wants
+function URL calls only can require `lambda:InvokedViaFunctionUrl` in its resource
+policy. For a function in another account, that account must also allow the role
+in the function's resource policy. The host publishes the endpoint as
+`/idp/<MainStackName>/FeaturePlatformSimulatorControlEndpoint` (host contract
+revision 5), and `idp-feature-cli` signs its own simulator calls for it (see
+[Seeding a simulator with an IAM-authorized control endpoint](feature-platform-developer-guide.md#seeding-a-simulator-with-an-iam-authorized-control-endpoint)).
+
+With both parameters empty, the default, every call goes to
+`FeaturePlatformSimulatorEndpoint` unsigned, as before. The resolver role is shared
+by the Feature Platform's API resolver functions, so each of them holds the grant
+while it is configured, although only Unsubscribe uses it.
+
 The marketplace simulator is **not** bundled with the open-source distribution.
 It is shipped separately and can be bolted onto a running stack with no rebuild.
 See [Simulator fidelity contract](feature-platform-developer-guide.md#simulator-fidelity-contract)
@@ -614,7 +647,8 @@ If you are relying on a hook to **gate** the pipeline (PII redaction, a
 compliance check), register it at `preprocessing`, which runs in both modes ahead
 of the routing decision. To keep a hook in the configuration without it gating
 anything in this mode, set `enabled: false` on it — the least drastic of the
-remedies, and editable in the View/Edit Configuration UI. Mapping the three points
+remedies, and editable by an Admin in the View/Edit Configuration UI (hook
+settings are Admin-only; see [Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)). Mapping the three points
 onto BDA's own output boundaries — so that a `postOcr` hook could run against BDA's
 OCR output — needs a semantics decision per point and remains open under
 [#982](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/982).
@@ -626,8 +660,9 @@ read and the pipeline is unchanged.
 
 **`preprocessing` / `postprocessing` shape** — each is a standalone top-level
 config section holding ONE flat hook (no list; the hook's own settings travel in
-generic `args` key/value pairs, keeping the platform hook-agnostic). Both are
-editable in the View/Edit Configuration UI — Preprocessing appears just above
+generic `args` key/value pairs, keeping the platform hook-agnostic). An Admin
+can edit both in the View/Edit Configuration UI (they are Admin-only; see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)) — Preprocessing appears just above
 OCR, Postprocessing just below Evaluation:
 
 ```yaml

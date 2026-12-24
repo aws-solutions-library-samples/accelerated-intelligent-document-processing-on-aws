@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from idp_common.api_adapter import caller_error_text
 from idp_common.blueprints.profile_delete import delete_profile
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.config.admin_settings import admin_only_setting_changes
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
 from idp_common.config.attribute_mappings import (
@@ -113,27 +114,39 @@ _rule_translator = None
 _REVIEW_STORE = create_review_store()
 
 
-def _routing_write_guard(is_admin):
-    """A ``WriteGuard`` that lets only an Admin change a profile's routing rules.
+def _admin_settings_write_guard(is_admin):
+    """A ``WriteGuard`` that lets only an Admin change a profile's Admin-only settings.
 
-    Routing decides which documents people review and in which queue, so the
-    ``routing`` section is Admin-only while the rest of a profile stays editable
-    by an Author. The guard compares the section before and after the write, so
-    it holds for every way a save can change it: an edit, a restored revision, a
-    reset to default, a Save as. A profile with nothing stored compares against
-    the built-in table.
+    Routing and the human-review gate decide which documents people review, and
+    the pipeline hooks, LambdaHook and decision-model functions, malware-scan
+    policy and value protection decide what the pipeline's own roles invoke and
+    which safety policy a document is held to. Those settings are Admin-only
+    (``idp_common.config.admin_settings`` lists them) while the rest of a profile
+    stays editable by an Author. The guard compares them before and after the
+    write, so it holds for every way a save can change them: an edit, a restored
+    revision, a reset to default, a Save as. A profile with nothing stored
+    compares against the built-in defaults.
     """
 
     def guard(before, after, profile):
         if is_admin:
             return
-        stored = before.routing if before is not None else RoutingConfig()
-        if stored.model_dump() != after.routing.model_dump():
-            logger.warning(
-                f"Rejecting a change to the routing rules of profile '{profile}': "
-                f"the caller is not an Admin"
+        changed = admin_only_setting_changes(before, after)
+        if not changed:
+            return
+        logger.warning(
+            f"Rejecting a change to Admin-only settings of profile '{profile}' "
+            f"({', '.join(changed)}): the caller is not an Admin"
+        )
+        if "routing" in changed:
+            others = [path for path in changed if path != "routing"]
+            raise PermissionError(
+                "ROLE: only Admins can change routing rules"
+                + (f", or these settings: {', '.join(others)}" if others else "")
             )
-            raise PermissionError("ROLE: only Admins can change routing rules")
+        raise PermissionError(
+            "ROLE: only Admins can change these settings: " + ", ".join(changed)
+        )
 
     return guard
 
@@ -659,7 +672,7 @@ def handler(event, context):
                 version,
                 description,
                 created_by=caller["email"],
-                write_guard=_routing_write_guard(caller["is_admin"]),
+                write_guard=_admin_settings_write_guard(caller["is_admin"]),
                 routing_queue_lookup=_routing_queue_lookup(),
                 warnings=collected,
                 must_exist=existed is True,
@@ -766,7 +779,7 @@ def handler(event, context):
                     profile,
                     revision,
                     caller["email"],
-                    write_guard=_routing_write_guard(caller["is_admin"]),
+                    write_guard=_admin_settings_write_guard(caller["is_admin"]),
                 )
             if operation == "labelConfigProfileRevision":
                 # A label exempts a revision from retention, so labelling follows
