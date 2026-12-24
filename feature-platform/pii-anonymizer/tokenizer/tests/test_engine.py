@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import partial
 
 import pytest
@@ -767,3 +768,81 @@ def test_an_address_that_ends_in_a_state_closes_its_run():
 def test_a_bare_zip_after_a_complete_address_is_not_added_to_it():
     labels = _labels(["Reno, NV 89501", "10001"])
     assert ("STATE", "NV") in labels and ("ZIP", "89501") in labels
+
+
+# ------------------------------------------------- textConfidence.json confidence column
+
+
+def _w2_page():
+    """A W-2's employer block and a local-wages box, as Textract reads them.
+
+    The header line carries a 93.0 confidence, as "c Employer's name, address, and
+    ZIP code" did on a sample W-2; Comprehend reported the "93" of the local wages
+    amount as an address on that page.
+    """
+    page = make_page(
+        [
+            "c Employer's name, address, and ZIP code",
+            "Richardson-Brown PLC",
+            "2481 Howard Radial",
+            "West Raymond NV 44735-6958",
+            "18 Local wages, tips, etc.",
+            "9061.93",
+        ]
+    )
+    header = next(
+        b
+        for b in page["raw_text"]["Blocks"]
+        if b["BlockType"] == "LINE" and b["Text"].startswith("c Employer")
+    )
+    header["Confidence"] = 93.0
+    return page
+
+
+def _w2_comprehend():
+    return _comprehend(
+        [
+            ("Richardson-Brown PLC", "NAME"),
+            ("2481 Howard Radial\nWest Raymond NV 44735-6958", "ADDRESS"),
+            ("93", "ADDRESS"),
+        ]
+    )[0]
+
+
+def test_a_value_spelled_like_a_confidence_score_does_not_fail_the_page():
+    """#2911: the confidence column is written by the tokenizer, not the document.
+
+    A detected "93" is tokenized in the page text; the "93.0" score of another line
+    is a number the rewrite writes itself, and it used to fail the residual check.
+    """
+    results, vault = _run({"1": _w2_page()}, [_w2_comprehend(), _regex()])
+    token = vault.lookup("93")
+    assert token
+    rows = results["1"].text_confidence["text"].splitlines()
+    assert "| c Employer's name, address, and ZIP code | 93.0 |" in rows
+    assert f"| 9061.{token} | 98.2 |" in rows
+    # The address is still split and tokenized in the text column.
+    for value in ("Richardson-Brown", "Howard Radial", "West Raymond", "44735-6958"):
+        assert value not in results["1"].text_confidence["text"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # A document line that is only the value, in the text column.
+        "| 93 | 99.0 |",
+        # The value inside a line's text, followed by its score.
+        "| box 93 total | 99.0 |",
+        # A line whose own text ends in an escaped pipe and the value.
+        "| total \\| 93 | 99.0 |",
+        # Rows without a score cell, which the host never writes.
+        "| 93 |",
+        "| total \\| 93 |",
+    ],
+)
+def test_the_text_column_of_the_confidence_table_is_still_checked(row):
+    results, vault = _run({"1": _w2_page()}, [_w2_comprehend(), _regex()])
+    token = vault.lookup("93")
+    results["1"].text_confidence["text"] += "\n" + row
+    with pytest.raises(ResidualPII, match=re.escape(token)):
+        assert_no_residual(results["1"], vault_surfaces(vault))

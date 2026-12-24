@@ -275,6 +275,7 @@ export type CatalogFeature = {
   productCode?: Maybe<Scalars['String']['output']>;
   showInNav?: Maybe<Scalars['Boolean']['output']>;
   source?: Maybe<Scalars['String']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
 };
 
 export type ChatDocumentMessage = {
@@ -859,6 +860,7 @@ export type FeatureHooksRegistration = {
 
 /** CloudFormation Console quick-create URL + metadata for installing/updating a feature. */
 export type FeatureLaunchUrl = {
+  cliCommand?: Maybe<Scalars['String']['output']>;
   deploymentTool?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   launchUrl: Scalars['String']['output'];
@@ -866,6 +868,7 @@ export type FeatureLaunchUrl = {
   stackName: Scalars['String']['output'];
   templateUrl: Scalars['String']['output'];
   terraformRunnerEnabled?: Maybe<Scalars['Boolean']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
   version: Scalars['String']['output'];
 };
 
@@ -4112,6 +4115,7 @@ export type User = {
   createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
   eligibleTenants?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   email: Scalars['String']['output'];
+  isAnnotator?: Maybe<Scalars['Boolean']['output']>;
   persona: Scalars['String']['output'];
   scopeSource?: Maybe<Scalars['String']['output']>;
   scopeTenant?: Maybe<Scalars['String']['output']>;
@@ -5600,7 +5604,7 @@ export type ListTestSetQueuesQuery = { listTestSetQueues?: Array<{ id: string, n
 export type ListUsersQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null } | null> | null } | null };
+export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null, isAnnotator?: boolean | null } | null> | null } | null };
 
 export type LookupDocumentsByAttributeQueryVariables = Exact<{
   key: Scalars['String']['input'];

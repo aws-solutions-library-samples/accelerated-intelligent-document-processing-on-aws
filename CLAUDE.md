@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+`AGENTS.md` at the repository root is a symlink to this file, so coding assistants
+that read `AGENTS.md` get the same instructions. Edit this file, not the link. The AI
+reviewer pins both to the target branch's copy (`AGENT_CONFIG_LOCATIONS` in
+`scripts/sdlc/ai_mr_review.py`).
+
 ## Project Overview
 
 GenAI Intelligent Document Processing (GenAIIDP) is a serverless solution for automated document processing using AWS services. It combines OCR with generative AI to extract structured data from unstructured documents at scale.

@@ -4,8 +4,9 @@
 import json
 import logging
 import os
+from collections.abc import Hashable
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 import boto3
 
@@ -177,6 +178,112 @@ def object_version(bucket: str, key: str) -> Optional[str]:
     """
     version = get_s3_client().head_object(Bucket=bucket, Key=key).get("VersionId")
     return version if isinstance(version, str) and version != "null" else None
+
+
+def _read_json_object(bucket: str, key: str) -> Any:
+    response = get_s3_client().get_object(Bucket=bucket, Key=key)
+    return json.loads(response["Body"].read().decode("utf-8"))
+
+
+def read_map_results(
+    map_output: Any,
+    order: Optional[Sequence[Any]] = None,
+    key: str = "section_id",
+) -> List[Any]:
+    """The outputs of a Step Functions Map state's iterations, as a list.
+
+    A Map without ``ResultWriter`` returns its iterations' outputs inline as a list,
+    and that list is returned as it is: it is already in item order. ``None`` is an
+    empty list. A Distributed Map with ``ResultWriter`` returns
+    ``{"MapRunArn": ..., "ResultWriterDetails": {"Bucket": ..., "Key": ...}}``
+    instead, where ``Key`` names the Map Run's ``manifest.json``. The manifest lists
+    the result files by child status; each ``SUCCEEDED_n.json`` is a JSON array with
+    one entry per child execution, whose ``Output`` is that child's output as a JSON
+    string. Those outputs are what is returned.
+
+    ``order`` restores an item order the result files do not promise: outputs whose
+    ``key`` value appears in ``order`` come first, in that order, and the rest follow
+    in the order they were read. A value that is not hashable (a dict or list where
+    an id was expected) is treated as absent from ``order``. It applies only to
+    results read from S3.
+
+    Only succeeded children are returned. A ``FAILED`` or ``PENDING`` file that
+    holds any entry raises ``ValueError``, because a Map that tolerates no failures
+    has already failed when a child fails, so such an entry means a result is
+    missing, and a consumer would otherwise assemble the document without it. A
+    child entry whose output was not included, and a value of neither shape, raise
+    ``ValueError`` too.
+    """
+    if map_output is None:
+        return []
+    if isinstance(map_output, list):
+        return map_output
+    details = (
+        map_output.get("ResultWriterDetails") if isinstance(map_output, dict) else None
+    )
+    if (
+        not isinstance(details, dict)
+        or not details.get("Bucket")
+        or not details.get("Key")
+    ):
+        raise ValueError(
+            "A Map output is a list of iteration outputs or a ResultWriter export "
+            "carrying ResultWriterDetails.Bucket and ResultWriterDetails.Key; got "
+            f"{type(map_output).__name__} {str(map_output)[:200]}"
+        )
+    manifest = _read_json_object(details["Bucket"], details["Key"])
+    bucket = manifest.get("DestinationBucket") or details["Bucket"]
+    files = manifest.get("ResultFiles") or {}
+
+    def entry_key(entry: Any) -> str:
+        if not isinstance(entry, dict) or not entry.get("Key"):
+            raise ValueError(
+                f"Map Run {map_output.get('MapRunArn')} manifest "
+                f"s3://{details['Bucket']}/{details['Key']} lists a result file "
+                f"with no Key: {str(entry)[:200]}"
+            )
+        return entry["Key"]
+
+    for status in ("FAILED", "PENDING"):
+        for entry in files.get(status) or []:
+            if _read_json_object(bucket, entry_key(entry)):
+                raise ValueError(
+                    f"Map Run {map_output.get('MapRunArn')} exported {status} child "
+                    f"executions in s3://{bucket}/{entry['Key']}; a consumer of its "
+                    "results would be missing theirs"
+                )
+
+    outputs: List[Any] = []
+    for entry in files.get("SUCCEEDED") or []:
+        for child in _read_json_object(bucket, entry_key(entry)):
+            included = (child.get("OutputDetails") or {}).get("Included", True)
+            if not included or "Output" not in child:
+                raise ValueError(
+                    f"Child execution {child.get('ExecutionArn')} in "
+                    f"s3://{bucket}/{entry['Key']} has no output in its result file"
+                )
+            output = child["Output"]
+            outputs.append(json.loads(output) if isinstance(output, str) else output)
+    logger.info(
+        f"Read {len(outputs)} Map results from s3://{details['Bucket']}/{details['Key']}"
+    )
+
+    if order is not None:
+        # A value that cannot be a dict key (a dict or list where an id was
+        # expected) has no position: it sorts to the tail instead of raising.
+        position: Dict[Any, int] = {}
+        for index, value in enumerate(order):
+            if isinstance(value, Hashable):
+                position[value] = index
+
+        def rank(output: Any) -> int:
+            value = output.get(key) if isinstance(output, dict) else None
+            if not isinstance(value, Hashable):
+                return len(order)
+            return position.get(value, len(order))
+
+        outputs.sort(key=rank)
+    return outputs
 
 
 def list_images_from_path(image_path: str) -> List[str]:
