@@ -1,5 +1,5 @@
 {
-  "release": "0.6.18",
+  "release": "0.7.0",
   "source": "the export names (after the host stack's name) of the root template and every stack it nests at the release's git tag; regenerate with python3 scripts/tests/test_feature_stack_host_contract.py --write",
   "exports": [
     "ApplyFeatureConfigPresetFunctionArn",
@@ -34,5 +34,37 @@
     "WorkflowsTableName",
     "WorkingBucketName"
   ],
-  "hostValues": []
+  "hostValues": [
+    "ApplicationWebUrl",
+    "CasesTableName",
+    "ConfigurationBucketName",
+    "ConfigurationTableArn",
+    "ConfigurationTableName",
+    "CustomerManagedEncryptionKeyArn",
+    "DiscoveryBucketName",
+    "HostVersion",
+    "HttpApiFieldFunctionMapParameterName",
+    "InputBucketName",
+    "OutputBucketName",
+    "PoliciesTableName",
+    "ReportingBucketArn",
+    "ReportingBucketName",
+    "TestSetBucketName",
+    "TrackingTableArn",
+    "TrackingTableName",
+    "UserPoolClientId",
+    "UserPoolId",
+    "UsersTableArn",
+    "UsersTableName",
+    "WebUIBucketName",
+    "WorkflowsApiUrl",
+    "WorkflowsIamApiId",
+    "WorkflowsIamApiUrl",
+    "WorkflowsTableName",
+    "WorkingBucketName"
+  ],
+  "contractNames": [
+    "ContractVersion",
+    "HostDeploymentTool"
+  ]
 }
