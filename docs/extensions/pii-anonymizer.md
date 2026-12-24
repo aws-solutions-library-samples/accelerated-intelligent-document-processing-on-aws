@@ -134,7 +134,7 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 | Hook point | What the tokenizer does |
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
-| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** below). |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
@@ -315,6 +315,14 @@ changes. A city on its own line with its state below it, or below its street, st
 address. On the sample W-2s in `samples/w2/` (cached Textract and Comprehend output)
 every employee name is now a `NAME` token (5 of 20 before), and one city whose state
 is more than three lines away became a `NAME` token too.
+
+**Phone numbers Comprehend reports in amounts.** Comprehend also reports pieces of a
+form's amounts as phone numbers (the `48` of `109979.48`, the `8178` of `8178.06`).
+A `PHONE` from Comprehend is dropped when it has fewer than seven digits, or when it
+is part of a longer number that is an amount (digits with cents or thousands commas).
+Every other phone number is tokenized as before, including one with dashes, dots,
+brackets, a country code or an extension, and a slice of a longer number that is not
+an amount, such as an unspaced phone number.
 
 **Detecting on more than one rendering of the page.** By default the detectors
 read the page's Textract lines, one line per line. That rendering breaks a table row

@@ -184,6 +184,54 @@ def is_implausible_address(text: str, start: int, end: int) -> bool:
     return True
 
 
+#: The fewest digits a phone number has: a seven-digit local number.
+MIN_PHONE_DIGITS = 7
+#: A number token that is an amount: digits with cents, a thousands grouping, or
+#: both ("109979.48", "8,178", "8,178.06"). Plain digits are not one, since an
+#: unspaced phone number is written that way.
+_AMOUNT = regex.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}")
+#: The characters a number token is made of when it is written without spaces.
+_NUMBER_CHAR = regex.compile(r"[\d.,-]")
+
+
+def _number_token(text: str, start: int, end: int) -> tuple[int, int]:
+    """The run of digits and number separators around ``text[start:end]``."""
+    while start > 0 and _NUMBER_CHAR.match(text[start - 1]):
+        start -= 1
+    while end < len(text) and _NUMBER_CHAR.match(text[end]):
+        end += 1
+    # A separator at either end belongs to the text around the number.
+    while start < end and not text[start].isdigit():
+        start += 1
+    while end > start and not text[end - 1].isdigit():
+        end -= 1
+    return start, end
+
+
+def is_implausible_phone(text: str, start: int, end: int) -> bool:
+    """Whether a Comprehend ``PHONE`` at ``text[start:end]`` cannot be a phone number.
+
+    Comprehend reports pieces of a form's amounts as phone numbers: the cents of
+    "109979.48" ("48"), the dollars of "8178.06" ("8178"). Tokenized, the amount
+    the model has to read is gone, and the residual check can then fail the
+    document over a two-digit value. A span is dropped when it has fewer than
+    seven digits, which no phone number has, or when it is part of a longer
+    number token that is an amount (digits with cents or thousands commas). Anything else stays tokenized: a seven-digit or longer span on its own,
+    with dashes, dots, brackets, a country code or an extension, and any slice of a
+    number token that is not an amount (an unspaced phone number).
+    """
+    value = text[start:end]
+    if len(regex.findall(r"\d", value)) < MIN_PHONE_DIGITS:
+        return True
+    body = value.strip()
+    body_start = start + len(value) - len(value.lstrip())
+    body_end = body_start + len(body)
+    token_start, token_end = _number_token(text, body_start, body_end)
+    if (token_start, token_end) == (body_start, body_end):
+        return False
+    return bool(_AMOUNT.fullmatch(text[token_start:token_end]))
+
+
 #: Words that make a letters-only value an address rather than a name: street
 #: types (the USPS street suffixes, and the words street generators write in
 #: full), unit words, and the words of a PO box.
@@ -338,7 +386,9 @@ def detect_comprehend(
 
     An ``ADDRESS`` that cannot be one (``is_implausible_address``: no letter, and
     not a whole US ZIP or ZIP+4) is dropped rather than tokenized, and one that
-    reads as a name (``is_name_like_address``) is typed ``NAME``.
+    reads as a name (``is_name_like_address``) is typed ``NAME``. A ``PHONE`` that
+    cannot be a phone number (``is_implausible_phone``: fewer than seven digits, or
+    a piece of an amount) is dropped.
 
     ``detect_pii_entities`` is ``comprehend_client.detect_pii_entities``, passed in
     so the caller owns the client and the tests need no AWS.
@@ -367,6 +417,8 @@ def detect_comprehend(
                     continue
                 if is_name_like_address(chunk, begin, end):
                     entity_type = "NAME"
+            if entity_type == "PHONE" and is_implausible_phone(chunk, begin, end):
+                continue
             # Comprehend offsets are in characters of the request text.
             spans.append(
                 Span(base + begin, base + end, entity_type, {"comprehend"}, score)

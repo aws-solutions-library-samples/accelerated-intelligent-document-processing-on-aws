@@ -336,6 +336,50 @@ def test_only_comprehend_addresses_are_retyped():
     assert [s.entity_type for s in spans] == ["ADDRESS"]
 
 
+@pytest.mark.parametrize(
+    "text, value, dropped",
+    [
+        # Pieces of amounts Comprehend reported as phone numbers on the W-2s.
+        ("Wages\n109979.48\n8178.06", "48", True),
+        ("Wages\n109979.48\n8178.06", "8178", True),
+        ("Tips\n9955.95\n249135.1", "95", True),
+        ("Box 3\n37030.53\n2672", "37030", True),
+        # Fewer than seven digits is never a phone number.
+        ("Call 555-1234 now", "555-12", True),
+        ("Ref 123456", "123456", True),
+        # Seven digits or more on its own stays tokenized, in any shape.
+        ("Call 555-1234 now", "555-1234", False),
+        ("Call (206) 555-0100 now", "(206) 555-0100", False),
+        ("Call +1 206 555 0100 now", "+1 206 555 0100", False),
+        ("Call 206.555.0100x12 now", "206.555.0100", False),
+        ("State ID\n239-95-269\n29750.6", "239-95-269", False),
+        ("OMB No. 1545-0008", "1545-0008", False),
+        # A slice of a number that is not an amount is an unspaced phone number.
+        ("Call 2065550100 now", "5550100", False),
+        ("Call 206.555.0100 now", "555.0100", False),
+        ("Call 206-555-0100 now", "555-0100", False),
+        # A seven-digit slice of an amount is still a piece of the amount.
+        ("Total 12345678.90", "12345678", True),
+        ("Total 1,234,567.89", "234,567", True),
+    ],
+)
+def test_a_comprehend_phone_that_cannot_be_one_is_dropped(text, value, dropped):
+    detector, _ = _comprehend([(value, "PHONE")])
+    assert (detector(text) == []) is dropped
+
+
+def test_the_cents_of_an_amount_stay_readable_and_the_page_tokenizes():
+    page = make_page(["Wages", "109979.48", "8178.06", "Call 206-555-0100"])
+    detector, _ = _comprehend(
+        [("48", "PHONE"), ("8178", "PHONE"), ("206-555-0100", "PHONE")]
+    )
+    results, vault = _run({"1": page}, [detector])
+    text = _all_text(results["1"])
+    assert "109979.48" in text and "8178.06" in text
+    assert "206-555-0100" not in text
+    assert [r.first_spelling for r in vault.by_token.values()] == ["206-555-0100"]
+
+
 def test_the_address_filter_leaves_other_entity_types_alone():
     detector, _ = _comprehend([("8500", "BANK_ACCOUNT_NUMBER"), ("8500", "ADDRESS")])
     assert [s.entity_type for s in detector("Account 8500")] == ["BANK_ACCOUNT_NUMBER"]
