@@ -22,7 +22,7 @@
  * makes the same comparison in the UI test suite, so a setting added to the schema
  * without re-running this fails both CIs instead of showing English to a French user.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -158,6 +158,16 @@ async function main() {
   console.log(`wrote ${shown}; run make ui-i18n-extract next.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run only when started as a script, not when the UI tests import it; argv[1] is resolved
+// through realpath because it is not canonical under a symlinked checkout (as coverage.mjs does).
+const isEntryPoint = () => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+};
+
+if (isEntryPoint()) {
   await main();
 }
