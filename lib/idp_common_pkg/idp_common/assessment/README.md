@@ -338,21 +338,24 @@ first closes whatever is open at the end of the reply, and when that does not pa
 it cuts the reply after its last complete element and closes the structures open
 there, in nesting order. One pass over the reply records every place it can be cut
 (before a comma, or after a closing bracket or brace), and a binary search finds the
-latest cut that parses, so a reply of any length costs a few dozen parse attempts. The salvage is what the call keeps when the slice is not halved
-again: a single row, a slice the deadline stopped splitting, or a section that
-took the single-call path. When the slice is halved, the halves' rows replace it.
+latest cut that parses, so a reply of any length costs a few dozen parse attempts.
+The salvage is what the call keeps when the slice is not halved again: a single
+row, a slice the deadline stopped splitting, or a section that took the single-call
+path. When the slice is halved, the halves' rows replace it.
 
 The row the cut falls in keeps the fields that were complete before the cut. Its
 other fields get no confidence leaf, so they show no score and no bounding box, and
 because the row carries some scores the missing-row retry does not pick it up:
 `_row_confidence_missing` in `batching.py` judges only the fields a row carries.
-Closing what is open at the end of the reply produced the same partial row before
-the cut search existed, so this is a known residual of the salvage rather than of
-the bound. The bound on the repair matters
-because it is not a model call: the `deadline_epoch` checks bound every dispatch,
-but nothing can interrupt a parse, and a search over every shorter prefix kept a
-shard's Lambda function busy until its 900-second timeout on a Nova Lite reply cut
-off at its 10,000-token limit
+Closing what is open at the end of the reply has always produced such a row; the
+cut search now produces one too on a list nested in an object, where the search it
+replaced found nothing and the call fell back to default scores. It is a residual
+of the salvage, not of the bound.
+
+The bound on the repair matters because it is not a model call: the
+`deadline_epoch` checks bound every dispatch, but nothing can interrupt a parse, and
+a search over every shorter prefix kept a shard's Lambda function busy until its
+900-second timeout on a Nova Lite reply cut off at its 10,000-token limit
 ([#2921](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2921)).
 Simple extraction's truncated-reply recovery uses the same function.
 
