@@ -1265,6 +1265,9 @@ written under is still loading, is not one your account may read, or does not de
 class in a form the controls can read, such as a class from before the JSON Schema
 configuration format. A section whose extraction returned no fields still offers **Add
 field** (or **Add its fields**), so its labels can be written from the schema.
+Where the class schema refers (`$ref`) to a definition it does not have, a warning names
+the reference: the fields there offer no **Add item** or **Add field**, and the save check
+does not look at them, until an Admin corrects the class.
 
 The changes are saved like any other edit: **Save** keeps them in the draft and
 **Process Changes** writes them as reviewed ground truth, with each changed value in the

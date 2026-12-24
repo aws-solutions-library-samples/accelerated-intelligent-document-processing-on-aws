@@ -45,7 +45,11 @@ describe('IDP class-level preflight validation', () => {
   });
 
   it('accepts items declared as a $ref, which is what this editor emits', () => {
-    const r = validate(cls({ 'x-aws-idp-instance-array': 'records' }, { records: { type: 'array', items: { $ref: '#/$defs/Rec' } } }));
+    const { result } = renderHook(() => useSchemaValidation());
+    const r = result.current.validateSchema(
+      cls({ 'x-aws-idp-instance-array': 'records' }, { records: { type: 'array', items: { $ref: '#/$defs/Rec' } } }),
+      [{ name: 'Rec', attributes: { properties: {} } }],
+    );
     expect(r.valid).toBe(true);
   });
 
@@ -241,8 +245,51 @@ describe('row key preflight (#2857)', () => {
     expect(validateWith(keyed(''), [notice]).valid).toBe(false);
   });
 
-  it('is lenient when the row class cannot be resolved, as the backend has $defs to resolve it', () => {
-    expect(validateWith(keyed('anything'), []).valid).toBe(true);
+  it('does not judge a row key on rows it cannot resolve, and reports the reference instead', () => {
+    // The row key check stays lenient there, as the backend's is. The reference itself
+    // is what is wrong: no definition and no class is named Notice (#2996).
+    const result = validateWith(keyed('anything'), []);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].message).toContain('#/$defs/Notice');
+    expect(result.errors[0].message).not.toContain('row key');
+  });
+});
+
+describe('references nothing resolves (#2996)', () => {
+  const validateWith = (c: Record<string, unknown>, classes: unknown[] = []) => {
+    const { result } = renderHook(() => useSchemaValidation());
+    return result.current.validateSchema(c, classes);
+  };
+
+  it('blocks Save on a local reference that names no definition and no class, and says where it is', () => {
+    const result = validateWith(cls({}, { address: { $ref: '#/$defs/Adress' } }), [{ name: 'Address', attributes: { properties: {} } }]);
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('/attributes/properties/address');
+    expect(result.errors[0].message).toContain('#/$defs/Adress');
+  });
+
+  it('finds one nested in a list, a composition or a definition', () => {
+    const result = validateWith({
+      ...cls({}, { lines: { type: 'array', items: { anyOf: [{ $ref: '#/$defs/Gone' }, { type: 'null' }] } } }),
+      $defs: { Kept: { type: 'object', properties: { x: { $ref: '#/$defs/AlsoGone' } } } },
+    });
+    expect(result.errors.map((e) => e.path)).toEqual(['/attributes/properties/lines/items/anyOf/0', '/$defs/Kept/properties/x']);
+  });
+
+  it('accepts a reference to another class, to the class itself, or to its own $defs', () => {
+    const own = {
+      ...cls({}, { a: { $ref: '#/$defs/Other' }, b: { $ref: '#/$defs/Pay-Statement' }, c: { $ref: '#/$defs/Inner' } }),
+      attributes: {
+        properties: { a: { $ref: '#/$defs/Other' }, b: { $ref: '#/$defs/Pay-Statement' }, c: { $ref: '#/$defs/Inner' } },
+        $defs: { Inner: { type: 'string' } },
+      },
+    };
+    // As SchemaBuilder calls it: every class of the configuration, this one included.
+    expect(validateWith(own, [own, { name: 'Other', attributes: { properties: {} } }]).valid).toBe(true);
+  });
+
+  it('does not block a reference in another form, which the backend does not follow either', () => {
+    expect(validateWith(cls({}, { a: { $ref: 'https://example.com/schemas/address.json' } })).valid).toBe(true);
   });
 });
 

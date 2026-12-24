@@ -1,6 +1,13 @@
 import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { SchemaValidationError } from '../types/common';
-import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY } from '../constants/schemaConstants';
+import {
+  ID_FIELD,
+  REF_FIELD,
+  X_AWS_IDP_DOCUMENT_TYPE,
+  X_AWS_IDP_INSTANCE_ARRAY,
+  X_AWS_IDP_MULTI_INSTANCE,
+  X_AWS_IDP_ROW_KEY,
+} from '../constants/schemaConstants';
 
 /**
  * Client-side PREFLIGHT for the class-level `x-aws-idp-*` rules the BACKEND
@@ -19,7 +26,10 @@ import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY }
  * blocks Save, so a schema the pipeline would have accepted becomes one the user
  * cannot store at all. The checks below therefore refuse only what the backend
  * refuses, and stay lenient where the backend has more to resolve against (a row
- * class the editor cannot find).
+ * class the editor cannot find). The one addition is a local `$ref` that names no
+ * definition of the class and no class of the configuration (`unresolvedRefs`): the
+ * backend loads it, but passes it through unresolved, so the fields behind it reach
+ * extraction with no shape, and the designer exports it as it is.
  *
  * It lives here rather than in `useSchemaValidation` so the inspector's inline
  * warning and the save gate are literally the same predicate. They used to be two
@@ -40,7 +50,8 @@ import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY }
  * An unresolvable ref (remote, dangling, cyclic, or `$defs` simply absent —
  * which is the case in the designer's in-memory shape, where `$defs` is only
  * synthesized at export time) returns the node as-is, so it degrades to the
- * un-dereferenced check exactly as the backend does.
+ * un-dereferenced check exactly as the backend does. `unresolvedRefs` lists those
+ * references, so the editors can say so instead of degrading silently.
  */
 export const derefLocal = (node: unknown, root: Record<string, unknown>, seen = new Set<string>()): Record<string, unknown> => {
   if (!node || typeof node !== 'object') return {};
@@ -78,6 +89,63 @@ const readShape = (cls: Record<string, unknown>): { properties: Record<string, u
 export const classDefsRoot = (cls: unknown): Record<string, unknown> =>
   cls && typeof cls === 'object' ? readShape(cls as Record<string, unknown>).defsRoot : {};
 
+/** A `$ref` in a class schema that nothing here resolves. */
+export interface UnresolvedRef {
+  /** Where it is, as a JSON pointer into the class (`/attributes/properties/lines/items`). */
+  path: string;
+  ref: string;
+  /**
+   * `dangling`: a local `#/$defs/<name>` that names no definition of the class and no
+   * class of the configuration. `nonLocal`: any other form, which neither the editor
+   * nor the backend (`deref_schema`) follows.
+   */
+  kind: 'dangling' | 'nonLocal';
+}
+
+const LOCAL_REF_PREFIX = '#/$defs/';
+
+/**
+ * Every `$ref` in a class schema that `derefLocal` would pass through unresolved,
+ * because neither the class's `$defs` nor a class of `classes` (the designer's
+ * references to other classes, by name) defines it. `derefLocal` returns such a node
+ * as it is, and so does the backend, so a field behind one has no known shape.
+ */
+export const unresolvedRefs = (cls: unknown, classes: readonly unknown[] = []): UnresolvedRef[] => {
+  if (!cls || typeof cls !== 'object') return [];
+  const defs = classDefsRoot(cls).$defs;
+  const defined = new Set<string>(defs && typeof defs === 'object' ? Object.keys(defs as object) : []);
+  for (const c of classes) {
+    if (!c || typeof c !== 'object') continue;
+    for (const key of ['name', ID_FIELD, X_AWS_IDP_DOCUMENT_TYPE]) {
+      const value = (c as Record<string, unknown>)[key];
+      if (typeof value === 'string' && value) defined.add(value);
+    }
+  }
+  const found: UnresolvedRef[] = [];
+  const walk = (node: unknown, path: string, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 40) return;
+    if (Array.isArray(node)) {
+      node.forEach((child, i) => walk(child, `${path}/${i}`, depth + 1));
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const ref = obj.$ref;
+    if (typeof ref === 'string') {
+      if (!ref.startsWith(LOCAL_REF_PREFIX)) found.push({ path, ref, kind: 'nonLocal' });
+      else if (!defined.has(ref.slice(LOCAL_REF_PREFIX.length))) found.push({ path, ref, kind: 'dangling' });
+    }
+    for (const [key, child] of Object.entries(obj)) {
+      if (key !== REF_FIELD) walk(child, `${path}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`, depth + 1);
+    }
+  };
+  const c = cls as Record<string, unknown>;
+  const attributes = c.attributes as Record<string, unknown> | undefined;
+  if (attributes && typeof attributes === 'object') walk(attributes, '/attributes', 0);
+  if (c.properties) walk(c.properties, '/properties', 0);
+  if (c.$defs) walk(c.$defs, '/$defs', 0);
+  return found;
+};
+
 /**
  * Why `x-aws-idp-instance-array: <name>` on this class would be rejected, or
  * `null` if it would be accepted.
@@ -111,6 +179,16 @@ export const designationProblem = (cls: unknown, designated: string): string | n
   }
   return null;
 };
+
+const refMessages = defineMessages<{ dangling: { readonly ref: string; readonly location: string } }>({
+  dangling: {
+    id: 'schemaBuilder.ref.validation.dangling',
+    defaultMessage:
+      'The schema refers to {ref} at {location}, but no definition of this class and no class of the configuration has that name. Point it at a class that exists, or remove the reference.',
+    description:
+      'Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items.',
+  },
+});
 
 const rowKeyMessages = defineMessages<{
   notAList: { readonly field: string };
@@ -285,6 +363,17 @@ export const validateIdpClassExtensions = (
   if (!schema || typeof schema !== 'object') return [];
   const cls = schema as Record<string, unknown>;
   const errors: SchemaValidationError[] = rowKeyErrors(cls, classes, intl);
+  // A local reference that names nothing: the backend passes it through as it is, so
+  // the fields behind it reach extraction with no shape. Refused on save. A non-local
+  // reference is only warned about in the inspector (SchemaInspector), because the
+  // backend does not refuse one either and a schema may carry it on purpose.
+  for (const unresolved of unresolvedRefs(cls, classes)) {
+    if (unresolved.kind !== 'dangling') continue;
+    errors.push({
+      path: unresolved.path,
+      message: intl.formatMessage(refMessages.dangling, { ref: unresolved.ref, location: unresolved.path }),
+    });
+  }
   const { properties } = readShape(cls);
 
   const designated = cls[X_AWS_IDP_INSTANCE_ARRAY];

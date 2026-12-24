@@ -66,7 +66,7 @@ import {
   X_AWS_IDP_ROW_KEY,
   VALIDATION_ENGINE_OPTIONS,
 } from '../../constants/schemaConstants';
-import { designationProblem } from '../../utils/idpSchemaExtensions';
+import { designationProblem, unresolvedRefs } from '../../utils/idpSchemaExtensions';
 import { HOOK_ONLY_POLICY, isHookableSchemaKey } from '../../utils/hook-only-policy';
 import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
 import { hookOnlyFieldMessages } from '../common/hook-only-messages';
@@ -497,6 +497,7 @@ const MultiInstanceModeField = ({
 };
 
 const messages = defineMessages<{
+  unresolvedRef: { readonly refs: string; readonly count: number };
   excludeDescription: NoMessageValues;
   decisionModelDescriptionLabel: NoMessageValues;
   decisionModelDescriptionHelp: NoMessageValues;
@@ -517,6 +518,13 @@ const messages = defineMessages<{
     id: 'schemaBuilder.inspector.decisionModelDescription.placeholder',
     defaultMessage: 'e.g., a typed formal letter with a salutation and a signature',
     description: 'Example text shown in the empty Decision Model Description field of a document class in the schema builder.',
+  },
+  unresolvedRef: {
+    id: 'schemaBuilder.inspector.unresolvedRef',
+    defaultMessage:
+      'This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.',
+    description:
+      'Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many.',
   },
   excludeDescription: {
     id: 'schemaBuilder.inspector.excludeDescription',
@@ -913,10 +921,26 @@ const SchemaInspector = ({
     }
   };
 
+  // References inside this attribute that nothing resolves (`unresolvedRefs`). A dangling
+  // local one also blocks Save, through the validation; this says where it is.
+  const attributePointer = `/attributes/properties/${selectedAttributeName.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+  const unresolvedHere = [
+    ...new Set(
+      unresolvedRefs(selectedClass, availableClasses ?? [])
+        .filter((r) => r.path === attributePointer || r.path.startsWith(`${attributePointer}/`))
+        .map((r) => r.ref),
+    ),
+  ];
+
   return (
     <Box>
       <Header variant="h3">{isRuleSchema ? 'Rule Properties' : `Property Inspector: ${selectedAttributeName}`}</Header>
       <SpaceBetween size="m">
+        {unresolvedHere.length > 0 && (
+          <Alert type="warning">
+            {intl.formatMessage(messages.unresolvedRef, { refs: unresolvedHere.join(', '), count: unresolvedHere.length })}
+          </Alert>
+        )}
         <FormField label={isRuleSchema ? 'Rule Name' : 'Attribute Name'}>
           <Input
             value={attributeLabel}
@@ -1088,7 +1112,12 @@ const SchemaInspector = ({
 
             <ArrayConstraints attribute={selectedAttribute} onUpdate={onUpdate} availableClasses={availableClasses} />
             {!!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE] && (
-              <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses} selectedClass={selectedClass} onUpdate={onUpdate} />
+              <RowKeyField
+                attribute={selectedAttribute}
+                availableClasses={availableClasses}
+                selectedClass={selectedClass}
+                onUpdate={onUpdate}
+              />
             )}
           </>
         )}
@@ -1102,7 +1131,14 @@ const SchemaInspector = ({
             availableClasses &&
             availableClasses.length > 0 &&
             !!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE]
-          ) && <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses || []} selectedClass={selectedClass} onUpdate={onUpdate} />}
+          ) && (
+            <RowKeyField
+              attribute={selectedAttribute}
+              availableClasses={availableClasses || []}
+              selectedClass={selectedClass}
+              onUpdate={onUpdate}
+            />
+          )}
 
         {isRuleSchema && (
           <FormField label="Description" description="Describe what information this rule validates and provide specific instructions.">

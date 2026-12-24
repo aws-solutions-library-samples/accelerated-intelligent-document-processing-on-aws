@@ -621,6 +621,7 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
   - **Statistics** — attribute counts and type distribution for the selected class.
 - **Export**: download the schema as JSON — **Export all** (every document type) or **Export "&lt;class&gt;"** (the currently-selected document type plus only the shared classes it references).
 - **Reorder / edit / remove**: drag attributes to reorder; click any class or attribute to edit its properties, constraints, few-shot examples, and per-class overrides in the inspector.
+- **References that resolve to nothing**: the inspector warns about an attribute whose `$ref` nothing in the configuration defines, or that is not a `#/$defs/` reference, because neither the editor nor extraction can tell what such an attribute holds. A `#/$defs/` reference that names neither a definition of the class nor a class of the configuration also blocks saving, with its location, until it points at a class that exists or is removed.
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 

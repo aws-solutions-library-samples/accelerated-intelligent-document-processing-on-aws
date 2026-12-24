@@ -8823,6 +8823,10 @@
     "defaultMessage": "Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.",
     "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it."
   },
+  "editScreen.sectionEditor.structureUnresolvedRefs": {
+    "defaultMessage": "The {documentClass} schema refers to {refs}, which it does not define, so the fields there offer no Add item or Add field and Save does not check them. An Admin can correct the class in the configuration.",
+    "description": "Warning in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema uses JSON Schema references ($ref) that point at no definition of the class. {documentClass} is the section's document class; {refs} is a comma-separated list of the references, such as #/$defs/Address. Add item and Add field name controls of the editor."
+  },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "defaultMessage": "You have unsaved ground truth changes. Discard them and switch sections?",
     "description": "Confirmation the browser shows when the user picks another section in the Section menu of the edit page's section editor with unsaved edits."
@@ -16454,6 +16458,14 @@
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.unresolvedRef": {
+    "defaultMessage": "This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.",
+    "description": "Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many."
+  },
+  "schemaBuilder.ref.validation.dangling": {
+    "defaultMessage": "The schema refers to {ref} at {location}, but no definition of this class and no class of the configuration has that name. Point it at a class that exists, or remove the reference.",
+    "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items."
   },
   "schemaBuilder.rowKey.description": {
     "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",
