@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
+import { useIntl } from 'react-intl';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 
 import useInstalledFeatures from '../../hooks/use-installed-features';
@@ -27,6 +28,7 @@ import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
+import { notInstalledViewOf } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -106,6 +108,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const { subscribe, loading: subscribing, error: subscribeError } = useSubscribeFeature();
   const { unsubscribe, loading: cancelling, error: cancelError } = useUnsubscribeFeature();
   const locale = useOptionalLocale()?.locale ?? DEFAULT_LOCALE;
+  const intl = useIntl();
   // The action of the open Terraform dialog (a Terraform host only), or null.
   const [terraformAction, setTerraformAction] = useState<ExtensionTerraformAction | null>(null);
   // The open CloudFormation dialog (a CloudFormation host only): the action and
@@ -291,13 +294,16 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // this Region, a Subscribe button would dead-end, because even a valid
   // subscription can't be installed here. An already-installed feature is
   // exempt — it demonstrably works, whatever the catalog now says.
-  if (!installed && catalogEntry?.availableInRegion === false) {
+  // Which not-installed view applies, decided in one place so the side
+  // navigation's Install badge (feature-platform-nav-items.ts) agrees with it.
+  const notInstalledView = notInstalledViewOf({ installed: !!installed, catalogEntry, entitlementState: state, isAdmin });
+  if (notInstalledView === 'not-in-region') {
     return withModal(
       <NotAvailableInRegion
         featureDisplayName={featureDisplayName}
         description={featureDescription}
         docsUrl={docsUrl}
-        availableRegions={catalogEntry.availableRegions ?? []}
+        availableRegions={catalogEntry?.availableRegions ?? []}
         currentRegion={awsRegion}
         marketplaceUrl={marketplaceUrl}
       />,
@@ -332,9 +338,9 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const unverifiedGrant = !isOss && isUnverifiedGrant(state, entitlement?.source);
 
   // --- ACTIVE + not installed ---------------------------------------------
-  if (state === 'ACTIVE' && !installed) {
+  if (notInstalledView === 'install-prompt' || notInstalledView === 'awaiting-admin') {
     return withModal(
-      isAdmin ? (
+      notInstalledView === 'install-prompt' ? (
         <InstallPrompt
           featureDisplayName={featureDisplayName}
           description={featureDescription}
@@ -465,10 +471,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
           source={entitlementSource}
-          reason={unverifiedReason(entitlementSource)}
+          reason={unverifiedReason(entitlementSource, intl)}
           // Appended to the existing banner rather than added as another one —
           // the contradictory-banner stack is what the previous change removed.
-          mismatchNote={licenseModeMismatchNote(entitlement)}
+          mismatchNote={licenseModeMismatchNote(entitlement, intl)}
           marketplaceUrl={marketplaceUrl}
           canCancel={canCancelSubscription}
           onCancel={canCancelSubscription ? handleCancel : undefined}
@@ -481,7 +487,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         entitlement.source !== 'auto' && (
           <ActiveSubscriptionBanner
             entitlement={entitlement}
-            mismatchNote={licenseModeMismatchNote(entitlement)}
+            mismatchNote={licenseModeMismatchNote(entitlement, intl)}
             canCancel={canCancelSubscription}
             onCancel={canCancelSubscription ? handleCancel : undefined}
             cancelling={cancelling}

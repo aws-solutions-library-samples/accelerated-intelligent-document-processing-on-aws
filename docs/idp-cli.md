@@ -259,6 +259,49 @@ downloaded from an EU stack.
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
 
+### How idp-cli finds a deployment
+
+`--stack-name` names a deployment, whether CloudFormation or Terraform deployed it.
+The commands that work on documents (`process`, `status`, `download-results`,
+`stop-workflows` and `load-test` among them, and every SDK call that goes through
+`IDPClient.stack.get_resources`) find the deployment's buckets, queue, tables, state machine and lookup function in
+one of two places, and use exactly one of them for each command:
+
+1. **Parameter Store**, under `/idp/<stack-name>/`. A deployment of 0.7.1 or later
+   with the Feature Platform enabled (the default) publishes every value these
+   commands need there, from its CloudFormation template and its Terraform module
+   alike, and says so by publishing `/idp/<stack-name>/ContractVersion` `1` and
+   `ContractRevision` `2` or later. The read needs `ssm:GetParameters` on
+   `arn:<partition>:ssm:<region>:<account>:parameter/idp/<stack-name>/*` and no
+   CloudFormation permission, so it works for a Terraform deployment without its
+   label stack (`--terraform-no-label`) and for a caller denied
+   `cloudformation:DescribeStacks`.
+2. **CloudFormation**, the stack's outputs (`cloudformation:DescribeStacks`) and
+   resources (`cloudformation:ListStackResources`), for every other deployment: one
+   deployed before 0.7.1, one with `EnableFeaturePlatform=false`, a
+   `--headless` one (which has no Feature Platform), and any whose values cannot be
+   read or are incomplete. This is how every deployment was found before, so a
+   deployment of an earlier release keeps working with this `idp-cli` as it did.
+
+The values are never mixed: if a deployment publishes revision 2 but one of the
+values is missing, or the read is refused, the command uses CloudFormation for all
+of them, and logs a warning naming what was missing. Each command logs which
+source it used (`Resolved <stack-name> through its Parameter Store contract`, or
+`through CloudFormation`).
+
+Before a command runs it also checks the stack's status when it may read it (an
+operation does not run against a stack in `ROLLBACK_COMPLETE`, for example). When
+`DescribeStacks` is denied, or there is no stack of that name (a Terraform
+deployment without a label), the published values are what say the deployment
+exists.
+
+Some commands still read CloudFormation for values outside that set, and need
+`cloudformation:` read access on any deployment: `deploy`, `delete` and `upgrade`,
+which work on the stack itself, and the commands that find a function or table by
+its logical id in the stack or its API resolver nested stack (the `config-*`
+commands, `process --test-set` and Test Studio's `test-*` commands, `chat`,
+`attributes` and the tenancy commands).
+
 ### Machine-readable output
 
 Every payload the CLI writes to stdout for a program to read is written verbatim:
@@ -1046,7 +1089,7 @@ idp-cli deploy --terraform --from-code . --stack-name my-idp \
 
 With `--from-code`, `deploy --terraform` first builds and publishes the templates and the Terraform module from that checkout (as `publish --source-dir <dir> --terraform` does, honouring `--bucket-basename`, `--prefix`, `--public`, `--build-max-workers`, `--clean-build` and `--no-validate-template`), then deploys that module. With `--headless` or `--govcloud` it builds and deploys that variant's module. It cannot be combined with `--terraform-module-url`.
 
-`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it; for a new deployment given `--terraform-no-label`, and for a directory whose label is already off, that is not checked, because checking it is a CloudFormation call), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then cannot address the deployment by `--stack-name`, and a later deploy from the directory keeps the label off unless given `--terraform-label`. Once the label is off (a new deployment given this flag, or a directory whose `main.tf` already records it off), `deploy --terraform` itself makes no CloudFormation call: it reads no label, keeps the parameters of an earlier deploy from the directory's `idp-cli-parameters.json`, and prints no outputs. Turning off an existing label reads it once more before the apply; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--terraform-plan-only` (plan, check, write `idp-cli-plan.txt` and stop), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
+`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it; for a new deployment given `--terraform-no-label`, and for a directory whose label is already off, that is not checked, because checking it is a CloudFormation call), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then address the deployment by `--stack-name` through its Parameter Store values only, so the commands listed under [How idp-cli finds a deployment](#how-idp-cli-finds-a-deployment) work and those that still read CloudFormation do not, and a later deploy from the directory keeps the label off unless given `--terraform-label`. Once the label is off (a new deployment given this flag, or a directory whose `main.tf` already records it off), `deploy --terraform` itself makes no CloudFormation call: it reads no label, keeps the parameters of an earlier deploy from the directory's `idp-cli-parameters.json`, and prints no outputs. Turning off an existing label reads it once more before the apply; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--terraform-plan-only` (plan, check, write `idp-cli-plan.txt` and stop), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
 
 When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. Terraform runs the copy idp-cli checked: the zip is extracted into `.idp-module/` in the deployment directory and `main.tf` names that local path as the module `source`, so `terraform init` makes no module download (it can still download providers). Keep `.idp-module/` with the directory: `delete --terraform` needs it. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
 
