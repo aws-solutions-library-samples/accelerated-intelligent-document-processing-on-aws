@@ -424,9 +424,9 @@ const baseColumns = (
   {
     id: 'reason',
     header: intl.formatMessage(messages.columnReason),
-    // The one column without a width takes what the others leave, which on a narrow page
-    // was a word per line; a least width keeps the reason readable and lets the table
-    // scroll sideways instead.
+    // Reason has no width, so it shares with Document what the other columns leave, which
+    // on a narrow page was a word per line; a least width keeps the reason readable and
+    // lets the table scroll sideways instead.
     minWidth: REASON_COLUMN_MIN_WIDTH,
     cell: (item) => <ReasonCell item={item} firstAlert={view(item).reason} />,
   },

@@ -40,7 +40,7 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
-import { DOCUMENTS_PATH } from '../../routes/constants';
+import { documentDetailHref } from '../../routes/constants';
 
 const client = generateClient();
 
@@ -975,9 +975,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
                             values={{
                               key: item.objectKey,
                               // The document's page, as the Documents list links it.
-                              link: (chunks) => (
-                                <Link href={`#${DOCUMENTS_PATH}/${encodeURIComponent(item.objectKey as string)}`}>{chunks}</Link>
-                              ),
+                              link: (chunks) => <Link href={documentDetailHref(item.objectKey as string)}>{chunks}</Link>,
                             }}
                           />
                         </small>

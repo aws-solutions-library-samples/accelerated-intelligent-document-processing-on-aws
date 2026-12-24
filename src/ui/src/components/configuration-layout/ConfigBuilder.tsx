@@ -1911,8 +1911,9 @@ const ConfigBuilder = ({
     // saved customization (isFieldCustomized, the same signal that paints the yellow
     // "modified" highlight, so the button always accompanies it). We require only a
     // known defaultConfig to revert to; handleRestoreDefault falls back to reverting
-    // the form value directly when onResetToDefault isn't wired (e.g. read-only or the
-    // 'default' version), so the control no longer silently disappears there.
+    // the form value directly when onResetToDefault isn't wired. It is not offered at
+    // all on a profile that cannot be saved (`readOnly`), where a restored value could
+    // not be kept.
     const showRestoreDefault = !readOnly && (isFormValueDifferentFromDefault || isFieldCustomized) && !!defaultConfig;
 
     // Check if this is a 'name' field inside an array item by looking for array indices in path

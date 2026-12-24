@@ -748,7 +748,7 @@ const SECTION_COLUMNS = ['id', 'class', 'pageIds', 'confidenceAlerts', 'missingR
 /**
  * The sections table's columns, the ⋮ Actions column last. Their widths come from
  * fillTableColumns (common/detail-table-columns): Actions fixed on the right, the data
- * columns sharing the rest evenly.
+ * columns sharing the rest evenly, and Status never narrower than SECTION_STATUS_MIN_WIDTH.
  */
 export const sectionColumnDefinitions = (
   documentItem: DocumentItem | undefined,
