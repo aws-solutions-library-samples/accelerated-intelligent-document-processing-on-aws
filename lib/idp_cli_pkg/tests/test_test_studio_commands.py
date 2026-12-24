@@ -218,8 +218,16 @@ class TestTestResultOutput:
         [
             ({"testSetVersion": 3}, "Test Set Version: 3"),
             ({}, "Test Set Version: current labels (not pinned)"),
+            (
+                {"testSetDraftVersion": 2},
+                "Test Set Version: current labels, draft toward version 2",
+            ),
+            (
+                {"configVersion": "tuning", "configRevision": 7},
+                "Configuration: tuning (revision 7)",
+            ),
         ],
-        ids=["pinned", "current-labels"],
+        ids=["pinned", "current-labels", "draft", "config-revision"],
     )
     def test_the_test_set_version_the_run_was_scored_against_is_shown(
         self, runner, raw, shown

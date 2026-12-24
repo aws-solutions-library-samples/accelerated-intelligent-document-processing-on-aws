@@ -1496,15 +1496,20 @@ def build_prompt(
         if truncated
         else ""
     )
+    annotated = any(" (" in entry for entry in skills_modified or [])
     skills_note = (
-        "\n⚠️ This MR modifies the pinned instruction file(s) "
+        (
+            "\n⚠️ This MR modifies or deletes the pinned instruction file(s) "
+            if annotated
+            else "\n⚠️ This MR modifies the pinned instruction file(s) "
+        )
         + ", ".join(skills_modified or [])
         + "."
         + (
             " An entry marked deleted is a file the MR removes, and one marked "
             "absent is a file its head does not carry; for those, the change to "
             "read in the diff is the removal."
-            if any(" (" in entry for entry in skills_modified or [])
+            if annotated
             else ""
         )
         + " The copies in the "

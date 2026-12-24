@@ -9004,18 +9004,25 @@ def test_result(
         console.print("\n[bold green]✓ Test Results[/bold green]\n")
         console.print(f"[bold]Test Run:[/bold] {test_result.test_run_id}")
         console.print(f"[bold]Test Set:[/bold] {test_result.test_set_name}")
-        # The test set version the run was pinned to, so two runs can be checked for
-        # the same test set version before they are compared (#2951).
+        # What the run was pinned to, so two runs can be checked for the same test
+        # set version and configuration revision before they are compared (#2951).
         if test_result.raw_data is not None:
-            pinned_version = test_result.raw_data.get("testSetVersion")
-            console.print(
-                "[bold]Test Set Version:[/bold] "
-                + (
-                    str(pinned_version)
-                    if pinned_version is not None
-                    else "current labels (not pinned)"
+            raw = test_result.raw_data
+            pinned_version = raw.get("testSetVersion")
+            draft_version = raw.get("testSetDraftVersion")
+            if pinned_version is not None:
+                labels = str(pinned_version)
+            elif draft_version is not None:
+                labels = f"current labels, draft toward version {draft_version}"
+            else:
+                labels = "current labels (not pinned)"
+            console.print(f"[bold]Test Set Version:[/bold] {escape(labels)}")
+            if raw.get("configVersion"):
+                revision = raw.get("configRevision")
+                profile = str(raw["configVersion"]) + (
+                    f" (revision {revision})" if revision is not None else ""
                 )
-            )
+                console.print(f"[bold]Configuration:[/bold] {escape(profile)}")
         console.print(f"[bold]Status:[/bold] {test_result.status}")
         console.print(
             f"[bold]Files:[/bold] {test_result.completed_files}/{test_result.files_count} completed"
