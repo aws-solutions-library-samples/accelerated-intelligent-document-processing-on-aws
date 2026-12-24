@@ -21,7 +21,8 @@ What it passes
   stack's Cognito, SSM, API Gateway and Lambda Function URL hosts and its buckets by
   exact name (each on its regional host and, in the commercial partition, on its
   global one too), derived by :func:`stack_rules` from the stack's own UI
-  environment, plus :data:`EGRESS_ALLOWED_STATIC_HOSTS`. Every address the name
+  environment, plus, in deployed-stack mode only,
+  :data:`EGRESS_ALLOWED_DEPLOYED_UI_HOSTS`. Every address the name
   resolves to must be public or, for a name ending in ``.amazonaws.com``, every one
   must be a VPC endpoint's address (:data:`VPC_ENDPOINT_ALLOWED_NETWORKS`). The
   tunnel connects to the address that was checked rather than looking the name up
@@ -61,7 +62,7 @@ Its harness side lives in ``scripts/ux_runner/egress.py``.
 Bounds worth knowing
 --------------------
 * A host on the list is reachable by the MR's page code, all of it, with the
-  persona's credentials. That is why :data:`EGRESS_ALLOWED_STATIC_HOSTS` is pinned
+  persona's credentials. That is why :data:`EGRESS_ALLOWED_DEPLOYED_UI_HOSTS` is pinned
   by a test and why the stack's hosts are exact names rather than patterns:
   bucket names are global, so a pattern such as ``idp-ux-nightly-*`` would admit a
   bucket anybody can create.
@@ -143,11 +144,13 @@ HEAD_LINES = 128
 #: keep-alive connection and is closed quietly; one that stalls part-way is refused.
 HEAD_TIMEOUT = 30.0
 
-#: Hosts every run may tunnel to, whatever the stack: ``@monaco-editor/react``
-#: loads the editor from this CDN at run time. Pinned by
+#: Hosts a deployed-stack run may tunnel to, whatever the stack. A web UI from
+#: release 0.7.0 or earlier loads the Monaco editor from this CDN at run time;
+#: later ones serve it from their own origin (``monaco/<version>/vs/``), so a
+#: local-build run, which renders the MR's own build, is never given it. Pinned by
 #: ``scripts/tests/test_ux_test_proxy.py``, because a host added here becomes
-#: reachable by the MR's own page code.
-EGRESS_ALLOWED_STATIC_HOSTS: tuple[str, ...] = ("cdn.jsdelivr.net:443",)
+#: reachable by the page code the browser renders.
+EGRESS_ALLOWED_DEPLOYED_UI_HOSTS: tuple[str, ...] = ("cdn.jsdelivr.net:443",)
 
 #: Content types by file suffix for the local build. Every other suffix is served
 #: as ``application/octet-stream``, which ``nosniff`` keeps from being run.
@@ -377,8 +380,9 @@ def stack_rules(
     follow from it, SSM when the UI reads a settings parameter, then the hosts of
     the API and streaming URLs, each bucket by its exact name (the two the UI
     names, plus ``UX_TEST_BUCKETS``) on the hosts :func:`_bucket_hosts` gives it, a
-    Cognito domain when the stack has one, the web host in deployed-stack mode,
-    and :data:`EGRESS_ALLOWED_STATIC_HOSTS`. Any other key, or one that is absent
+    Cognito domain when the stack has one, and in deployed-stack mode (``web_url``
+    given) the web host and :data:`EGRESS_ALLOWED_DEPLOYED_UI_HOSTS`. Any other
+    key, or one that is absent
     or empty, adds nothing. Every value that is present is shape-checked, and a
     malformed one raises naming its key.
     """
@@ -417,7 +421,7 @@ def stack_rules(
         hosts.add(f"{domain}:{TLS_PORT}")
     if web_url is not None:
         hosts.add(f"{_https_host(web_url, 'the web URL', None)}:{TLS_PORT}")
-    hosts.update(EGRESS_ALLOWED_STATIC_HOSTS)
+        hosts.update(EGRESS_ALLOWED_DEPLOYED_UI_HOSTS)
     return EgressRules(frozenset(hosts))
 
 

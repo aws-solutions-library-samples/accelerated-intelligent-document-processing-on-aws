@@ -49,10 +49,18 @@ BUNDLE_MANIFEST = "webui-manifest.json"
 BUNDLE_SCHEMA = 1
 #: Where the publisher puts bundles, relative to the release prefix.
 BUNDLE_PREFIX = "webui/"
-#: A hashed Vite asset, the only file class that is cached as immutable. The
-#: deployer applies the same pattern (src/lambda/webui_deployer/index.py), so a
-#: manifest cannot make anything else immutable.
+#: The two file classes that are cached as immutable. The deployer applies the
+#: same patterns (src/lambda/webui_deployer/index.py), so a manifest cannot make
+#: anything else immutable. A hashed Vite asset changes its name when its content
+#: changes.
 HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+#: The Monaco editor's files, which the UI build copies from the installed
+#: monaco-editor package to ``monaco/<version>/`` (src/ui/scripts/
+#: vite-plugin-monaco-assets.mjs). A published npm version never changes its
+#: contents, and another version is another path, so these never change in place.
+VERSIONED_EDITOR_ASSET = re.compile(
+    r"^monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*$"
+)
 #: Names the deployment writes itself, which a build may not contain.
 RESERVED_NAMES = frozenset(
     {BUNDLE_MANIFEST, "runtime-config.json", ".idp-webui-manifest.json"}
@@ -114,9 +122,15 @@ def content_type(path: str) -> str:
     return CONTENT_TYPES.get(Path(path).suffix.lower(), DEFAULT_CONTENT_TYPE)
 
 
+def is_immutable(path: str) -> bool:
+    """Whether ``path`` never changes in place: a hashed asset or a versioned editor file."""
+    return bool(HASHED_ASSET.match(path) or VERSIONED_EDITOR_ASSET.match(path))
+
+
 def cache_class(path: str) -> str:
-    """``immutable`` for a hashed asset under ``assets/``, else ``no-cache``."""
-    return "immutable" if HASHED_ASSET.match(path) else "no-cache"
+    """``immutable`` for a hashed asset under ``assets/`` or an editor file under
+    ``monaco/<version>/``, else ``no-cache``."""
+    return "immutable" if is_immutable(path) else "no-cache"
 
 
 def _files(build_dir: Path) -> list[Path]:

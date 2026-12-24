@@ -18725,7 +18725,7 @@ Resources:
             #   - script-src 'self' only. The Monaco editor that
             #     `@monaco-editor/react` loads is served from this origin: the
             #     UI build copies the installed monaco-editor package's min/vs
-            #     directory to monaco/vs/ beside index.html
+            #     directory to monaco/<version>/vs/ beside index.html
             #     (src/ui/scripts/vite-plugin-monaco-assets.mjs) and
             #     src/ui/src/monaco-loader-config.ts points the loader there,
             #     so no third-party script source is needed (and an `https:`
@@ -18733,7 +18733,7 @@ Resources:
             #   - default-src 'self' covers every fetch directive not listed
             #     here (manifest-src, child-src, prefetch).
             #   - worker-src 'self' blob:: Monaco's AMD entry
-            #     (monaco/vs/editor/editor.main.js) sets
+            #     (monaco/<version>/vs/editor/editor.main.js) sets
             #     MonacoEnvironment.getWorker, which wraps each language worker's
             #     URL in a `blob:` URL (URL.createObjectURL of a one-line
             #     `importScripts(<url>)`) and starts the Worker from that. Without
@@ -18743,7 +18743,7 @@ Resources:
             #     so its importScripts is still held to script-src 'self'. 'self'
             #     keeps the pdf.js worker, a bundled same-origin asset.
             #   - style-src: 'self' (Monaco's stylesheet is served from
-            #     monaco/vs/ like the rest of the editor).
+            #     monaco/<version>/vs/ like the rest of the editor).
             #   - font-src 'self' data:: Cloudscape's and Monaco's fonts are
             #     data: URLs inside their CSS; nothing loads a font file from
             #     another origin.
@@ -18756,7 +18756,7 @@ Resources:
             #     The built index.html has no inline script (Vite emits one
             #     external module entry), and nothing the app runs needs string
             #     evaluation: Monaco's loader and editor arrive as <script src>
-            #     from monaco/vs/ on this origin, and its worker loader probes for
+            #     from monaco/<version>/vs/ on this origin, and its worker loader probes for
             #     eval and falls back to importScripts; pdf.js would fall back to
             #     its interpreter too, and every getDocument call passes
             #     isEvalSupported: false so it does not probe; the class schema
