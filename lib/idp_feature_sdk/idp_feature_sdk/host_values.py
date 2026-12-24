@@ -122,12 +122,24 @@ CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "LookupFunctionName",
     "StateMachineArn",
 )
+#: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
+#: extension Terraform runner keeps each extension's state in. Published only by a
+#: Terraform host with the runner on; ``idp-feature-cli deploy --terraform
+#: --terraform-state runner`` keeps an extension's state there too.
+RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``: the permissions
+#: boundary the runner puts on every role an extension creates, published beside
+#: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
+#: runner's state never removes it from those roles.
+RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
 #: Every name under ``/idp/<host>/`` that is not a host value.
 CONTRACT_NAMES = (
     CONTRACT_VERSION_NAME,
     DEPLOYMENT_TOOL_NAME,
     CONTRACT_REVISION_NAME,
     *CLIENT_VALUE_NAMES,
+    RUNNER_STATE_BUCKET_NAME,
+    RUNNER_PERMISSIONS_BOUNDARY_NAME,
 )
 
 #: The extension template parameter that selects the source, and its values.

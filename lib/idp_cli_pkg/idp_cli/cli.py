@@ -504,13 +504,19 @@ def _deploy_terraform(
     terraform_state: Optional[str] = None,
     terraform_label: Optional[bool] = None,
     allow_stale_extensions: bool = False,
-) -> None:
+    plan_only: bool = False,
+) -> bool:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
     the CloudFormation deploy resolves its default template, and prints.
 
     `--headless` / `--govcloud` select that variant's latest module (its own
-    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one."""
+    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one.
+
+    With `plan_only` it plans and stops (`idp-cli deploy --terraform
+    --terraform-plan-only`, and `idp-cli upgrade check --terraform-dir`), and
+    returns False when the plan was refused instead of exiting, so the caller
+    decides. Otherwise it returns True or exits 1."""
     from idp_sdk import default_terraform_pointer_url
 
     if unsupported:
@@ -565,7 +571,8 @@ def _deploy_terraform(
         )
         client = IDPClient(stack_name=stack_name, region=region)
         console.print(
-            f"[bold blue]Deploying {stack_name} with {terraform_bin}[/bold blue]"
+            f"[bold blue]{'Planning' if plan_only else 'Deploying'} {stack_name} "
+            f"with {terraform_bin}[/bold blue]"
         )
         result = client.stack.deploy_terraform(
             stack_name=stack_name,
@@ -579,12 +586,19 @@ def _deploy_terraform(
             assume_role_arn=assume_role_arn,
             allow_replace_retained=allow_replace_retained,
             tags=tags,
-            terraform_state=terraform_state or "local",
+            terraform_state=terraform_state,
             cfn_stack_label=terraform_label,
             allow_stale_extensions=allow_stale_extensions,
+            plan_only=plan_only,
         )
-        console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
         from .upgrade import print_lines, print_reapply_results
+
+        if plan_only:
+            _print_terraform_plan(result)
+            return True
+        console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
+        for note in result.notes:
+            console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
 
         if result.host_value_lines:
             console.print("[bold]Host values for extensions[/bold]")
@@ -614,7 +628,31 @@ def _deploy_terraform(
     except Exception as e:
         logger.error(f"Error deploying with Terraform: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {e}[/red]")
+        if plan_only:
+            return False
         sys.exit(1)
+    return True
+
+
+def _print_terraform_plan(result: Any) -> None:
+    """Print a plan-only deploy's result."""
+    from .upgrade import print_lines
+
+    counts = result.plan_summary or {}
+    shown = (
+        ", ".join(f"{counts[k]} to {k}" for k in counts if counts[k]) or "no changes"
+    )
+    console.print(
+        f"\n[green]✓ Terraform plan ({escape(str(result.planned_operation))}): "
+        f"{escape(shown)}. Nothing was applied.[/green]"
+    )
+    if result.plan_file:
+        console.print(f"  The plan is in {escape(result.plan_file)}")
+    for note in result.notes:
+        console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+    if result.host_value_lines:
+        console.print("[bold]Host values for extensions[/bold]")
+        print_lines(result.host_value_lines, console.print)
 
 
 _KMS_KEY_TYPES = ("AWS::KMS::Key", "aws_kms_key", "awscc_kms_key")
@@ -1111,10 +1149,21 @@ def cli():
     default=None,
     help=(
         "Where Terraform keeps the deployment's state (used with --terraform). "
-        "local (the default): terraform.tfstate in --terraform-dir. s3: an "
-        "encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
+        "s3: an encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
         "created if missing and kept on delete, locked with the DynamoDB table "
-        "idp-tf-lock-<stack-name>; a directory with a local state is refused"
+        "idp-tf-lock-<stack-name>; a directory with a local terraform.tfstate has "
+        "that state moved into it first. local: terraform.tfstate in "
+        "--terraform-dir. Without it, a new directory gets s3 and an existing one "
+        "keeps the backend it has"
+    ),
+)
+@click.option(
+    "--terraform-plan-only",
+    is_flag=True,
+    help=(
+        "Make and check the plan, write it to idp-cli-plan.txt in --terraform-dir, "
+        "and stop: nothing is applied and the state is put back as it was (used "
+        "with --terraform)"
     ),
 )
 @click.option(
@@ -1161,6 +1210,7 @@ def deploy(
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
     terraform_label: Optional[bool],
+    terraform_plan_only: bool,
     allow_stale_extensions: bool,
 ):
     """
@@ -1274,8 +1324,16 @@ def deploy(
             terraform_state=terraform_state,
             terraform_label=terraform_label,
             allow_stale_extensions=allow_stale_extensions,
+            plan_only=terraform_plan_only,
         )
         return
+    if terraform_plan_only:
+        console.print(
+            "[red]✗ Error: --terraform-plan-only is used with --terraform; for a "
+            "CloudFormation stack, `idp-cli upgrade check --template-url` creates a "
+            "change set without executing it.[/red]"
+        )
+        sys.exit(1)
     if terraform_module_version:
         console.print(
             "[red]✗ Error: --terraform-module-version is used with --terraform.[/red]"
@@ -3642,7 +3700,11 @@ def status(
                 )
                 sys.exit(1)
 
-            if search_results.get("count", 0) == 0:
+            if search_results.get("count", 0) == 0 and not (
+                not object_status
+                and not get_time
+                and _batch_is_known(stack_name, region, batch_id)
+            ):
                 msg = f"No documents found matching batch-id '{batch_id}'"
                 if object_status:
                     msg += f" with status '{object_status}'"
@@ -4875,6 +4937,39 @@ def _with_single_document_review(client, batch_status, document_id: str):
     return batch_status.model_copy(update={"documents": documents})
 
 
+def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bool:
+    """Whether the SDK knows ``batch_id`` as a batch or a test run.
+
+    ``status --batch-id`` first searches the tracking table for document rows, and a
+    batch has none until its documents are queued: a test run whose file copier has
+    not copied them yet, or a batch submitted moments ago. Such a batch is still
+    reported, as queued, through ``batch.get_status``, rather than as "No documents
+    found". An id the SDK does not know, or cannot read, keeps that answer.
+
+    The caller does not ask this for ``--object-status`` or ``--get-time``: with a
+    status filter no match is a correct answer, and the timing statistics are
+    computed from the search's own rows, of which there are none.
+    """
+    from idp_sdk import IDPClient as _IDPClient
+    from idp_sdk.exceptions import IDPResourceNotFoundError
+
+    try:
+        _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
+            batch_id
+        )
+    except IDPResourceNotFoundError:
+        return False
+    except Exception as e:
+        # Any other failure also keeps the search's answer, but is said, so that a
+        # table the caller cannot read does not look like a mistyped id.
+        err_console.print(
+            f"[yellow]Could not check whether '{escape(batch_id)}' is a batch or "
+            f"a test run: {escape(str(e))}[/yellow]"
+        )
+        return False
+    return True
+
+
 def _batch_status_to_display_dicts(batch_status):
     """
     Convert a BatchStatus Pydantic model to the legacy dict format expected by display.py.
@@ -5060,6 +5155,11 @@ def _monitor_progress(
         idp_client = client
 
     display.show_monitoring_header(batch_id)
+    # The stack the hints below name. Every current caller passes a client and no
+    # `stack_name`, so the client's stack is the one the command ran against.
+    # A visible placeholder when there is none, so the hint reads as incomplete
+    # rather than as a command whose --stack-name swallows the next flag.
+    hint_stack_name = stack_name or idp_client.stack_name or "<stack-name>"
 
     start_time = time.time()
     status_data = {}
@@ -5116,20 +5216,14 @@ def _monitor_progress(
         console.print(
             "[yellow]Monitoring stopped. Processing continues in background.[/yellow]"
         )
-        _sn = stack_name or (
-            client
-            if not isinstance(client, _IDPClient)
-            else getattr(idp_client, "_stack_name", batch_id)
-        )
-        display.show_monitoring_instructions(_sn or batch_id, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
     except Exception as e:
         logger.error(f"Monitoring error: {e}", exc_info=True)
         console.print()
         console.print(f"[red]Monitoring error: {e}[/red]")
         console.print("[yellow]You can check status later with:[/yellow]")
-        _sn = stack_name or batch_id
-        display.show_monitoring_instructions(_sn, batch_id)
+        display.show_monitoring_instructions(hint_stack_name, batch_id)
         return 2
 
     # Show final summary
@@ -9481,8 +9575,10 @@ from .tenancy import tenancy as _tenancy_group  # noqa: E402
 cli.add_command(_tenancy_group)
 
 # `idp-cli upgrade ...`, likewise.
+from .upgrade import configure as _configure_upgrade  # noqa: E402
 from .upgrade import upgrade as _upgrade_group  # noqa: E402
 
+_configure_upgrade(_deploy_terraform)
 cli.add_command(_upgrade_group)
 
 # `idp-cli mcp credentials ...`, likewise.

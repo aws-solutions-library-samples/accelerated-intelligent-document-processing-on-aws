@@ -1350,10 +1350,19 @@ Resources:
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           ARTIFACT_BUCKET: !Ref ArtifactBucketName
           ARTIFACT_PREFIX: !Ref ArtifactPrefix
-          PERMISSIONS_BOUNDARY_ARN: !Ref PermissionsBoundaryArn
+          # The boundary the generated configuration and its command give every
+          # role: the runner's own (its task's PERMISSIONS_BOUNDARY_ARN), so the
+          # configuration, the runner and idp-feature-cli apply the same values.
+          PERMISSIONS_BOUNDARY_ARN: !If
+            - IsExtensionTerraformRunner
+            - !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
+            - !Ref PermissionsBoundaryArn
           RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
           RUNS_TABLE: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunsTable, '']
           STATE_BUCKET: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformStateBucket, '']
+          # Not gated on the runner: the key is read only together with
+          # STATE_BUCKET, which is empty when the runner is off.
+          STATE_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           RUNNER_CLUSTER: !If [IsExtensionTerraformRunner, !GetAtt ExtensionTerraformRunnerCluster.Arn, '']
           RUNNER_TASK_DEFINITION: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerTaskDefinition, '']
           RUNNER_LOG_GROUP: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerLogGroup, '']
@@ -1450,8 +1459,9 @@ Resources:
                     - dynamodb:Query
                     - dynamodb:DeleteItem
                   Resource: !GetAtt ExtensionTerraformRunsTable.Arn
-                # Whether an extension's state exists (an update or uninstall
-                # needs the runner's own install). HeadObject is s3:GetObject.
+                # Whether the runner's location holds an extension's state (an
+                # update or uninstall needs the runner's own install): the
+                # function reads the state object and counts its resources.
                 - Effect: Allow
                   Action: s3:GetObject
                   Resource: !Sub '${ExtensionTerraformStateBucket.Arn}/extensions/*'
@@ -2461,6 +2471,35 @@ Resources:
       Type: String
       Description: Host value EvaluationBaselineBucketName for extensions (same value as the export).
       Value: !Ref EvaluationBaselineBucketName
+
+  # Where the extension Terraform runner keeps each extension's state
+  # (idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME), so `idp-feature-cli
+  # deploy --terraform --terraform-state runner` keeps an extension's state where
+  # the runner does, and either can manage what the other installed. A contract
+  # value, like HostDeploymentTool: it has no export, and only a Terraform host
+  # with the runner on publishes it.
+  ExtensionTerraformStateBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsExtensionTerraformRunner
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ExtensionTerraformStateBucketName'
+      Type: String
+      Description: The bucket the extension Terraform runner keeps extension state in.
+      Value: !Ref ExtensionTerraformStateBucket
+
+  # The permissions boundary the runner puts on every role an extension creates
+  # (idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME): the same value
+  # as the runner task's PERMISSIONS_BOUNDARY_ARN. `--terraform-state runner`
+  # applies it too, so a deploy sharing the runner's state never plans its
+  # removal from the roles the runner made. Published only with the runner on.
+  ExtensionTerraformPermissionsBoundaryArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsExtensionTerraformRunner
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ExtensionTerraformPermissionsBoundaryArn'
+      Type: String
+      Description: The permissions boundary the extension Terraform runner puts on every extension role.
+      Value: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
 
   HostValueConfigurationBucketNameParameter:
     Type: AWS::SSM::Parameter

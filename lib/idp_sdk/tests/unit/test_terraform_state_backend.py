@@ -27,7 +27,7 @@ from moto import mock_aws
 
 from idp_sdk import IDPClient
 from idp_sdk._core import terraform_deploy as tf
-from idp_sdk.exceptions import IDPConfigurationError
+from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 
 pytestmark = pytest.mark.unit
 
@@ -121,7 +121,7 @@ class TestNames:
             tf.state_bucket_name("111122223333", "us-east-1", "a" * 40)
 
     def test_the_choice_is_checked(self):
-        assert tf.check_terraform_state(None) == "local"
+        assert tf.check_terraform_state(None) is None
         assert tf.check_terraform_state("S3") == "s3"
         with pytest.raises(IDPConfigurationError, match="must be one of"):
             tf.check_terraform_state("gcs")
@@ -442,10 +442,53 @@ class TestBackendTf:
             "}\n"
         )
 
-    def test_a_local_state_is_not_moved_into_s3(self, tmp_path):
+    def test_a_local_state_is_to_be_moved_into_s3(self, tmp_path):
         (tmp_path / "terraform.tfstate").write_text("{}")
-        with pytest.raises(IDPConfigurationError, match="not supported yet"):
+        (tmp_path / "main.tf").write_text(tf.ROOT_MARKER + "\n")
+        assert tf.check_backend_switch(tmp_path, "s3") is True
+        assert tf.check_backend_switch(tmp_path, "local") is False
+
+    def test_a_local_state_without_its_main_tf_is_not_moved(self, tmp_path):
+        (tmp_path / "terraform.tfstate").write_text("{}")
+        with pytest.raises(IDPConfigurationError, match="no main.tf"):
             tf.check_backend_switch(tmp_path, "s3")
+
+    def test_a_state_whose_backend_is_configured_elsewhere_is_not_moved(self, tmp_path):
+        """A backend block in another file: init recorded it, so the local file
+        is not the deployment's state."""
+        (tmp_path / "terraform.tfstate").write_text("{}")
+        (tmp_path / "main.tf").write_text(tf.ROOT_MARKER + "\n")
+        (tmp_path / ".terraform").mkdir()
+        (tmp_path / ".terraform" / "terraform.tfstate").write_text(
+            json.dumps({"backend": {"type": "gcs"}})
+        )
+        with pytest.raises(IDPConfigurationError, match="recorded a gcs backend"):
+            tf.check_backend_switch(tmp_path, "s3")
+
+
+class TestDefaultBackend:
+    """Without terraform_state a new directory gets S3 and a used one keeps its
+    backend (#1988, increment 3)."""
+
+    def test_a_new_directory_gets_s3(self, tmp_path):
+        assert tf.default_terraform_state(tmp_path / "new") == "s3"
+        assert tf.default_terraform_state(tmp_path) == "s3"
+
+    def test_a_directory_idp_cli_gave_a_backend_keeps_s3(self, tmp_path):
+        (tmp_path / "main.tf").write_text(tf.ROOT_MARKER + "\n")
+        (tmp_path / "backend.tf").write_text(tf.ROOT_MARKER + "\n")
+        assert tf.default_terraform_state(tmp_path) == "s3"
+
+    @pytest.mark.parametrize(
+        "name", ["main.tf", "terraform.tfstate", "backend.tf", ".terraform"]
+    )
+    def test_a_used_directory_keeps_its_backend(self, tmp_path, name):
+        path = tmp_path / name
+        if name == ".terraform":
+            path.mkdir()
+        else:
+            path.write_text("{}" if name.endswith("tfstate") else "")
+        assert tf.default_terraform_state(tmp_path) == "local"
 
     def test_an_s3_directory_is_not_moved_back_to_local(self, tmp_path):
         (tmp_path / "backend.tf").write_text(tf.ROOT_MARKER + "\n")
@@ -508,26 +551,49 @@ def _deploy(monkeypatch, directory, **kw):
     return result, commands
 
 
+ROOT_MARKER_LINE = tf.ROOT_MARKER
+
+
 def _root_files(directory: Path):
     return {p.name: p.read_bytes() for p in sorted(directory.iterdir()) if p.is_file()}
 
 
 class TestDeployOperation:
-    def test_local_writes_exactly_what_the_default_writes(
+    def test_local_writes_no_backend_and_makes_no_aws_call(
         self, monkeypatch, tmp_path, aws
     ):
-        default, explicit = tmp_path / "default", tmp_path / "explicit"
-        _deploy(monkeypatch, default)
+        explicit = tmp_path / "explicit"
         _deploy(monkeypatch, explicit, terraform_state="local")
-        assert _root_files(default) == _root_files(explicit)
-        assert "backend.tf" not in _root_files(default)
+        assert "backend.tf" not in _root_files(explicit)
         # No AWS call made a bucket or a table for a local deploy.
         assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
         assert (
             boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"]
             == []
         )
-        assert "backend" not in (default / "main.tf").read_text().split("\n", 3)[3]
+        assert "backend" not in (explicit / "main.tf").read_text().split("\n", 3)[3]
+
+    def test_a_new_directory_defaults_to_s3(self, monkeypatch, tmp_path, aws):
+        default, explicit = tmp_path / "default", tmp_path / "explicit"
+        _deploy(monkeypatch, default)
+        _deploy(monkeypatch, explicit, terraform_state="s3")
+        assert _root_files(default) == _root_files(explicit)
+        assert ROOT_MARKER_LINE in (default / "backend.tf").read_text()
+        assert [
+            b["Name"]
+            for b in boto3.client("s3", region_name=REGION).list_buckets()["Buckets"]
+        ] == [BUCKET]
+
+    def test_a_local_deployment_keeps_its_local_state_by_default(
+        self, monkeypatch, tmp_path, aws
+    ):
+        _deploy(monkeypatch, tmp_path, terraform_state="local")
+        (tmp_path / "terraform.tfstate").write_text("{}")
+        result, commands = _deploy(monkeypatch, tmp_path)
+        assert result.operation == "UPDATE"
+        assert not (tmp_path / "backend.tf").exists()
+        assert ["init", "-input=false", "-migrate-state", "-force-copy"] not in commands
+        assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
 
     def test_s3_writes_the_backend_and_creates_then_reuses(
         self, monkeypatch, tmp_path, aws
@@ -553,10 +619,47 @@ class TestDeployOperation:
 
     def test_a_refused_switch_creates_nothing(self, monkeypatch, tmp_path, aws):
         (tmp_path / "terraform.tfstate").write_text("{}")
-        with pytest.raises(IDPConfigurationError, match="not supported yet"):
+        with pytest.raises(IDPConfigurationError, match="no main.tf"):
             _deploy(monkeypatch, tmp_path, terraform_state="s3")
         assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
         assert not (tmp_path / "backend.tf").exists()
+
+    def test_a_first_deploy_of_a_labelled_name_with_no_state_is_refused(
+        self, monkeypatch, tmp_path, aws
+    ):
+        """The label exists, so the deployment's state is somewhere else; a plan
+        here would create every resource a second time."""
+        from idp_sdk.operations.stack import StackOperation
+
+        label = {
+            "StackId": "x",
+            "Description": "IDP (Terraform) read-only",
+            "Outputs": [
+                {"OutputKey": "TerraformResourceDirectory", "OutputValue": "s3://b/k"}
+            ],
+        }
+        monkeypatch.setattr(
+            StackOperation, "_describe_stack", staticmethod(lambda d, n: label)
+        )
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _zip(MODULE))
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        commands = []
+
+        def run(cmd, **_):
+            commands.append(cmd[1:])
+            if cmd[1] == "init":
+                _install(tmp_path)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(tf.subprocess, "run", run)
+        with pytest.raises(IDPConfigurationError, match="no state of it was found"):
+            IDPClient(stack_name=STACK, region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+                terraform_state="local",
+            )
+        assert not [c for c in commands if c[:1] in (["plan"], ["apply"])]
 
     def test_a_refused_bucket_leaves_the_directory_unwritten(
         self, monkeypatch, tmp_path, aws
@@ -790,3 +893,266 @@ class TestDeleteChecksTheStateBucket:
         monkeypatch.setattr(boto3, "client", client)
         assert tf.verify_state_backend(tmp_path, REGION) == "b-eu"
         assert ("s3", "eu-west-1") in made and ("sts", REGION) in made
+
+
+# --------------------------------------------------------------------------------------
+# Moving a local state into S3 (#1988, increment 2)
+# --------------------------------------------------------------------------------------
+
+LOCAL_STATE = {
+    "version": 4,
+    "serial": 7,
+    "lineage": "l",
+    "resources": [
+        {
+            "module": "module.idp",
+            "mode": "managed",
+            "type": "aws_s3_bucket",
+            "name": "input",
+            "instances": [{"attributes": {"bucket": "tfidp-input"}}],
+        },
+        {
+            "module": "module.idp",
+            "mode": "managed",
+            "type": "aws_iam_role_policy_attachment",
+            "name": "a",
+            "instances": [{"index_key": "0"}, {"index_key": "1"}],
+        },
+        {
+            "module": "module.idp",
+            "mode": "managed",
+            "type": "aws_iam_role",
+            "name": "counted",
+            "instances": [{"index_key": 0}],
+        },
+        {
+            "module": "module.idp",
+            "mode": "data",
+            "type": "aws_caller_identity",
+            "name": "current",
+            "instances": [{}],
+        },
+    ],
+}
+LISTED = [
+    "module.idp.data.aws_caller_identity.current",
+    "module.idp.aws_iam_role.counted[0]",
+    'module.idp.aws_iam_role_policy_attachment.a["0"]',
+    'module.idp.aws_iam_role_policy_attachment.a["1"]',
+    "module.idp.aws_s3_bucket.input",
+]
+MIGRATE = ["init", "-input=false", "-migrate-state", "-force-copy"]
+
+
+class TestMigrateLocalState:
+    def _local_deployment(self, monkeypatch, directory):
+        _deploy(monkeypatch, directory, terraform_state="local")
+        (directory / "terraform.tfstate").write_text(json.dumps(LOCAL_STATE))
+        (directory / "terraform.tfstate.backup").write_text(json.dumps(LOCAL_STATE))
+        # What `state rm` and `state push` leave beside a local state.
+        (directory / "terraform.tfstate.1798063620.backup").write_text("{}")
+
+    def _migrate(self, monkeypatch, directory, listed=LISTED, **kw):
+        monkeypatch.setenv("HOME", str(directory.parent / "home"))
+        commands = []
+
+        def run(cmd, **_):
+            commands.append(cmd[1:])
+            out = ""
+            if cmd[1:] == MIGRATE:
+                # Terraform copies the state into the new backend.
+                boto3.client("s3", region_name=REGION).put_object(
+                    Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate", Body=b"{}"
+                )
+            elif cmd[1] == "init":
+                _install(directory)
+            elif cmd[1:3] == ["state", "list"]:
+                out = "\n".join(listed) + "\n"
+            elif cmd[1] == "show":
+                out = json.dumps({"resource_changes": []})
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        monkeypatch.setattr(tf.subprocess, "run", run)
+        result = IDPClient(stack_name=STACK, region=REGION).stack.deploy_terraform(
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+            terraform_state="s3",
+            **kw,
+        )
+        return result, commands
+
+    def test_the_local_state_is_moved_before_the_new_module_is_staged(
+        self, monkeypatch, tmp_path, aws
+    ):
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        staged = []
+        real_stage = tf.stage_module
+
+        def stage(d, data):
+            staged.append((d / "backend.tf").exists())
+            return real_stage(d, data)
+
+        monkeypatch.setattr(tf, "stage_module", stage)
+        result, commands = self._migrate(monkeypatch, directory)
+        assert result.operation == "UPDATE"
+        assert commands.index(MIGRATE) < commands.index(["state", "list"])
+        # The migration ran (and wrote backend.tf) before the module was staged.
+        assert staged == [True]
+        assert ROOT_MARKER_LINE in (directory / "backend.tf").read_text()
+        assert not (directory / "terraform.tfstate").exists()
+        assert not list(directory.glob("terraform.tfstate*"))
+        backups = list(
+            (tmp_path / "home" / ".idp-cli" / "terraform-backups").rglob("*")
+        )
+        files = [b for b in backups if b.is_file()]
+        assert len(files) == 4
+        for f in files:
+            assert f.stat().st_mode & 0o077 == 0, f
+        assert any(
+            "moved the local state (4 resource instances)" in n for n in result.notes
+        )
+
+    def test_a_state_list_that_differs_puts_the_directory_back(
+        self, monkeypatch, tmp_path, aws
+    ):
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        with pytest.raises(IDPStackError, match="does not hold the addresses"):
+            self._migrate(monkeypatch, directory, listed=LISTED[:-1])
+        assert json.loads((directory / "terraform.tfstate").read_text()) == LOCAL_STATE
+        assert not (directory / "backend.tf").exists()
+        assert not (directory / ".terraform" / "terraform.tfstate").exists()
+
+    def test_a_state_already_in_the_bucket_is_never_overwritten(
+        self, monkeypatch, tmp_path, aws
+    ):
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        tf.ensure_state_backend(REGION, STACK)
+        boto3.client("s3", region_name=REGION).put_object(
+            Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate", Body=b"{}"
+        )
+        with pytest.raises(IDPConfigurationError, match="already holds a state"):
+            _, commands = self._migrate(monkeypatch, directory)
+        assert (directory / "terraform.tfstate").exists()
+        assert not (directory / "backend.tf").exists()
+
+    def test_a_plan_only_run_does_not_move_the_state(self, monkeypatch, tmp_path, aws):
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        result, commands = self._migrate(monkeypatch, directory, plan_only=True)
+        assert result.operation == "PLAN" and result.planned_operation == "UPDATE"
+        assert MIGRATE not in commands
+        assert ["apply", "-input=false", tf.PLAN_FILE] not in commands
+        assert (directory / "terraform.tfstate").exists()
+        assert not (directory / "backend.tf").exists()
+        assert any("not moved into S3" in n for n in result.notes)
+        assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
+
+    def test_a_resource_with_no_instances_is_not_expected_in_the_bucket(
+        self, monkeypatch, tmp_path, aws
+    ):
+        """`state list` reports nothing for a resource the state records with an
+        empty ``instances`` list, so the migration check must not expect a bare
+        address for it."""
+        directory = tmp_path / "d"
+        self._local_deployment(monkeypatch, directory)
+        state = json.loads(json.dumps(LOCAL_STATE))
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_sqs_queue",
+                "name": "gone",
+                "instances": [],
+            }
+        )
+        (directory / "terraform.tfstate").write_text(json.dumps(state))
+        result, commands = self._migrate(monkeypatch, directory)
+        assert result.operation == "UPDATE"
+        assert MIGRATE in commands
+        assert not (directory / "terraform.tfstate").exists()
+        assert any(
+            "moved the local state (4 resource instances)" in n for n in result.notes
+        )
+
+
+class TestPlanOnlyCreatesNoAwsResource:
+    """A plan-only run (``upgrade check --terraform-dir``, ``deploy --terraform
+    --terraform-plan-only``) reads an S3 backend where it is and never creates
+    the state bucket, the lock table, or a setting either lacks."""
+
+    def test_a_new_directory_is_refused_without_creating_the_backend(
+        self, monkeypatch, tmp_path, aws
+    ):
+        directory = tmp_path / "mistyped"
+        with pytest.raises(IDPConfigurationError, match="creates no AWS resources"):
+            _deploy(monkeypatch, directory, plan_only=True)
+        assert boto3.client("s3", region_name=REGION).list_buckets()["Buckets"] == []
+        assert (
+            boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"]
+            == []
+        )
+        assert not directory.exists() or not any(directory.iterdir())
+
+    def test_a_bucket_without_its_lock_table_is_refused_without_creating_it(
+        self, monkeypatch, tmp_path, aws
+    ):
+        boto3.client("s3", region_name=REGION).create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        with pytest.raises(IDPConfigurationError, match="state lock table"):
+            _deploy(monkeypatch, tmp_path / "d", plan_only=True)
+        assert (
+            boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"]
+            == []
+        )
+
+    def test_an_existing_backend_is_planned_against_with_reads_only(
+        self, monkeypatch, tmp_path, aws
+    ):
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        s3.put_object(Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate", Body=b"{}")
+        ddb = boto3.client("dynamodb", region_name=REGION)
+        ddb.create_table(
+            TableName=f"idp-tf-lock-{STACK}",
+            AttributeDefinitions=[{"AttributeName": "LockID", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "LockID", "KeyType": "HASH"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        result, commands = _deploy(monkeypatch, tmp_path / "d", plan_only=True)
+        assert result.operation == "PLAN" and result.planned_operation == "UPDATE"
+        assert ["apply", "-input=false", tf.PLAN_FILE] not in commands
+        # The bucket lacked every protective setting; a plan-only run adds none.
+        assert s3.get_bucket_versioning(Bucket=BUCKET).get("Status") is None
+        with pytest.raises(ClientError):
+            s3.get_bucket_policy(Bucket=BUCKET)
+
+    def test_ensure_without_create_makes_read_calls_only(self, aws):
+        # A bare bucket and table: a deploy would add every protective setting.
+        boto3.client("s3", region_name=REGION).create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        boto3.client("dynamodb", region_name=REGION).create_table(
+            TableName=f"idp-tf-lock-{STACK}",
+            AttributeDefinitions=[{"AttributeName": "LockID", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "LockID", "KeyType": "HASH"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        s3, s3_calls = _recording("s3")
+        ddb, ddb_calls = _recording("dynamodb")
+        backend = tf.ensure_state_backend(
+            REGION,
+            STACK,
+            s3=s3,
+            dynamodb=ddb,
+            sts=boto3.client("sts", REGION),
+            create=False,
+        )
+        assert backend["bucket"] == BUCKET and backend["state_exists"] is False
+        assert not [c for c in s3_calls if c.startswith(("Create", "Put", "Delete"))]
+        assert not [c for c in ddb_calls if c.startswith(("Create", "Put", "Delete"))]

@@ -294,10 +294,11 @@ class StackOperation:
         allow_replace_stateful: bool = False,
         allow_replace_retained: bool = False,
         tags: Optional[Dict[str, str]] = None,
-        terraform_state: str = "local",
+        terraform_state: Optional[str] = None,
         cfn_stack_label: Optional[bool] = None,
         module_version: Optional[str] = None,
         allow_stale_extensions: bool = False,
+        plan_only: bool = False,
     ) -> StackDeploymentResult:
         """Deploy or update the accelerator with Terraform (or OpenTofu).
 
@@ -390,17 +391,37 @@ class StackOperation:
                 ``idp-cli-parameters.json`` rather than from a label, and returns
                 no outputs. Turning an existing label off reads it once more
                 before the apply, for the parameters it records, and not after.
-            terraform_state: ``"local"`` (the default) keeps the state in
-                ``terraform.tfstate`` in ``terraform_dir``, as before this option
-                existed. ``"s3"`` keeps it in an S3 bucket named
+            terraform_state: ``"s3"`` keeps the state in an S3 bucket named
                 ``idp-tf-<stack name>-<account>-<region>`` (created if missing,
                 with a public access block, versioning, SSE-S3 default
                 encryption and a policy denying non-TLS requests; reused if
                 present, never recreated or emptied), locked with the DynamoDB
                 table ``idp-tf-lock-<stack name>``, and writes ``backend.tf``
-                naming both. Neither is deleted with the deployment. A directory
-                that already holds a local state is refused: moving it into S3
-                is not supported yet.
+                naming both. Neither is deleted with the deployment. On a
+                directory that holds a local ``terraform.tfstate`` it first moves
+                that state into the bucket (``terraform init -migrate-state``),
+                refusing when the bucket already holds a state for the name, and
+                moves the local file to ``~/.idp-cli/terraform-backups/``.
+                ``"local"`` keeps the state in ``terraform.tfstate`` in
+                ``terraform_dir``. ``None`` (the default) is ``"s3"`` for a new
+                directory and for one whose ``backend.tf`` the SDK wrote, and
+                keeps the backend of any other directory (a local state stays
+                local, a backend its owner wrote is left alone):
+                :func:`idp_sdk._core.terraform_deploy.default_terraform_state`.
+                A first deploy (no state found) of a name whose CloudFormation
+                label stack exists is refused: the deployment's state is
+                elsewhere, and planning it as new would create it twice.
+            plan_only: Make and check the plan, write it as text to
+                ``idp-cli-plan.txt`` in ``terraform_dir`` (readable by its owner
+                only), and stop before the apply: the state is put back as it was
+                (the adoption and any dependency rewrite the plan needed are
+                undone), nothing is applied, a local state is not moved into S3,
+                no AWS resource is created (an S3 backend whose bucket or lock
+                table does not exist yet raises ``IDPConfigurationError`` before
+                anything is written), and the result's ``operation`` is
+                ``"PLAN"`` with
+                ``plan_summary``. The directory is left configured for the new
+                module, as after a refused deploy; the next deploy plans again.
 
         Returns:
             StackDeploymentResult with operation ``APPLY`` and the label stack's
@@ -424,9 +445,12 @@ class StackOperation:
         if not region:
             raise IDPConfigurationError("a region is required for a Terraform deploy")
         directory = Path(terraform_dir or Path("idp-terraform") / name).resolve()
-        state_choice = tf.check_terraform_state(terraform_state)
+        state_choice = tf.check_terraform_state(
+            terraform_state
+        ) or tf.default_terraform_state(directory)
         runner = tf.TerraformRunner(terraform_bin, directory)
-        tf.check_backend_switch(directory, state_choice)
+        migrate = tf.check_backend_switch(directory, state_choice)
+        notes: List[str] = []
 
         # A deploy whose label is already off reads no label and makes no
         # CloudFormation call at all, so it runs where every cloudformation:
@@ -478,11 +502,29 @@ class StackOperation:
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
-        backend = (
-            tf.ensure_state_backend(region, name)
-            if state_choice == tf.STATE_S3
-            else None
-        )
+        # A plan-only run creates no AWS resources: it leaves a local state where
+        # it is, and plans against an S3 backend only when the bucket and the lock
+        # table already exist (a missing one is refused).
+        if state_choice != tf.STATE_S3 or (migrate and plan_only):
+            backend = None
+        elif plan_only:
+            backend = tf.ensure_state_backend(region, name, create=False)
+        else:
+            backend = tf.ensure_state_backend(region, name)
+        if migrate and plan_only:
+            notes.append(
+                f"the local {tf.LOCAL_STATE_FILE} is not moved into S3 by a plan-only "
+                "run; this plan reads it, and the deploy moves it first"
+            )
+        elif migrate:
+            # Before the new module is staged: init reads the configuration the
+            # state was applied with (tf.migrate_local_state).
+            moved = tf.migrate_local_state(runner, directory, backend)
+            notes.append(
+                f"moved the local state ({moved['addresses']} resource instances) "
+                f"into s3://{backend['bucket']}/{backend['key']}; the local file is "
+                f"in {Path(moved['backup']).parent}"
+            )
         # The label stack records every parameter's value in effect, so a
         # parameter not passed keeps it, as on a CloudFormation update, and a
         # second operator deploying from another directory reads the same values.
@@ -540,6 +582,24 @@ class StackOperation:
             and runner.state_list()
         ):
             operation = "UPDATE"
+        if operation == "CREATE" and stack is not None:
+            # The label stack is created by the first apply: with no state here,
+            # the deployment's state is somewhere else, and this plan would create
+            # every resource a second time.
+            raise IDPConfigurationError(
+                f"{name} is an existing Terraform deployment (its label stack "
+                "exists), but no state of it was found "
+                + (
+                    f"in s3://{backend['bucket']}/{backend['key']}"
+                    if backend is not None
+                    else f"in {directory}"
+                )
+                + ". Deploy from the directory, or with the backend, that holds its "
+                "state (a deployment on the earlier default keeps a local "
+                f"{tf.LOCAL_STATE_FILE} in the directory it was deployed from; pass "
+                "--terraform-dir for it, or --terraform-state local if that "
+                "directory is this one). Nothing was planned."
+            )
         tf.record_module_sha256(directory, module_sha256)
         defaults = tf.read_module_defaults_from_dir(directory)
         for level, line in tf.parameter_report(
@@ -567,42 +627,19 @@ class StackOperation:
                 assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
             )
             # A plan refused for a cycle that the state's recorded dependencies make
-            # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
+            # is planned again once they are rewritten (tf.plan_through_cycles).
             # An adopted object deleted outside Terraform is left out of the
             # imports, or the deploy refused, by tf.plan_adopting.
-            cycled, imports = tf.plan_adopting(
-                runner, directory, manifest, imports, tf.PLAN_FILE
+            imports, rewrites = tf.plan_through_cycles(
+                runner, directory, manifest, imports, tf.PLAN_FILE, operation
             )
-            if cycled:
-                if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
-                    runner, directory
-                ):
-                    raise IDPStackError(
-                        "`terraform plan` was refused with Error: Cycle"
-                        + (
-                            ", and no recorded dependency was found to rewrite"
-                            if operation == "UPDATE"
-                            else " on a first deploy, which has no recorded "
-                            "dependency to rewrite"
-                        )
-                        + "; see docs/terraform.md"
-                    )
-                logger.warning(
-                    "The plan was refused with Error: Cycle; planning again with the "
-                    "rewritten dependencies"
-                )
-                # Terraform reports a cycle before it reads any import, so a
-                # vanished adopted object first shows up on this plan.
-                cycled, imports = tf.plan_adopting(
-                    runner, directory, manifest, imports, tf.PLAN_FILE
-                )
-                if cycled:
-                    raise IDPStackError(
-                        "`terraform plan` was refused with Error: Cycle again after "
-                        "the recorded dependencies were rewritten; see "
-                        "docs/terraform.md"
-                    )
+            notes.extend(rewrites)
             plan_json = runner.show_plan(tf.PLAN_FILE)
+            if plan_only:
+                tf.write_private(
+                    directory / tf.PLAN_TEXT_FILE,
+                    runner.capture("show", "-no-color", tf.PLAN_FILE),
+                )
             tf.refuse_incomplete_adoption(plan_json, imports, directory)
             blocked = tf.protected_deletions(plan_json, protected)
             if blocked and not allow:
@@ -614,6 +651,24 @@ class StackOperation:
             if operation == "UPDATE":
                 host_value_plan = self._terraform_host_value_check(
                     plan_json, name, allow_stale_extensions
+                )
+            if plan_only:
+                return self._terraform_plan_only_result(
+                    runner,
+                    directory,
+                    name,
+                    operation,
+                    plan_json,
+                    notes,
+                    host_value_plan,
+                    before_plan,
+                    tf.awscc_provider_block(
+                        manifest, region, tf.check_assume_role_arn(assume_role_arn)
+                    ),
+                    tf.crosses_role_policy_rename(
+                        before_upgrade or previous_manifest, manifest
+                    ),
+                    allow_stale_extensions,
                 )
             applying = True
             runner.apply_plan(tf.PLAN_FILE)
@@ -649,7 +704,12 @@ class StackOperation:
         # The module before the upgrade, not the one a refused attempt installed.
         upgraded_from = before_upgrade or previous_manifest
         if tf.crosses_role_policy_rename(upgraded_from, manifest):
-            tf.check_role_policies_converged(runner, directory)
+            restored = tf.check_role_policies_converged(runner, directory)
+            if restored:
+                notes.append(
+                    f"applied a second plan that created {len(restored)} inline IAM "
+                    "policy(ies) the upgrade's apply had removed"
+                )
         elif operation == "UPDATE" and tf.role_policy_check_undecided(
             upgraded_from, manifest
         ):
@@ -678,6 +738,50 @@ class StackOperation:
             host_value_lines=lines,
             extension_reapply=reapplied,
             extension_reapply_error=reapply_error,
+            notes=notes,
+        )
+
+    def _terraform_plan_only_result(
+        self,
+        runner: Any,
+        directory: Any,
+        name: str,
+        operation: str,
+        plan_json: Dict[str, Any],
+        notes: List[str],
+        host_value_plan: Any,
+        before_plan: Any,
+        awscc_provider: Optional[str],
+        crosses_rename: bool,
+        allow_stale: bool,
+    ) -> StackDeploymentResult:
+        """The result of a plan-only deploy, after putting the state back."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        if before_plan.restore(runner, directory, awscc_provider=awscc_provider):
+            notes.append(
+                "the state is put back as it was before this run (the deploy makes "
+                "the same changes to it again before its apply)"
+            )
+        if crosses_rename:
+            notes.append(
+                "this upgrade crosses 0.6.16: after its apply the deploy plans again "
+                "and applies a plan that only creates inline IAM policies"
+            )
+        return StackDeploymentResult(
+            success=True,
+            operation="PLAN",
+            status="PLAN_COMPLETE",
+            stack_name=name,
+            host_value_lines=(
+                host_value_plan.lines(allow_stale=allow_stale)
+                if host_value_plan is not None
+                else []
+            ),
+            notes=notes,
+            plan_summary=tf.plan_summary(plan_json),
+            plan_file=str(directory / tf.PLAN_TEXT_FILE),
+            planned_operation=operation,
         )
 
     def _terraform_reapply(self, plan: Any, name: str, allow_stale: bool):
