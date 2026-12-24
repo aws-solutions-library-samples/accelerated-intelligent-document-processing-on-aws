@@ -230,6 +230,22 @@ class TestSectionEmbedder:
                 text="x", input_type="search_query"
             )
 
+    def test_resolving_the_model_imports_nothing_heavy(self):
+        """The agent processors' images have no Pillow, and the discovery package
+        imports it, so resolving the model must not import that package."""
+        import subprocess
+        import sys
+
+        code = (
+            "import sys; from idp_common import section_vectors as sv; "
+            "sv.model_id('us-east-1'); sv.SectionEmbedder(bedrock_client=object()); "
+            "print(sorted(m for m in sys.modules if m.startswith('idp_common.discovery') or m == 'PIL'))"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert out.stdout.strip() == "[]"
+
     def test_the_pinned_model_comes_from_the_stack(self, monkeypatch):
         monkeypatch.setenv(sv.MODEL_ID_ENV, "global.cohere.embed-v4:0")
         assert (

@@ -117,9 +117,12 @@ def model_id(region: Optional[str] = None) -> str:
     configured = os.environ.get(MODEL_ID_ENV, "").strip()
     if configured:
         return configured
-    from idp_common.discovery.regional_defaults import default_embedding_model_id
+    # From regional_models, not discovery.regional_defaults: importing the
+    # discovery package pulls in Pillow, which the agent processors' images do
+    # not install.
+    from idp_common.regional_models import EMBEDDING_MODEL_ID, regional_default
 
-    return default_embedding_model_id(region)
+    return regional_default(EMBEDDING_MODEL_ID, region)
 
 
 def embedding_identity(model: str, dimension: int = DIMENSION) -> str:
