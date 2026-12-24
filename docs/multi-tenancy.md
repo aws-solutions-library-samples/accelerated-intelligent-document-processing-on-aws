@@ -438,7 +438,14 @@ inside the stack. That has these consequences:
   without a check is a cross-tenant read until it is added. `idp-cli tenancy verify`
   and `make verify-tenant-isolation` exercise the boundary on a live stack, and the
   same harness runs on a throwaway Strict stack on the CI's weekly variant-probe
-  schedule (`make stacktest-tenancy` runs that probe by hand).
+  schedule (`make stacktest-tenancy` runs that probe by hand). The group-permission
+  test `make api-test` creates its role users with no tenant, so on a stack under
+  `Strict`, `IdpClaim` or `Api` it reports as `skipped: Strict isolation` (or
+  `skipped: TenantGrantSource=<value>`), rather than as a pass or a failure, each
+  cell where the operation's policy admits a non-Admin role and that role was
+  refused by anything other than the group check. Admin cells, cells whose policy
+  refuses the role, and refusals by the group check are still asserted. Run it
+  against a stack in `Off` with `Manual` grants for the full matrix.
 - **Test sets have no tenant.** An Annotator's test-set scope (`allowedTestSets`) is
   not checked against tenant declarations, because a test set records no tenant. In a
   shared stack, keep test sets built from one tenant's documents assigned only to that

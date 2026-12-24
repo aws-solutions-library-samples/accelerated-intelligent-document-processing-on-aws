@@ -1220,16 +1220,18 @@ Resources:
             Action:
               - 's3:ListAllMyBuckets'
             Resource: '*'
-          # The two prefixes the harness owns and prunes itself: retention
+          # The three prefixes the harness owns and prunes itself: retention
           # markers (deleted when their stack is reaped, so a dead marker cannot
-          # hold a retention slot) and expired diagnostics bundles.
+          # hold a retention slot), expired diagnostics bundles, and the records
+          # of Lambda ENIs a teardown handed to a later run (deleted once every
+          # recorded interface is gone).
           #
           # Warning: Whether this is the effective permission depends on a parameter.
           # The `S3Access` policy on this same role grants `s3:*` on the
           # hardcoded `genaiic-sdlc-sourcecode-<account>-<region>`, which AT THE
           # DEFAULT `BucketNamePrefix` is this same bucket - so on a default
           # deployment delete is permitted there regardless of what this says,
-          # and these two prefixes are not a confinement. Override
+          # and these three prefixes are not a confinement. Override
           # `BucketNamePrefix` and they become the only delete grant, i.e. a
           # real one. Either way this is the only place recording WHICH objects
           # the harness deletes, and it is what the delete path would rely on if
@@ -1240,6 +1242,7 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-retained/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-diagnostics/*'
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}/ci-lambda-enis/*'
 
   CodeBuildLogsPolicy:
     Type: 'AWS::IAM::Policy'
