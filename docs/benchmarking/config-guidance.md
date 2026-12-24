@@ -2055,6 +2055,21 @@ forced section with globally unique `SEQ` tags; `small_narrow` is one 100-row st
   3 repeats) detection on and off are identical to the cent ($0.127) with recall and scalar
   accuracy 1.000 both ways. On the packet it still under-extracts 2 of 3 times when the class
   is not wrapped — detection *warns*, it does not *extract*.
+- **On sharded Advanced sections (#772, measured on the 0.7.1 development build, December
+  2026)** each shard is asked about its own pages and the section reports the largest
+  answer as a lower bound. On the new `midetectadv` suite (Claude Sonnet 4.6, Step Functions
+  shard runtime, 3 repeats, every section 5 or 6 shards) the count was 1 on all 3 runs of
+  the one-statement `scale_1200`, 2 on all 3 runs of `twodocs_2x600`, and "at least 2" on
+  all 3 runs of the three-statement `threedocs_3x400`, where no shard held all three; one
+  run of each on the in-process runtime gave the same answers. Completeness, scalar and
+  cell accuracy were 1.000 in every run of both arms, and extraction tokens rose by about
+  2% (input) and 5% (output). On the ExtractBench Pro stratified sample (26 documents,
+  Claude Sonnet 5.5, two runs per arm, 20 sections sharded) every probed section answered
+  1, so no warning fired, and the mean weighted score moved by −0.2 points over all
+  documents (10 better, 18 worse, 24 identical, sign test p = 0.19) against −0.2 to −0.8
+  points between two runs of the same arm, so no cost is resolved at this sample size.
+  The warning on the multi-statement documents is the configuration finding described
+  above, not a loss: every transaction row was extracted in both arms.
 
 **Guidance:** the v0.6.7 advice stands with one addition. Run detection once as a diagnostic;
 where it fires and the records are genuinely absent, set `x-aws-idp-multi-instance: true`
