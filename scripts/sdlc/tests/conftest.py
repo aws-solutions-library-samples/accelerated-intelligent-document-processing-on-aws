@@ -50,10 +50,10 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: project's settings, outside this tree, and a list could only ever name the
 #: ones some rule in .gitlab-ci.yml happens to read: the weekly Terraform VPC
 #: schedule's `IDP_TERRAFORM_VPC` is read by no `rules:` expression (only by the
-#: drivers and inline job script), so it was missing
-#: from the list and failed the tests that read it in that schedule's first run.
-#: The list still names each selector the CI configuration reads, and is the only
-#: route for one outside the prefix. test_ci_run_selectors.py derives the
+#: drivers and inline job script), so it was missing from the list and failed the
+#: tests that read it in that schedule's first run. The list still names each
+#: selector a CI rule reads, which test_ci_run_selectors.py requires, and is the
+#: only route for one outside the prefix. test_ci_run_selectors.py derives the
 #: `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule variables from the file
 #: and fails on one neither the prefix nor the list covers.
 CI_RUN_SELECTORS = (

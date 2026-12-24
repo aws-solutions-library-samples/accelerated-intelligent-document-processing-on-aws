@@ -696,9 +696,8 @@ def _install(
     monkeypatch.setattr(cbd.time, "sleep", lambda *_a, **_k: None)
 
     # Only the diagnostics and Lambda ENI sweeps read SOURCE_BUCKET as their
-    # target store. For the
-    # stack sweep an unset value keeps the retention-marker read out of the way,
-    # which is a separate handler and a separate claim.
+    # target store. For the stack sweep an unset value keeps the retention-marker
+    # read out of the way, which is a separate handler and a separate claim.
     if sweep in ("cleanup_stale_ci_diagnostics", "cleanup_stale_lambda_enis"):
         monkeypatch.setenv("SOURCE_BUCKET", "a-bucket")
     else:

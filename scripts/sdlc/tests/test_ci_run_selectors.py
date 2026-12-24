@@ -76,7 +76,7 @@ def test_every_schedule_selector_is_cleared_for_tests():
     conftest = _conftest()
     found = schedule_selectors()
     cleared = set(conftest.inherited_run_selectors({name: "x" for name in found}))
-    missing = found - cleared
+    missing = (found - cleared) | (found - set(CI_RUN_SELECTORS))
     assert not missing, (
         f"add {sorted(missing)} to CI_RUN_SELECTORS in scripts/sdlc/tests/conftest.py"
     )
