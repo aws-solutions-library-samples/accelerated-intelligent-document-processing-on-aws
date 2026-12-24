@@ -19,6 +19,7 @@ import click
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 err_console = Console(stderr=True)
 
@@ -381,15 +382,16 @@ def _deploy_policies(
         click.echo(json.dumps(result.model_dump(), indent=2))
         return
     err_console.print(
-        f"[green]Access point stack {escape(result.stack_name)}: {result.operation}[/green]"
+        f"[green]Access point stack {escape(result.stack_name)}: "
+        f"{escape(str(result.operation))}[/green]"
     )
     table = Table("Tenant", "Bucket", "Alias (use as the bucket name)", "ARN")
     for ap in result.access_points:
         table.add_row(
-            ap.tenant_id,
+            escape(ap.tenant_id),
             "Input (upload)" if ap.direction == "upload" else "Output (read)",
-            ap.alias or "",
-            ap.arn,
+            escape(ap.alias or ""),
+            escape(ap.arn),
         )
     Console().print(table)
 
@@ -431,7 +433,7 @@ def audit(
     else:
         err_console.print(
             f"TenantIsolationMode: [bold]{escape(result.isolation_mode)}[/bold]   "
-            f"tenants: {result.tenant_count}"
+            f"tenants: {escape(str(result.tenant_count))}"
         )
         for f in result.findings:
             err_console.print(
@@ -507,12 +509,17 @@ def verify(
         _emit_json(payload)
     else:
         colour = {"PASS": "green", "FAIL": "red", "ERROR": "red", "SKIP": "yellow"}  # nosec B105 - outcome labels
+        # Text rather than markup: the style is chosen per outcome, and nothing
+        # in a Text is read as a tag.
         for c in result.checks:
             err_console.print(
-                f"[{colour[c.outcome.value]}]{c.outcome.value:>5}[/{colour[c.outcome.value]}]  "
-                f"{escape(c.name)}  [dim]{escape(c.detail)}[/dim]"
+                Text.assemble(
+                    (f"{c.outcome.value:>5}", colour[c.outcome.value]),
+                    "  ",
+                    c.name,
+                    "  ",
+                    (c.detail, "dim"),
+                )
             )
-        err_console.print(
-            f"\nOverall: [{colour[outcome]}]{outcome}[/{colour[outcome]}]"
-        )
+        err_console.print(Text.assemble("\nOverall: ", (outcome, colour[outcome])))
     sys.exit(VERIFY_EXIT[outcome])
