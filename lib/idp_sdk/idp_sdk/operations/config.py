@@ -1569,12 +1569,31 @@ class ConfigOperation:
         self._configure_config_env(name)
 
         try:
+            import os
+
+            from idp_common.blueprints.profile_delete import delete_profile
             from idp_common.config.configuration_manager import ConfigurationManager
 
+            # The blueprint names this stack's projects carry start with the
+            # stack name, which is how the shared delete recognises the blueprints
+            # this stack created.
+            os.environ["STACK_NAME"] = name
             manager = ConfigurationManager(region=self._client._region)
-            manager.delete_configuration("Config", version=config_version)
+            # The web UI's delete, shared: the profile, then the Blueprint mode
+            # project it owns and that project's blueprints.
+            outcome = delete_profile(
+                manager, config_version, region=self._client._region
+            )
 
-            return ConfigDeleteResult(success=True, deleted_version=config_version)
+            return ConfigDeleteResult(
+                success=True,
+                deleted_version=config_version,
+                message=outcome.message.strip() or None,
+                project_arn=outcome.project_arn,
+                project_deleted=outcome.project_deleted,
+                blueprints_deleted=outcome.blueprints_deleted,
+                blueprints_kept=outcome.blueprints_kept,
+            )
         except IDPResourceNotFoundError:
             raise
         except Exception as e:

@@ -171,8 +171,11 @@ your machine, and reports the version it needs if that one is older.
   for a Textract Insights profile.
 - The `bda` OCR backend in Pipeline mode is unchanged and still uses Bedrock
   Data Automation.
-- Deleting a profile deletes its linked Textract Insights project, as it does a
-  BDA project, when this deployment created it and no other profile links it.
+- Deleting a profile, in the Web UI or with `idp-cli config-delete`, deletes its
+  linked Textract Insights project, as it does a BDA project, when this deployment
+  created it and no other profile links it, and then the blueprints this stack
+  created for it that no other project uses (see
+  [Configuration Profiles](configuration-profiles.md)).
 - A long document has failed in Blueprint mode on Textract Insights while the same
   document succeeded on Bedrock Data Automation and in Pipeline mode. On a 33-page
   invoice from the RealKIE-FCC-Verified test set, measured on 2026-12-18 with the

@@ -2594,13 +2594,20 @@ result = client.config.bootstrap(
 
 ### config.delete()
 
-Delete a configuration profile, together with its revision history.
+Delete a configuration profile, together with its revision history and the Blueprint
+mode project it owns. This is the Web UI's delete: a Bedrock Data Automation or Textract
+Insights project the profile links is deleted when this deployment created it for that
+profile and no other profile links it, and then the blueprints this stack created for it
+that no other project uses. Unlike the Web UI, it does not refuse a stack-managed profile.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to delete
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigDeleteResult` with `success`, `deleted_version`, and `error`
+**Returns:** `ConfigDeleteResult` with `success`, `deleted_version` and `error`, and for
+the linked project `message` (what happened to it, as the Web UI words it, or `None` when
+the profile links none), `project_arn`, `project_deleted`, `blueprints_deleted` and
+`blueprints_kept` (blueprint ARNs)
 
 ```python
 result = client.config.delete("old-profile")

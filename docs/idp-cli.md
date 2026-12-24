@@ -3625,26 +3625,20 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 - Cannot delete the 'default' configuration profile
 - Cannot delete the currently active profile (activate another profile first)
 - Includes confirmation prompt unless `--force` is used
+- Unlike the Web UI, it can delete a stack-managed profile, after a warning
 
 **What Happens:**
-1. Loads and parses your YAML or JSON config file
-2. Validates against system defaults (unless `--no-validate`)
-3. If the profile exists: Updates it with the uploaded configuration (saved as a complete snapshot)
-4. If the profile doesn't exist: Creates a new profile with the uploaded configuration
-5. Uploads to the stack's ConfigurationTable in DynamoDB
-6. Configuration is immediately available for document processing
+1. Deletes the profile and its revision history
+2. If the profile links a Bedrock Data Automation or Textract Insights project that this
+   deployment created for it, and no other profile links that project, deletes the
+   project, and then each of its blueprints whose name starts with the stack name and that
+   no other project uses. A project that is only linked is left in place
+3. Prints what happened to the project and its blueprints, worded as the Web UI reports
+   it; anything that could not be read or deleted is left in place and printed as a warning
 
-**Configuration Profiles:**
-- **Existing profile**: Saves the uploaded configuration as the full profile snapshot
-- **New profile**: Creates a new independent profile with the uploaded configuration
-- **Profile descriptions**: Can be added to new profiles for better organization
-
-`--config-revision <n>` pins an exact revision of `--config-profile` on `process`
-and `run-inference`; omit it to process under the profile's current configuration.
-
-For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
-
-This uses the same mechanism as the Web UI configuration management system.
+This runs the Web UI's delete (`idp_common.blueprints.profile_delete`) with your AWS
+credentials. For full details on configuration profiles, see
+[configuration-profiles.md](configuration-profiles.md).
 
 ---
 

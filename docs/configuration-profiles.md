@@ -585,6 +585,16 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
+Deleting a profile, here or with `idp-cli config-delete`, also deletes the Bedrock Data
+Automation or Textract Insights project the profile links, when this deployment created
+it for that profile and no other profile links it. A project that is only linked is left
+in place. After an owned project is deleted, its blueprints are deleted too, each only
+when its name starts with this stack's name (this stack created it) and no other project
+a profile links or this deployment created uses it. Anything that cannot be read is left
+in place, and the delete's message says what happened to the project and its blueprints.
+The project is deleted only after the profile is, so a profile that cannot be deleted,
+such as the active one, keeps a working project.
+
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
 
 ### Who can create a profile
