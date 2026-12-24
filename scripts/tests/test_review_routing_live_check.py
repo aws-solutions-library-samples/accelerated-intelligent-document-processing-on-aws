@@ -59,8 +59,31 @@ def _load():
 
 live = _load()
 
+
+def _load_workflow_definition():
+    """The unified pattern's definition reader, shared with its structural tests."""
+    path = REPO / "patterns" / "unified" / "tests" / "_workflow_definition.py"
+    spec = importlib.util.spec_from_file_location("unified_workflow_definition", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+workflow = _load_workflow_definition()
+
 ACCOUNT = "123456789012"
 STATE_MACHINE = f"arn:aws:states:us-west-2:{ACCOUNT}:stateMachine:workflow"
+#: Where the section Map of a document of more sections than `CheckSectionCount` admits
+#: inline starts its Map
+#: Runs, and their child executions: under the state machine, by the Map's label.
+SECTION_MAP_LABEL = "ProcessSectionsDistributed"
+SECTION_MAP_RUN = (
+    f"{STATE_MACHINE.replace(':stateMachine:', ':mapRun:')}/{SECTION_MAP_LABEL}"
+)
+SECTION_CHILD = (
+    f"{STATE_MACHINE.replace(':stateMachine:', ':execution:')}/{SECTION_MAP_LABEL}"
+)
 PATTERN_STACK_NAME = "S-PATTERNSTACK-1ABC"
 PATTERN_STACK_ID = (
     f"arn:aws:cloudformation:us-west-2:{ACCOUNT}:stack/{PATTERN_STACK_NAME}/0a1b"
@@ -150,17 +173,29 @@ APPROVED_VENDORS = re.findall(
 NET_AMOUNT_RULE_ID = f"{live.SCENARIO_POLICY}.{live.NET_AMOUNT_POLICY_RULE}"
 
 
-def events_for(states: list[str], started: datetime | None = None) -> list[dict]:
-    """A history: each state entered, and a task scheduled for each ``…Step`` and hook."""
+def events_for(
+    states: list[str],
+    started: datetime | None = None,
+    map_runs: tuple[str, ...] = (),
+) -> list[dict]:
+    """A history: each state entered, and a task scheduled for each ``…Step`` and hook.
+
+    Each entry into ``ProcessSectionsDistributed`` starts the next Map Run of
+    ``map_runs``, as the service records it.
+    """
     out: list[dict] = []
     previous = 0
+    runs = iter(map_runs)
     for index, state in enumerate(states):
         task = state.endswith(("Step", "Hook"))
+        kind = "TaskStateEntered" if task else "PassStateEntered"
+        if state in live.SECTION_MAP_STATES:
+            kind = "MapStateEntered"
         out.append(
             {
                 "id": len(out) + 1,
                 "previousEventId": previous,
-                "type": "TaskStateEntered" if task else "PassStateEntered",
+                "type": kind,
                 "stateEnteredEventDetails": {"name": state},
                 **(
                     {}
@@ -179,6 +214,16 @@ def events_for(states: list[str], started: datetime | None = None) -> list[dict]
                 "TaskScheduled" if state.endswith("Hook") else "LambdaFunctionScheduled"
             )
             out.append({"id": len(out) + 1, "previousEventId": previous, "type": kind})
+            previous = len(out)
+        if state == "ProcessSectionsDistributed":
+            out.append(
+                {
+                    "id": len(out) + 1,
+                    "previousEventId": previous,
+                    "type": "MapRunStarted",
+                    "mapRunStartedEventDetails": {"mapRunArn": next(runs)},
+                }
+            )
             previous = len(out)
     return out
 
@@ -260,6 +305,15 @@ class FakeStack:
         self.auth_restored = 0
         #: Runs on the definition before review routing.
         self.old_definition = False
+        #: Runs whose sections are child executions of ProcessSectionsDistributed,
+        #: as a document of more sections than `CheckSectionCount` admits inline has
+        #: them.
+        self.distributed = False
+        #: The child executions of each Map Run, and the states each entered.
+        self.map_runs: dict[str, list[str]] = {}
+        self.child_runs: dict[str, list[str]] = {}
+        #: The child executions whose history the check read.
+        self.child_reads: list[str] = []
         #: What is wrong with this stack; empty for one that behaves.
         self.defects: set[str] = set()
         #: Documents that never leave RUNNING, by a part of their key.
@@ -490,8 +544,52 @@ class FakeStack:
         doc = self.docs[key]
         self.run_numbers[key] = self.run_numbers.get(key, 0) + 1
         name = f"{key.rsplit('/', 1)[-1]}-{self.run_numbers[key]}"
-        doc["runs"][name] = {"states": states, "started": self.wall}
+        states, map_runs = self._section_topology(name, states)
+        doc["runs"][name] = {
+            "states": states,
+            "started": self.wall,
+            "map_runs": map_runs,
+        }
         doc["execution"], doc["status"] = name, status
+
+    def _section_topology(
+        self, name: str, states: list[str]
+    ) -> tuple[list[str], tuple[str, ...]]:
+        """A run's states as its own history holds them, and the Map Runs it started.
+
+        INLINE, the section states are the document's. DISTRIBUTED, each stretch
+        of them is the routing states and ProcessSectionsDistributed, whose Map
+        Run starts one child execution per section; a section begins at its
+        extraction and its states carry the processor's ``Child`` names.
+        """
+        if not self.distributed or self.old_definition:
+            return states, ()
+        document: list[str] = []
+        sections: list[list[list[str]]] = []
+        for state in states:
+            if state not in SECTION_RUN:
+                document.append(state)
+                continue
+            if not document or document[-1] != "ProcessSectionsDistributed":
+                document += [
+                    "SetSectionCount",
+                    "CheckSectionCount",
+                    "ProcessSectionsDistributed",
+                ]
+                sections.append([])
+            if state == SECTION_RUN[0] or not sections[-1]:
+                sections[-1].append([])
+            sections[-1][-1].append(workflow.child_state_name(state))
+        map_runs = []
+        for run_index, children in enumerate(sections, 1):
+            map_run = f"{SECTION_MAP_RUN}:{name}-{run_index}"
+            self.map_runs[map_run] = []
+            for child_index, child_states in enumerate(children, 1):
+                child = f"{SECTION_CHILD}:{name}-{run_index}-{child_index}"
+                self.map_runs[map_run].append(child)
+                self.child_runs[child] = child_states
+            map_runs.append(map_run)
+        return document, tuple(map_runs)
 
     def _policy_failures(self, key: str, doc: dict) -> list[dict]:
         """The policy rules a document failed, as the reviewer is shown them."""
@@ -752,6 +850,33 @@ class FakeStack:
         return printed
 
     # ------------------------------------------------------------------- aws
+    def _stepfunctions(self, operation: str, opts: dict) -> dict:
+        """A run's history, a Map Run's child executions, and a child's history."""
+        if operation == "list-executions":
+            map_run = opts["--map-run-arn"]
+            assert map_run.startswith(f"{SECTION_MAP_RUN}:"), map_run
+            status = opts.get("--status-filter")
+            return {
+                "executions": [
+                    {
+                        "executionArn": child,
+                        "name": child.rsplit(":", 1)[-1],
+                        "status": "SUCCEEDED",
+                    }
+                    for child in self.map_runs[map_run]
+                    if status in (None, "SUCCEEDED")
+                ]
+            }
+        assert operation == "get-execution-history"
+        arn = opts["--execution-arn"]
+        if arn in self.child_runs:
+            self.child_reads.append(arn)
+            return {"events": events_for(self.child_runs[arn])}
+        name = arn.rsplit(":", 1)[-1]
+        assert arn.startswith(STATE_MACHINE.replace(":stateMachine:", ":execution:"))
+        run = next(d["runs"][name] for d in self.docs.values() if name in d["runs"])
+        return {"events": events_for(run["states"], run["started"], run["map_runs"])}
+
     def aws(self, *args, region=None):
         service, operation = args[0], args[1]
         opts = _options(args[2:])
@@ -797,13 +922,7 @@ class FakeStack:
         if service == "dynamodb":
             return self._dynamodb(operation, opts)
         if service == "stepfunctions":
-            name = opts["--execution-arn"].rsplit(":", 1)[-1]
-            assert opts["--execution-arn"].startswith(
-                STATE_MACHINE.replace(":stateMachine:", ":execution:")
-            )
-            run = next(d["runs"][name] for d in self.docs.values() if name in d["runs"])
-            assert operation == "get-execution-history"
-            return {"events": events_for(run["states"], run["started"])}
+            return self._stepfunctions(operation, opts)
         if (service, operation) == ("logs", "start-query"):
             # The workflow's log groups are named after the nested stack; the
             # review queues function's is the one its stack generated.
@@ -1221,6 +1340,8 @@ class FakeStack:
         if not extracted or "extraction_not_entered" in self.defects:
             return ["CheckRunPlan", "ApplyReviewChangesStep", *POLICY_AND_ROUTING]
         sections = 1 if "hook_runs_once" in self.defects else len(extracted)
+        if "section_extracted_again" in self.defects:
+            sections += 1
         states = [
             "CheckRunPlan",
             "StartAtExtractionForSections",
@@ -1241,6 +1362,8 @@ class FakeStack:
         states = self._completion_states(extracted)
         if "completion_reruns_ocr" in self.defects:
             states.insert(1, "OCRStep")
+        if "completion_extracts_again" in self.defects:
+            states.insert(1, "ExtractionStep")
         if "completion_skips_apply_review" in self.defects:
             states[states.index("ApplyReviewChangesStep")] = (
                 "StartAtPolicyRuleValidation"
@@ -1691,6 +1814,10 @@ def test_the_checks_own_profile_is_the_preset_as_it_is_now_on_every_run(state_fi
     [
         ("completion_reruns_ocr", "held-document-completes-from-apply-review-changes"),
         (
+            "completion_extracts_again",
+            "held-document-completes-from-apply-review-changes",
+        ),
+        (
             "completion_skips_apply_review",
             "held-document-completes-from-apply-review-changes",
         ),
@@ -1746,6 +1873,10 @@ def test_a_defect_after_the_upgrade_fails_its_check(state_file, defect, red):
         ("routing_test_writes", "routing-test-names-the-rule-and-changes-nothing"),
         ("routing_test_wrong_rule", "routing-test-names-the-rule-and-changes-nothing"),
         ("completion_reruns_ocr", "completed-review-starts-at-apply-review-changes"),
+        (
+            "completion_extracts_again",
+            "completed-review-starts-at-apply-review-changes",
+        ),
         ("completion_skips_policy", "completed-review-starts-at-apply-review-changes"),
         ("completion_held_again", "completed-review-is-not-held-again"),
         ("rejection_schedules_a_task", "rejected-review-schedules-no-task"),
@@ -2145,6 +2276,7 @@ REASONS_AND_RESTART_DEFECTS = [
     ),
     ("completion_reruns_ocr", "regrouped-review-extracts-then-applies-the-review"),
     ("hook_runs_once", "regrouped-review-extracts-then-applies-the-review"),
+    ("section_extracted_again", "regrouped-review-extracts-then-applies-the-review"),
     ("restart_is_not_recorded", "regrouped-review-records-where-the-run-starts"),
     (
         "regrouped_section_has_no_result",
@@ -3344,13 +3476,181 @@ def test_a_run_with_no_task_has_none_scheduled():
     assert history.scheduled == () and history.has("SetRejectedStatus")
 
 
+# ------------------------------------- sections in child executions (#2498)
+#: Each section of a document of no more sections than `CheckSectionCount` admits inline
+#: runs in the INLINE
+#: ProcessSections, in the document's own execution; above that, in a child
+#: execution of the DISTRIBUTED ProcessSectionsDistributed.
+TOPOLOGIES = pytest.mark.parametrize(
+    "distributed", [False, True], ids=["inline", "distributed"]
+)
+REGROUP_CHECK = "regrouped-review-extracts-then-applies-the-review"
+#: The checks of ``scenarios`` that read a run's execution history.
+SCENARIO_HISTORY_CHECKS = (
+    "invoice-lands-in-approvals",
+    "test-studio-document-is-not-routed",
+    "completed-review-starts-at-apply-review-changes",
+    "rejected-review-schedules-no-task",
+    "send-back-starts-at-classification",
+    "reprocess-from-summarization-skips-to-routing",
+)
+
+
+def _stack(distributed: bool, *defects: str) -> FakeStack:
+    stack = FakeStack()
+    stack.distributed = distributed
+    stack.defects.update(defects)
+    return stack
+
+
+@TOPOLOGIES
+def test_the_runs_a_review_causes_pass_on_both_section_topologies(
+    state_file, distributed
+):
+    """On the distributed shape the sections' states are only in the children, so
+    the count of the hook passes only because the check read them there."""
+    stack = _stack(distributed)
+
+    reasons = run(stack, state_file, "reasons-and-restart")
+    rounds = run(stack, state_file, "scenario-rounds")
+    scenarios = outcomes(run(stack, state_file, "scenarios"))
+
+    assert failed(reasons) == [] and failed(rounds) == []
+    assert {name: scenarios[name] for name in SCENARIO_HISTORY_CHECKS} == dict.fromkeys(
+        SCENARIO_HISTORY_CHECKS, live.PASS
+    )
+    read = 2 if distributed else 0
+    assert (
+        f"hook entered 2 time(s) for 2 section(s) ({read} child execution(s) read)"
+        in detail_of(reasons, REGROUP_CHECK)
+    )
+    assert len(stack.child_reads) == read
+    if distributed:
+        regrouped = stack.docs[next(k for k in stack.docs if "regroup" in k)]
+        last = list(regrouped["runs"].values())[-1]["states"]
+        assert "ProcessSectionsDistributed" in last
+        assert live.POST_EXTRACTION_HOOK_STATE not in last
+
+
+@TOPOLOGIES
+def test_the_upgrade_runs_pass_on_both_section_topologies(state_file, distributed):
+    stack = upgraded(state_file, stack=_stack(distributed))
+
+    assert failed(run(stack, state_file, "post-upgrade")) == []
+
+
+@TOPOLOGIES
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "section_extracted_again",
+        "hook_runs_once",
+        "extraction_not_entered",
+        "plan_leaves_out_the_new_section",
+    ],
+)
+def test_a_section_extracted_the_wrong_number_of_times_fails_on_both_topologies(
+    state_file, distributed, defect
+):
+    report = run(_stack(distributed, defect), state_file, "reasons-and-restart")
+
+    assert outcomes(report)[REGROUP_CHECK] == live.FAIL
+
+
+@TOPOLOGIES
+@pytest.mark.parametrize(
+    "defect, red",
+    [
+        ("reprocess_extracts_again", "reprocess-from-summarization-skips-to-routing"),
+        (
+            "completion_extracts_again",
+            "completed-review-starts-at-apply-review-changes",
+        ),
+    ],
+)
+def test_a_run_that_extracts_again_fails_on_both_topologies(
+    state_file, distributed, defect, red
+):
+    """On the distributed shape the document's history holds no extraction state of
+    its own: what it shows is the section Map, and the states that chose it."""
+    report = run(_stack(distributed, defect), state_file, "scenarios")
+
+    assert outcomes(report)[red] == live.FAIL
+
+
+@TOPOLOGIES
+def test_a_completion_that_extracts_again_fails_after_the_upgrade_on_both_topologies(
+    state_file, distributed
+):
+    stack = upgraded(state_file, stack=_stack(distributed))
+    stack.defects.add("completion_extracts_again")
+
+    report = run(stack, state_file, "post-upgrade")
+
+    assert (
+        outcomes(report)["held-document-completes-from-apply-review-changes"]
+        == live.FAIL
+    )
+
+
+def test_the_cli_client_reads_a_map_runs_children_and_their_histories():
+    calls = []
+
+    def aws(*args, region=None):
+        calls.append((args, region))
+
+    client = live.CliStepFunctions(aws, "us-west-2")
+
+    assert client.list_executions(mapRunArn="m", statusFilter="FAILED") == {
+        "executions": []
+    }
+    assert client.list_executions(mapRunArn="m") == {"executions": []}
+    assert client.get_execution_history(executionArn="e", maxResults=1000) == {
+        "events": []
+    }
+    assert calls == [
+        (
+            (
+                "stepfunctions",
+                "list-executions",
+                "--map-run-arn",
+                "m",
+                "--status-filter",
+                "FAILED",
+            ),
+            "us-west-2",
+        ),
+        (("stepfunctions", "list-executions", "--map-run-arn", "m"), "us-west-2"),
+        (
+            (
+                "stepfunctions",
+                "get-execution-history",
+                "--execution-arn",
+                "e",
+                "--no-include-execution-data",
+            ),
+            "us-west-2",
+        ),
+    ]
+
+
 def test_every_state_the_check_names_is_in_the_definition():
-    text = (REPO / "patterns/unified/statemachine/workflow.asl.json").read_text()
-    names = set(re.findall(r'"([A-Za-z_]+)":\s*\{\s*"Type":', text))
-    # Guard the reading itself: the definition's first state must be among them.
-    assert live.RUN_PLAN_STATE in names
+    """A state that runs only in a DISTRIBUTED Map's child execution is never in the
+    document's history, so a check looking for it there passes vacuously. It may be
+    named only as one the check reads from the children's histories."""
+    definition = workflow.load_definition()
+    states = workflow.all_states(definition)
+    in_child = workflow.child_scoped(definition)
+    names = {workflow.bare(state) for state in states}
+    in_document = {workflow.bare(state) for state in states if state not in in_child}
+    # Guard the reading itself: the definition's first state runs in the document's
+    # execution, and a section's hook state of the DISTRIBUTED Map in a child.
+    assert live.RUN_PLAN_STATE in in_document
+    assert live.POST_CHILD_EXTRACTION_HOOK_STATE in names - in_document
 
     assert sorted(live.NAMED_STATES - names) == []
+    assert sorted(live.NAMED_STATES - in_document - live.CHILD_HISTORY_STATES) == []
+    assert sorted(live.CHILD_HISTORY_STATES & in_document) == []
     # The state that tells the old definition apart must not exist in this one.
     assert live.OLD_DEFINITION_STATE not in names
 

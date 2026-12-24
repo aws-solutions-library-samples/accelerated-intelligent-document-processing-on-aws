@@ -30,6 +30,7 @@ export const LIST_CATALOG_FEATURES = /* GraphQL */ `
       availableInRegion
       availableRegions
       installTool
+      terraformUnavailable
     }
   }
 `;
@@ -85,6 +86,8 @@ export const GET_FEATURE_LAUNCH_URL = /* GraphQL */ `
       parameters
       deploymentTool
       terraformRunnerEnabled
+      terraformUnavailable
+      cliCommand
     }
   }
 `;

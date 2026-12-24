@@ -244,12 +244,20 @@ def adopt_awscc_cmd(
     "the state holds awscc resources and the installed module carries no "
     "idp-terraform.json saying which of them it adopts",
 )
+@click.option(
+    "--clear-declared",
+    is_flag=True,
+    help="The second rewrite, for a plan that still reports Error: Cycle after the "
+    "first (a state written by 0.6.15 or 0.6.16): remove every recorded "
+    "dependency of each resource the configuration declares",
+)
 @json_option
 def rewrite_dependencies_cmd(
     terraform_dir: str,
     terraform_bin: str,
     apply_: bool,
     awscc_adopted: bool,
+    clear_declared: bool,
     as_json: bool,
 ):
     """Clear the Error: Cycle an upgrade's plan reports, for your own root configuration.
@@ -260,7 +268,9 @@ def rewrite_dependencies_cmd(
     recorded on resources the configuration no longer declares (with --apply,
     after writing a backup of the state; without, it counts them), reading the
     modules terraform init installed. Run terraform adopt-awscc --apply first
-    when the deployment held awscc resources. Then plan again. See
+    when the deployment held awscc resources. Then plan again; if it still
+    reports the cycle, run this again with --clear-declared, which removes every
+    recorded dependency of the resources the configuration declares. See
     docs/terraform.md.
     """
     from idp_sdk import IDPClient, IDPError
@@ -271,6 +281,7 @@ def rewrite_dependencies_cmd(
             terraform_bin=terraform_bin,
             apply=apply_,
             awscc_adopted=awscc_adopted,
+            clear_declared=clear_declared,
         )
     except (IDPError, ValueError) as e:
         _fail(str(e))

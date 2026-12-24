@@ -56,7 +56,7 @@ const LandingUpdateNotice = ({
         <FormattedMessage {...messages.updateAvailable} values={{ version: latestVersion }} />
       </StatusIndicator>
       {onUpdate && (
-        <Button variant="inline-link" loading={loading} onClick={onUpdate}>
+        <Button variant="inline-link" ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
           <FormattedMessage {...(installTool === 'terraform' ? messages.updateWithTerraform : messages.update)} />
         </Button>
       )}

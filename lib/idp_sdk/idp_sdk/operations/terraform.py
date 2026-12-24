@@ -15,13 +15,15 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+# The state backup directory is shared with the deploy's move of a local state
+# into S3 (terraform_deploy.migrate_local_state), so it lives there.
+from idp_sdk._core.terraform_deploy import private_directory as _private_directory
+from idp_sdk._core.terraform_deploy import state_backup_directory
 from idp_sdk.exceptions import IDPConfigurationError
 from idp_sdk.models.terraform import (
     TerraformMigrationPlanResult,
@@ -34,6 +36,9 @@ logger = logging.getLogger(__name__)
 #: The tag every resource the extension Terraform runner creates carries
 #: (value: the host's name); the runner's role writes only what carries it.
 RUNNER_TAG = "idp:extension-runner"
+#: ``terraform_state`` of deploy_extension / destroy_extension that keeps the
+#: extension's state where the host's extension Terraform runner keeps it.
+RUNNER_STATE = "runner"
 
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
@@ -167,7 +172,17 @@ class TerraformOperation:
                 and not one of ``parameters``; anything else is refused with the
                 names the module takes. One for the same key as
                 ``optional_parameters`` wins, as in ``idp-cli deploy``.
-            terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
+            terraform_state: ``local`` (default), ``s3://<bucket>/<key>``, or
+                ``runner``: where the host's extension Terraform runner keeps the
+                extension's state (:meth:`host_extension_runner_state`), so the
+                runner and this method can each update or uninstall what the
+                other installed. With ``runner`` every resource is tagged as the
+                runner tags it, the module applied is recorded beside the state
+                for the runner, a directory holding a state of its own has that
+                state moved there (``terraform init -migrate-state``), and the
+                deploy is refused when both hold a state, or when the extension
+                is registered with the host but neither holds one (it was
+                installed another way: a new plan would install it twice).
             terraform_lock_table: A DynamoDB lock table for an S3 state.
             terraform_use_lockfile: Lock an S3 state with S3-native locking
                 (``use_lockfile``; Terraform or OpenTofu 1.10 or later).
@@ -220,17 +235,37 @@ class TerraformOperation:
         # Last, so a --parameters value wins over the option for the same key, as
         # in idp-cli deploy.
         values.update(extra)
-        deployment = ext.ExtensionDeployment(
-            directory=Path(terraform_dir).resolve(),
-            region=region,
-            stack_name=stack_name,
-            terraform_bin=terraform_bin,
-            state=ext.StateLocation.parse(
-                terraform_state, region, terraform_lock_table, terraform_use_lockfile
-            ),
-        )
+        runner_state = None
+        if terraform_state == RUNNER_STATE:
+            host = parameters.get("MainStackName") or ""
+            runner_state = self._runner_mode(
+                host,
+                stack_name,
+                terraform_dir,
+                terraform_lock_table,
+                terraform_use_lockfile,
+                terraform_bin,
+            )
+            deployment = runner_state.deployment
+            runner_state.apply_boundary(values, declared)
+            runner_state.before_deploy()
+        else:
+            deployment = ext.ExtensionDeployment(
+                directory=Path(terraform_dir).resolve(),
+                region=region,
+                stack_name=stack_name,
+                terraform_bin=terraform_bin,
+                state=ext.StateLocation.parse(
+                    terraform_state,
+                    region,
+                    terraform_lock_table,
+                    terraform_use_lockfile,
+                ),
+            )
         manifest = deployment.write(data, url, values)
         deployment.apply(manifest, allow_replace_stateful=allow_replace_stateful)
+        if runner_state is not None:
+            runner_state.record_module(data, manifest, values)
         return {
             "directory": str(deployment.directory),
             "moduleUrl": url,
@@ -248,13 +283,33 @@ class TerraformOperation:
         terraform_lock_table: Optional[str] = None,
         terraform_use_lockfile: bool = False,
         terraform_bin: str = "terraform",
+        host: Optional[str] = None,
     ) -> List[str]:
         """Uninstall an extension deployed by :meth:`deploy_extension`:
         ``terraform destroy`` in its root configuration, after removing from
-        state what its template retains. Returns those retained addresses."""
+        state what its template retains. Returns those retained addresses.
+
+        With ``terraform_state="runner"`` (``host`` required) an extension whose
+        state is the runner's is destroyed with that state, and with the module
+        the last apply recorded beside it when the directory holds none, so it
+        works from a new directory; an extension whose state is still in
+        ``terraform_dir`` is destroyed from there. Refused when both, or
+        neither, hold a state."""
         from idp_sdk._core import extension_terraform as ext
 
         region = self._extension_region()
+        if terraform_state == RUNNER_STATE:
+            if not host:
+                raise IDPConfigurationError("terraform_state='runner' needs host")
+            mode = self._runner_mode(
+                host,
+                stack_name,
+                terraform_dir,
+                terraform_lock_table,
+                terraform_use_lockfile,
+                terraform_bin,
+            )
+            return mode.destroy()
         deployment = ext.ExtensionDeployment(
             directory=Path(terraform_dir).resolve(),
             region=region,
@@ -265,6 +320,83 @@ class TerraformOperation:
             ),
         )
         return deployment.destroy()
+
+    def host_extension_runner_state(self, host: str) -> Any:
+        """The host's extension Terraform runner state location, as a
+        ``RunnerState`` (``bucket``, ``kms_key_id``), read from Parameter Store
+        (``/idp/<host>/ExtensionTerraformStateBucketName``, the host's
+        ``CustomerManagedEncryptionKeyArn`` and
+        ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``). Raises
+        ``IDPConfigurationError`` when the host publishes no runner bucket (its
+        runner is off, or it is not a Terraform host), and when it publishes no
+        boundary beside it: the runner puts one on every role, so a deploy that
+        shares its state without it would remove it from them."""
+        import boto3
+
+        from idp_sdk._core import extension_terraform_host as eth
+
+        ssm = boto3.client("ssm", region_name=self._extension_region())
+
+        def value(name: str) -> str:
+            try:
+                return str(
+                    ssm.get_parameter(Name=f"/idp/{host}/{name}")["Parameter"]["Value"]
+                )
+            except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
+                code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+                if code == "ParameterNotFound":
+                    return ""
+                raise IDPConfigurationError(
+                    f"cannot read /idp/{host}/{name} ({code or exc}); "
+                    "--terraform-state runner needs ssm:GetParameter on "
+                    + ssm_parameter_arn(self._extension_region(), f"/idp/{host}/{name}")
+                ) from None
+
+        bucket = value(eth.RUNNER_STATE_BUCKET_PARAMETER)
+        if not bucket:
+            raise IDPConfigurationError(
+                f"host {host!r} publishes no /idp/{host}/"
+                f"{eth.RUNNER_STATE_BUCKET_PARAMETER}: it has no extension Terraform "
+                "runner (EnableExtensionTerraformRunner=true on a Terraform host), "
+                "so there is no runner state to use. Pass --terraform-state local "
+                "or s3://<bucket>/<key> instead"
+            )
+        boundary = value(eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER)
+        if not boundary:
+            name = f"/idp/{host}/{eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER}"
+            raise IDPConfigurationError(
+                f"host {host!r} publishes its runner's state bucket but no {name}, "
+                "the permissions boundary its runner puts on every role an "
+                "extension creates, so a deploy sharing the runner's state could "
+                "remove it from those roles; nothing was changed. Update the host "
+                "to a release that publishes it"
+            )
+        return eth.RunnerState(
+            bucket=bucket,
+            kms_key_id=value("CustomerManagedEncryptionKeyArn") or None,
+            permissions_boundary_arn=boundary,
+        )
+
+    def _runner_mode(
+        self,
+        host: str,
+        stack_name: str,
+        terraform_dir: str,
+        lock_table: Optional[str],
+        use_lockfile: bool,
+        terraform_bin: str,
+    ) -> "_RunnerStateMode":
+        if not host:
+            raise IDPConfigurationError("terraform_state='runner' needs the host name")
+        if lock_table:
+            raise IDPConfigurationError(
+                "--terraform-lock-table does not apply to --terraform-state runner, "
+                "which locks the state with S3-native locking as the runner does"
+            )
+        del use_lockfile  # the runner's state is always use_lockfile
+        return _RunnerStateMode(
+            self, host, stack_name, Path(terraform_dir).resolve(), terraform_bin
+        )
 
     # -- extensions as a Terraform host serves them (web UI and runner) --------
 
@@ -281,6 +413,16 @@ class TerraformOperation:
             "stateKey": eth.state_key(stack),
             "installedModuleKey": eth.installed_module_key(stack),
         }
+
+    @staticmethod
+    def host_extension_terraform_unavailable(
+        catalog_entry: Dict[str, Any],
+    ) -> Optional[str]:
+        """Why a Terraform host cannot install the catalog entry's release (it
+        reads the host's exports and publishes no Terraform module), or None."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.terraform_unavailable_reason(catalog_entry)
 
     @staticmethod
     def check_host_extension_action(action: Any) -> str:
@@ -340,11 +482,16 @@ class TerraformOperation:
         action: str,
         host: str,
         permissions_boundary_arn: Optional[str] = None,
+        runner_state_bucket: Optional[str] = None,
+        runner_state_kms_key_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """The root configuration and commands that install, update or uninstall
         ``module`` from a pipeline of the customer's own (the same files
         :meth:`deploy_extension` writes, with the published zip as the module
-        source and its sha256 checked by ``terraform init``)."""
+        source and its sha256 checked by ``terraform init``). With
+        ``runner_state_bucket`` (the host's runner is on) the backend, the tag and
+        the ``idp-feature-cli`` command use the runner's state location, so an
+        extension installed any of the three ways can be managed by the others."""
         from idp_sdk._core import extension_terraform_host as eth
 
         return eth.generate_configuration(
@@ -352,7 +499,45 @@ class TerraformOperation:
             action=action,
             host=host,
             permissions_boundary_arn=permissions_boundary_arn,
+            runner=(
+                eth.RunnerState(runner_state_bucket, runner_state_kms_key_id or None)
+                if runner_state_bucket
+                else None
+            ),
         )
+
+    @staticmethod
+    def host_extension_refusal_command(
+        catalog_entry: Dict[str, Any],
+        *,
+        host: str,
+        region: str,
+        action: str,
+        artifact_bucket: str,
+        artifact_prefix: str,
+    ) -> Optional[str]:
+        """The ``idp-feature-cli`` command that does ``action`` on an extension
+        installed from the command line, moving its state to the runner's, for the
+        runner's refusal; None when it cannot be built."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.runner_refusal_command(
+            catalog_entry,
+            host=host,
+            region=region,
+            action=action,
+            artifact_bucket=artifact_bucket,
+            artifact_prefix=artifact_prefix,
+        )
+
+    @staticmethod
+    def host_extension_state_holds_resources(data: bytes, where: str) -> bool:
+        """Whether a runner state read from ``where`` holds a managed resource
+        (``extension_terraform_host.state_holds_resources``); raises
+        ``ExtensionModuleError`` for one that cannot be read as a state."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.state_holds_resources(data, where)
 
     def host_extension_apply(
         self,
@@ -401,10 +586,13 @@ class TerraformOperation:
         state_kms_key_id: Optional[str] = None,
         permissions_boundary_arn: Optional[str] = None,
         terraform_bin: str = "terraform",
+        s3_client: Any = None,
     ) -> List[str]:
         """Uninstall an extension the runner installed, with the module zip and
         the ``FeatureBucket`` its install applied. Returns the retained addresses
-        removed from state (left in the account)."""
+        removed from state (left in the account). The state and its lock file
+        are deleted afterwards."""
+        from idp_sdk._core import extension_terraform_host as eth
         from idp_sdk._core import terraform_deploy as tf
 
         deployment = self._host_deployment(
@@ -422,7 +610,16 @@ class TerraformOperation:
         if permissions_boundary_arn and "PermissionsBoundaryArn" in declared:
             values["PermissionsBoundaryArn"] = permissions_boundary_arn
         deployment.write(module_data, "the installed module", values)
-        return deployment.destroy()
+        kept = deployment.destroy()
+        # The emptied state and its lock file, so a later install from the CLI
+        # or the runner starts from nothing (eth.runner_state_objects).
+        if s3_client is None:
+            import boto3
+
+            s3_client = boto3.client("s3", region_name=self._extension_region())
+        for key in eth.runner_state_objects(deployment.stack_name):
+            s3_client.delete_object(Bucket=state_bucket, Key=key)
+        return kept
 
     def _host_deployment(
         self,
@@ -569,6 +766,7 @@ class TerraformOperation:
         *,
         apply: bool = False,
         awscc_adopted: bool = False,
+        clear_declared: bool = False,
     ) -> TerraformMigrationStepResult:
         """Rewrite the recorded dependencies that make an upgrade's plan fail with
         ``Error: Cycle``, for a root configuration you wrote yourself.
@@ -595,18 +793,25 @@ class TerraformOperation:
         resources being deleted. When the module's adoption list cannot be read,
         any ``awscc`` resource the configuration does not declare is refused the
         same way unless ``awscc_adopted`` says the adoption has run.
+
+        ``clear_declared`` is the second rewrite, for a plan that still reports
+        the cycle after the first (a state written by 0.6.15 or 0.6.16): every
+        recorded dependency of each resource the configuration declares, or a
+        ``moved`` block moves, is removed, so those resources are ordered by the
+        configuration alone; removed resources keep theirs. ``idp-cli deploy
+        --terraform`` runs it after the first one when its plan still cycles.
         """
         from idp_sdk._core import terraform_deploy as tf
 
         directory = Path(terraform_dir).resolve()
-        found = tf.configuration_addresses(directory)
+        found = tf.configuration_blocks(directory)
         if found is None:
             return self._rewrite_refused(
                 f"the configuration in {directory} calls a module that is "
                 "neither a local path nor installed by `terraform init`; run "
                 "`terraform init` there first"
             )
-        declared, forgotten = found
+        declared, forgotten, moved = found
         if not declared:
             return self._rewrite_refused(
                 f"{directory} declares no resources and calls no module that "
@@ -620,7 +825,9 @@ class TerraformOperation:
             if order:
                 return self._rewrite_refused(order)
             pulled = json.loads(json.dumps(state))
-            count = tf.strip_boundary_dependencies(state, declared, forgotten)
+            count = tf.strip_boundary_dependencies(
+                state, declared, forgotten, moved=moved, clear_declared=clear_declared
+            )
         else:
             pulled, count = state, 0
         backup: Optional[str] = None
@@ -630,21 +837,34 @@ class TerraformOperation:
             tf._push_private_state(runner, state)
         noun = "dependency" if count == 1 else "dependencies"
         notes = []
-        if not count:
+        second = (
+            "if the plan still reports Error: Cycle, run this again with "
+            "clear_declared=True (--clear-declared)"
+        )
+        if not count and clear_declared:
+            notes.append(
+                "nothing to rewrite: no resource the configuration declares has a "
+                "recorded dependency, so a cycle has another cause"
+            )
+        elif not count:
             notes.append(
                 "nothing to rewrite: no recorded dependency crosses what the "
-                "configuration declares, so a cycle has another cause"
+                f"configuration declares; {second}"
             )
         elif apply:
             notes.append(
                 f"run `{Path(terraform_bin).name} plan` again: the deletes are now "
                 "ordered without the removed records"
+                + ("" if clear_declared else f"; {second}")
             )
         else:
             # The dry run's remedy is worded by each caller (the CLI: --apply).
             notes.append("nothing was pushed: this was a dry run")
         change = (
-            f"{'removed' if apply else 'remove'} {count} recorded {noun} on "
+            f"{'removed' if apply else 'remove'} {count} recorded {noun} of "
+            "resources the configuration declares"
+            if clear_declared
+            else f"{'removed' if apply else 'remove'} {count} recorded {noun} on "
             "resources the configuration no longer declares"
         )
         return TerraformMigrationStepResult(
@@ -675,6 +895,279 @@ class TerraformOperation:
             ok=False,
             findings=[finding],
         )
+
+
+def ssm_parameter_arn(region: str, name: str) -> str:
+    """The ARN of the Parameter Store parameter ``name`` (``/idp/<host>/...``) in
+    ``region`` and the caller's account, for a refusal to name the grant exactly.
+    The account is read with ``sts:GetCallerIdentity``; when that fails the ARN
+    is still printed, with the account the credentials belong to named in words."""
+    import boto3
+
+    partition = boto3.session.Session().get_partition_for_region(region) or "aws"
+    try:
+        account = boto3.client("sts", region_name=region).get_caller_identity()[
+            "Account"
+        ]
+    except Exception:  # noqa: BLE001 - the message still names the path
+        return (
+            f"arn:{partition}:ssm:{region}:(the account of these credentials):"
+            f"parameter{name}"
+        )
+    return f"arn:{partition}:ssm:{region}:{account}:parameter{name}"
+
+
+class _RunnerStateMode:
+    """``terraform_state="runner"`` of deploy_extension / destroy_extension: the
+    extension's state, the module record and the tag where the host's extension
+    Terraform runner keeps and expects them (``terraform_runner/runner.py``)."""
+
+    def __init__(self, op: Any, host: str, stack_name: str, directory: Path, binary):
+        import boto3
+
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import extension_terraform_host as eth
+
+        self.op = op
+        self.host = host
+        self.stack_name = stack_name
+        self.region = op._extension_region()
+        self.runner = op.host_extension_runner_state(host)
+        self.location = self.runner.location(stack_name, self.region)
+        self.module_key = eth.installed_module_key(stack_name)
+        self.s3 = boto3.client("s3", region_name=self.region)
+        self.deployment = ext.ExtensionDeployment(
+            directory=directory,
+            region=self.region,
+            stack_name=stack_name,
+            terraform_bin=binary,
+            state=self.location,
+            default_tags={RUNNER_TAG: host},
+        )
+
+    def apply_boundary(self, values: Dict[str, str], declared: Any) -> None:
+        """Give the module the permissions boundary the runner puts on every role
+        it creates, so sharing the runner's state never plans its removal. A
+        different value given explicitly is refused: it would replace the boundary
+        on roles the runner made, and the runner's next run would put its own
+        back."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        name = eth.PERMISSIONS_BOUNDARY_PARAMETER
+        if name not in declared:
+            return
+        boundary = self.runner.permissions_boundary_arn
+        given = values.get(name)
+        if given and given != boundary:
+            raise IDPConfigurationError(
+                f"--permissions-boundary-arn {given} differs from {boundary}, the "
+                f"boundary host {self.host}'s extension Terraform runner puts on "
+                "every role an extension creates; with --terraform-state runner "
+                "the extension takes the runner's. Leave the option out, or pass "
+                "that ARN"
+            )
+        values[name] = boundary
+
+    @property
+    def _where(self) -> str:
+        return f"s3://{self.location.bucket}/{self.location.key}"
+
+    def _holds_state(self) -> bool:
+        """Whether the runner's location holds a state of the extension: one with
+        a managed resource in it. An emptied state, which an uninstall leaves
+        when its object could not be removed, is no state. An unreadable one is
+        refused rather than guessed."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        try:
+            response = self.s3.get_object(
+                Bucket=self.location.bucket, Key=self.location.key
+            )
+        except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return False
+            raise IDPConfigurationError(
+                f"cannot read {self._where} ({code or exc}); --terraform-state "
+                "runner needs read and write access to the runner's state bucket "
+                "and its KMS key"
+            ) from None
+        try:
+            return eth.state_holds_resources(response["Body"].read(), self._where)
+        except eth.ExtensionModuleError as exc:
+            raise IDPConfigurationError(str(exc)) from None
+
+    def _remove_state(self) -> None:
+        """After an uninstall: the emptied state and its lock file go with the
+        module record, so a later install from either side starts from nothing
+        rather than from a state object that only looks like an install."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        for key in eth.runner_state_objects(self.stack_name):
+            self.s3.delete_object(Bucket=self.location.bucket, Key=key)
+
+    def _registered_version(self) -> Optional[str]:
+        """The installed version the host's registration records, or None when
+        it records none; raises when the registration cannot be read."""
+        import boto3
+
+        from idp_sdk._core import host_value_drift as hvd
+
+        feature_id = self.stack_name.removeprefix(f"{self.host}-feature-")
+        try:
+            ssm = boto3.client("ssm", region_name=self.region)
+            table = hvd.installed_features_table(ssm, self.host)
+            item = (
+                boto3.resource("dynamodb", region_name=self.region)
+                .Table(table)
+                .get_item(Key={"featureId": feature_id})
+                .get("Item")
+            )
+        except Exception as exc:  # noqa: BLE001 - refused rather than guessed
+            # This parameter is the host's own, outside the /idp/<host>/ contract.
+            name = hvd.INSTALLED_FEATURES_PARAMETER.format(host=self.host)
+            raise IDPConfigurationError(
+                f"neither {self._where} nor {self.deployment.directory} holds a state "
+                f"of {self.stack_name}, and whether the host already has it installed "
+                f"cannot be read ({exc}), so it is not installed as new. This needs "
+                f"ssm:GetParameter on {ssm_parameter_arn(self.region, name)} and "
+                "dynamodb:GetItem on the table it names"
+            ) from None
+        if not item:
+            return None
+        return str(item.get("installedVersion") or "an unknown version")
+
+    def before_deploy(self) -> None:
+        """Refuse what would lose or duplicate a state; install the module the
+        last runner-state apply recorded, so the plan guard protects what it
+        holds."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        here = self.deployment.state_kept_elsewhere()
+        there = self._holds_state()
+        if here and there:
+            raise IDPConfigurationError(
+                f"{self.deployment.directory} keeps a state of {self.stack_name} and "
+                f"{self._where} holds one too, so neither is moved over the other. "
+                "Find out which is the extension's, and remove the other (keep a "
+                "copy) before deploying again"
+            )
+        if not here and not there:
+            version = self._registered_version()
+            if version is not None:
+                raise IDPConfigurationError(
+                    f"{self.stack_name} is already installed on {self.host} "
+                    f"({version}), and neither {self._where} nor "
+                    f"{self.deployment.directory} holds its state: it was installed "
+                    "with CloudFormation, or from another directory. Run this from "
+                    "the directory it was installed from (its state then moves to "
+                    "the runner's), or update it the way it was installed"
+                )
+        # The destination was checked above and holds no state, so a state kept
+        # elsewhere in the directory may be moved to it (only this caller allows
+        # that move; ExtensionDeployment.may_move_state).
+        self.deployment.may_move_state = not there
+        if there and not (self.deployment.directory / tf.LOCAL_MODULE_DIR).is_dir():
+            previous = self._recorded_module()
+            if previous is not None:
+                tf.install_module(self.deployment.directory, previous)
+
+    def _recorded_module(self) -> Optional[bytes]:
+        try:
+            response = self.s3.get_object(
+                Bucket=self.location.bucket, Key=self.module_key
+            )
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise IDPConfigurationError(
+                f"cannot read s3://{self.location.bucket}/{self.module_key} ({exc})"
+            ) from None
+        data = response["Body"].read()
+        recorded = (response.get("Metadata") or {}).get("sha256")
+        if hashlib.sha256(data).hexdigest() != recorded:
+            raise IDPConfigurationError(
+                f"s3://{self.location.bucket}/{self.module_key} does not match its "
+                "recorded sha256"
+            )
+        self.recorded_metadata = response.get("Metadata") or {}
+        return data
+
+    def record_module(
+        self, data: bytes, manifest: Dict[str, Any], values: Dict[str, str]
+    ) -> None:
+        """Record the module applied beside the state, as the runner records it,
+        so the runner's next update guards what it protects and its uninstall
+        destroys with it."""
+        self.s3.put_object(
+            Bucket=self.location.bucket,
+            Key=self.module_key,
+            Body=data,
+            Metadata={
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "version": str(manifest.get("version") or ""),
+                "featurebucket": str(values.get("FeatureBucket") or ""),
+            },
+            ContentType="application/zip",
+        )
+
+    def destroy(self) -> List[str]:
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import terraform_deploy as tf
+
+        directory = self.deployment.directory
+        here = self.deployment.state_kept_elsewhere()
+        there = self._holds_state()
+        if here and there:
+            raise IDPConfigurationError(
+                f"{directory} keeps a state of {self.stack_name} and {self._where} "
+                "holds one too; find out which is the extension's before destroying"
+            )
+        if here:
+            # Installed from this directory with its own state: destroyed there.
+            local = ext.ExtensionDeployment(
+                directory=directory,
+                region=self.region,
+                stack_name=self.stack_name,
+                terraform_bin=self.deployment.terraform_bin,
+            )
+            backend = directory / "backend.tf"
+            if backend.is_file():
+                raise IDPConfigurationError(
+                    f"{backend} names another state location; destroy with the "
+                    "--terraform-state it was installed with"
+                )
+            return local.destroy()
+        if not there:
+            raise IDPConfigurationError(
+                f"neither {self._where} nor {directory} holds a state of "
+                f"{self.stack_name}, so there is nothing this can destroy"
+            )
+        has_module = (directory / tf.LOCAL_MODULE_DIR).is_dir()
+        if not has_module:
+            data = self._recorded_module()
+            if data is None:
+                raise IDPConfigurationError(
+                    f"{self._where} holds the state, but no module is recorded "
+                    f"beside it and {directory} holds none; uninstall it with the "
+                    "host's runner, or from the directory it was installed from"
+                )
+            meta = getattr(self, "recorded_metadata", {})
+            values = {"MainStackName": self.host}
+            if meta.get("featurebucket"):
+                values["FeatureBucket"] = meta["featurebucket"]
+            self.apply_boundary(
+                values, (tf.manifest_from_zip(data).get("parameters") or {}).keys()
+            )
+            self.deployment.write(data, "the recorded module", values)
+        else:
+            backend = self.location.backend_tf()
+            (directory / "backend.tf").write_text(backend or "")
+        kept = self.deployment.destroy()
+        self.s3.delete_object(Bucket=self.location.bucket, Key=self.module_key)
+        self._remove_state()
+        return kept
 
 
 #: How many addresses a refusal names before it says how many more there are.
@@ -748,34 +1241,6 @@ def _awscc_before_rewrite(
         "first, or, if it has already run, pass awscc_adopted=True "
         "(--awscc-adopted)"
     )
-
-
-#: Where ``rewrite_dependencies`` and ``remove_mcp`` back up a state, under the
-#: user's home directory: never inside the root configuration, which is typically
-#: a git repository, while the state holds the module's secret values.
-STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
-
-
-def state_backup_directory(directory: Path) -> Path:
-    """The per-user directory the state of the root configuration in
-    ``directory`` is backed up to: its name, made safe for a path, and a hash of
-    its absolute path, so two roots with the same name do not share one."""
-    resolved = str(Path(directory).resolve())
-    name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(resolved).name).strip("._") or "root"
-    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
-    return Path.home() / STATE_BACKUP_DIR / f"{name}-{digest}"
-
-
-def _private_directory(path: Path) -> None:
-    """Create ``path`` and any missing parent, each readable by its owner only."""
-    missing = []
-    for candidate in (path, *path.parents):
-        if candidate.exists():
-            break
-        missing.append(candidate)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for created in (*missing, path):
-        os.chmod(created, 0o700)
 
 
 def _write_state_backup(
