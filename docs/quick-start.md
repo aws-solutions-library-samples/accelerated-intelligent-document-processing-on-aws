@@ -79,7 +79,10 @@ When `EnableQuickStartWidget=true` (the default), an Admin can open Quick Start 
 - **The guided tour** — its last step points at the Quick Start button, and
   **Finish** opens it.
 
-Quick Start opens as a floating panel over the page you are on. **Minimize** keeps
+Quick Start opens as a floating panel. Pinned to a right corner (where it opens) on a
+window wide enough to leave a usable page beside it, it keeps that room, and the page
+reflows beside the panel rather than under it; pinned to a left corner, or on a narrower
+window, it floats over the page you are on, and can be moved, resized or minimized. **Minimize** keeps
 the conversation and leaves a round launcher in the corner to reopen it; **Close**
 ends the conversation.
 

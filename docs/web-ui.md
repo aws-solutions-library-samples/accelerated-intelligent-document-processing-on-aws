@@ -149,6 +149,8 @@ The **Upload Documents** panel accepts documents from two sources, selected with
 
 In both modes you can set an optional **folder prefix** and pick the **Configuration Profile** and **Configuration revision** used to process the document(s).
 
+After an upload, the results list each file with its object key, which links to the document's page. The files that were uploaded leave the selection (and an uploaded sample is no longer selected), so clicking **Upload** again does not upload them a second time; a file that failed stays selected, to be tried again.
+
 Uploading is open to the **Admin** and **Author** groups, so the **Upload Documents** link is in their side navigation only. A Viewer, Reviewer or Annotator has no such link and cannot open the page; ask an Admin or Author to upload a document for you, or an Admin to give you the Author group. See the **Upload documents** row of the [Permission Matrix](rbac.md#permission-matrix).
 
 ![Upload Documents panel with a folder prefix, configuration profile and revision selected, and three files queued](../images/webui-upload.png)
@@ -665,7 +667,9 @@ rule's label opens it.
   told, and **Insert value** adds a placeholder that is filled with the document's
   value.
 - Other roles see the table read-only and can open a routing rule to read it: only
-  Admins can change routing rules.
+  Admins can change routing rules. On `default` and the stack-managed profiles, which
+  cannot be saved, an Admin sees it read-only too; change it on a copy made with
+  **Save as Profile**.
 - The inputs include **Review result** (`accepted` or `rerouted`) and **Review
   reason** (a key from the queue's reason lists, typed as text), which have a value
   on the run after a completed review: a routing rule on them sends a rerouted
@@ -788,7 +792,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 The Document Process Flow visualization is particularly useful for troubleshooting processing issues:
 
 - Quickly identify which step in the workflow failed
-- View detailed error messages and stack traces
+- View detailed error messages (an Admin also sees the stack traces of failed processing functions)
 - Understand the sequence of processing steps
 - Analyze execution times to identify performance bottlenecks
 - Inspect the input and output of each step to verify data transformation

@@ -287,6 +287,83 @@ def _enforce_test_run_visibility(
         raise _unauthorized("Execution is outside your configuration scope") from e
 
 
+#: Where :func:`_failure_message` starts the stack trace of a Lambda error payload.
+_STACK_TRACE_MARKER = "\n\nStack trace:\n"
+#: What replaces failure detail that holds a traceback in a shape that cannot be
+#: separated from it.
+_WITHHELD = "(further error detail is shown to administrators)"
+#: The member of a Lambda error payload (and of a Step Functions ``Cause`` built from
+#: one) that holds its traceback.
+_STACK_TRACE_KEY = "stackTrace"
+
+
+def _without_stack_trace_members(value: Any) -> Any:
+    """``value`` with every ``stackTrace`` member removed, at any depth, including
+    inside a string member that is itself JSON (a ``Cause`` is one)."""
+    if isinstance(value, dict):
+        # A Node.js error payload names its traceback `trace`.
+        error_payload = "errorMessage" in value
+        return {
+            key: _without_stack_trace_members(member)
+            for key, member in value.items()
+            if key != _STACK_TRACE_KEY and not (error_payload and key == "trace")
+        }
+    if isinstance(value, list):
+        return [_without_stack_trace_members(member) for member in value]
+    if isinstance(value, str):
+        return _text_without_stack_traces(value)
+    return value
+
+
+def _text_without_stack_traces(text: str) -> str:
+    """``text`` with any stack trace the flow viewer would show removed.
+
+    Three shapes carry one: the rendered ``Stack trace:`` section of a step error, a
+    JSON document (an execution's or a step's input or output, which holds a caught
+    error's ``Cause``), and a step error ending in a JSON cause
+    (``<error>: {...}`` or ``Task timed out: <error> - {...}``). Anything else is
+    returned unchanged.
+    """
+    head, marker, _trace = text.partition(_STACK_TRACE_MARKER)
+    if marker:
+        text = head
+    if _STACK_TRACE_KEY not in text:
+        return text
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            parsed = json.loads(stripped)
+        except (json.JSONDecodeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            return json.dumps(_without_stack_trace_members(parsed))
+    start = text.find("{")
+    if start > 0:
+        try:
+            parsed = json.loads(text[start:])
+        except (json.JSONDecodeError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict):
+            return text[:start] + json.dumps(
+                _without_stack_trace_members(parsed), indent=2
+            )
+    # A traceback in a shape none of the above parses: keep the error before it and
+    # withhold the rest rather than return it.
+    prefix = text[:start].rstrip(" :-") if start > 0 else ""
+    return f"{prefix}: {_WITHHELD}" if prefix else _WITHHELD
+
+
+def withhold_stack_traces(execution_details: Dict[str, Any]) -> Dict[str, Any]:
+    """The flow viewer's response for a caller who is not an Admin.
+
+    The error type and message of every failure are kept, so a user can see why a
+    document failed; the stack traces of the processing functions, which name their
+    source files, line numbers and bundled libraries, are removed from every error
+    string and from every input and output the response carries, at any depth.
+    """
+    return _without_stack_trace_members(execution_details)
+
+
 def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
     Lambda handler to get Step Functions execution details
@@ -306,6 +383,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
 
         execution_arn = event["arguments"]["executionArn"]
         logger.info(f"Getting execution details for: {execution_arn}")
+        # Decided here, from the request, because `event` is reused below for the
+        # history events.
+        shows_stack_traces = _get_caller_info(event)["is_admin"]
 
         # Authorization, in two parts. The caller names the execution, so bound it
         # to this deployment before calling Step Functions at all, then bound it to
@@ -471,6 +551,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 terminal_error = _terminal_failure_error(steps)
                 if terminal_error is not None:
                     execution_details["error"] = terminal_error
+
+        if not shows_stack_traces:
+            execution_details = withhold_stack_traces(execution_details)
 
         total_duration = (datetime.now() - start_time).total_seconds()
         logger.info(

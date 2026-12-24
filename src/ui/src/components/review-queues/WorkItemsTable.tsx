@@ -278,6 +278,9 @@ const DOCUMENT_NAME_CHARS = 40;
 /** Characters of a reason shown in its cell; the whole reason is in the cell's popover. */
 export const REASON_CELL_CHARS = 60;
 
+/** The least width of the Reason column, in pixels: room for a few words of a reason per line. */
+export const REASON_COLUMN_MIN_WIDTH = 240;
+
 /** The id of the row menu's column, which is always shown, last. */
 const ROW_ACTIONS_COLUMN = 'row-actions';
 
@@ -421,6 +424,10 @@ const baseColumns = (
   {
     id: 'reason',
     header: intl.formatMessage(messages.columnReason),
+    // Reason has no width, so it shares with Document what the other columns leave, which
+    // on a narrow page was a word per line; a least width keeps the reason readable and
+    // lets the table scroll sideways instead.
+    minWidth: REASON_COLUMN_MIN_WIDTH,
     cell: (item) => <ReasonCell item={item} firstAlert={view(item).reason} />,
   },
   {

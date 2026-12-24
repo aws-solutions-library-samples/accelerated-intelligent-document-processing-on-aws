@@ -106,7 +106,7 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 **Managed profiles** have special protections:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution
-- **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
+- **Read-only in the editor** — the "Save changes" button is disabled, a banner explains the config is stack-managed and offers **Save as Profile**, and the settings are shown read-only: the Processing Settings tab's fields, lists and **Restore default**, the Routing Rules tab, and the JSON and YAML views. The same holds for `default`. To change one, make an editable copy with **Save as Profile** (or **Create profile** on the Configuration Profiles page). The Document Schema and Policy Schema editors still accept edits on such a profile, which can only be kept by saving them to a new profile
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
   sync and optimization, a discovery Replace and an update through the API or
@@ -652,13 +652,13 @@ When you open a profile's page:
 
 1. The full configuration is loaded and displayed in the form editor
 2. Fields that differ from the current `default` are visually highlighted
-3. You can edit any setting — classification, extraction, models, prompts, document classes, etc.
+3. You can edit any setting — classification, extraction, models, prompts, document classes, etc. — unless the profile is `default` or stack-managed, whose settings are shown read-only (see [Managed vs Custom Profiles](#managed-vs-custom-profiles))
 4. Click **Save changes** to persist the full updated configuration
 
 #### Unsaved Changes Indicator
 
 - Individual fields with unsaved edits display an **orange dot** (●) next to the field label
-- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — this appears for **all** profiles, including the stack-managed `default` (where the banner instead points you to **Save as Profile**, since Save changes is disabled)
+- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — on `default` and the stack-managed profiles, which can be changed only in the Document Schema and Policy Schema editors, the banner instead points you to **Save as Profile**, since Save changes is disabled
 - The **Discard changes** button reloads the last-saved configuration from the server
 - A successful save (or Save as Profile / Reset to Default) also shows a brief **success toast** in the top-right notification area, visible even when scrolled deep in a long form
 
@@ -673,7 +673,7 @@ The editor protects against accidental data loss:
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits, including schema edits made on a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |
