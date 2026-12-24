@@ -798,7 +798,11 @@ class ConfigOperation:
             config_file: Path to configuration file
             config_version: Configuration profile to upload to (e.g., "default", "v1", "v2").
                 Use "default" to update the base default configuration.
-                If the version doesn't exist, it will be created.
+                If the profile doesn't exist it is created, from the `default`
+                profile with the file applied over it. Only a read that
+                succeeds and finds nothing counts as "doesn't exist": any other
+                read failure refuses the upload with `success=False` and writes
+                nothing (#2930).
             config_profile: Configuration profile (the current name for
                 config_version; either may be given, not both with different values).
             stack_name: Optional stack name override
@@ -915,8 +919,13 @@ class ConfigOperation:
             # the same reason.
             manager = ConfigurationManager(region=self._client._region)
 
-            # Enhancement 4: check whether the version already exists and set saveAsVersion
-            # flag for new versions, matching CLI config_upload behavior.
+            # Check whether the profile already exists and set saveAsVersion for a
+            # new one. A new profile is built from the default profile with the
+            # file applied over it, so only a read that succeeds and finds nothing
+            # may mean "new". Any other failure (throttling, a network error, a
+            # stored record that does not load) leaves the question open, and
+            # answering it with "new" would replace an existing profile's
+            # settings with the default profile's, reported as success (#2930).
             version_exists = False
             version_created = False
             existing = None
@@ -925,9 +934,38 @@ class ConfigOperation:
                     existing = manager.get_configuration(
                         "Config", version=config_version
                     )
-                    version_exists = existing is not None
-                except Exception:
-                    version_exists = False
+                except Exception as e:  # noqa: BLE001 - any failure refuses
+                    logger.warning(
+                        f"Refusing upload to configuration profile "
+                        f"'{config_version}': could not read it: {e}",
+                        exc_info=True,
+                    )
+                    from idp_common.config.constants import DEFAULT_VERSION
+
+                    # Every new profile is built from `default`, so a new name
+                    # is a way round an unreadable profile only when that
+                    # profile is not `default` itself.
+                    remedy = (
+                        "the default profile has to be repaired, because every "
+                        "new profile is built from it."
+                        if config_version == DEFAULT_VERSION
+                        else "upload the file under a different profile name, "
+                        "which creates it from the default profile with the "
+                        "file applied over it, not from the profile that would "
+                        "not load."
+                    )
+                    return ConfigUploadResult(
+                        success=False,
+                        error=(
+                            f"Could not read configuration profile "
+                            f"'{config_version}' to tell whether it already "
+                            f"exists, so nothing was uploaded: {e}. Retry the "
+                            "upload. If the error persists, the stored profile "
+                            f"itself may not load: {remedy}"
+                        ),
+                        warnings=validation_warnings,
+                    )
+                version_exists = existing is not None
 
                 if not version_exists:
                     # New version — signal ConfigurationManager to create a new version record
@@ -1185,7 +1223,9 @@ class ConfigOperation:
                 )
 
             # Enhancement 2: BDA blueprint sync before activation
-            use_bda = bool(getattr(existing_config, "use_aws_blueprints", False))
+            from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+            use_bda = flag_is_true(blueprint_mode_value(existing_config))
 
             bda_synced = False
             # `bda_classes_synced`, `bda_classes_failed`, `bda_orphaned_arns` and

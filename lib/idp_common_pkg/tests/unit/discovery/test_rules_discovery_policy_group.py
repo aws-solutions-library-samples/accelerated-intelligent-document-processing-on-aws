@@ -392,9 +392,19 @@ def _wait_for_the_lease_in_real_time(monkeypatch) -> None:
 @pytest.mark.unit
 class TestConcurrentSavesIntoOneProfile:
     def test_two_chapters_saved_at_once_both_land(self, aws, monkeypatch):
-        """Each save reads, then pauses before writing, so unguarded saves interleave."""
+        """Each save reads, then pauses before writing, so unguarded saves interleave.
+
+        The lease is the subject, and two other mechanisms would hide its absence:
+        the profile write is conditional on the profile the save read, and a save
+        whose write loses is redone against the newer profile. With the lease
+        removed, that retry alone still lands both chapters (#2960). So the retry
+        is switched off here (one attempt, and a conflict fails the save), and the
+        test also asserts what only the lease provides: no save's read-modify-write
+        starts while another's is still running.
+        """
         _serialize_moto_writes(monkeypatch)
         _wait_for_the_lease_in_real_time(monkeypatch)
+        monkeypatch.setattr(rd, "DISCOVERY_SAVE_ATTEMPTS", 1)
         real_get = ConfigurationManager.get_configuration
 
         def slow_get(self, *a, **k):
@@ -405,6 +415,25 @@ class TestConcurrentSavesIntoOneProfile:
             return result
 
         monkeypatch.setattr(ConfigurationManager, "get_configuration", slow_get)
+
+        real_locked = RulesDiscovery._save_rules_to_config_locked
+        guard = threading.Lock()
+        running = [0]
+        most_at_once = [0]
+
+        def counted_locked(self, *a, **k):
+            with guard:
+                running[0] += 1
+                most_at_once[0] = max(most_at_once[0], running[0])
+            try:
+                return real_locked(self, *a, **k)
+            finally:
+                with guard:
+                    running[0] -= 1
+
+        monkeypatch.setattr(
+            RulesDiscovery, "_save_rules_to_config_locked", counted_locked
+        )
         errors: List[BaseException] = []
 
         def save(n: int) -> None:
@@ -424,6 +453,7 @@ class TestConcurrentSavesIntoOneProfile:
         for t in threads:
             t.join(timeout=60)
         assert errors == []
+        assert most_at_once[0] == 1
         (pc,) = _policy_classes()
         assert set(pc["rule_properties"]) == {"r1", "r2"}
 

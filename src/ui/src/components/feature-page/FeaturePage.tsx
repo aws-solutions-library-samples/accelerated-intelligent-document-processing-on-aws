@@ -28,7 +28,7 @@ import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
-import { notInstalledViewOf } from './install-offer';
+import { installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -442,7 +442,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // resolver already fixed: a feature installed with `--from-code` can be
   // AHEAD of the published latest, and plain inequality then invited the admin
   // to "update" backwards.
-  const hasUpdate = installed.updateAvailable && !!installed.latestVersion;
+  const hasUpdate = installedHasUpdate(installed);
+  // Whether the notice carries the Update button. Decided in one place so the side
+  // navigation's Update badge (feature-platform-nav-items.ts) agrees with it.
+  const offersUpdate = pageOffersUpdate({ installed, entitlementState: state, isAdmin, terraformUnavailable });
   // The landing feature is a business user's home page: the subscription notices
   // are for the Admins who can act on them, and the version notice is a single
   // line that appears only when there is an update.
@@ -499,7 +502,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         hasUpdate && (
           <LandingUpdateNotice
             latestVersion={installed.latestVersion as string}
-            onUpdate={isAdmin && !terraformUnavailable ? handleUpdate : undefined}
+            onUpdate={offersUpdate ? handleUpdate : undefined}
             loading={launchLoading}
             installTool={catalogEntry?.installTool}
           />
@@ -509,7 +512,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           installedVersion={installed.installedVersion}
           latestVersion={installed.latestVersion as string}
           isAdmin={isAdmin}
-          onUpdate={isAdmin && !terraformUnavailable ? handleUpdate : undefined}
+          onUpdate={offersUpdate ? handleUpdate : undefined}
           loading={launchLoading}
           installTool={catalogEntry?.installTool}
           terraformUnavailable={isAdmin ? terraformUnavailable : null}
