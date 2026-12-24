@@ -30,9 +30,8 @@ creates. Everything is derived from the templates at test time:
   and prompt hooks, the pipeline-hook dispatcher) are kept off the resolvers. A
   Deny that leaves logical ids out (``StringNotEquals`` on the logical-id tag) is
   credited with denying every resolver but those, and an unconditioned ``Deny``
-  naming a resolver removes it from what the role reaches; the upgrade neutraliser
-  uses both, so that it reaches the old copy of the one resolver it must probe and
-  no live resolver.
+  naming a resolver removes it from what the role reaches. The upgrade neutraliser
+  holds the Deny with no exception and reaches no live resolver.
 
 Templates outside the deployment (``scripts/sdlc/cfn``, the CI and test stacks) are
 not read, and nothing here constrains a principal the deployment does not create.
@@ -741,18 +740,17 @@ def _old_copies_denied_by_name(
     return sorted(hits)
 
 
-def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
-    """The upgrade neutraliser invokes every previous-release function it shims, and
-    its role carries the resolver Deny. A target that is also a resolver must be left
-    out of that Deny by logical id, or the probe is refused and the upgrade of a stack
-    whose old copy carries the tag rolls back. The Deny must leave out nothing else,
-    and the current copy, which shares the logical id, must be denied by name, so the
-    carve-out reaches only the old copy and no live resolver.
+def test_a_neutraliser_is_denied_every_resolver_and_can_still_probe_its_targets():
+    """The upgrade neutraliser invokes every previous-release function it shims,
+    and its role carries the resolver Deny with no exception: it reaches no live
+    resolver, the current copy of a resolver target included. A target that is
+    also a resolver (the MCP credential manager) is still probed, because no
+    released copy of it carries the resolver tag; what must not happen is a name
+    Deny broad enough to cover the previous release's copy.
 
-    The carve-out exists for stacks deployed from development builds made after the
-    credential manager was tagged and before it became an image; no release's copy
-    carries the tag. When no such stack remains, drop the carve-out and the name
-    Deny together, and this test with them; issue #2783 tracks that."""
+    The Deny used to leave out the credential manager's logical id, for stacks
+    deployed from development builds whose zip copy carried the tag; it was
+    removed once none remained (#2783)."""
     found = _neutralisers()
     assert any(t == PARENT for t, _, _ in found), found
     problems: Dict[str, Dict[str, List[str]]] = {}
@@ -760,20 +758,9 @@ def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
         grant = grants().get((template, holder))
         assert grant is not None, f"{template}:{holder} holds no invoke grant"
         assert grant["denied"], f"{template}:{holder} lost its resolver Deny"
-        wanted = {logical_id for _, logical_id in targets}
         mine = problems.setdefault(f"{template}:{holder}", {})
-        if wanted - grant["exempt"]:
-            mine["resolver targets not left out of the Deny"] = sorted(
-                wanted - grant["exempt"]
-            )
-        if grant["exempt"] - wanted:
-            mine["left out of the Deny but not a resolver target"] = sorted(
-                grant["exempt"] - wanted
-            )
-        if targets - grant["name_denied"]:
-            mine["current copies not denied by name"] = sorted(
-                f"{t}:{lid}" for t, lid in targets - grant["name_denied"]
-            )
+        if grant["exempt"]:
+            mine["left out of the resolver Deny"] = sorted(grant["exempt"])
         denied_old = _old_copies_denied_by_name(template, holder, targets)
         if denied_old:
             mine["previous-release copies a name Deny covers"] = denied_old

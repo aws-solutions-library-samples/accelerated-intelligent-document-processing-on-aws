@@ -5,7 +5,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from idp_common.models import DOCUMENT_STATUS_VALUES
 from idp_common.testrun_status import RUN_STATUS_TERMINAL
@@ -36,6 +36,106 @@ from idp_sdk.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: ``callable(event, details)`` that ``process_test_set`` tells what it is doing.
+TestSetProgress = Callable[[str, Dict[str, Any]], None]
+
+#: The events ``process_test_set`` reports, in the order they can occur, with the
+#: keys of their ``details``. The resolver events are mutually exclusive: at most
+#: one of ``resolver_lookup_failed``, ``resolver_not_found`` or ``resolver_started``,
+#: and after ``resolver_started`` one of the four that follow it.
+TEST_SET_PROGRESS_EVENTS = {
+    "resolver_lookup_failed": ("error",),
+    "resolver_not_found": (),
+    "resolver_started": ("test_set",),
+    "resolver_completed": (),
+    "resolver_failed": ("error_type", "error_message"),
+    "resolver_status": ("status_code",),
+    "resolver_error": ("error",),
+    "run_starting": ("test_set", "number_of_files"),
+    "run_started": ("test_run_id",),
+    "document_ids_failed": ("error",),
+}
+
+
+def _detect_test_sets(
+    lambda_client: Any,
+    cfn: Any,
+    stack_name: str,
+    test_set: Optional[str],
+    report: Callable[..., None],
+) -> None:
+    """Invoke the stack's TestSetResolverFunction so new test set folders register.
+
+    Optional, so nothing here raises: a resolver that cannot be looked up, is
+    missing, answers an error or a status other than 200, or cannot be read is
+    reported (``report(event, **details)``, see ``TEST_SET_PROGRESS_EVENTS``) and
+    logged as a warning.
+    """
+    import json
+
+    from idp_sdk._core.stack_info import api_resolver_function
+
+    try:
+        test_set_resolver_function = api_resolver_function(
+            cfn, stack_name, "TestSetResolverFunction"
+        )
+    except Exception as exc:
+        logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
+        report("resolver_lookup_failed", error=str(exc))
+        test_set_resolver_function = None
+    else:
+        if not test_set_resolver_function:
+            logger.warning(
+                "TestSetResolverFunction not found for stack %s — skipping resolver step",
+                stack_name,
+            )
+            report("resolver_not_found")
+
+    if test_set_resolver_function:
+        report("resolver_started", test_set=test_set)
+        try:
+            resolver_payload = {
+                "info": {"fieldName": "getTestSets"},
+                "arguments": {},
+            }
+            response = lambda_client.invoke(
+                FunctionName=test_set_resolver_function,
+                Payload=json.dumps(resolver_payload),
+            )
+            resolved = json.loads(response["Payload"].read())
+            # AWS answers StatusCode 200 for a handler that raised; the error is
+            # in the payload.
+            if isinstance(resolved, dict) and "errorMessage" in resolved:
+                error_type = resolved.get("errorType", "Unknown")
+                logger.warning(
+                    "TestSetResolverFunction failed (non-fatal): %s: %s",
+                    error_type,
+                    resolved["errorMessage"],
+                )
+                report(
+                    "resolver_failed",
+                    error_type=error_type,
+                    error_message=resolved["errorMessage"],
+                )
+            elif response.get("StatusCode", 200) == 200:
+                logger.debug(
+                    "TestSetResolverFunction invoked successfully: %s",
+                    test_set_resolver_function,
+                )
+                report("resolver_completed")
+            else:
+                logger.warning(
+                    "TestSetResolverFunction invocation failed (non-fatal) "
+                    "with status %s",
+                    response["StatusCode"],
+                )
+                report("resolver_status", status_code=response["StatusCode"])
+        except Exception as exc:
+            logger.warning(
+                "TestSetResolverFunction invocation failed (non-fatal): %s", exc
+            )
+            report("resolver_error", error=str(exc))
 
 
 def _test_run_has_ended(batch_info: Dict) -> bool:
@@ -222,6 +322,7 @@ class BatchOperation:
                     number_of_files,
                     config_version,
                     config_revision,
+                    stack_name=name,
                 )
             elif manifest:
                 # Pass config_version to process_batch if the method supports it
@@ -352,6 +453,115 @@ class BatchOperation:
             **kwargs,
         )
 
+    def process_test_set(
+        self,
+        test_set: str,
+        *,
+        context: Optional[str] = None,
+        number_of_files: Optional[int] = None,
+        config_version: Optional[str] = None,
+        config_revision: Optional[int] = None,
+        config_profile: Optional[str] = None,
+        stack_name: Optional[str] = None,
+        progress: Optional[TestSetProgress] = None,
+    ) -> BatchProcessResult:
+        """Start a test run of a stored test set and return it as a batch.
+
+        The same run ``process(test_set=...)`` starts. The stack's test-set resolver
+        is invoked first, so a test set folder uploaded since the last listing is
+        registered; it is optional, and a missing or failing resolver is reported
+        rather than raised. The stack's test runner then starts the run, and the
+        returned ``batch_id`` is the test run id, which ``get_status`` and the other
+        batch reads accept.
+
+        Args:
+            test_set: The test set's id (its folder in the test set bucket)
+            context: A description stored with the run
+            number_of_files: Process only this many of the test set's files
+            config_version: Configuration profile to run under
+            config_revision: Revision of that profile to pin
+            config_profile: Alias of ``config_version``
+            stack_name: Optional stack name override
+            progress: Optional ``callable(event, details)`` told what the call is
+                doing, for a caller that reports it (``idp-cli`` prints it). The
+                events are listed in ``TEST_SET_PROGRESS_EVENTS``.
+
+        Returns:
+            BatchProcessResult whose ``batch_id`` is the test run id
+
+        Raises:
+            IDPResourceNotFoundError: the stack has no test runner or no test set
+                bucket
+            IDPProcessingError: the test runner refused or failed to start the run
+            IDPStackError: the stack is not in a state to run it
+        """
+        config_version = resolve_config_profile(config_profile, config_version)
+        name = self._client._require_stack(stack_name)
+        try:
+            resources = self._client._get_stack_resources(stack_name)
+            result = self._process_test_set(
+                None,
+                test_set,
+                context,
+                number_of_files,
+                config_version,
+                config_revision,
+                progress=progress,
+                resources=resources,
+                stack_name=name,
+            )
+        except IDPError:
+            raise
+        except Exception as e:
+            raise IDPProcessingError(str(e)) from e
+        return BatchProcessResult(
+            batch_id=result["batch_id"],
+            document_ids=result["document_ids"],
+            queued=result["queued"],
+            uploaded=result["uploaded"],
+            failed=result["failed"],
+            source=result["source"],
+            output_prefix=result["output_prefix"],
+            timestamp=datetime.fromisoformat(result["timestamp"]),
+        )
+
+    def detect_test_sets(
+        self,
+        test_set: Optional[str] = None,
+        *,
+        stack_name: Optional[str] = None,
+        progress: Optional[TestSetProgress] = None,
+    ) -> None:
+        """Have the stack register test set folders uploaded since its last listing.
+
+        Invokes the stack's test-set resolver, the step ``process_test_set`` runs
+        first. It is optional: a resolver that is missing or fails is reported
+        through ``progress`` and logged as a warning, and nothing is raised.
+
+        Args:
+            test_set: The test set this is for, named in the ``resolver_started``
+                event; the resolver registers every new folder
+            stack_name: Optional stack name override
+            progress: Optional ``callable(event, details)``; the resolver events of
+                ``TEST_SET_PROGRESS_EVENTS``
+        """
+        import boto3
+
+        from idp_sdk._core.stack_info import ADAPTIVE_RETRIES
+
+        def report(event: str, **details: Any) -> None:
+            if progress is not None:
+                progress(event, details)
+
+        region = self._client._region
+        _detect_test_sets(
+            boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES),
+            boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES),
+            self._client._require_stack(stack_name),
+            test_set,
+            report,
+        )
+
     def _process_test_set(
         self,
         processor,
@@ -360,19 +570,30 @@ class BatchOperation:
         number_of_files: Optional[int],
         config_version: Optional[str] = None,
         config_revision: Optional[int] = None,
+        *,
+        progress: Optional[TestSetProgress] = None,
+        resources: Optional[Dict[str, Any]] = None,
+        stack_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Process a test set (internal helper).
+        """Start a test run (internal helper; see ``process_test_set``).
 
-        Enhancement 1:
-        - Step 1: Invoke TestSetResolverFunction (non-fatal if missing)
+        - Step 1: Invoke TestSetResolverFunction (non-fatal if missing or failing)
         - Step 2: Invoke TestRunnerFunction with configVersion (and configRevision,
           when the caller pinned one) in payload
+        - Step 3: List the test set's input files as the run's document ids
+
+        ``resources`` are the stack's resources; without them ``processor.resources``
+        is read.
         """
         import json
 
         import boto3
 
         from idp_sdk._core.stack_info import ADAPTIVE_RETRIES, api_resolver_function
+
+        def report(event: str, **details: Any) -> None:
+            if progress is not None:
+                progress(event, details)
 
         region = self._client._region
         lambda_client = boto3.client(
@@ -382,43 +603,12 @@ class BatchOperation:
             "cloudformation", region_name=region, config=ADAPTIVE_RETRIES
         )
 
-        stack_name = self._client._require_stack()
+        stack_name = self._client._require_stack(stack_name)
 
         # Both functions are read from the stack's own resources, never by scanning
         # every function in the account (#2894).
-        # Enhancement 1 — Step 1: Invoke TestSetResolverFunction for auto-detection.
-        # This is non-fatal: a missing resolver is logged as a warning and execution continues.
-        try:
-            test_set_resolver_function = api_resolver_function(
-                cfn, stack_name, "TestSetResolverFunction"
-            )
-        except Exception as exc:
-            logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
-            test_set_resolver_function = None
-
-        if test_set_resolver_function:
-            try:
-                resolver_payload = {
-                    "info": {"fieldName": "getTestSets"},
-                    "arguments": {},
-                }
-                lambda_client.invoke(
-                    FunctionName=test_set_resolver_function,
-                    Payload=json.dumps(resolver_payload),
-                )
-                logger.debug(
-                    "TestSetResolverFunction invoked successfully: %s",
-                    test_set_resolver_function,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "TestSetResolverFunction invocation failed (non-fatal): %s", exc
-                )
-        else:
-            logger.warning(
-                "TestSetResolverFunction not found for stack %s — skipping resolver step",
-                stack_name,
-            )
+        # Step 1: the resolver, which is optional (see _detect_test_sets).
+        _detect_test_sets(lambda_client, cfn, stack_name, test_set, report)
 
         # Locate TestRunnerFunction (required)
         test_runner_function = api_resolver_function(
@@ -430,11 +620,13 @@ class BatchOperation:
                 f"TestRunnerFunction not found for stack {stack_name}"
             )
 
-        # Enhancement 1 — Step 2: Include configVersion in the TestRunnerFunction payload.
+        # Step 2: the TestRunnerFunction payload. An optional field is left out
+        # rather than sent as null, which the runner would read as a value.
         payload = {"arguments": {"input": {"testSetId": test_set}}}
         if context:
             payload["arguments"]["input"]["context"] = context
-        if number_of_files:
+        # `is not None`: a limit of 0 is sent as given.
+        if number_of_files is not None:
             payload["arguments"]["input"]["numberOfFiles"] = number_of_files
         if config_version:
             payload["arguments"]["input"]["configVersion"] = config_version
@@ -444,6 +636,15 @@ class BatchOperation:
         if config_revision is not None:
             payload["arguments"]["input"]["configRevision"] = int(config_revision)
 
+        # The bucket the run's files are listed from, checked before the run starts:
+        # failing after it would leave a run going whose id the caller never gets.
+        if resources is None:
+            resources = processor.resources
+        test_set_bucket = resources.get("TestSetBucket")
+        if not test_set_bucket:
+            raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
+
+        report("run_starting", test_set=test_set, number_of_files=number_of_files)
         response = lambda_client.invoke(
             FunctionName=test_runner_function, Payload=json.dumps(payload)
         )
@@ -457,28 +658,44 @@ class BatchOperation:
             raise IDPProcessingError(
                 f"Test runner execution failed ({error_type}): {error_msg}"
             )
+        if response.get("StatusCode", 200) != 200:
+            raise IDPProcessingError(
+                f"Test runner invocation failed with status {response['StatusCode']}"
+            )
 
-        resources = processor.resources
-        test_set_bucket = resources.get("TestSetBucket")
-        s3_client = boto3.client("s3", region_name=self._client._region)
+        batch_id = result["testRunId"]
+        report("run_started", test_run_id=batch_id)
 
-        document_ids = []
-        response = s3_client.list_objects_v2(
-            Bucket=test_set_bucket, Prefix=f"{test_set}/input/"
-        )
+        # Step 3: the run's document ids, `<test run id>/<file>`. Paginated: a single
+        # listing stops at 1000 keys, and these ids are what a monitor waits for. The
+        # run has started by now, so a listing that fails is reported and the run is
+        # still returned; its documents can be read from the run's record.
+        s3_client = boto3.client("s3", region_name=region)
+        document_ids: List[str] = []
+        try:
+            paginator = s3_client.get_paginator("list_objects_v2")
+            for page in paginator.paginate(
+                Bucket=test_set_bucket, Prefix=f"{test_set}/input/"
+            ):
+                for obj in page.get("Contents", []):
+                    key = obj["Key"]
+                    if not key.endswith("/"):
+                        filename = key.split("/")[-1]
+                        document_ids.append(f"{batch_id}/{filename}")
+        except Exception as exc:
+            logger.warning("Could not get document IDs from test set: %s", exc)
+            report("document_ids_failed", error=str(exc))
+            document_ids = []
 
-        if "Contents" in response:
-            batch_id = result["testRunId"]
-            for obj in response["Contents"]:
-                key = obj["Key"]
-                if not key.endswith("/"):
-                    filename = key.split("/")[-1]
-                    document_ids.append(f"{batch_id}/{filename}")
+        queued = result.get("filesCount", len(document_ids))
+        # With a file limit the runner queues only that many of the listed files.
+        if number_of_files is not None and len(document_ids) > queued:
+            document_ids = document_ids[:queued]
 
         return {
-            "batch_id": result["testRunId"],
+            "batch_id": batch_id,
             "document_ids": document_ids,
-            "queued": result.get("filesCount", len(document_ids)),
+            "queued": queued,
             "uploaded": 0,
             "failed": 0,
             "source": f"test-set:{test_set}",

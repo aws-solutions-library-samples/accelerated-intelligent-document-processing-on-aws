@@ -327,6 +327,7 @@ stored values.
 | `split_then_classify.section_classification` | *Section classification*; its `method` is *Section classification method*, with `llm` shown as *LLM* |
 | `…granularity` | *Granularity*: `page` is *Page - one call per page, in parallel (default)*, `packet` is *Packet - one call for the whole document* |
 | `…page`, `…packet` | *Page settings*, *Packet settings* |
+| `…packet.schema_enforcement` | *Schema enforcement*: `none` is *None - prompt only (default)*, `tool` is *Forced tool*, `native` is *Structured outputs (Claude only)* |
 | `…llm` | *Inference settings* |
 | `…llm.model` | *Model ID* |
 | `…modality.text`, `…modality.images` | *Send page text*, *Send page images*: empty is *Infer from the task prompt (default)*, `true` is *Yes*, `false` is *No* |
@@ -1031,6 +1032,78 @@ appears in the logs routinely, lower `window_pages` or set `image.target_width` 
 The number of calls over N pages is 1 when `window_pages` is 0 or N fits in one
 window, and otherwise `ceil((N - window_pages) / (window_pages - overlap_pages))
 + 1`.
+
+##### Schema enforcement for packet calls
+
+A packet call asks for a `segments` JSON object in its prompt and parses the
+reply. A reply that does not parse costs one re-prompt, and a second unreadable
+reply fails the window, which on an unwindowed packet is the whole document.
+`packet.schema_enforcement` puts the shape of that reply on the request instead.
+It is set per call, on `classification.combined.packet` and on
+`classification.split_then_classify.splitting.llm.packet`, and it is shown as
+**Schema enforcement** in the call's **Packet settings** on the Configuration
+page.
+
+| Value | What the request carries | Models |
+|---|---|---|
+| `none` (default) | Nothing beyond the prompt; the request is the same as before the setting existed | All |
+| `tool` | The segments schema as a Converse tool the model is forced to call | Models that accept a forced `toolChoice`; not Claude Opus 5.5 or 5.6, Claude Sonnet 5.5 or 5.6, a LambdaHook or a GPT-5.x model |
+| `native` | The segments schema as a Bedrock structured-outputs JSON Schema, so the reply always matches it | Claude models whose model card lists structured outputs; not Nova, Grok, Astra, a LambdaHook or a GPT-5.x model |
+
+The schema is built from your configuration. For the combined call it lists
+your classes as the allowed values of `type`, each segment's
+`ordinal_start_page` and `ordinal_end_page` as integers, a `reason`, and the
+confidence the call's `confidence.mode` asks for: `candidates` (drawn from the
+same class list) in `topk` mode and `confidence` in `verbalized` mode. All of
+them are required. For the splitting call it lists the two page numbers and a
+`boundary_reason` only, because that call never reports a class. The prompt is
+not changed.
+
+The reply still goes through every check a prose reply gets. A segment outside
+the pages shown is dropped, a page the reply leaves out joins its neighbour and
+is reported, and class validation still runs. A schema guarantees the reply's
+shape, not that its ranges cover the packet.
+
+When the chosen value cannot apply, the call runs as it would under `none` and
+the classification log says why. That happens when the model or route cannot
+take the request (the table above), and when Bedrock rejects the schema with a
+`ValidationException`. In that case the request is sent again once without the
+schema, and the rejection is remembered for that model until the function's
+container is recycled. A content-filter block, an input that is too long and an
+image rejection are not retried this way, because the request would be refused
+the same way without the schema. A model that accepts the forced tool and
+answers in prose anyway, and a structured reply that stopped at `max_tokens`,
+are parsed as text, as under `none`.
+
+**Measured effect.** Measured on 2026-12-23 with the `lending-package-sample`
+classes, combined packet classification, text and images, Claude Haiku 4.5 and
+Textract page text, on two sample packets: `lending_package.pdf` (6 pages, 6
+documents; 5 runs per value) and `lending_package-long.pdf` (27 pages in two
+windows; 3 runs per value).
+
+| | `none` | `tool` | `native` |
+|---|---|---|---|
+| Replies that needed a re-prompt, and windows that failed | 0 | 0 | 0 |
+| Pages left in no section | 0 | 0 | 0 |
+| 6-page packet: sections exactly right | 5 of 5 | 5 of 5 | 5 of 5 |
+| 27-page packet: sections found (every run identical) | 12 | 12 | 14 |
+| Input tokens, change from `none` (6-page / 27-page) | - | +7.6% / +3.0% | +4.8% / +1.9% |
+| Output tokens, change from `none` (6-page / 27-page) | - | -0.8% / +4.9% | -15.7% / -8.3% |
+| Median seconds per packet (6-page / 27-page) | 9.7 / 21.4 | 9.8 / 23.0 | 9.2 / 21.3 |
+
+No reply failed to parse under any value, so these packets cannot show the
+failure the setting exists to remove; they show what it costs when nothing
+fails. The 27-page packet holds three pairs of identical single-page documents
+(two payslips, two checks, two insurance applications). Under `none` and `tool`
+every pair was returned as one two-page section; under `native` the payslips and
+the checks were split and the insurance applications were not. That is one
+packet at temperature 0, so it is a single observation repeated, not evidence
+that `native` finds boundaries better.
+
+Keep `none` unless your own packets show malformed replies: check the
+classification log for "could not be parsed as JSON" and "held no usable
+segment" re-prompts, which are the failures this setting removes. Then compare
+the modes on a sample of those packets before you change it.
 
 ##### Limitations of packet-level classification
 

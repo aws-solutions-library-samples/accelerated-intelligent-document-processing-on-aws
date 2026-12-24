@@ -378,9 +378,17 @@ def _unselected_method_block(classification: Dict[str, Any], path: str) -> bool:
 #:   classifies pages in scan order, which is what ``scan`` names.
 #: * ``prompt_attributes: []`` (#1851): a release that predates the key sends no
 #:   document attributes to the model, which is what an empty list asks for.
+#: * ``schema_enforcement: none`` on the combined call's and the splitting call's
+#:   packet block (#2041): a release that predates the key sends the packet call
+#:   no tool and no output schema, which is what ``none`` names.
 _INERT_AT_PRIOR_BEHAVIOUR: Tuple[Tuple[Tuple[str, ...], Any], ...] = (
     (("document_shape", "pageOrder"), "scan"),
     (("prompt_attributes",), []),
+    (("combined", "packet", "schema_enforcement"), "none"),
+    (
+        ("split_then_classify", "splitting", "llm", "packet", "schema_enforcement"),
+        "none",
+    ),
 )
 
 

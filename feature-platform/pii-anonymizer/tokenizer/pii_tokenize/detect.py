@@ -131,6 +131,59 @@ def _chunks(text: str, limit: int) -> Iterable[tuple[int, str]]:
         yield start, "".join(current)
 
 
+#: A US ZIP, the one letterless value an address part can be: five digits, then
+#: optionally the four of a ZIP+4 after a hyphen or a space, of which OCR may have
+#: lost some ("19628-813"). Matching that loosely keeps a misread ZIP tokenized.
+_US_ZIP = regex.compile(r"\d{5}(?:[- ]?\d{1,4})?")
+_WORD_CHAR = regex.compile(r"[\p{L}\p{N}]")
+
+
+def _cuts_a_word(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` is a piece of a longer word or number.
+
+    True when a letter or digit touches either end, or when a decimal point or a
+    thousands separator joins it to a digit beyond ("67588" of "67588.01", "93" of
+    "9061.93").
+    """
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    if _WORD_CHAR.match(before) or _WORD_CHAR.match(after):
+        return True
+    if before in (".", ",") and start >= 2 and text[start - 2].isdigit():
+        return True
+    return after in (".", ",") and end + 1 < len(text) and text[end + 1].isdigit()
+
+
+def is_implausible_address(text: str, start: int, end: int) -> bool:
+    """Whether a Comprehend ``ADDRESS`` at ``text[start:end]`` cannot be an address.
+
+    Comprehend reads a form's text one line at a time, out of its layout, and on a
+    W-2 it reports box numbers ("12", "14"), box 12 amounts ("8500"), state ID
+    numbers ("786-41-049") and the cents or dollars of an amount ("93" of
+    "9061.93") as addresses. Tokenized, they replace the values the model has to
+    extract, and their tokens sit beside real ones, so a field can be filled with
+    the wrong token (an employee name restored as "210").
+
+    Only a value with no letter at all is judged here, and it is kept when it is a
+    whole US ZIP or ZIP+4 (also one OCR misread by a digit or more of the +4), the
+    one part of an address written with digits alone.
+    A street, a city, a state code, a Canadian postal code, or any value with a
+    letter in it is always kept, so a real address is tokenized as before; a
+    number that is only part of a longer number is never a ZIP.
+    """
+    value = text[start:end]
+    if regex.search(r"\p{L}", value):
+        return False
+    # Judge the value without the whitespace Comprehend may include around it, so
+    # the word-cut test reads the characters beside the number itself.
+    body = value.strip()
+    body_start = start + len(value) - len(value.lstrip())
+    body_end = body_start + len(body)
+    if _US_ZIP.fullmatch(body) and not _cuts_a_word(text, body_start, body_end):
+        return False
+    return True
+
+
 def detect_comprehend(
     text: str,
     detect_pii_entities: Callable[..., Any],
@@ -141,6 +194,9 @@ def detect_comprehend(
     chunk_bytes: int = COMPREHEND_CHUNK_BYTES,
 ) -> List[Span]:
     """Spans Comprehend reports, filtered to ``entity_types`` (default: all but dates).
+
+    An ``ADDRESS`` that cannot be one (``is_implausible_address``: no letter, and
+    not a whole US ZIP or ZIP+4) is dropped rather than tokenized.
 
     ``detect_pii_entities`` is ``comprehend_client.detect_pii_entities``, passed in
     so the caller owns the client and the tests need no AWS.
@@ -164,11 +220,61 @@ def detect_comprehend(
             begin, end = entity.get("BeginOffset"), entity.get("EndOffset")
             if not isinstance(begin, int) or not isinstance(end, int):
                 continue
+            if entity_type == "ADDRESS" and is_implausible_address(chunk, begin, end):
+                continue
             # Comprehend offsets are in characters of the request text.
             spans.append(
                 Span(base + begin, base + end, entity_type, {"comprehend"}, score)
             )
     return spans
+
+
+#: A part that is a city, a two-letter state code in capitals and, optionally, a
+#: ZIP: "West Raymond NV 44735-6958", "West Erinfort WY". The city starts with a
+#: letter, so a street ("2936 Howard Radial NV") is never read as one.
+_CITY_STATE = regex.compile(
+    r"^(?P<city>\p{L}[\p{L} .'-]*?)\s+(?P<state>[A-Z]{2})\.?"
+    r"(?:,?\s+(?P<zip>\d{5}(?:-\d{4})?))?$"
+)
+
+
+#: The codes a state in a "<city> <ST>" part can be: the US states, DC, the US
+#: territories and military mail codes, and the Canadian provinces and territories.
+_STATE_CODES = frozenset(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT "
+    "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC "
+    "AS GU MP PR VI UM AA AE AP "
+    "AB BC MB NB NL NS NT NU ON PE QC SK YT".split()
+)
+#: Words that end a street name, so a "<words> <XX>" part ending in one is a street
+#: with a direction ("Main Street NE"), not a city and state.
+_STREET_TYPES = frozenset(
+    "street st road rd avenue ave av drive dr lane ln way court ct place pl "
+    "boulevard blvd terrace ter circle cir parkway pkwy highway hwy trail trl "
+    "square sq crescent cres close row walk alley aly loop pike".split()
+)
+
+
+def _city_state_zip(start: int, body: str) -> tuple:
+    """``(typed, has_zip)`` for a part that is a city, state and optional ZIP.
+
+    ``typed`` is ``(start, end, type)`` for the city, the state and any ZIP, and is
+    empty when the part is not one: the state is not a state code, or the words
+    before it end in a street type.
+    """
+    match = _CITY_STATE.match(body)
+    if not match or match.group("state") not in _STATE_CODES:
+        return [], False
+    last_word = match.group("city").split()[-1].rstrip(".").lower()
+    if last_word in _STREET_TYPES:
+        return [], False
+    typed = [
+        (start + match.start("city"), start + match.end("city"), "CITY"),
+        (start + match.start("state"), start + match.end("state"), "STATE"),
+    ]
+    if match.group("zip"):
+        typed.append((start + match.start("zip"), start + match.end("zip"), "ZIP"))
+    return typed, bool(match.group("zip"))
 
 
 #: An address that already ends in a ZIP or postal code is complete.
@@ -274,7 +380,11 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
     and line breaks; the first part is the street (``ADDRESS``), the part before the
     last is the city (``CITY``), and a last part of the form ``<state> <ZIP>`` becomes
     ``STATE`` and ``ZIP``. Any further middle parts (a unit, a district) stay
-    ``ADDRESS``. A part that is only separators is dropped, so every character the
+    ``ADDRESS``. A part of the form ``<city> <ST> <ZIP>``, or ``<city> <ST>`` before a
+    ZIP of its own, is the city, state and ZIP itself, even with no street before it
+    (a form puts the city line apart from the street, and Comprehend then reports
+    it alone): typed so, the model reads a city-state-ZIP line as one rather than
+    as a second street. A part that is only separators is dropped, so every character the
     span covered either stays inside a component or is punctuation.
     """
     out: List[Span] = []
@@ -290,6 +400,17 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if regex.search(r"[\p{L}\p{N}]", body):
                 start = span.start + match.start() + lead
                 parts.append((start, start + len(body), body))
+        if len(parts) == 1:
+            # One part of its own can still be a city, state and ZIP.
+            typed, has_zip = _city_state_zip(parts[0][0], parts[0][2])
+            if not has_zip:
+                out.append(span)
+                continue
+            out.extend(
+                Span(s, e, t, set(span.sources) | {"address_split"}, span.score)
+                for s, e, t in typed
+            )
+            continue
         if len(parts) < 2:
             out.append(span)
             continue
@@ -297,7 +418,15 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
         last_start, last_end, last_body = parts[-1]
         tail = _STATE_ZIP.match(last_body)
         middle = parts[1:-1]
-        if tail:
+        city_state_zip, last_has_zip = _city_state_zip(last_start, last_body)
+        if last_has_zip:
+            # "<city> <ST> <ZIP>": the city is in this part, so every part between
+            # it and the street is a unit or a district.
+            typed.extend(city_state_zip)
+            for start, end, _body in middle:
+                typed.append((start, end, "ADDRESS"))
+            middle = []
+        elif tail:
             typed.append(
                 (
                     last_start + tail.start("state"),
@@ -315,6 +444,17 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if middle and _STATE_ONLY.match(middle[-1][2]):
                 state_start, state_end, _state = middle.pop()
                 typed.append((state_start, state_end, "STATE"))
+            elif middle and _city_state_zip(middle[-1][0], middle[-1][2])[0]:
+                # "<city> <ST>" before the ZIP: its own CITY and STATE.
+                city_start, _end, city_body = middle.pop()
+                typed.extend(_city_state_zip(city_start, city_body)[0])
+                for start, end, _body in middle:
+                    typed.append((start, end, "ADDRESS"))
+                middle = []
+            elif not middle and _city_state_zip(parts[0][0], parts[0][2])[0]:
+                # Only "<city> <ST>" and a ZIP: no street.
+                typed.extend(_city_state_zip(parts[0][0], parts[0][2])[0])
+                parts = []
         elif _STATE_ONLY.match(last_body):
             # The address ends in a state code with no ZIP after it.
             typed.append((last_start, last_end, "STATE"))
@@ -324,7 +464,8 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             typed.append(
                 (start, end, "CITY" if index == len(middle) - 1 else "ADDRESS")
             )
-        typed.append((parts[0][0], parts[0][1], "ADDRESS"))
+        if parts:
+            typed.append((parts[0][0], parts[0][1], "ADDRESS"))
         for start, end, entity_type in sorted(typed):
             out.append(
                 Span(

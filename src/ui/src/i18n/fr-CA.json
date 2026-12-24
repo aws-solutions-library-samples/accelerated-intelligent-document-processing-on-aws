@@ -16311,6 +16311,18 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "Description pour le modèle de décision (facultative)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"

@@ -1350,6 +1350,14 @@ Resources:
                         maximum: 50
                         default: 2
                         order: 1
+                      schema_enforcement:
+                        type: string
+                        title: Schema enforcement
+                        description: "How the shape of each packet reply is enforced. None (`none`, default) describes the `segments` JSON in the prompt and parses the reply, as before. Forced tool (`tool`) sends the segments schema as a tool the model must call. Structured outputs (`native`) sends it as a Bedrock structured-outputs JSON Schema, so the reply always matches it (Claude models only). The schema lists the classes, each segment's first and last page, and the confidence the call asks for, all required. Where the chosen mode cannot apply - a custom Lambda hook, a model that rejects a forced tool or lacks structured outputs, or Bedrock rejecting the schema - the call runs as with None. Pages the reply leaves out are still placed. Measure on your own packets before turning it on. [Schema enforcement](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)"
+                        enum: ["none", "tool", "native"]
+                        enumLabels: { "none": "None - prompt only (default)", "tool": "Forced tool", "native": "Structured outputs (Claude only)" }
+                        default: "none"
+                        order: 1.5
                       system_prompt:
                         type: string
                         title: System prompt (packet)
@@ -1742,6 +1750,14 @@ Resources:
                                 maximum: 50
                                 default: 2
                                 order: 1
+                              schema_enforcement:
+                                type: string
+                                title: Schema enforcement
+                                description: "How the shape of each packet reply is enforced. None (`none`, default) describes the `segments` JSON in the prompt and parses the reply, as before. Forced tool (`tool`) sends the segments schema as a tool the model must call. Structured outputs (`native`) sends it as a Bedrock structured-outputs JSON Schema, so the reply always matches it (Claude models only). The schema lists each segment's first and last page only, with no class. Where the chosen mode cannot apply - a custom Lambda hook, a model that rejects a forced tool or lacks structured outputs, or Bedrock rejecting the schema - the call runs as with None. Pages the reply leaves out are still placed. Measure on your own packets before turning it on. [Schema enforcement](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)"
+                                enum: ["none", "tool", "native"]
+                                enumLabels: { "none": "None - prompt only (default)", "tool": "Forced tool", "native": "Structured outputs (Claude only)" }
+                                default: "none"
+                                order: 1.5
                               system_prompt:
                                 type: string
                                 title: System prompt (packet)

@@ -50,6 +50,9 @@ classification:
       window_pages: '20'
       # Pages repeated between adjacent windows; must be smaller than window_pages.
       overlap_pages: '2'
+      # How the reply's segments shape is enforced: none (prompt only), tool (forced
+      # tool) or native (Bedrock structured outputs, Claude only). See #2041.
+      schema_enforcement: none
     llm:
       model: us.amazon.nova-2-lite-v1:0
       # ARN of a custom inference Lambda, used only when model is 'LambdaHook'.
@@ -103,6 +106,9 @@ classification:
           window_pages: '20'
           # Pages repeated between adjacent windows; must be smaller than window_pages.
           overlap_pages: '2'
+          # How the reply's segments shape is enforced: none (prompt only), tool (forced
+          # tool) or native (Bedrock structured outputs, Claude only). See #2041.
+          schema_enforcement: none
           system_prompt: {_file: prompts/classification/split_then_classify.splitting.llm.packet.system_prompt.txt}
           task_prompt: {_file: prompts/classification/split_then_classify.splitting.llm.packet.task_prompt.txt}
         # none sends no class vocabulary; class_names sends the names only.
