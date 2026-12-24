@@ -856,7 +856,9 @@ class StackOperation:
         """Destroy a Terraform deployment, keeping what CloudFormation retains.
 
         In ``terraform_dir`` (default ``./idp-terraform/<stack_name>``): runs
-        ``init``; empties the deployment's S3 buckets that will be destroyed,
+        ``init``; disables the knowledge base's ingestion schedules and stops its
+        running ingestion jobs (``kb_ingestion.quiesce``, which never raises);
+        empties the deployment's S3 buckets that will be destroyed,
         with the helper the CloudFormation delete uses, except those with
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
         empties only after the custom resources that read them; removes every address in
@@ -940,9 +942,25 @@ class StackOperation:
                 # same, and then the bucket it meant is emptied and destroyed below.
                 logger.warning("Retained address not in state, skipped: %s", addr)
 
+        # Bedrock cannot delete a knowledge base data source while an ingestion
+        # job runs, and the module's schedule starts one every 30 minutes, so the
+        # schedules are disabled and running jobs stopped first. Never raises.
+        import boto3
+
+        from idp_sdk._core import kb_ingestion
+
+        region = self._client._region
+        try:
+            scheduler = boto3.client("scheduler", region_name=region)
+            agent = boto3.client("bedrock-agent", region_name=region)
+            targets = kb_ingestion.state_targets(tf._state_resources(state))
+        except Exception as e:  # noqa: BLE001 - an old botocore; the delete goes ahead
+            logger.warning("Knowledge base ingestion not quiesced: %s", e)
+        else:
+            kb_ingestion.quiesce(scheduler, agent, targets, what="terraform destroy")
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:
-            StackDeployer(region=self._client._region)._empty_buckets(buckets)
+            StackDeployer(region=region)._empty_buckets(buckets)
         retained = tf.retained_report(state, remove)
         runner.state_rm(remove)
         runner.destroy()
