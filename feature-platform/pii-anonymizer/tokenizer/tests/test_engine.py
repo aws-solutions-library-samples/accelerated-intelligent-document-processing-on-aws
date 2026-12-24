@@ -319,6 +319,18 @@ def test_a_comprehend_address_that_reads_as_a_name_is_typed_name(text, value, ex
     ]
 
 
+def test_an_address_stays_an_address_when_name_is_not_a_selected_type():
+    text = "e Employee's first name\n210\nApril Hensley\n13 Statutory"
+    detector, _ = _comprehend(
+        [("April Hensley", "ADDRESS")], entity_types=["ADDRESS", "SSN"]
+    )
+    assert [s.entity_type for s in detector(text)] == ["ADDRESS"]
+    detector, _ = _comprehend(
+        [("April Hensley", "ADDRESS")], entity_types=["ADDRESS", "NAME"]
+    )
+    assert [s.entity_type for s in detector(text)] == ["NAME"]
+
+
 def test_an_address_retyped_as_a_name_stays_tokenized():
     raw_lines = ["c Employer's name", "Richardson-Brown PLC", "3"]
     page = make_page(raw_lines)

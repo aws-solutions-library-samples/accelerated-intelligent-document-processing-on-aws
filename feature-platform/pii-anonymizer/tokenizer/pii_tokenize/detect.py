@@ -415,7 +415,11 @@ def detect_comprehend(
             if entity_type == "ADDRESS":
                 if is_implausible_address(chunk, begin, end):
                     continue
-                if is_name_like_address(chunk, begin, end):
+                # Only when NAME is a selected type: otherwise it stays ADDRESS,
+                # which still tokenizes it.
+                if (allowed is None or "NAME" in allowed) and is_name_like_address(
+                    chunk, begin, end
+                ):
                     entity_type = "NAME"
             if entity_type == "PHONE" and is_implausible_phone(chunk, begin, end):
                 continue
