@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useEffect } from 'react';
+import { useIntl } from 'react-intl';
 import {
   Container,
   Header,
@@ -35,6 +36,7 @@ import {
 } from '../../graphql/awsjson-parsers';
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
+import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
 
 const client = generateClient();
 
@@ -75,6 +77,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
   const { groups } = useUserRole();
   const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   const { formatFixed, formatNumber, formatPercent, formatUsDollars } = useFormatters();
+  const intl = useIntl();
+  const fixed3 = (value: number): string => formatFixed(value, 3);
   const [comparisonData, setComparisonData] = useState<ComparisonData | null>(null);
   const [comparing, setComparing] = useState(false);
   const [currentAttempt, setCurrentAttempt] = useState(1);
@@ -623,7 +627,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
         const accuracyBreakdown = (testRun.accuracyBreakdown || {}) as Record<string, number>;
         const value = accuracyBreakdown[metricKey as string];
-        const displayValue = value !== null && value !== undefined ? Number(value).toFixed(3) : '0.000';
+        // Empty, not 0.000, for a metric the run did not score (see metricValue.ts).
+        const displayValue = value !== null && value !== undefined ? Number(value).toFixed(3) : '';
         row.push(displayValue);
       });
       accuracyRows.push(row);
@@ -1511,8 +1516,12 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           {/* Average Accuracy and Split Metrics Comparison */}
           <Container header={<Header variant="h3">Average Accuracy and Split Metrics Comparison</Header>}>
             {(() => {
-              const hasAccuracyData = Object.values(completeTestRuns).some((testRun) => testRun.accuracyBreakdown);
-              const hasSplitData = Object.values(completeTestRuns).some((testRun) => testRun.splitClassificationMetrics);
+              const hasAccuracyData = Object.values(completeTestRuns).some((testRun) =>
+                withMeasuredValues(testRun.accuracyBreakdown as Record<string, unknown> | null | undefined),
+              );
+              const hasSplitData = Object.values(completeTestRuns).some((testRun) =>
+                withMeasuredValues(testRun.splitClassificationMetrics as Record<string, unknown> | null | undefined, isSplitRateKey),
+              );
 
               if (!hasAccuracyData && !hasSplitData) {
                 return <Box>No accuracy or split metrics data available</Box>;
@@ -1549,7 +1558,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                       const splitMetrics = testRun.splitClassificationMetrics || {};
                       const value = (splitMetrics as Record<string, unknown>).page_level_accuracy;
-                      const displayValue = typeof value === 'number' ? formatFixed(value, 3) : value?.toString() || '0';
+                      const displayValue = metricText(value, fixed3, intl);
                       return [testRunId, displayValue];
                     }),
                   ),
@@ -1566,7 +1575,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                       const splitMetrics = testRun.splitClassificationMetrics || {};
                       const value = (splitMetrics as Record<string, unknown>).split_accuracy_with_order;
-                      const displayValue = typeof value === 'number' ? formatFixed(value, 3) : value?.toString() || '0';
+                      const displayValue = metricText(value, fixed3, intl);
                       return [testRunId, displayValue];
                     }),
                   ),
@@ -1653,7 +1662,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                       Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                                         const accuracyBreakdown = (testRun.accuracyBreakdown || {}) as Record<string, number>;
                                         const value = accuracyBreakdown[metricKey as string];
-                                        const displayValue = formatFixed(value !== null && value !== undefined ? Number(value) : 0, 3);
+                                        const displayValue = metricText(value, fixed3, intl);
                                         return [testRunId, displayValue];
                                       }),
                                     ),
@@ -1693,12 +1702,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                       Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                                         const splitMetrics = testRun.splitClassificationMetrics || {};
                                         const value = (splitMetrics as Record<string, unknown>)[metricKey as string];
-                                        const displayValue =
-                                          typeof value === 'number' && String(metricKey).includes('accuracy')
-                                            ? formatFixed(value, 3)
-                                            : value !== null && value !== undefined
-                                              ? value.toString()
-                                              : '0';
+                                        const displayValue = isSplitRateKey(String(metricKey))
+                                          ? metricText(value, fixed3, intl)
+                                          : value !== null && value !== undefined
+                                            ? String(value)
+                                            : '0';
                                         return [testRunId, displayValue];
                                       }),
                                     ),
