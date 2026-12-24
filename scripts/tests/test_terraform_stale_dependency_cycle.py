@@ -132,6 +132,74 @@ def test_the_rewrite_removes_the_upgrade_cycle(spec, tmp_path):
     assert converged.returncode == 0, converged.stdout
 
 
+# --- The second rewrite: records between resources the module still declares ----
+#
+# A state written by 0.6.15 or 0.6.16 cycles even after the first rewrite (#2860):
+# its records tie two resources the new module still declares in the opposite
+# order to the one the module now gives them, and both are replaced
+# create-before-destroy, so the two deposed objects' destroys wait on each other.
+# The first rewrite removes nothing (both are declared); the second clears the
+# declared resource's record.
+
+V1_REVERSED = """\
+resource "terraform_data" "b" {
+  input = "b1"
+}
+resource "terraform_data" "a" {
+  input      = "a1"
+  depends_on = [terraform_data.b]
+}
+"""
+
+V2_REVERSED = """\
+resource "terraform_data" "a" {
+  input            = "a2"
+  triggers_replace = "v2"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+resource "terraform_data" "b" {
+  input            = terraform_data.a.id
+  triggers_replace = "v2"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+"""
+
+
+@pytest.mark.parametrize("spec", pinned_binaries())
+def test_the_second_rewrite_removes_a_cycle_between_declared_resources(spec, tmp_path):
+    exe = _binary(spec)
+    work = tmp_path / "deployment"
+    work.mkdir()
+    (work / "main.tf").write_text(V1_REVERSED)
+    assert _run(exe, work, "init", "-input=false").returncode == 0
+    applied = _run(exe, work, "apply", "-auto-approve", "-input=false")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+
+    (work / "main.tf").write_text(V2_REVERSED)
+    before = _run(exe, work, "plan", "-input=false")
+    assert before.returncode != 0
+    assert "Error: Cycle" in before.stdout + before.stderr
+
+    runner = tf.TerraformRunner(str(exe), work)
+    # Both resources are declared, so the first rewrite has nothing to remove.
+    assert tf.rewrite_boundary_dependencies(runner, work) == 0
+    still = _run(exe, work, "plan", "-input=false")
+    assert "Error: Cycle" in still.stdout + still.stderr
+    # a loses its record of b.
+    assert tf.rewrite_boundary_dependencies(runner, work, clear_declared=True) == 1
+
+    after = _run(exe, work, "plan", "-input=false", "-detailed-exitcode")
+    assert after.returncode == 2, after.stdout + after.stderr
+    applied = _run(exe, work, "apply", "-auto-approve", "-input=false")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    converged = _run(exe, work, "plan", "-input=false", "-detailed-exitcode")
+    assert converged.returncode == 0, converged.stdout
+
+
 # --- A root configuration of your own: modules `terraform init` installed -------
 #
 # `idp-cli terraform rewrite-dependencies` reads what a root configuration of the

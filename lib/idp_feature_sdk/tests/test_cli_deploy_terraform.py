@@ -238,6 +238,37 @@ def test_destroy_uninstalls_without_reading_the_host(
 
 
 @mock_aws
+def test_runner_state_reaches_the_sdk_with_the_host(
+    aws_env, recorder, no_cloudformation, tmp_path
+):
+    """#2888: --terraform-state runner, for an uninstall too, which needs the
+    host to find the runner's state."""
+    result = _deploy(
+        "--template-url",
+        TEMPLATE_URL,
+        "--destroy",
+        "--terraform-dir",
+        str(tmp_path),
+        "--terraform-state",
+        "runner",
+    )
+    assert result.exit_code == 0, result.output
+    [(kind, call)] = recorder.calls
+    assert call["terraform_state"] == "runner" and call["host"] == HOST
+    _contract()
+    result = _deploy(
+        "--template-url",
+        TEMPLATE_URL,
+        "--terraform-dir",
+        str(tmp_path / "i"),
+        "--terraform-state",
+        "runner",
+    )
+    assert result.exit_code == 0, result.output
+    assert recorder.calls[-1][1]["terraform_state"] == "runner"
+
+
+@mock_aws
 def test_destroy_needs_only_the_directory(
     aws_env, recorder, no_cloudformation, tmp_path
 ):
