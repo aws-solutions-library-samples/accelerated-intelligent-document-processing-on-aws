@@ -98,7 +98,9 @@ def test_identical_rows_are_counted_without_comparing_every_pair():
         _, metering, _ = runtime._merge_shard_results(_shards(first, second), _Doc)
     (found,) = metering["_shard_suspected_duplicate_rows"]
     assert found["pairs"] == 300 * 300  # every cross-shard pair, none within a shard
-    assert found["rows"] == list(range(600))
+    # The listed rows are bounded, because the record is persisted; the count is not.
+    assert found["rows"] == list(range(runtime.DUPLICATE_CHECK_MAX_REPORTED_ROWS))
+    assert found["rows_total"] == 600
     assert len(found["examples"]) == 10
     assert counter.calls == 0
 
@@ -106,7 +108,7 @@ def test_identical_rows_are_counted_without_comparing_every_pair():
 def test_the_check_stops_at_the_invocation_deadline_and_says_so():
     first = _distinct(200, 0)
     second = _distinct(200, 10_000)
-    # Less time left than the check's reserve: it stops before its first row.
+    # Less time left than the check's reserve: it stops at its first clock read.
     deadline = time.time() + runtime.DUPLICATE_CHECK_RESERVE_SECONDS - 5
     with patch(
         "idp_common.lambda_deadline.get_lambda_deadline_epoch",
@@ -116,9 +118,23 @@ def test_the_check_stops_at_the_invocation_deadline_and_says_so():
     assert len(merged["rows"]) == 400
     (found,) = metering["_shard_suspected_duplicate_rows"]
     assert found["stopped_at_deadline"] is True
-    assert found["rows_checked"] == 0
+    assert found["rows_checked"] == runtime._DUPLICATE_CHECK_CLOCK_EVERY
     assert found["rows_to_check"] == 400
     assert found["pairs"] == 0
+
+    # A list shorter than one clock interval is checked in full and not reported
+    # as incomplete, however little time is left.
+    short = [{"ref": "R-1", "currency": "USD", "amount": 1.0}]
+    with patch(
+        "idp_common.lambda_deadline.get_lambda_deadline_epoch",
+        return_value=deadline,
+    ):
+        _, metering, _ = runtime._merge_shard_results(
+            _shards(short, [{"ref": "R-1", "currency": "USD"}]), _Doc
+        )
+    (found,) = metering["_shard_suspected_duplicate_rows"]
+    assert "stopped_at_deadline" not in found
+    assert found["pairs"] == 1
 
     # With time left, the same check runs to the end.
     first = [{"ref": "R-1", "currency": "USD", "amount": 1.0}]

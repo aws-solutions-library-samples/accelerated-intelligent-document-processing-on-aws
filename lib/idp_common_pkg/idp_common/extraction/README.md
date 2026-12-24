@@ -2309,12 +2309,16 @@ Key behaviors:
   grouped by signature and counted per group; any other row is compared only with
   the rows from other shards that hold one of its normalised values, skipping a
   value more than `DUPLICATE_CHECK_BLOCK_LIMIT` (50) rows hold, so the cost is
-  about linear in the row count (#3034). It reads the clock every 64 rows and stops
+  about linear in the row count (#3034). It reads the clock after every 64 rows (so a
+  shorter list is always checked in full) and stops
   `DUPLICATE_CHECK_RESERVE_SECONDS` (240: the correction pass's start floor plus its
   reserve, so the pass still has room) before the invocation's deadline
   (`lambda_deadline.get_lambda_deadline_epoch`; no deadline outside Lambda), and a
   stopped list's entry carries `stopped_at_deadline`, `rows_checked` and
-  `rows_to_check`. Findings ride as `_shard_suspected_duplicate_rows` into
+  `rows_to_check`. `rows` lists at most `DUPLICATE_CHECK_MAX_REPORTED_ROWS` (200)
+  indices, because the record is persisted in the section and an issue's details,
+  with `rows_total` giving the full number; `pairs` is always the full count.
+  Findings ride as `_shard_suspected_duplicate_rows` into
   `metadata.shard_suspected_duplicate_rows`, and become an
   `extraction_suspected_duplicate_rows` warning for the lists with pairs and an
   `extraction_duplicate_check_incomplete` info issue for the lists it stopped on. `IDPConfig.validate_row_keys`

@@ -417,8 +417,16 @@ DUPLICATE_CHECK_RESERVE_SECONDS = max(
     120.0, _correction_pass.MIN_SECONDS + _correction_pass.RESERVE_SECONDS
 )
 
-#: How many rows the duplicate check compares between two reads of the clock.
+#: How many rows the duplicate check compares between two reads of the clock. The
+#: first read is after this many rows, so a short list is always checked in full
+#: (its cost is negligible) and is never reported as incomplete.
 _DUPLICATE_CHECK_CLOCK_EVERY = 64
+
+#: The most row indices one list's duplicate record lists (#3034). The record is
+#: persisted in the section's metadata and in a processing issue's details, whose
+#: size is bounded; ``pairs`` keeps the full count and ``rows_total`` the number
+#: of rows involved.
+DUPLICATE_CHECK_MAX_REPORTED_ROWS = 200
 
 
 def row_keys_from_schema(schema: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
@@ -696,6 +704,7 @@ def _suspected_duplicates(
     for position, i in enumerate(eligible):
         if (
             deadline_epoch is not None
+            and position
             and position % _DUPLICATE_CHECK_CLOCK_EVERY == 0
             and time.time() >= deadline_epoch
         ):
@@ -724,9 +733,11 @@ def _suspected_duplicates(
     found: dict[str, Any] = {
         "field": field,
         "pairs": pair_count,
-        "rows": sorted(paired_rows),
+        "rows": sorted(paired_rows)[:DUPLICATE_CHECK_MAX_REPORTED_ROWS],
         "examples": [list(pair) for pair in sorted(examples)],
     }
+    if len(paired_rows) > DUPLICATE_CHECK_MAX_REPORTED_ROWS:
+        found["rows_total"] = len(paired_rows)
     if stopped:
         found["stopped_at_deadline"] = True
         found["rows_checked"] = rows_checked
