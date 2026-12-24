@@ -444,7 +444,7 @@ A table created by a release that did not write descriptions is backfilled by th
 
 A description is configuration text, and a class created by [Discovery](./discovery.md) has descriptions a model wrote from an uploaded document. Treat them like any other document-derived text when an agent reads the catalog.
 
-To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
+To use these tables from AWS Context, see [AWS Context](./aws-context.md), which states who the connection is for (principals entitled to the whole reporting database: it has no per-user scoping), and the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
 
