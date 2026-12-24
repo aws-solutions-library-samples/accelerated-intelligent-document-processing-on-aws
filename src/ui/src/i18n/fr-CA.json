@@ -3239,6 +3239,10 @@
     "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
   },
+  "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
+    "message": "Dans le compartiment de découverte, seuls vos propres téléversements peuvent être lus : utilisez un dossier sous {folder}.",
+    "sourceHash": "fecd061b37210fe5"
+  },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",
     "sourceHash": "7eb879e423e0868d"

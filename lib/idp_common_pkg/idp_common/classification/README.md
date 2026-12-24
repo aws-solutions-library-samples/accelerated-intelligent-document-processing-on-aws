@@ -1773,6 +1773,15 @@ The system uses these environment variables for resolving relative paths:
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
 
+Classification examples and the embeddings labeler resolve image paths through the
+same check as extraction (`_get_image_files_from_path` in
+`idp_common.utils.few_shot_example_builder`): with `CONFIGURATION_BUCKET` set, an
+`s3://` path must be in that bucket and a key or folder must be a non-empty
+canonical relative path; inside Lambda with no `CONFIGURATION_BUCKET` every `s3://`
+path is refused; a `ROOT_DIR` path must resolve inside `ROOT_DIR`. A refused path
+becomes a text-only example (the labeler skips it). See
+[Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
+
 ### Benefits
 
 Using few shot examples provides several advantages:

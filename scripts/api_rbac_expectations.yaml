@@ -869,12 +869,20 @@ operations:
     kind: mutation
     scope_checked: true
     scope_enforced_in: handle_upload_discovery_document
+    # Every key it issues sits under the uploader's Cognito sub
+    # (discovery-uploads/<sub>/...), which is what autoDetectSections and
+    # startMultiDocDiscovery check a key they read back against.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "x.pdf", contentType: "application/pdf" }
   autoDetectSections:
     groups: [Admin, Author]
     kind: mutation
     scope_checked: true
+    # Reads only a discovery-bucket key under one of the caller's own upload
+    # areas (discovery-uploads/<sub>/ or multi-doc-discovery/uploads/<sub>/),
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     # EMPTY rather than "__nope__", and the difference decides which control the
     # matrix measures. This op now calls s3_targets.assert_bucket_allowed, which
@@ -893,6 +901,10 @@ operations:
     kind: mutation
     document_scope_checked: true
     scope_checked: true
+    # A Discovery-bucket prefix job reads only a folder under one of the
+    # caller's own upload areas, and a zip job only the caller's own zip key,
+    # for every caller, Admin included.
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { configVersion: "__nope__" }
   uploadMultiDocDiscoveryZip:
