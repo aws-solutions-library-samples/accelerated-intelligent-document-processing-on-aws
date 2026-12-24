@@ -388,14 +388,31 @@ class _MultiPatch:
         return False
 
 
+# How long a test on the moto fixture lets the resolver sample a set before its time
+# budget cuts the sample short: far more than any runner needs, and finite.
+_NO_SAMPLING_BUDGET_SECONDS = 600
+
+
 @pytest.fixture
-def labeling_env():
+def labeling_env(monkeypatch):
     """Real (moto) DynamoDB + S3 for the draft-labeling primitive.
 
     The harvester's whole job is moving JSON between real S3 keys and deciding
     what to overwrite, so mocked S3 clients would assert on call shapes instead
     of the actual outcome. Yields (table, s3_client).
+
+    The sampling time budget is held out of the way. It is checked against the real
+    clock before every baseline read, so on a starved runner the moto reads alone
+    outlasted the real 12s and the estimate sampled one document where the test
+    seeded four (#2976). How much the budget lets through is the deadline tests'
+    subject, and each of those sets the budget or drives the clock itself. Set
+    through the test's own ``monkeypatch``, so a test that sets it again is undone in
+    order and the real value is restored afterwards whichever fixture tears down
+    first.
     """
+    monkeypatch.setattr(
+        test_set_index, "SAMPLING_TIME_BUDGET_SECONDS", _NO_SAMPLING_BUDGET_SECONDS
+    )
     region_env = {
         "AWS_DEFAULT_REGION": "us-east-1",
         "AWS_REGION": "us-east-1",
