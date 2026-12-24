@@ -402,6 +402,23 @@ class TestGetBatchInfo:
         processor.dynamodb.Table.assert_not_called()
         assert "Error retrieving batch metadata" in caplog.text
 
+    def test_unreadable_batch_metadata_is_absent_and_not_a_test_run(
+        self, processor, s3, caplog
+    ):
+        """Metadata that is there but is not JSON is an error logged, not a run."""
+        s3.put_object(
+            Bucket=processor.resources["OutputBucket"],
+            Key="cli-batches/batch-1/metadata.json",
+            Body=b"not json",
+        )
+        processor.dynamodb = Mock()
+
+        with caplog.at_level("ERROR"):
+            assert processor.get_batch_info("batch-1") is None
+
+        processor.dynamodb.Table.assert_not_called()
+        assert "Error retrieving batch metadata" in caplog.text
+
     def test_the_run_record_is_read_consistently(self, processor):
         """The monitor reads the record right after the test runner wrote it."""
         table = Mock()
