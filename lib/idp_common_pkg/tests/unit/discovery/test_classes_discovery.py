@@ -1383,9 +1383,11 @@ class TestRediscoveryPreservesAuthoredSettings:
         IDPConfig(**{"classes": [saved]})  # the save path does this; must not raise
 
     def test_a_discovered_pattern_that_cannot_compile_is_dropped(self, service):
-        """The save refuses a new pattern that does not compile, so one the model
-        wrote is dropped from the class rather than losing the class; a pattern a
-        person already stored on the class is carried across as it was."""
+        """The save refuses a new pattern that does not compile, so one on the
+        class being written is dropped rather than losing the class. That holds
+        for one carried from the stored class too: when the class id is
+        normalized the save sees a new entry, and the pattern was already
+        ignored at run time because it does not compile."""
         stored_bad = "a{99999999999}"
         service.config_manager.get_raw_configuration.return_value = {
             "classes": [
@@ -1418,7 +1420,7 @@ class TestRediscoveryPreservesAuthoredSettings:
         saved = self._saved_class(service, "Invoice")
         assert "x-aws-idp-document-name-regex" not in saved
         assert saved["x-aws-idp-page-types"] == [{"name": "Summary"}]
-        assert saved["x-aws-idp-document-page-content-regex"] == stored_bad
+        assert "x-aws-idp-document-page-content-regex" not in saved
 
     def test_two_stale_spellings_pick_a_deterministic_settings_source(self, service):
         """Both normalize to the same id, so both are removed (pre-existing), but

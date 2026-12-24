@@ -783,13 +783,6 @@ class ClassesDiscovery:
         token: Any,
     ) -> None:
         """One attempt of ``_merge_and_save_class``, saved conditionally on ``token``."""
-        # A document name or page-content pattern the model wrote that the save
-        # would refuse is dropped from the discovered class, so the run keeps
-        # its class rather than failing over one setting. Done before the
-        # existing class's authored settings are carried across, so a pattern a
-        # person stored is left alone.
-        for dropped in drop_invalid_patterns(new_class):
-            logger.warning("Discovered class: dropped %s", dropped)
         # Read existing config for the target version (raw, no Pydantic defaults)
         existing_custom = (
             self.config_manager.get_raw_configuration("Config", version=self.version)
@@ -857,6 +850,18 @@ class ClassesDiscovery:
                 carry_forward_authored_settings(existing_class, new_class, synthesized)
 
             classes_by_id[new_class_id] = new_class
+
+        # A document name or page-content pattern on the class being written
+        # that the save would refuse is dropped from it, so the run keeps its
+        # class rather than failing over one setting. Done after the existing
+        # class's authored settings are carried across, because a class whose id
+        # was normalized this run is a new entry to the save, so a pattern
+        # carried from its old spelling counts as new. A dropped pattern did
+        # not compile, so it was already ignored when documents were processed.
+        for dropped in drop_invalid_patterns(new_class):
+            logger.warning(
+                "Discovered class %r: dropped %s", new_class.get("$id"), dropped
+            )
 
         # Convert back to list
         merged_classes = list(classes_by_id.values())
