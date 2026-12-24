@@ -1304,7 +1304,7 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   for dragging a page, and the error shown when the grouping cannot be saved on the document page
   or on a document's edit page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
-  the sign-in form that the sign-in form's own French dictionary does not cover;
+  the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
 - agent and chat responses, which come from the model. A suggested prompt's label is
   translated; the prompt it sends stays English;
@@ -1322,8 +1322,8 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Settings** tab;
 - extensions that do not translate their own text, and the names extensions are listed under.
   The standard controls inside an extension, such as pagination or a dialog's close button,
-  follow the UI language anyway, so such an extension shows them in French around its English
-  text;
+  follow the UI language anyway, so such an extension shows them in the chosen language around
+  its English text;
 - document data, always: extracted values, document class names, configuration content and file
   names appear as they were written.
 
