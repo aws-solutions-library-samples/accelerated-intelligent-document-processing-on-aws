@@ -382,8 +382,10 @@ The wait is `DEFAULT_ENI_WAIT_SECONDS`: the twenty minutes the Lambda Developer
 Guide gives for deleting a Hyperplane ENI, plus a polling margin. An interface still
 attached at the end that Lambda holds (interface type `lambda`, or an orphaned
 `interface` ENI that no instance holds, which is what Lambda leaves when the
-function's execution role is deleted before the interface, as a Terraform destroy
-does seconds after the function) is not a teardown failure: the run records it under
+role of the function that created the interface is deleted before Lambda deletes it;
+a Terraform destroy waits `ENI_RELEASE_DURATION` before deleting the root functions'
+roles, but an interface a nested module's function created can still be orphaned,
+issue 3044) is not a teardown failure: the run records it under
 `ci-lambda-enis/` in the source bucket (`record_lambda_enis_for_later`), and the next
 run's startup sweep `cleanup_stale_lambda_enis` deletes it by its recorded id once it
 is detached, and then the record. An attached interface Lambda does not hold, or one
