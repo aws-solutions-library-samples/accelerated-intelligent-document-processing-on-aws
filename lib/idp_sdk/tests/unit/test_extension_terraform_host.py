@@ -693,3 +693,83 @@ def test_the_runner_destroy_uses_the_installed_module_and_its_values(
     ]
     tfvars = (tmp_path / "root" / "terraform.tfvars").read_text()
     assert f'feature_bucket  = "{BUCKET}"' in tfvars
+
+
+# ------------------------------------------------ bridge access-log bucket
+_LOGGING_MANIFEST = {
+    **MANIFEST,
+    tf.BRIDGE_ACCESS_LOG_KEY: "cfn_bridge_access_log_bucket",
+}
+
+
+def _logging_module(manifest: dict = _LOGGING_MANIFEST):
+    objects, _ = _published(manifest=manifest)
+    return host.load_verified_module(_location(), _reader(objects))
+
+
+def _files(out) -> Dict[str, str]:
+    return {f["name"]: f["content"] for f in out["files"]}
+
+
+def test_the_hosts_logging_bucket_is_passed_to_a_module_that_reads_one(tmp_path):
+    """A module whose manifest names a bridge access-log variable gets the host's
+    logging bucket in its tfvars and as a module input, in the configuration the
+    web UI shows and in the directory the CLI and the runner write alike."""
+    module = _logging_module()
+    files = _files(
+        host.generate_configuration(
+            module, action="install", host="xc-host", access_log_bucket="host-logs"
+        )
+    )
+    assert re.search(
+        r'^cfn_bridge_access_log_bucket\s*=\s*"host-logs"$',
+        files["terraform.tfvars"],
+        re.M,
+    )
+    assert 'variable "cfn_bridge_access_log_bucket"' in files["main.tf"]
+    assert re.search(
+        r"cfn_bridge_access_log_bucket\s*=\s*var\.cfn_bridge_access_log_bucket",
+        files["main.tf"],
+    )
+    deployment = ext.ExtensionDeployment(
+        directory=tmp_path, region=REGION, stack_name="xc-host-feature-sample-feature"
+    )
+    deployment.write(
+        module.data,
+        module.module_url,
+        {"MainStackName": "xc-host", "FeatureBucket": BUCKET},
+        access_log_bucket="host-logs",
+    )
+    assert (tmp_path / "terraform.tfvars").read_text() == files["terraform.tfvars"]
+    # Not a CloudFormation parameter: the host's parameter record leaves it out,
+    # so an update reads the host again instead of keeping it.
+    assert "host-logs" not in (tmp_path / tf.PARAMETERS_FILE).read_text()
+
+
+@pytest.mark.parametrize("bucket", [None, ""])
+def test_no_logging_bucket_leaves_the_variable_at_its_default(bucket):
+    """A host that publishes no LoggingBucketName (an earlier contract revision)
+    passes nothing, so the module's default (null: no access logging) applies."""
+    files = _files(
+        host.generate_configuration(
+            _logging_module(),
+            action="install",
+            host="xc-host",
+            access_log_bucket=bucket,
+        )
+    )
+    assert "cfn_bridge_access_log_bucket" not in files["terraform.tfvars"]
+    assert "cfn_bridge_access_log_bucket" not in files["main.tf"]
+
+
+def test_a_module_that_reads_no_logging_bucket_is_given_none():
+    """A module published before the variable existed, or one whose template's
+    buckets already log, declares none; passing a bucket must not add a value
+    for a variable the module does not have."""
+    files = _files(
+        host.generate_configuration(
+            _module(), action="install", host="xc-host", access_log_bucket="host-logs"
+        )
+    )
+    assert "host-logs" not in files["terraform.tfvars"]
+    assert "cfn_bridge_access_log_bucket" not in files["main.tf"]

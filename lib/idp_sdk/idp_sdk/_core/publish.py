@@ -4139,16 +4139,11 @@ STDERR:
         elif os.path.exists(main_packaged):
             templates_to_lint.append(("Main template", main_packaged))
 
-        # Nested templates (packaged versions). A headless publish for a GovCloud
-        # Region skips a nested directory named appsync, which no longer exists
-        # (the stack is nested/api-resolvers; see
-        # test_the_headless_nested_skip_names_a_directory_that_no_longer_exists).
-        headless_skip_nested = {"appsync"} if headless_in_gov else set()
+        # Nested templates (packaged versions): every one, in every publish,
+        # headless and GovCloud included. No nested directory is skipped by name.
         nested_dir = "nested"
         if os.path.exists(nested_dir):
             for nested_name in os.listdir(nested_dir):
-                if nested_name in headless_skip_nested:
-                    continue
                 nested_packaged = os.path.join(
                     nested_dir, nested_name, ".aws-sam", "packaged.yaml"
                 )

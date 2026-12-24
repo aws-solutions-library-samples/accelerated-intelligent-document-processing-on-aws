@@ -420,14 +420,19 @@ def root_values(
     parameters: Dict[str, str],
     stack_name: str,
     kept: Optional[Dict[str, Any]] = None,
+    access_log_bucket: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The ``terraform.tfvars`` values of a root configuration: ``parameters``
     (CloudFormation parameter names) mapped onto the module's variables, plus
     ``stack_name``. ``kept`` (CloudFormation name -> variable value, from the
     previous deploy) supplies each parameter of the module that ``parameters``
-    does not. Refuses a module that is not an extension module or that needs a
-    value not given. Shared by :meth:`ExtensionDeployment.write` and the
-    configuration the web UI shows, so the two cannot differ."""
+    does not. ``access_log_bucket`` is the host's logging bucket (the host value
+    ``LoggingBucketName``), set on the module's bridge access-log variable when the
+    module declares one; None, as for a host that does not publish it, leaves the
+    variable at its default and the bridge bucket unlogged. Refuses a module that
+    is not an extension module or that needs a value not given. Shared by
+    :meth:`ExtensionDeployment.write` and the configuration the web UI shows, so
+    the two cannot differ."""
     if manifest.get("usesAwscc"):
         raise ExtensionTerraformError(
             "the module creates resources through the awscc provider, which this "
@@ -449,6 +454,9 @@ def root_values(
         if name in known and name not in parameters:
             values[known[name]["variable"]] = value
     values["stack_name"] = stack_name
+    bridge_log = manifest.get(tf.BRIDGE_ACCESS_LOG_KEY)
+    if bridge_log and access_log_bucket:
+        values[str(bridge_log)] = access_log_bucket
     missing = tf.missing_required(values, manifest)
     if missing:
         raise ExtensionTerraformError(
@@ -583,6 +591,7 @@ class ExtensionDeployment:
         module_data: bytes,
         module_url: str,
         parameters: Dict[str, str],
+        access_log_bucket: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Install the module and write ``main.tf``, ``terraform.tfvars``,
         ``backend.tf`` and the parameter record; returns the module's manifest.
@@ -592,7 +601,7 @@ class ExtensionDeployment:
         update keeps the previous value of every parameter it is not given
         (:meth:`previous_parameters`); :attr:`kept` names those. One the module
         no longer declares is dropped, and one new in the module takes its
-        default."""
+        default. ``access_log_bucket`` is :func:`root_values`'s."""
         manifest = tf.manifest_from_zip(module_data)
         previous = self.previous_parameters(manifest)
         known = manifest.get("parameters") or {}
@@ -604,7 +613,13 @@ class ExtensionDeployment:
                 name,
             )
         try:
-            values = root_values(manifest, parameters, self.stack_name, kept=previous)
+            values = root_values(
+                manifest,
+                parameters,
+                self.stack_name,
+                kept=previous,
+                access_log_bucket=access_log_bucket,
+            )
         except ExtensionTerraformError as exc:
             raise ExtensionTerraformError(
                 str(exc).replace("the module ", f"{module_url} ", 1)

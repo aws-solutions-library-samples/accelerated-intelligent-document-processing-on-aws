@@ -200,6 +200,9 @@ class Run:
             "permissions_boundary_arn": boundary,
             "terraform_bin": self.env.get("IDP_TERRAFORM_BIN", "terraform"),
         }
+        # The host value LoggingBucketName, for the module's bridge bucket; an
+        # uninstall needs none.
+        access_log_bucket = self.env.get("LOGGING_BUCKET_NAME") or None
         previous, applied = self.installed_module()
         if self.action == "uninstall":
             # Destroy with the module and values the install applied, even if
@@ -228,7 +231,9 @@ class Run:
         # An update after an install that failed part way has no installed module
         # yet; it applies like an install, guarding what the new release protects.
         module = self.published_module()
-        values = self._apply(module, previous, common)
+        values = self._apply(
+            module, previous, {**common, "access_log_bucket": access_log_bucket}
+        )
         self.s3.put_object(
             Bucket=self.state_bucket,
             Key=self.names["installedModuleKey"],
