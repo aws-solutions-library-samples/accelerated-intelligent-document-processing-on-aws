@@ -15,6 +15,7 @@ import {
   Input,
   Checkbox,
   Button,
+  ButtonDropdown,
 } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
@@ -23,6 +24,7 @@ import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
 import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
+import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../edit-screen/structure-edits';
 
 /** Stands in at every level below the root, which does not render the count. */
 const EMPTY_COVERAGE = { located: 0, total: 0 };
@@ -58,6 +60,15 @@ const messages = defineMessages<{
   itemCount: { readonly label: string; readonly count: number };
   listScore: { readonly score: string };
   listScoreWithReason: { readonly score: string; readonly reason: string };
+  addItem: NoMessageValues;
+  addItemAriaLabel: { readonly label: string };
+  addItemAtMax: { readonly max: number };
+  removeItemAriaLabel: { readonly index: number; readonly label: string };
+  removeItemAtMin: { readonly min: number };
+  addField: NoMessageValues;
+  addFieldAriaLabel: { readonly label: string };
+  fillFields: NoMessageValues;
+  fillFieldsAriaLabel: { readonly label: string };
 }>({
   rootHeading: {
     id: 'documents.formField.rootHeading',
@@ -196,6 +207,60 @@ const messages = defineMessages<{
     description:
       "Under a list's heading in the Visual Editor tab of the edit page's section editor while Show Evaluation is on: the list's evaluation score and the evaluator's reason. {score} is a percentage, already formatted; {reason} is the evaluator's text, shown as is.",
   },
+  addItem: {
+    id: 'documents.formField.addItem',
+    defaultMessage: 'Add item',
+    description:
+      "Button under a list (such as an invoice's line items) in the Visual Editor tab of the ground-truth editor of a Test Studio document: adds an empty item to the list, with every field the class schema gives its items.",
+  },
+  addItemAriaLabel: {
+    id: 'documents.formField.addItemAriaLabel',
+    defaultMessage: 'Add an item to {label}',
+    description:
+      "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list field's name, as the document holds it.",
+  },
+  addItemAtMax: {
+    id: 'documents.formField.addItemAtMax',
+    defaultMessage: 'The class schema allows at most {max, plural, one {# item} other {# items}} in this list.',
+    description:
+      "Why the Add item button under a list in the ground-truth editor of a Test Studio document is unavailable: the list already holds the most items its schema's maxItems allows. {max} is that number.",
+  },
+  removeItemAriaLabel: {
+    id: 'documents.formField.removeItemAriaLabel',
+    defaultMessage: 'Remove item {index} of {label}',
+    description:
+      "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list field's name, as the document holds it.",
+  },
+  removeItemAtMin: {
+    id: 'documents.formField.removeItemAtMin',
+    defaultMessage: 'The class schema requires at least {min, plural, one {# item} other {# items}} in this list.',
+    description:
+      "Why the remove button beside a list item in the ground-truth editor of a Test Studio document is unavailable: the list holds the fewest items its schema's minItems allows. {min} is that number.",
+  },
+  addField: {
+    id: 'documents.formField.addField',
+    defaultMessage: 'Add field',
+    description:
+      "Menu button under a group of fields (or the open section's fields) in the Visual Editor tab of the ground-truth editor of a Test Studio document. It lists the fields the class schema declares that the extraction left out; choosing one adds it, empty.",
+  },
+  addFieldAriaLabel: {
+    id: 'documents.formField.addFieldAriaLabel',
+    defaultMessage: 'Add a field to {label}',
+    description:
+      "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's name as the document holds it, or Document Data for the open section's own fields.",
+  },
+  fillFields: {
+    id: 'documents.formField.fillFields',
+    defaultMessage: 'Add its fields',
+    description:
+      "Button in place of the input of an empty (null) group of fields, such as an address the extraction did not find, in the Visual Editor tab of the ground-truth editor of a Test Studio document: replaces the null with the group's fields from the class schema, each empty.",
+  },
+  fillFieldsAriaLabel: {
+    id: 'documents.formField.fillFieldsAriaLabel',
+    defaultMessage: 'Add the fields of {label}',
+    description:
+      "Screen-reader name of the Add its fields button of an empty group of fields in the ground-truth editor of a Test Studio document. {label} is the group's name, as the document holds it.",
+  },
 });
 
 // Build the canonical Stickler comparison key for a field from its render path.
@@ -299,11 +364,24 @@ const FormFieldRenderer = memo<Record<string, any>>(
     _onRevertBaseline = null,
     /** The value labels ({ value, changed }): prediction wording unless the values are ground truth. */
     valueLabel: valueLabelProp,
+    /**
+     * Add item, remove item and Add field, from the class schema. Supplied by the
+     * ground-truth editor of a Test Studio document only; omitted, the renderer offers
+     * none of them.
+     */
+    structureEditing = null,
   }) => {
     const intl = useIntl();
     const { formatFixed, formatPercent } = useFormatters();
     /** The default value labels: the values are model predictions. */
     const valueLabel = valueLabelProp ?? valueSourceLabel(intl, null);
+    /**
+     * Whether to offer the structure controls here. Not while a filter hides fields
+     * (an added item would be hidden as it is added), nor while comparing with an
+     * evaluation baseline, whose items are matched by position.
+     */
+    const structure: StructureEditing | null =
+      structureEditing && !isReadOnly && filterMode === 'none' && !showComparison ? (structureEditing as StructureEditing) : null;
     // Calculate path key for collapse state using displayPath
     const pathKey = [...displayPath, fieldKey].join('.');
     const isCollapsed = collapsedPaths.has(pathKey);
@@ -1520,6 +1598,8 @@ const FormFieldRenderer = memo<Record<string, any>>(
           );
         }
 
+        // Add field, where the class schema declares fields this object does not hold.
+        const objectMissing = structure ? missingFields(structure.schema, path, value) : [];
         // Look for group-level eval result (e.g., for bankInfo, personalInfo)
         let groupEvalResult = null;
         if (showComparison && evaluationResults?.section_results) {
@@ -1728,9 +1808,24 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         predictionChanges={predictionChanges}
                         baselineChanges={baselineChanges}
                         valueLabel={valueLabel}
+                        structureEditing={structureEditing}
                       />
                     );
                   })}
+                  {objectMissing.length > 0 && structure && (
+                    <Box>
+                      <ButtonDropdown
+                        ariaLabel={intl.formatMessage(messages.addFieldAriaLabel, {
+                          label: path.length === 0 ? intl.formatMessage(messages.rootHeading) : fieldKey,
+                        })}
+                        items={objectMissing.map((name) => ({ id: name, text: name }))}
+                        onItemClick={({ detail }) => structure.addField(path, detail.id)}
+                        expandToViewport
+                      >
+                        <FormattedMessage {...messages.addField} />
+                      </ButtonDropdown>
+                    </Box>
+                  )}
                 </SpaceBetween>
               </ExtBox>
             )}
@@ -1738,7 +1833,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
         );
       }
 
-      case 'null':
+      case 'null': {
+        // An empty group or list the class schema describes is filled in from it.
+        const nullFill = structure ? nullFillKind(structure.schema, path) : null;
         // Handle null values - make them editable like other field types
         return (
           <div
@@ -1898,15 +1995,31 @@ const FormFieldRenderer = memo<Record<string, any>>(
                           null
                         </div>
                       ) : (
-                        <Input
-                          value=""
-                          onChange={({ detail }) => {
-                            // Convert empty string back to null, otherwise use the entered value
-                            onChange(detail.value === '' ? null : detail.value);
-                          }}
-                          onFocus={handleFocus}
-                          placeholder={intl.formatMessage(messages.nullPlaceholder)}
-                        />
+                        nullFill && structure ? (
+                          /* An empty group or list the schema describes: typing into it
+                             would store a string where the schema has fields or items. */
+                          <Button
+                            iconName="add-plus"
+                            ariaLabel={
+                              nullFill === 'list'
+                                ? intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })
+                                : intl.formatMessage(messages.fillFieldsAriaLabel, { label: fieldKey })
+                            }
+                            onClick={() => structure.fill(path)}
+                          >
+                            <FormattedMessage {...(nullFill === 'list' ? messages.addItem : messages.fillFields)} />
+                          </Button>
+                        ) : (
+                          <Input
+                            value=""
+                            onChange={({ detail }) => {
+                              // Convert empty string back to null, otherwise use the entered value
+                              onChange(detail.value === '' ? null : detail.value);
+                            }}
+                            onFocus={handleFocus}
+                            placeholder={intl.formatMessage(messages.nullPlaceholder)}
+                          />
+                        )
                       )}
                     </div>
                     {!isReadOnly && showComparison && (
@@ -1997,8 +2110,11 @@ const FormFieldRenderer = memo<Record<string, any>>(
             </FormField>
           </div>
         );
+      }
 
       case 'array': {
+        // Add item and remove item, where the class schema describes this list's items.
+        const listEdit = structure ? listEditing(structure.schema, path, value.length) : null;
         // Look for array-level eval result (e.g., for checks array)
         let arrayEvalResult = null;
         if (showComparison && evaluationResults?.section_results) {
@@ -2137,7 +2253,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     const arrayBaselineValue =
                       showComparison && baselineValue !== null && Array.isArray(baselineValue) ? baselineValue[index] : null;
 
-                    return (
+                    const itemField = (
                       <FormFieldRenderer
                         key={itemKey}
                         fieldKey={`[${index}]`}
@@ -2180,9 +2296,41 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         predictionChanges={predictionChanges}
                         baselineChanges={baselineChanges}
                         valueLabel={valueLabel}
+                        structureEditing={structureEditing}
                       />
                     );
+                    if (!listEdit || !structure) return itemField;
+                    // The item and its remove button side by side; the button removes this
+                    // item and its confidence entry (the editor applies it).
+                    return (
+                      <div key={itemKey} style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>{itemField}</div>
+                        <Button
+                          variant="icon"
+                          iconName="remove"
+                          ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: fieldKey })}
+                          disabled={!listEdit.canRemove}
+                          disabledReason={
+                            listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
+                          }
+                          onClick={() => structure.removeItem(path, index)}
+                        />
+                      </div>
+                    );
                   })}
+                  {listEdit && structure && (
+                    <Box>
+                      <Button
+                        iconName="add-plus"
+                        ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })}
+                        disabled={!listEdit.canAdd}
+                        disabledReason={listEdit.canAdd ? undefined : intl.formatMessage(messages.addItemAtMax, { max: listEdit.max })}
+                        onClick={() => structure.addItem(path)}
+                      >
+                        <FormattedMessage {...messages.addItem} />
+                      </Button>
+                    </Box>
+                  )}
                 </SpaceBetween>
               </ExtBox>
             )}

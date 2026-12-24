@@ -48,6 +48,16 @@ import JSONEditorTab from '../document-viewer/JSONEditorTab';
 import { valueSourceLabel } from '../common/labels';
 import { SectionClassEvaluation } from '../common/ClassMismatchIndicator';
 import { diffLeafPaths } from './document-edit-save';
+import {
+  addField,
+  addListItem,
+  fillNull,
+  findClassSchema,
+  introducedViolations,
+  removeListItem,
+  type StructureEditing,
+  type StructureViolation,
+} from './structure-edits';
 import { collapseKeysAbove, focusFieldNode } from './field-focus';
 import type { FieldFocusRequest } from './field-focus';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -91,6 +101,11 @@ const messages = defineMessages<{
   noValuesHeader: NoMessageValues;
   noValuesEmpty: NoMessageValues;
   noValuesMissing: NoMessageValues;
+  structureInvalid: { readonly documentClass: string; readonly problems: string };
+  problemMinItems: { readonly path: string; readonly limit: number };
+  problemMaxItems: { readonly path: string; readonly limit: number };
+  problemRequired: { readonly path: string; readonly field: string };
+  problemRequiredRoot: { readonly field: string };
 }>({
   sectionTab: {
     id: 'editScreen.sectionEditor.sectionTab',
@@ -270,7 +285,46 @@ const messages = defineMessages<{
     description:
       "Text of the note in the edit page's section editor when the open section's results hold no inference_result. inference_result is the results' JSON key, kept as is.",
   },
+  structureInvalid: {
+    id: 'editScreen.sectionEditor.structureInvalid',
+    defaultMessage: 'Not saved: these labels no longer fit the {documentClass} schema: {problems}. Undo those changes, then save again.',
+    description:
+      "Error in the ground-truth editor of a Test Studio document when Save or Process Changes is refused because the edits (usually made in the JSON Editor tab) break the class schema's list sizes or required fields. {documentClass} is the section's document class; {problems} is a list of the problems, each one of the problem messages, already joined.",
+  },
+  problemMinItems: {
+    id: 'editScreen.sectionEditor.problem.minItems',
+    defaultMessage: '{path} needs at least {limit, plural, one {# item} other {# items}}',
+    description:
+      "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds fewer items than its schema's minItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the minimum.",
+  },
+  problemMaxItems: {
+    id: 'editScreen.sectionEditor.problem.maxItems',
+    defaultMessage: '{path} can hold at most {limit, plural, one {# item} other {# items}}',
+    description:
+      "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds more items than its schema's maxItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the maximum.",
+  },
+  problemRequired: {
+    id: 'editScreen.sectionEditor.problem.required',
+    defaultMessage: '{path} is missing the required field {field}',
+    description:
+      "One problem in the list of the structureInvalid error of the ground-truth editor: a group of fields lacks a field its schema requires. {path} is the group's path in the results (such as LineItems[0]) and {field} the missing field's name, both shown as is.",
+  },
+  problemRequiredRoot: {
+    id: 'editScreen.sectionEditor.problem.requiredRoot',
+    defaultMessage: 'the section is missing the required field {field}',
+    description:
+      "One problem in the list of the structureInvalid error of the ground-truth editor: the section's own fields lack one the schema requires. {field} is the missing field's name, shown as is. Starts lower-case because it follows other problems in a list.",
+  },
 });
+
+/** One schema problem, worded. */
+const problemText = (v: StructureViolation, intl: IntlShape): string => {
+  if (v.kind === 'minItems') return intl.formatMessage(messages.problemMinItems, { path: v.path, limit: v.limit ?? 0 });
+  if (v.kind === 'maxItems') return intl.formatMessage(messages.problemMaxItems, { path: v.path, limit: v.limit ?? 0 });
+  return v.path
+    ? intl.formatMessage(messages.problemRequired, { path: v.path, field: v.field ?? '' })
+    : intl.formatMessage(messages.problemRequiredRoot, { field: v.field ?? '' });
+};
 
 /** Renders a `<b>...</b>` element value. */
 const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
@@ -361,6 +415,12 @@ export interface SectionEditorProps {
   body?: React.ReactNode;
   /** The "Fields to show" choice to open with: a queue item with review reasons opens on its alerts. */
   defaultFilter?: 'none' | 'confidence-alerts';
+  /**
+   * Offer Add item, remove item and Add field from the section's class schema (in
+   * `mergedConfig`), and refuse a save that breaks the schema's list sizes or required
+   * fields. Test Studio annotation only.
+   */
+  structureEdits?: boolean;
 }
 
 /** Which fields the Visual Editor tab shows: the values the field renderer filters by. */
@@ -419,6 +479,7 @@ const SectionEditor = ({
   body,
   regroup,
   defaultFilter = 'none',
+  structureEdits = false,
 }: SectionEditorProps): React.JSX.Element => {
   const intl = useIntl();
   const firstSectionId = (): string =>
@@ -430,6 +491,8 @@ const SectionEditor = ({
   const [isSaving, setIsSaving] = useState(false);
   // Held as the message and the error, and worded where it shows.
   const [error, setError] = useState<{ message: TypedMessageDescriptor<ErrorText>; cause: unknown } | null>(null);
+  // Why the last save was refused for breaking the class schema, worded.
+  const [structureError, setStructureError] = useState<string | null>(null);
   const [activeFieldGeometry, setActiveFieldGeometry] = useState<Record<string, unknown> | null>(null);
   // Canonical path of the field the reviewer last clicked, so it can be linked.
   const [selectedFieldPath, setSelectedFieldPath] = useState<string | null>(null);
@@ -589,6 +652,28 @@ const SectionEditor = ({
 
   const documentClassType = (localData?.document_class as Record<string, unknown> | undefined)?.type as string | undefined;
 
+  // The open section's class schema, for the structure controls and the save check.
+  const classSchema = useMemo(
+    () => (structureEdits ? findClassSchema(mergedConfig ?? null, documentClassType ?? null) : null),
+    [structureEdits, mergedConfig, documentClassType],
+  );
+  /*
+   * Not while real values are shown: those edits live outside the working copy until
+   * they are turned back into tokens, and the structure edits act on the working copy.
+   */
+  const structureEditing = useMemo<StructureEditing | null>(() => {
+    if (!classSchema || isReadOnly || protectedValues.shown) return null;
+    const apply = (change: (data: Record<string, unknown>) => Record<string, unknown>) =>
+      setLocalData((current) => (current ? change(current) : current));
+    return {
+      schema: classSchema,
+      addItem: (path) => apply((d) => addListItem(d, classSchema, path)),
+      removeItem: (path, index) => apply((d) => removeListItem(d, path, index)),
+      addField: (path, field) => apply((d) => addField(d, classSchema, path, field)),
+      fill: (path) => apply((d) => fillNull(d, classSchema, path)),
+    };
+  }, [classSchema, isReadOnly, protectedValues.shown]);
+
   const updateInferenceResult = (newValue: Record<string, unknown>) => {
     if (isReadOnly || !localData) return;
     const updated = { ...localData };
@@ -613,6 +698,31 @@ const SectionEditor = ({
       // real value. A refusal saves nothing (the view shows why).
       const base = protectedValues.pendingEdits ? await protectedValues.applyPending() : localData;
       if (!base) return false;
+      // A save must not break the class schema's list sizes or required fields, which
+      // the JSON Editor tab can do; problems the loaded labels already had do not count.
+      if (classSchema) {
+        let loaded: Record<string, unknown> = {};
+        try {
+          loaded = originalJson !== null ? (JSON.parse(originalJson) as Record<string, unknown>) : {};
+        } catch {
+          loaded = {};
+        }
+        const pick = (d: Record<string, unknown>) => d.inference_result ?? d.inferenceResult ?? {};
+        const problems = introducedViolations(classSchema, pick(loaded), pick(base));
+        if (problems.length > 0) {
+          setStructureError(
+            intl.formatMessage(messages.structureInvalid, {
+              documentClass: documentClassType ?? '',
+              problems: intl.formatList(
+                problems.map((p) => problemText(p, intl)),
+                { type: 'conjunction' },
+              ),
+            }),
+          );
+          return false;
+        }
+      }
+      setStructureError(null);
       // The server records the field edits (the section's `_editHistory` and the document's history).
       const dataToSave: Record<string, unknown> = { ...base };
       const stored = await onSave(selectedSection.sectionId, dataToSave);
@@ -976,6 +1086,7 @@ const SectionEditor = ({
                           filterMode={filterMode}
                           displayPath={[]}
                           valueLabel={valueLabels}
+                          structureEditing={structureEditing}
                         />
                       </>
                     ) : emptyFieldsSlot ? (
@@ -1026,6 +1137,7 @@ const SectionEditor = ({
     >
       <SpaceBetween size="s">
         {!body && headerExtras && headerExtras(ctx)}
+        {structureError && <Alert type="error">{structureError}</Alert>}
         {error && (
           <Alert type="error">
             <FormattedMessage {...error.message} values={{ error: editPageErrorText(error.cause, intl) }} />

@@ -1,0 +1,186 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * Add item, remove item and Add field in the ground-truth editor (#1325), through the
+ * real field renderer. What has to hold: with `structureEdits` the Visual Editor offers
+ * an Add item button under each list the class schema describes, a remove button on each
+ * item and an Add field menu of the schema fields the extraction left out; each one
+ * changes the working copy that Save sends; the bounds of `minItems` and `maxItems`
+ * disable the buttons with the reason; nothing is offered without `structureEdits` (the
+ * review and direct-edit modes) or read-only; and a save that breaks the schema's list
+ * sizes or required fields is refused with the problems named, sending nothing.
+ */
+
+import React from 'react';
+import { IntlProvider } from 'react-intl';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../common/PageImageViewer', () => ({ default: () => null }));
+vi.mock('../../document-viewer/JSONEditorTab', () => ({ default: () => null }));
+
+import SectionEditor from '../SectionEditor';
+import type { SectionEditorContext, SectionEditorController } from '../SectionEditor';
+
+const INVOICE = {
+  $id: 'Invoice',
+  type: 'object',
+  $defs: {
+    LineItem: { type: 'object', properties: { Description: { type: 'string' }, Amount: { type: 'number' } }, required: ['Amount'] },
+  },
+  properties: {
+    InvoiceNumber: { type: 'string' },
+    DueDate: { type: 'string' },
+    LineItems: { type: 'array', minItems: 1, maxItems: 3, items: { $ref: '#/$defs/LineItem' } },
+  },
+  required: ['InvoiceNumber'],
+};
+const CONFIG = { classes: [INVOICE] };
+
+const LOADED = {
+  document_class: { type: 'Invoice' },
+  inference_result: {
+    InvoiceNumber: 'INV-1',
+    LineItems: [
+      { Description: 'Widget', Amount: 5 },
+      { Description: 'Gadget', Amount: 7 },
+    ],
+  },
+};
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
+const setup = async (props: Partial<React.ComponentProps<typeof SectionEditor>> = {}, loaded: Record<string, unknown> = LOADED) => {
+  const onSave = vi.fn(async (_id: string, _data: Record<string, unknown>) => undefined);
+  const controller: { current: SectionEditorController | null } = { current: null };
+  let ctx: SectionEditorContext | null = null;
+  render(
+    <SectionEditor
+      objectKey="set/input/doc.pdf"
+      sections={[{ sectionId: '1', documentClass: 'Invoice', resultUri: 's3://b/r', pageIds: [] }]}
+      pages={[]}
+      isReadOnly={false}
+      loadSection={async () => ({ data: JSON.parse(JSON.stringify(loaded)), raw: JSON.stringify(loaded) })}
+      onSave={onSave}
+      controllerRef={controller}
+      mergedConfig={CONFIG}
+      structureEdits
+      headerExtras={(c) => {
+        ctx = c;
+        return null;
+      }}
+      {...props}
+    />,
+    { wrapper: English },
+  );
+  await waitFor(() => expect(ctx?.data).not.toBeNull());
+  await waitFor(() => expect(screen.getByText('Document Data')).toBeInTheDocument());
+  const save = async () => {
+    let ok = false;
+    await act(async () => {
+      ok = await controller.current!.save();
+    });
+    return ok;
+  };
+  return { onSave, save, ctx: () => ctx! };
+};
+
+const button = (label: string) =>
+  createWrapper(document.body)
+    .findAllButtons()
+    .find((b) => b.getElement().getAttribute('aria-label') === label);
+const lineItems = (data: Record<string, unknown> | null) =>
+  ((data?.inference_result as Record<string, unknown>).LineItems as unknown[]) ?? [];
+
+describe('SectionEditor structure edits', () => {
+  it('adds an empty item shaped by the schema, and Save sends it', async () => {
+    const { onSave, save, ctx } = await setup();
+    act(() => button('Add an item to LineItems')!.click());
+    expect(lineItems(ctx().data)).toEqual([
+      { Description: 'Widget', Amount: 5 },
+      { Description: 'Gadget', Amount: 7 },
+      { Description: null, Amount: null },
+    ]);
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])).toHaveLength(3);
+  });
+
+  it('removes the chosen item', async () => {
+    const { onSave, save, ctx } = await setup();
+    act(() => button('Remove item 1 of LineItems')!.click());
+    expect(lineItems(ctx().data)).toEqual([{ Description: 'Gadget', Amount: 7 }]);
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])).toEqual([{ Description: 'Gadget', Amount: 7 }]);
+  });
+
+  it('disables remove at minItems and Add item at maxItems, saying why', async () => {
+    await setup();
+    act(() => button('Remove item 1 of LineItems')!.click());
+    const remove = button('Remove item 1 of LineItems')!;
+    expect(remove.isDisabled()).toBe(true);
+    act(() => button('Add an item to LineItems')!.click());
+    act(() => button('Add an item to LineItems')!.click());
+    expect(button('Add an item to LineItems')!.isDisabled()).toBe(true);
+    expect(document.body.textContent).not.toContain('Remove item 4 of LineItems');
+    act(() => {
+      button('Add an item to LineItems')!.focus();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('The class schema allows at most 3 items in this list.'));
+  });
+
+  it('adds a schema field the extraction left out', async () => {
+    const { onSave, save, ctx } = await setup();
+    const menu = createWrapper(document.body)
+      .findAllButtonDropdowns()
+      .find((d) => d.findNativeButton().getElement().getAttribute('aria-label') === 'Add a field to Document Data')!;
+    act(() => menu.openDropdown());
+    expect(menu.findItems().map((i) => i.getElement().textContent)).toEqual(['DueDate']);
+    act(() => menu.findItemById('DueDate')!.click());
+    expect((ctx().data!.inference_result as Record<string, unknown>).DueDate).toBeNull();
+    expect(await save()).toBe(true);
+    expect(onSave.mock.calls[0][1].inference_result).toHaveProperty('DueDate', null);
+  });
+
+  it('fills an empty list the extraction returned as null', async () => {
+    const { ctx } = await setup({}, { ...LOADED, inference_result: { InvoiceNumber: 'INV-1', LineItems: null } });
+    act(() => button('Add an item to LineItems')!.click());
+    expect(lineItems(ctx().data)).toEqual([{ Description: null, Amount: null }]);
+  });
+
+  it('offers nothing without structureEdits, as in review and direct edit', async () => {
+    await setup({ structureEdits: false });
+    expect(button('Add an item to LineItems')).toBeUndefined();
+    expect(button('Remove item 1 of LineItems')).toBeUndefined();
+    expect(screen.queryByText('Add field')).toBeNull();
+  });
+
+  it('offers nothing read-only', async () => {
+    await setup({ isReadOnly: true });
+    expect(button('Add an item to LineItems')).toBeUndefined();
+    expect(screen.queryByText('Add field')).toBeNull();
+  });
+
+  it('refuses a save that breaks the schema, naming the problems, and sends nothing', async () => {
+    const { onSave, save, ctx } = await setup();
+    // As the JSON Editor tab can: an empty list and the required field removed.
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [] } }));
+    expect(await save()).toBe(false);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(
+      'Not saved: these labels no longer fit the Invoice schema: the section is missing the required field InvoiceNumber and LineItems needs at least 1 item.',
+    );
+  });
+
+  it('keeps saving labels that already broke the schema when the edit adds nothing new', async () => {
+    const { onSave, save, ctx } = await setup({}, { ...LOADED, inference_result: { LineItems: [{ Description: 'x' }] } });
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [{ Description: 'y' }] } }));
+    expect(await save()).toBe(true);
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+});

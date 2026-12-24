@@ -211,6 +211,11 @@ describe('the direct edit', () => {
     expect(editorProps!.isReadOnly).toBe(false);
   });
 
+  it('offers no Add item, remove item or Add field: those build Test Studio ground truth (#1325)', async () => {
+    await renderEditor();
+    expect(editorProps!.structureEdits).toBeFalsy();
+  });
+
   it.each([{ use_aws_blueprints: true }, { use_bda: true }])(
     'offers no page grouping for a Blueprint-mode document (%j), and keeps Save and Process Changes',
     async (flag) => {
