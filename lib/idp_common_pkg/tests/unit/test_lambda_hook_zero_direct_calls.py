@@ -370,6 +370,26 @@ def _validation_escalation(config: IDPConfig) -> None:
     )
 
 
+@driver("extraction.agentic.correction_pass.model_id")
+def _correction_pass(config: IDPConfig) -> None:
+    """The #2876 correction pass, whose agent runs on its own model setting."""
+    service, _info = _extraction_service(config)
+    assert config.extraction.agentic.correction_pass.model_id == (
+        coverage.LAMBDA_HOOK_MODEL
+    )
+    service._document_text = "--- PAGE 1 ---\nInvoice 7"
+    service._page_images = [_png()]
+    # The probe hook's reply is not a correction list, so the pass may record a
+    # failure; only where its turns went matters here.
+    service._run_correction_pass(
+        extracted_fields={"InvoiceNumber": None},
+        data_model=None,
+        conflicts=None,
+        metering={},
+        model_id=config.extraction.model,
+    )
+
+
 def _assess(config: IDPConfig, *, escalate: bool) -> None:
     from idp_common.assessment.service import AssessmentService
 

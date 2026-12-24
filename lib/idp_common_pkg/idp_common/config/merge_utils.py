@@ -1421,6 +1421,7 @@ _CATALOG_MODEL_FIELDS: Tuple[str, ...] = (
     "ocr.model_id",
     "extraction.model",
     "extraction.agentic.review_agent_model",
+    "extraction.agentic.correction_pass.model_id",
     "extraction.confidence.model",
     "extraction.confidence.escalation_model",
     "extraction.validation.escalation_model",

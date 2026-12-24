@@ -7,9 +7,10 @@ Advanced extraction shards every five pages even when one agent could read the
 whole section, so a value that depends on two parts of the document (a total
 governed by a rule on another page) has no agent that can work it out.
 ``extraction.agentic.single_agent_token_limit`` sends a section with no more
-OCR text than the limit to one agent. It is opt-in (0, the default, keeps
-today's sharding), and it is clamped to what the extraction model's context
-window leaves for page text.
+OCR text than the limit to one agent. The default, 12,000 tokens, is below what
+every selectable model's context window leaves, and 0 keeps every section
+sharded. The limit is clamped to what the extraction model's context window
+leaves for page text.
 """
 
 import pytest
@@ -58,12 +59,42 @@ def _shards(svc: ExtractionService) -> int:
     )
 
 
-def test_off_by_default():
-    assert AgenticConfig().single_agent_token_limit == 0
-    assert IDPConfig().extraction.agentic.single_agent_token_limit == 0
+def test_the_default_is_12000_tokens():
+    """Measured on ExtractBench Pro (#2873): sections up to about 11,000 tokens
+    gained accuracy as one agent on both Sonnet 5 and Sonnet 5.5 and none failed,
+    while one agent on sections from about 30,000 tokens up outran the Lambda
+    time limit. 12,000 is below every selectable model's clamp."""
+    assert AgenticConfig().single_agent_token_limit == 12_000
+    assert IDPConfig().extraction.agentic.single_agent_token_limit == 12_000
+
+
+def test_by_default_a_short_section_goes_to_one_agent():
     svc = _service(limit=None)
-    _set_pages(svc, _pages(20))
+    _set_pages(svc, _pages(10))  # ~10,000 tokens over 10 pages
+    assert _shards(svc) == 0
+
+
+def test_by_default_a_longer_section_is_still_sharded():
+    svc = _service(limit=None)
+    _set_pages(svc, _pages(20))  # ~20,000 tokens
     assert _shards(svc) == 4  # 20 pages at 5 a shard, as before
+
+
+def test_zero_turns_it_off():
+    svc = _service(limit=0)
+    _set_pages(svc, _pages(10))
+    assert _shards(svc) == 2
+
+
+def test_the_default_is_not_clamped_on_any_200k_context_model():
+    """The default means the same on every model: no clamp lowers it."""
+    for model in (
+        "us.anthropic.claude-sonnet-5",
+        "us.anthropic.claude-opus-5-5",
+        "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "us.anthropic.claude-sonnet-5-5",
+    ):
+        assert _service(limit=None, model=model)._single_agent_token_limit() == 12_000
 
 
 def test_a_section_within_the_limit_goes_to_one_agent():
@@ -108,7 +139,7 @@ def test_the_many_image_estimate_knows_the_section_is_not_sharded():
     assert single._agentic_images_per_request(18, pages) == 18
 
 
-def test_the_shipped_defaults_declare_it_off():
+def test_the_shipped_defaults_declare_12000():
     from pathlib import Path
 
     import yaml
@@ -118,7 +149,7 @@ def test_the_shipped_defaults_declare_it_off():
         / "idp_common/config/system_defaults/base-extraction.yaml"
     )
     data = yaml.safe_load(path.read_text())
-    assert data["extraction"]["agentic"]["single_agent_token_limit"] == 0
+    assert data["extraction"]["agentic"]["single_agent_token_limit"] == 12_000
 
 
 def test_a_200k_context_model_gets_a_much_lower_effective_limit():
@@ -128,3 +159,47 @@ def test_a_200k_context_model_gets_a_much_lower_effective_limit():
     large = _service(limit=150_000, model="us.anthropic.claude-sonnet-5-5")
     assert small._single_agent_token_limit() < 50_000
     assert large._single_agent_token_limit() == 150_000
+
+
+class TestThePageCeiling:
+    """The token limit counts OCR text only, so a long section of scanned or chart
+    pages counts as almost nothing. Two page rules keep such a section sharded."""
+
+    def test_the_default_ceiling_is_30_pages(self):
+        assert AgenticConfig().single_agent_page_limit == 30
+
+    def test_a_short_text_rich_section_of_30_pages_goes_to_one_agent(self):
+        # The measured sections that gained were 21 to 30 pages of real text.
+        svc = _service(limit=None)
+        _set_pages(svc, _pages(30, chars=1300))  # ~330 tokens a page, ~9,900 total
+        assert _shards(svc) == 0
+
+    def test_a_section_over_the_ceiling_is_sharded_whatever_its_text(self):
+        svc = _service(limit=None)
+        _set_pages(svc, _pages(40, chars=1000))  # ~10,000 tokens over 40 pages
+        assert _shards(svc) == 8
+
+    def test_zero_removes_the_ceiling(self):
+        svc = _service(limit=None)
+        svc.config.extraction.agentic.single_agent_page_limit = 0
+        _set_pages(svc, _pages(40, chars=1000))
+        assert _shards(svc) == 0
+
+    def test_more_low_text_pages_than_one_agent_may_open_are_sharded(self):
+        # 25 scanned pages with a few words of OCR each: ~250 tokens in all, so the
+        # token limit alone sends them to one agent, which may open 20 page images.
+        svc = _service(limit=None)
+        _set_pages(svc, _pages(25, chars=40))
+        assert svc.config.extraction.agentic.max_images_per_agent == 20
+        assert _shards(svc) > 0
+
+    def test_low_text_pages_within_the_image_cap_go_to_one_agent(self):
+        svc = _service(limit=None)
+        _set_pages(svc, _pages(20, chars=40))
+        assert _shards(svc) == 0
+
+    def test_an_unlimited_image_cap_does_not_count_low_text_pages(self):
+        svc = _service(limit=None)
+        svc.config.extraction.agentic.max_images_per_agent = 0
+        _set_pages(svc, _pages(25, chars=40))
+        assert _shards(svc) == 0

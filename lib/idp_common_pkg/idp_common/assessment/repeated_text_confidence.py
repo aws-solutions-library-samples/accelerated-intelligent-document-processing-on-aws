@@ -121,10 +121,32 @@ def _iter_list_row_leaves(
             yield from _iter_list_row_leaves(child, sub, f"{path}[{idx}]", True)
 
 
+def _verbatim_index(
+    page_data_by_page: Dict[int, Dict[str, Any]],
+) -> Dict[str, List[Tuple[int, Dict[str, Any]]]]:
+    """Every OCR line of the section keyed by its stripped text, in page order.
+
+    Built once per call. Looking the lines up for each leaf instead read every
+    line of every page once per leaf, which on a long single-agent section
+    (thousands of list-row leaves, tens of thousands of lines) is the same
+    quadratic shape as whole-section grounding and ran for minutes.
+    """
+    index: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
+    for page_no, page_data in page_data_by_page.items():
+        if not isinstance(page_data, dict):
+            continue
+        for line in page_data.get("lines") or []:
+            if isinstance(line, dict):
+                text = str(line.get("text") or "").strip()
+                index.setdefault(text, []).append((page_no, line))
+    return index
+
+
 def _reconciled_confidence(
     leaf: Dict[str, Any],
     value: Any,
     page_data_by_page: Dict[int, Dict[str, Any]],
+    verbatim_index: Optional[Dict[str, List[Tuple[int, Dict[str, Any]]]]] = None,
 ) -> Optional[float]:
     """The grounded line's OCR confidence when the leaf qualifies, else None."""
     if not isinstance(value, str) or not value.strip():
@@ -153,13 +175,9 @@ def _reconciled_confidence(
         return None
 
     text = value.strip()
-    verbatim: List[Tuple[int, Dict[str, Any]]] = [
-        (page_no, line)
-        for page_no, page_data in page_data_by_page.items()
-        if isinstance(page_data, dict)
-        for line in (page_data.get("lines") or [])
-        if isinstance(line, dict) and str(line.get("text") or "").strip() == text
-    ]
+    if verbatim_index is None:
+        verbatim_index = _verbatim_index(page_data_by_page)
+    verbatim: List[Tuple[int, Dict[str, Any]]] = verbatim_index.get(text, [])
     if len(verbatim) < 2:
         return None
     grounded = [
@@ -200,10 +218,13 @@ def reconcile_repeated_text_confidence(
     if not isinstance(enhanced_assessment, dict) or not page_data_by_page:
         return changes
     try:
+        verbatim_index = _verbatim_index(page_data_by_page)
         for path, leaf, value in _iter_list_row_leaves(
             enhanced_assessment, extraction_results
         ):
-            new_conf = _reconciled_confidence(leaf, value, page_data_by_page)
+            new_conf = _reconciled_confidence(
+                leaf, value, page_data_by_page, verbatim_index
+            )
             if new_conf is None:
                 continue
             model_conf = leaf["confidence"]
