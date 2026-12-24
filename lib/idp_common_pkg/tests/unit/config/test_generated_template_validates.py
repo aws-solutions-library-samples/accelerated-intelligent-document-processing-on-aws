@@ -170,7 +170,8 @@ def _without_long_prompts(data):
 
 def _sections(defaults):
     """The top-level sections of a defaults tree: every key holding a mapping or a
-    list. ``notes`` and ``use_aws_blueprints`` are scalars and are not sections."""
+    list. ``notes``, ``use_aws_blueprints`` and ``blueprint_service`` are scalars
+    and are not sections."""
     return {k for k, v in defaults.items() if isinstance(v, (dict, list))}
 
 

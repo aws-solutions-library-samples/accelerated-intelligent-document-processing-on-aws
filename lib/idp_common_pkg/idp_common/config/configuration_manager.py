@@ -49,6 +49,7 @@ from .constants import (
     PRE_HISTORY_NOTES,
 )
 from .revisions import ConfigRevisionStore, RevisionNotRecordedError
+from .flags import blueprint_mode_value, flag_is_true
 
 logger = logging.getLogger(__name__)
 
@@ -3976,8 +3977,6 @@ def bda_routing(
                 f"profile '{version}' for routing: {e}. Routing from the profile head."
             )
             config = manager.get_merged_configuration(version)
-    from .flags import blueprint_mode_value, flag_is_true
-
     requested = flag_is_true(blueprint_mode_value(config)) if config else False
     if not requested:
         return BdaRouting(version=version, requested=False)

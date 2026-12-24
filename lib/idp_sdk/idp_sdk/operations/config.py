@@ -943,9 +943,7 @@ class ConfigOperation:
                             f"exists, so nothing was uploaded: {e}. Retry the "
                             "upload. If the error persists, the stored profile "
                             "itself may not load: upload the file under a "
-                            "different profile name, or repair or delete the "
-                            f"'Config#{config_version}' item in the stack's "
-                            "configuration table."
+                            "different profile name."
                         ),
                         warnings=validation_warnings,
                     )
