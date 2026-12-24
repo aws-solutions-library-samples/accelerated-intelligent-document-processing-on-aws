@@ -27,11 +27,15 @@ HARNESS = (
 )
 
 
-def _service_role():
+def _harness():
     spec = importlib.util.spec_from_file_location("verify_tenant_isolation", HARNESS)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.service_role
+    return module
+
+
+def _service_role():
+    return _harness().service_role
 
 
 class _Cfn:
@@ -69,13 +73,6 @@ def test_the_access_point_stack_is_created_with_it():
             isinstance(v, ast.Call) and getattr(v.func, "id", "") == "service_role"
             for v in spread
         ), "create_stack is not given the host's service role"
-
-
-def _harness():
-    spec = importlib.util.spec_from_file_location("verify_tenant_isolation", HARNESS)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class _StopAfterClients(Exception):

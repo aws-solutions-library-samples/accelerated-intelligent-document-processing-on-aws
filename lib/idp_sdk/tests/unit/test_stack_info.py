@@ -784,3 +784,102 @@ def test_the_first_matching_nested_stack_wins(aws):
     )
 
     assert stack_info.get_nested_stack_output("patternstack", "Which") == "first"
+
+
+# ---------------------------------------------------------------------------
+# api_resolver_function: a function of the API-resolver nested stack, read from
+# the stack's resources rather than by listing every function in the account
+# (#2894). A Stubber client, because moto's nested-stack physical id is a bare
+# name while the service returns the ARN this lookup passes on.
+# ---------------------------------------------------------------------------
+
+_NESTED_ARN = (
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/"
+    "IDP-test-APIRESOLVERSTACK-1A2B/11111111-2222-3333-4444-555555555555"
+)
+_RUNNER = "IDP-test-APIRESOLVE-TestRunnerFunction-abc"
+
+
+def _detail(logical_id, physical_id):
+    return {
+        "StackResourceDetail": {
+            "LogicalResourceId": logical_id,
+            "PhysicalResourceId": physical_id,
+            "ResourceType": "AWS::Lambda::Function",
+            "LastUpdatedTimestamp": "2026-12-23T00:00:00Z",
+            "ResourceStatus": "CREATE_COMPLETE",
+        }
+    }
+
+
+def _stubbed_cfn():
+    from botocore.stub import Stubber
+
+    cfn = boto3.client(
+        "cloudformation",
+        region_name=REGION,
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # noqa: S106
+    )
+    return cfn, Stubber(cfn)
+
+
+@pytest.mark.unit
+def test_api_resolver_function_reads_the_nested_stack_then_the_function():
+    from idp_sdk import api_resolver_function
+
+    cfn, stub = _stubbed_cfn()
+    stub.add_response(
+        "describe_stack_resource",
+        _detail("APIRESOLVERSTACK", _NESTED_ARN),
+        {"StackName": STACK_NAME, "LogicalResourceId": "APIRESOLVERSTACK"},
+    )
+    stub.add_response(
+        "describe_stack_resource",
+        _detail("TestRunnerFunction", _RUNNER),
+        {"StackName": _NESTED_ARN, "LogicalResourceId": "TestRunnerFunction"},
+    )
+    with stub:
+        assert api_resolver_function(cfn, STACK_NAME, "TestRunnerFunction") == _RUNNER
+    stub.assert_no_pending_responses()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("missing", ["nested stack", "function"])
+def test_api_resolver_function_answers_none_for_a_missing_resource(missing):
+    """CloudFormation reports an unknown logical id as a ``ValidationError``; that
+    is absence, which the callers turn into their own "not found"."""
+    from idp_sdk import api_resolver_function
+
+    cfn, stub = _stubbed_cfn()
+    if missing == "function":
+        stub.add_response(
+            "describe_stack_resource", _detail("APIRESOLVERSTACK", _NESTED_ARN)
+        )
+    stub.add_client_error(
+        "describe_stack_resource",
+        service_error_code="ValidationError",
+        service_message="Resource does not exist for stack",
+        http_status_code=400,
+    )
+    with stub:
+        assert api_resolver_function(cfn, STACK_NAME, "TestRunnerFunction") is None
+
+
+@pytest.mark.unit
+def test_api_resolver_function_raises_any_other_error():
+    """Throttling past the retries, or access denied, is not absence: answering
+    ``None`` would tell the user a function is missing from a stack that has it."""
+    from botocore.exceptions import ClientError
+
+    from idp_sdk import api_resolver_function
+
+    cfn, stub = _stubbed_cfn()
+    stub.add_client_error(
+        "describe_stack_resource",
+        service_error_code="Throttling",
+        service_message="Rate exceeded",
+        http_status_code=400,
+    )
+    with stub, pytest.raises(ClientError, match="Rate exceeded"):
+        api_resolver_function(cfn, STACK_NAME, "TestRunnerFunction")
