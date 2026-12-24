@@ -222,7 +222,7 @@ const messages = defineMessages<{
     id: 'documents.formField.addItemAriaLabel',
     defaultMessage: 'Add an item to {label}',
     description:
-      "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list field's name, as the document holds it.",
+      "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is, or the name of an empty list being filled in.",
   },
   addItemAtMax: {
     id: 'documents.formField.addItemAtMax',
@@ -234,7 +234,7 @@ const messages = defineMessages<{
     id: 'documents.formField.removeItemAriaLabel',
     defaultMessage: 'Remove item {index} of {label}',
     description:
-      "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list field's name, as the document holds it.",
+      "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is.",
   },
   removeItemAtMin: {
     id: 'documents.formField.removeItemAtMin',
@@ -2123,6 +2123,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
         // Add item and remove item, where the class schema describes this list's items.
         const listEdit = structure ? listEditing(structure.schema, path, value.length) : null;
         const listKey = buildComparisonKey(path) || STRUCTURE_ROOT_KEY;
+        // The list's full path (Groups[1].Items), so two lists of one name in different
+        // rows of an outer list are told apart by a screen reader.
+        const listLabel = buildComparisonKey(path) || fieldKey;
         /**
          * Remove an item, then move focus to the remove button of the item that took its
          * place (or the one before, or Add item), so a keyboard user removing several
@@ -2339,7 +2342,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                             data-structure-remove=""
                             variant="icon"
                             iconName="remove"
-                            ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: fieldKey })}
+                            ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: listLabel })}
                             disabled={!listEdit.canRemove}
                             disabledReason={
                               listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
@@ -2354,7 +2357,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         <Button
                           data-structure-add=""
                           iconName="add-plus"
-                          ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: fieldKey })}
+                          ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: listLabel })}
                           disabled={!listEdit.canAdd}
                           disabledReason={listEdit.canAdd ? undefined : intl.formatMessage(messages.addItemAtMax, { max: listEdit.max })}
                           onClick={() => structure.addItem(path)}

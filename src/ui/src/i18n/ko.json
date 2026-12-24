@@ -8739,6 +8739,10 @@
     "message": "{path}에는 항목이 {limit, plural, other {#개}} 이상 필요합니다",
     "sourceHash": "c43fc21dd56811de"
   },
+  "editScreen.sectionEditor.problem.more": {
+    "message": "{count, plural, other {추가 문제 #개}}",
+    "sourceHash": "73aac22169798024"
+  },
   "editScreen.sectionEditor.problem.required": {
     "message": "{path}에 필수 필드 {field}이(가) 없습니다",
     "sourceHash": "95a91cd2c31cc19f"

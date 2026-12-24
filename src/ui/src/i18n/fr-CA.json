@@ -8739,6 +8739,10 @@
     "message": "{path} doit contenir au moins {limit, plural, one {# article} other {# articles}}",
     "sourceHash": "c43fc21dd56811de"
   },
+  "editScreen.sectionEditor.problem.more": {
+    "message": "{count, plural, one {# autre problème} other {# autres problèmes}}",
+    "sourceHash": "73aac22169798024"
+  },
   "editScreen.sectionEditor.problem.required": {
     "message": "il manque à {path} le champ obligatoire {field}",
     "sourceHash": "95a91cd2c31cc19f"

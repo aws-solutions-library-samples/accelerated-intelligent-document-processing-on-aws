@@ -5049,7 +5049,7 @@
   },
   "documents.formField.addItemAriaLabel": {
     "defaultMessage": "Add an item to {label}",
-    "description": "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list field's name, as the document holds it."
+    "description": "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is, or the name of an empty list being filled in."
   },
   "documents.formField.addItemAtMax": {
     "defaultMessage": "The class schema allows at most {max, plural, one {# item} other {# items}} in this list.",
@@ -5149,7 +5149,7 @@
   },
   "documents.formField.removeItemAriaLabel": {
     "defaultMessage": "Remove item {index} of {label}",
-    "description": "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list field's name, as the document holds it."
+    "description": "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is."
   },
   "documents.formField.removeItemAtMin": {
     "defaultMessage": "The class schema requires at least {min, plural, one {# item} other {# items}} in this list.",
@@ -8738,6 +8738,10 @@
   "editScreen.sectionEditor.problem.minItems": {
     "defaultMessage": "{path} needs at least {limit, plural, one {# item} other {# items}}",
     "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds fewer items than its schema's minItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the minimum."
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "defaultMessage": "{count, plural, one {# more problem} other {# more problems}}",
+    "description": "Last item of the list of problems in the structureInvalid error of the ground-truth editor, when the list names only the first few: how many more there are. {count} is that number. Starts lower-case because it follows other problems in a list."
   },
   "editScreen.sectionEditor.problem.required": {
     "defaultMessage": "{path} is missing the required field {field}",

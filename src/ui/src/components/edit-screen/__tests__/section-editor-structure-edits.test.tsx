@@ -349,7 +349,9 @@ describe('SectionEditor structure edits', () => {
       createWrapper(document.body)
         .findAllButtons()
         .filter((b) => b.getElement().getAttribute('aria-label') === label);
-    act(() => removeButtons('Remove item 1 of Items')[1].click());
+    // Each nested list is named by its path, so the two are told apart.
+    expect(removeButtons('Remove item 1 of Groups[0].Items')).toHaveLength(1);
+    act(() => removeButtons('Remove item 1 of Groups[1].Items')[0].click());
     act(() => removeButtons('Remove item 1 of Groups')[0].click());
     const amount = createWrapper(document.querySelector('[data-field-path="Groups[0].Items[0].Amount"]') as HTMLElement).findInput()!;
     act(() => amount.setInputValue('12.50'));
@@ -386,5 +388,36 @@ describe('SectionEditor structure edits', () => {
     cleanup();
     await setup({ emptyFieldsSlot: slot, mergedConfig: undefined }, { document_class: { type: 'Invoice' }, inference_result: {} });
     expect(seen[seen.length - 1]).toBe(false);
+  });
+
+  it('names the first five problems of a refused save and counts the rest', async () => {
+    const { save, ctx } = await setup();
+    const rows = Array.from({ length: 3 }, () => ({ Description: 'x' }));
+    // Nine problems: the missing InvoiceNumber, seven rows (over maxItems 3) and an Amount missing from each.
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { LineItems: [...rows, { Description: 'y' }, ...rows] } }));
+    expect(await save()).toBe(false);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Not saved:');
+    expect(text).toContain('and 4 more problems.');
+  });
+
+  it('forgets the removals once a slot replaces the working copy', async () => {
+    const loaded = {
+      document_class: { type: 'Invoice' },
+      inference_result: {
+        InvoiceNumber: 'INV-1',
+        LineItems: [
+          { Description: 'A', Amount: null },
+          { Description: 'B', Amount: '1' },
+        ],
+      },
+    };
+    const { onSave, save, ctx } = await setup({}, loaded);
+    act(() => button('Remove item 1 of LineItems')!.click());
+    act(() =>
+      ctx().setData({ ...JSON.parse(JSON.stringify(loaded)), inference_result: { ...loaded.inference_result, InvoiceNumber: 'INV-2' } }),
+    );
+    expect(await save()).toBe(true);
+    expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: 'B', Amount: '1' });
   });
 });

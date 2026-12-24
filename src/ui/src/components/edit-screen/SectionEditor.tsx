@@ -112,6 +112,7 @@ const messages = defineMessages<{
   problemMaxItems: { readonly path: string; readonly limit: number };
   problemRequired: { readonly path: string; readonly field: string };
   problemRequiredRoot: { readonly field: string };
+  problemsMore: { readonly count: number };
   structureFiltered: NoMessageValues;
   structureNoSchema: { readonly documentClass: string };
 }>({
@@ -323,6 +324,12 @@ const messages = defineMessages<{
     description:
       "One problem in the list of the structureInvalid error of the ground-truth editor: the section's own fields lack one the schema requires. {field} is the missing field's name, shown as is. Starts lower-case because it follows other problems in a list.",
   },
+  problemsMore: {
+    id: 'editScreen.sectionEditor.problem.more',
+    defaultMessage: '{count, plural, one {# more problem} other {# more problems}}',
+    description:
+      'Last item of the list of problems in the structureInvalid error of the ground-truth editor, when the list names only the first few: how many more there are. {count} is that number. Starts lower-case because it follows other problems in a list.',
+  },
   structureFiltered: {
     id: 'editScreen.sectionEditor.structureFiltered',
     defaultMessage: 'Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.',
@@ -337,6 +344,9 @@ const messages = defineMessages<{
       "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it.",
   },
 });
+
+/** How many schema problems a refused save names before summing up the rest. */
+const MAX_PROBLEMS_SHOWN = 5;
 
 /** One schema problem, worded. */
 const problemText = (v: StructureViolation, intl: IntlShape): string => {
@@ -784,8 +794,14 @@ const SectionEditor = ({
           setStructureError(
             intl.formatMessage(messages.structureInvalid, {
               documentClass: documentClassType ?? '',
+              // The first few, so a paste that breaks every row does not fill the screen.
               problems: intl.formatList(
-                problems.map((p) => problemText(p, intl)),
+                [
+                  ...problems.slice(0, MAX_PROBLEMS_SHOWN).map((p) => problemText(p, intl)),
+                  ...(problems.length > MAX_PROBLEMS_SHOWN
+                    ? [intl.formatMessage(messages.problemsMore, { count: problems.length - MAX_PROBLEMS_SHOWN })]
+                    : []),
+                ],
                 { type: 'conjunction' },
               ),
             }),
@@ -969,7 +985,12 @@ const SectionEditor = ({
 
   const ctx: SectionEditorContext = {
     data: localData,
-    setData: (next) => setLocalData(next),
+    setData: (next) => {
+      // A whole-result change: what the structure controls recorded no longer applies.
+      createdPaths.current = [];
+      removals.current = [];
+      setLocalData(next);
+    },
     selectedSectionId: selectedSection?.sectionId ?? selectedSectionId,
     hasChanges,
     structureEditable: !!structureEditing,
