@@ -1200,7 +1200,9 @@ class ConfigOperation:
                 )
 
             # Enhancement 2: BDA blueprint sync before activation
-            use_bda = bool(getattr(existing_config, "use_aws_blueprints", False))
+            from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+            use_bda = flag_is_true(blueprint_mode_value(existing_config))
 
             bda_synced = False
             # `bda_classes_synced`, `bda_classes_failed`, `bda_orphaned_arns` and
