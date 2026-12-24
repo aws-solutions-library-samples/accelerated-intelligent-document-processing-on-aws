@@ -1436,6 +1436,18 @@ names all nine for that reason.
 | `Image Build Smoke` | `developer-tests.yml` / `images_smoke` | `images-smoke` (one arm64 image per recipe built twice with real Docker, uv and Maven; byte-identical `images.json` and unchecked-hash bytecode required) |
 | `SRT Security Review` | `security-checks.yml` / `srt_security_review` | `srt-setup`, `srt-scan` |
 
+`rerun-registry-limited-jobs.yml` produces no context on a pull request: it runs
+on `workflow_run` when a `Developer Tests` run fails, and reruns the failed jobs
+when every failed job is one that pulls from Amazon ECR Public (today only
+`Image Build Smoke`) and its log shows ECR Public's `Data limit exceeded` refusal, never from a run's third attempt (#2939). ECR Public allows an
+unauthenticated client 500 GB a month per address, GitHub-hosted runners share
+addresses, and a rerun on a new runner is what gets past it; a fork pull request
+has no credentials to pull authenticated. `Image Build Smoke` is the job it is for,
+because the arm64 Lambda base images exist on ECR Public only.
+`DMN Engine Build and Tests` no longer pulls an image at all: it uses Amazon
+Corretto 21 from `actions/setup-java` and the runner's Maven. GitLab's runners run
+in AWS, where ECR Public transfers are not metered, so it has no counterpart.
+
 Four further contexts must **not** be required, because none of them reports on
 every pull request and a required check that does not report sits pending forever
 and blocks every merge: `build` (`build-docs.yml`), `Generate Dependency

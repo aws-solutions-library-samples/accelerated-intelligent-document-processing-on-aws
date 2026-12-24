@@ -20,6 +20,7 @@ import {
   markInboxMessages as markInboxMessagesMutation,
 } from '../graphql/generated';
 import type { InboxMessage, InboxMutationResult } from '../graphql/generated/operation-types';
+import { localizeInboxMessage } from '../components/inbox/server-messages';
 import useAppContext from './app';
 import usePolling from '../hooks/use-polling';
 import { describeApiError } from '../hooks/utils/graphql-error';
@@ -162,8 +163,8 @@ interface InboxProviderProps {
 }
 
 export const InboxProvider = ({ children, enabled = true }: InboxProviderProps): React.JSX.Element => {
-  // Only the mutations below word their notices with it: the poll, refresh and the unread
-  // sync never read it, so a language switch sends no request.
+  // The mutations below word their notices with it, and `recent` its server messages: the
+  // poll, refresh and the unread sync never read it, so a language switch sends no request.
   const intl = useIntl();
   const { setSuccessMessage, setErrorMessage } = useAppContext();
   const [state, setState] = useState<InboxState>(INITIAL_STATE);
@@ -333,10 +334,14 @@ export const InboxProvider = ({ children, enabled = true }: InboxProviderProps):
     [runMutation, intl],
   );
 
+  // Server messages in the reader's language (server-messages.ts), worded again when the
+  // language changes, with no request.
+  const recent = useMemo(() => state.recent.map((m) => localizeInboxMessage(m, intl)), [state.recent, intl]);
+
   const value = useMemo<InboxContextValue>(
     () => ({
       unreadCount: state.unreadCount,
-      recent: state.recent,
+      recent,
       loaded: state.loaded,
       pollError: state.pollError,
       changeToken: state.changeToken,
@@ -347,7 +352,7 @@ export const InboxProvider = ({ children, enabled = true }: InboxProviderProps):
       deleteMessages,
       clearRead,
     }),
-    [state, refresh, beginUnreadSync, markMessages, markAllRead, deleteMessages, clearRead],
+    [state, recent, refresh, beginUnreadSync, markMessages, markAllRead, deleteMessages, clearRead],
   );
 
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;

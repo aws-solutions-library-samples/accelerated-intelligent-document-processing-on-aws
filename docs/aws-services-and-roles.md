@@ -60,6 +60,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | Service | Usage | Deployment | Runtime |
 |---------|-------|------------|---------|
 | **Amazon Cognito** | Manages user authentication and authorization. The User Pool fronts the UI's REST API as a **User Pools authorizer** (authentication only — per-role authorization is enforced in each resolver, see [rbac.md](./rbac.md)), and the Identity Pool's authenticated role SigV4-signs the chat streaming Lambda Function URL | ✓ | ✓ |
+| **Amazon SES** (optional) | Sends the user pool's invitation, verification and password-reset emails when `CognitoEmailSesIdentityArn` names a verified SES identity; otherwise unused, and Cognito sends with its own email. Cognito calls SES with its service-linked role `AWSServiceRoleForAmazonCognitoIdpEmailService` (`ses:SendEmail`, `ses:SendRawEmail`), so no role of the stack holds an SES permission. See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses) | — | ✓ |
 | **AWS WAF** | Protects the UI's REST API from unwanted sources (optional) — a REGIONAL WAFv2 WebACL associated with the REST API stage, enabled when `WAFAllowedIPv4Ranges` is set to anything other than the allow-all default. The web ACL logs every request it allows or blocks to the CloudWatch Logs group `aws-waf-logs-<StackName>-api` (retention `LogRetentionDays`, customer-managed key); WAF adds its delivery permission to the account's CloudWatch Logs resource policy when the logging configuration is created | ✓ | ✓ |
 | **AWS Marketplace (Agreement / Catalog / Entitlement)** | Subscription checks for paid Feature Platform extensions. In the **host** stack, buyer-side `SearchAgreements`. In the optional **Seller Entitlement Service** (deployed separately, into a *seller* account), seller-side `SearchAgreements` + `ListEntities` | — | ✓ |
 
@@ -188,6 +189,7 @@ Deploying this solution requires an IAM role/user with the following permissions
   variants and the optional bastion host
 * `scheduler:*` / `secretsmanager:*` - Optional scheduled jobs and stored secrets
 * `ssm:*` - Configuration parameters
+* `iam:CreateServiceLinkedRole` for `email.cognito-idp.amazonaws.com` - Only with `CognitoEmailSesIdentityArn` set, and only the first time a user pool in the account sends through SES: Cognito creates its `AWSServiceRoleForAmazonCognitoIdpEmailService` role with the credentials of the principal applying the user pool change. The example CloudFormation service role already allows service-linked roles
 * CodeBuild project lifecycle actions only (`codebuild:CreateProject`, `UpdateProject`, `BatchGetProjects`, `DeleteProject` and the visibility and webhook actions, no `codebuild:StartBuild`) - **Upgrade only.** No template declares a CodeBuild project; an in-place upgrade of a stack created before 0.7 deletes that stack's old projects, which needs these (see `LegacyCodeBuildProjectLifecycle` in `iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`)
 
 > **Runtime-only services are not deployment permissions.** `textract:*` and
@@ -632,6 +634,7 @@ For high-volume document processing, consider requesting quota increases for:
 | Amazon SQS | API requests per queue | Very high by default |
 | Amazon CloudWatch | PutMetricData API requests per second | 150 requests/second |
 | Amazon Athena | Active DML/DDL queries | 20-25 queries |
+| Amazon Cognito | Emails sent per day with the default email configuration (`CognitoEmailSesIdentityArn` empty) | Low; not adjustable. Set `CognitoEmailSesIdentityArn` to send with SES's quota instead |
 | Bedrock Data Automation | Concurrent jobs (Blueprint mode) | Varies by region |
 
 ## Security Recommendations
