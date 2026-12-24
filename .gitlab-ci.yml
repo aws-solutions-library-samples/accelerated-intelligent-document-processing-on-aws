@@ -2490,10 +2490,12 @@ integration_marked_tests:
 # and three at a time admits 15 waves, 45 reviews;
 # test_the_deadline_fits_a_full_sweep_of_the_map fails when the map outgrows the
 # deadline, and test_the_sweeps_deadline_fires_before_the_jobs_timeout when the
-# deadline outgrows the timeout. A day that touches no edge runs no model. Reviews run three at a time (--concurrency 3): a renewal of the review
-# role's session is signed with this job's own session, which expires too, so that
-# session bounds how long the run can review, and one at a time a full sweep ran
-# out of it. Three Claude Code sessions fit the job's pod.
+# deadline outgrows the timeout. A day that touches no edge runs no model. Reviews
+# run three at a time (--concurrency 3), which three Claude Code sessions fit in the
+# job's pod. The job's own session is role-chained and ends an hour after the runner
+# mints it, so before each renewal of the review role's session the script assumes
+# the job's own role again (GitLabRole's self-assume grant in credential-vendor.yml)
+# and signs the renewal with that; without it a run stopped about 90 minutes in.
 edge_sweep:
   stage: ux_nightly
   interruptible: false
