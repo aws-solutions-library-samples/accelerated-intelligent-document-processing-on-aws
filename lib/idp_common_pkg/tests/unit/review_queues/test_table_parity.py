@@ -109,3 +109,58 @@ def test_the_previous_release_lacks_at_most_one_of_this_tables_indexes(
     after = {g["IndexName"] for g in table_properties["GlobalSecondaryIndexes"]}
     assert before <= after
     assert len(after - before) <= 1, sorted(after - before)
+
+
+#: The first release with HITLTable; every later release is one an in-place update
+#: may start from (``idp_sdk._core.upgrade.SUPPORTED_FROM`` is older, and from a
+#: release without the table the update creates it with all its indexes).
+FIRST_RELEASE_WITH_THE_TABLE = (0, 6, 13)
+
+
+@pytest.mark.unit
+def test_every_release_with_this_table_lacks_at_most_one_of_its_indexes(
+    table_properties,
+):
+    """An update from ANY release that has HITLTable, not only the previous one,
+    adds at most one index to it (DynamoDB creates one GSI per table update)."""
+    import os
+    import re
+    import subprocess
+
+    import yaml
+
+    tags = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "tag", "--list", "v*"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    releases = sorted(
+        t
+        for t in tags
+        if re.fullmatch(r"v\d+\.\d+\.\d+", t)
+        and tuple(int(x) for x in t[1:].split(".")) >= FIRST_RELEASE_WITH_THE_TABLE
+    )
+    if not releases:
+        message = "no release tags in this checkout (git fetch --tags)"
+        if os.environ.get("CI"):
+            pytest.fail(message)
+        pytest.skip(message)
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    after = {g["IndexName"] for g in table_properties["GlobalSecondaryIndexes"]}
+    for tag in releases:
+        shown = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "show", f"{tag}:template.yaml"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        table = yaml.load(shown.stdout, Loader=_Loader)["Resources"].get("HITLTable")
+        assert table is not None, f"{tag} has no HITLTable"
+        before = {g["IndexName"] for g in table["Properties"]["GlobalSecondaryIndexes"]}
+        assert before <= after, tag
+        assert len(after - before) <= 1, (tag, sorted(after - before))

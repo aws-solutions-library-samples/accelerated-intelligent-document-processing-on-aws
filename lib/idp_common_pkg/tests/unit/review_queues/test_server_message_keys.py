@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -165,6 +166,51 @@ def test_the_ui_fixture_is_what_the_notices_send():
         "the notices changed: regenerate the fixture (see this module's docstring) "
         "and word any new message key in server-messages.ts"
     )
+
+
+def test_every_notice_function_is_sent_here():
+    """Each function of the two notice modules that posts a notice is in ``SENDS``,
+    so a notice added later cannot stay unbound to the fixture (and so to the UI)."""
+    import ast
+    import inspect
+
+    posting = set()
+    for module in (review_notify, testset_docs):
+        tree = ast.parse(inspect.getsource(module))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef) or node.name.startswith("_"):
+                continue
+            calls = {
+                c.func.id
+                for c in ast.walk(node)
+                if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            }
+            if "_post" in calls:
+                posting.add((module.__name__, node.name))
+    called = set()
+    with (
+        patch("idp_common.review_queues.notify.notify"),
+        patch("idp_common.notifications.notify"),
+    ):
+        spies = []
+        for module_name, name in sorted(posting):
+            module = sys.modules[module_name]
+            original = getattr(module, name)
+
+            def spy(*a, _n=(module_name, name), _f=original, **k):
+                called.add(_n)
+                return _f(*a, **k)
+
+            spies.append(patch.object(module, name, spy))
+        for spy_patch in spies:
+            spy_patch.start()
+        try:
+            for send in SENDS:
+                send()
+        finally:
+            for spy_patch in spies:
+                spy_patch.stop()
+    assert posting - called == set()
 
 
 def test_an_unknown_release_reason_keeps_its_generic_wording():
