@@ -1704,7 +1704,8 @@ Before the delete, any running Glue crawler in the stack or its nested stacks is
 stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
 running crawler; this needs `glue:GetCrawler` and `glue:StopCrawler`, and a crawler
 that cannot be stopped is logged and the delete is attempted anyway. A crawler whose
-state cannot be read at first is read again within the same ten minutes.
+first state read is throttled or hits a service error is read again within the
+same ten minutes.
 
 With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights
 projects its configuration table records as created by the stack's blueprint syncs

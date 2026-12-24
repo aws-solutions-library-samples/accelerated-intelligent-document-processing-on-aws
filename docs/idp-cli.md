@@ -761,8 +761,8 @@ idp-cli delete [OPTIONS]
 stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
 stops every running crawler in the stack and its nested stacks and waits up to ten
 minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopCrawler`
-on the stack's crawlers. A crawler whose state cannot be read at first is read again
-within those ten minutes. If a crawler cannot be stopped, or is not `READY` in time,
+on the stack's crawlers. A crawler whose first state read is throttled or hits a service
+error is read again within those ten minutes; any other refusal is reported at once. If a crawler cannot be stopped, or is not `READY` in time,
 the CLI logs a warning and still attempts the delete.
 
 **Textract Insights projects and blueprints:** a configuration profile in Blueprint
