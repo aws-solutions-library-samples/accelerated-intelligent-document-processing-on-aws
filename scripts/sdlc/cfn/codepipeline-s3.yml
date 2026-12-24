@@ -1219,7 +1219,7 @@ Resources:
           # hardcoded `genaiic-sdlc-sourcecode-<account>-<region>`, which AT THE
           # DEFAULT `BucketNamePrefix` is this same bucket - so on a default
           # deployment delete is permitted there regardless of what this says,
-          # and these two prefixes are not a confinement. Override
+          # and these three prefixes are not a confinement. Override
           # `BucketNamePrefix` and they become the only delete grant, i.e. a
           # real one. Either way this is the only place recording WHICH objects
           # the harness deletes, and it is what the delete path would rely on if

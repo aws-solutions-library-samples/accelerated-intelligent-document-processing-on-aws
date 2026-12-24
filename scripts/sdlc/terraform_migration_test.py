@@ -4099,7 +4099,12 @@ class Sweeper:
 
 
 #: How long the sweep waits for Lambda to release a run function's network
-#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default.
+#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default: the
+#: twenty minutes Lambda documents for releasing one, plus a margin. Unlike the
+#: integration run's teardowns, this one passes no ``deferred`` and so still fails
+#: on an interface left attached. That is deliberate: this run builds its own
+#: VPC fixture, which an attached interface keeps from being deleted, so a
+#: hand-over to a later run would leave the fixture standing instead.
 ENI_SWEEP_WAIT_SECONDS = teardown_sweeps.DEFAULT_ENI_WAIT_SECONDS
 
 #: KMS key states in which deletion is already under way: a key in one of them

@@ -654,9 +654,11 @@ STARTUP_SWEEPS = (
             "is never deleted, so no delete is blocked by them; what they "
             "approach is the subnets' free addresses, about 187 in each of two "
             "/24 subnets on 2026-12-24, which a leak of one address per subnet a "
-            "week takes years to reach. Ending a run red over that would put a "
-            "slow leak, which the row reports on every run, ahead of every "
-            "signal the deploy and the suite give."
+            "week takes years to reach. An interface that stays attached is "
+            "named in this sweep's log on every run and is not a finding, like "
+            "any one resource a Step 0 sweep cannot delete. Ending a run red "
+            "over that slow leak would put it ahead of every signal the deploy "
+            "and the suite give."
         ),
     ),
 )
@@ -11287,14 +11289,14 @@ def _sweep_recorded_lambda_enis(s3, bucket, key):
         record = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
         stack_name = str(record["stack_name"])
         enis = list(record["enis"])
+        ec2 = boto3.client(
+            "ec2",
+            region_name=str(record.get("region") or ci_region()),
+            config=_THROTTLE_RETRY_CONFIG,
+        )
     except Exception as e:  # noqa: BLE001
         print(f"  ⚠️ Lambda ENI record {key} not read, kept: {e}")
         return
-    ec2 = boto3.client(
-        "ec2",
-        region_name=str(record.get("region") or ci_region()),
-        config=_THROTTLE_RETRY_CONFIG,
-    )
     standing = []
     for eni in enis:
         eni_id = str(eni.get("id") or "")
