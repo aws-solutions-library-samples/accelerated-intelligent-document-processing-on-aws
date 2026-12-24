@@ -1992,14 +1992,19 @@ def main() -> int:
                     # Over the documents the run scored (or finished, for a SEQ list),
                     # with the pages Test Studio counted for the whole run.
                     lat_docs = list(items)
+                    lat_secs = times.seconds(run_id, lat_docs)
+                    lat_starts = {
+                        d: str(items[d]["WorkflowStartTime"])
+                        for d in lat_docs
+                        if items[d].get("WorkflowStartTime")
+                    }
+                    timed = [d for d in lat_secs if d in lat_starts]
+                    # The run's page count covers all its documents, so pages per
+                    # minute needs every one of them timed, or it would read high.
                     run_lat = run_latency(
-                        times.seconds(run_id, lat_docs),
-                        {
-                            d: str(items[d]["WorkflowStartTime"])
-                            for d in lat_docs
-                            if items[d].get("WorkflowStartTime")
-                        },
-                        n_pages if len(lat_docs) == len(names) else 0,
+                        lat_secs,
+                        lat_starts,
+                        n_pages if len(timed) == len(names) else 0,
                     )
                     for metric, v in run_lat.items():
                         latency.setdefault(metric, []).append(v)
