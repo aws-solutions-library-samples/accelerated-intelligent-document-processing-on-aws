@@ -57,6 +57,7 @@ import { useFormatters } from '../../i18n/format';
 import { useIntl } from 'react-intl';
 import useUserRole from '../../hooks/use-user-role';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
+import { ownDiscoveryUploadFolder, ownUploadFolderMessages, prefixForBucket } from './ownUploadFolder';
 
 const client = generateClient();
 
@@ -161,7 +162,8 @@ const MultiDocDiscoveryPanel = () => {
   // Settings & configuration profiles
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
-  const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  const { isAdmin, loading: roleLoading, sessionError, subject } = useUserRole();
+  const ownUploadFolder = ownDiscoveryUploadFolder(subject);
   // Nothing is offered or said until the role is known: an Admin whose role has not
   // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
   const roleKnown = !roleLoading && !sessionError;
@@ -857,14 +859,29 @@ const MultiDocDiscoveryPanel = () => {
               <FormField label="Source Bucket" description="Select the bucket containing your documents">
                 <Select
                   selectedOption={selectedBucket}
-                  onChange={({ detail }) => setSelectedBucket(detail.selectedOption)}
+                  onChange={({ detail }) => {
+                    setSelectedBucket(detail.selectedOption);
+                    setS3Prefix((current) =>
+                      prefixForBucket(
+                        detail.selectedOption.value,
+                        settings.DiscoveryBucket as string | undefined,
+                        current,
+                        ownUploadFolder,
+                      ),
+                    );
+                  }}
                   options={bucketOptions}
                   placeholder="Select a bucket"
                 />
               </FormField>
               <FormField
                 label="S3 Prefix"
-                description="Folder prefix containing documents. In the Discovery bucket, only a folder of your own uploads."
+                description="Folder prefix containing documents"
+                constraintText={
+                  ownUploadFolder && selectedBucket?.value && selectedBucket.value === settings.DiscoveryBucket
+                    ? intl.formatMessage(ownUploadFolderMessages.discoveryBucketHint, { folder: ownUploadFolder })
+                    : undefined
+                }
               >
                 <Input value={s3Prefix} onChange={({ detail }) => setS3Prefix(detail.value)} placeholder="documents/my-collection/" />
               </FormField>

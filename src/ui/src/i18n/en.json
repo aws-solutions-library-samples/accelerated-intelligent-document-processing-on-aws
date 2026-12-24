@@ -3239,6 +3239,10 @@
     "defaultMessage": "<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu."
   },
+  "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
+    "defaultMessage": "In the Discovery bucket, only your own uploads can be read: use a folder under {folder}.",
+    "description": "Constraint text under the S3 Prefix field of the multi-document discovery form, shown when the Discovery bucket is the source. {folder} is the key prefix of the uploads of the signed-in user, such as discovery-uploads/1234abcd-.../."
+  },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",
     "description": "Constraint text under the policy group field. {maxLength} is the maximum length (64)."
