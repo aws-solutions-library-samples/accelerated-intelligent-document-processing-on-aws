@@ -40,15 +40,6 @@ logger = logging.getLogger(__name__)
 #: History entries kept per cycle; further entries are dropped (HistoryTruncated).
 MAX_HISTORY_PER_CYCLE = 200
 
-_INDEX_ATTRIBUTES = (
-    "QueuePK",
-    "QueueSK",
-    "OpenPK",
-    "OwnerPK",
-    "OwnerSK",
-    "SweepPK",
-    "SweepSK",
-)
 _NAMES = {"#st": "State", "#v": "Version"}
 
 
