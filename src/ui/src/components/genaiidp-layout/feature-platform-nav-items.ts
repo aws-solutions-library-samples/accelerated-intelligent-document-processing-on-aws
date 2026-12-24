@@ -71,7 +71,8 @@ const messages = defineMessages<{
   install: {
     id: 'navigation.extensions.install',
     defaultMessage: 'Install',
-    description: 'Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet.',
+    description:
+      'Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet and whose page offers an install button.',
   },
   update: {
     id: 'navigation.extensions.update',
@@ -112,9 +113,10 @@ const COMING_SOON_EXTENSIONS: { displayName: string; description: string }[] = [
  *   - 'unavailable' — a marketplace extension that isn't published for this
  *                     Region, so it cannot be installed here at all. Outranks
  *                     'install', because installing could not succeed.
- *   - 'install'   — not installed. One badge for OSS and marketplace alike; see
- *                   `statusOf` for why the nav does not try to distinguish
- *                   "needs subscribing" from "needs installing".
+ *   - 'install'   — not installed. The nav never claims a subscription state
+ *                   (see `statusOf`); `buildStatusInfo` shows Install only where
+ *                   the extension's page offers an install button, and Not
+ *                   installed everywhere else.
  *   - 'update'    — installed at an older version than the catalog latest
  *   - 'ready'     — installed and up to date
  */
@@ -145,7 +147,8 @@ function statusOf(entry: NavEntry): FeatureStatus {
   // published for this Region can't be installed even with a valid subscription,
   // so prompting to subscribe would dead-end.
   if (!entry.availableInRegion) return 'unavailable';
-  // Not installed — and that is ALL the nav claims, for either source.
+  // Not installed — and the nav says nothing about the subscription, for either
+  // source.
   //
   // This used to infer "marketplace + not installed ⇒ not subscribed" and show a
   // 'Subscribe' badge. The inference is simply wrong for a customer who has
@@ -160,9 +163,9 @@ function statusOf(entry: NavEntry): FeatureStatus {
   //
   // So the nav states what it actually knows. Whether the next step is
   // subscribing or installing is resolved on the feature page, which has the
-  // verdict and is where the user is going anyway. The badge's job — per the
-  // note on buildStatusInfo — is to say "this needs action", not to predict
-  // which action.
+  // verdict and is where the user is going anyway. The badge names the Install
+  // action only where the catalog alone settles that the page offers it (an
+  // open-source extension the host can install); see buildStatusInfo.
   return 'install';
 }
 

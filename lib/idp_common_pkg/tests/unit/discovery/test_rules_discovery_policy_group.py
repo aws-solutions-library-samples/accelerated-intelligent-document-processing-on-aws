@@ -347,9 +347,11 @@ def _serialize_moto_writes(monkeypatch) -> None:
     moto evaluates a write's condition and then applies it with no lock, so two
     threads can both pass ``attribute_not_exists`` and both take the lease. One lock
     over every mutating backend call models the per-item serialization the lease
-    relies on; without it a concurrency test measures moto's thread safety.
+    relies on; without it a concurrency test measures moto's thread safety. The
+    lock is reentrant because moto's ``transact_write_items`` applies its actions
+    through ``put_item``, ``update_item`` and ``delete_item``.
     """
-    lock = threading.Lock()
+    lock = threading.RLock()
     for name in (
         "put_item",
         "update_item",

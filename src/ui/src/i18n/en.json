@@ -11613,7 +11613,7 @@
   },
   "navigation.extensions.install": {
     "defaultMessage": "Install",
-    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet."
+    "description": "Badge, for an Admin, next to an extension in the Extensions section of the side navigation that is not installed yet and whose page offers an install button."
   },
   "navigation.extensions.marketplaceSubscriptionNote": {
     "defaultMessage": "Requires an AWS Marketplace subscription.",
