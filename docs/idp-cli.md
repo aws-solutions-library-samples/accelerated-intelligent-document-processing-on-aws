@@ -3133,7 +3133,7 @@ idp-cli config-create --features summarization
 
 ### `config-validate`
 
-Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures.
+Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures. The file is merged over the defaults of the processing mode it states (`use_aws_blueprints: true` is Blueprint mode, anything else Pipeline mode), the same defaults `config-upload` validates against.
 
 **Validation Checks:**
 - **YAML/JSON Syntax** - Ensures file is well-formed
@@ -3248,7 +3248,10 @@ current configuration when the profile exists), so the file always carries
 those defaults. Without them a Blueprint-mode file uploaded as a new profile became a
 Pipeline-mode profile. Every other value equal to the defaults takes the value of the
 configuration the file is merged over; download `--format full` for an exact copy of a
-profile. `config-upload` validates a file against the defaults of the mode it states.
+profile. A Pipeline-mode minimal file carries `use_aws_blueprints: false`, so uploading
+it over an existing Blueprint-mode profile switches that profile to Pipeline mode;
+remove the key from the file to keep the profile's mode. `config-validate` and
+`config-upload` both validate a file against the defaults of the mode it states.
 
 ---
 

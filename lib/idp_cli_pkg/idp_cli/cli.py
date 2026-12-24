@@ -6236,9 +6236,10 @@ def config_validate(
         console.print(f"[bold blue]Validating: {config_file}[/bold blue]")
         console.print()
 
+        # No pattern: the SDK validates against the defaults the file's own
+        # processing mode selects, as config-upload does (#2905).
         result = client.config.validate(
             config_file=config_file,
-            pattern="pattern-2",
             show_merged=show_merged,
             region=region,
         )

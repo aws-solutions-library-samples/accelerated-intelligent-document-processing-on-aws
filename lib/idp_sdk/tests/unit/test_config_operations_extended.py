@@ -341,6 +341,43 @@ class TestCreate:
 @pytest.mark.unit
 @pytest.mark.config
 class TestValidate:
+    @pytest.mark.parametrize(
+        "flag,expected",
+        [(True, "pattern-1"), (False, "pattern-2"), (None, "pattern-2")],
+    )
+    def test_the_defaults_follow_the_mode_the_file_states(
+        self, flag, expected, tmp_path
+    ):
+        """With no `pattern`, the file is validated against its own mode's defaults.
+
+        `config-validate` and `config-upload` used to check every file against the
+        Pipeline defaults, so a Blueprint-mode file was checked as a configuration
+        it would not run as (#2905). The defaults `validate_config` is handed are
+        what is asserted, because the merged result alone cannot tell the two
+        apart for every file.
+        """
+        body = {"classes": []}
+        if flag is not None:
+            body["use_aws_blueprints"] = flag
+        config = tmp_path / "c.yaml"
+        config.write_text(yaml.dump(body), encoding="utf-8")
+
+        from idp_common.config import merge_utils
+
+        seen = []
+        real = merge_utils.validate_config
+
+        def _spy(user_config, pattern="pattern-2", **kwargs):
+            seen.append(pattern)
+            return real(user_config, pattern=pattern, **kwargs)
+
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
+            result = IDPClient().config.validate(str(config))
+            explicit = IDPClient().config.validate(str(config), pattern="pattern-2")
+
+        assert result.document_loaded and explicit.document_loaded
+        assert seen == [expected, "pattern-2"], "an explicit pattern still wins"
+
     def test_broken_yaml_is_reported_as_a_syntax_error(self, tmp_path):
         """The message has to name YAML, or the user hunts for a schema problem."""
         bad = tmp_path / "broken.yaml"
@@ -1813,14 +1850,16 @@ class TestMinimalDownloadRoundTrip:
             config_profile="source", format="minimal", output=str(minimal_file)
         )
 
+        from idp_common.config import merge_utils
+
         validated_with = []
-        real_validate = operation.validate
+        real_validate = merge_utils.validate_config
 
-        def _spy(config_file, pattern="pattern-2", **kwargs):
+        def _spy(user_config, pattern="pattern-2", **kwargs):
             validated_with.append(pattern)
-            return real_validate(config_file, pattern=pattern, **kwargs)
+            return real_validate(user_config, pattern=pattern, **kwargs)
 
-        with patch.object(operation, "validate", side_effect=_spy):
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
             uploaded = operation.upload(
                 config_file=str(minimal_file), config_profile="copy", validate=True
             )

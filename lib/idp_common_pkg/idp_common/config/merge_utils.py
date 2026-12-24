@@ -834,6 +834,8 @@ def _template_header(
         "#",
         f"# Sections copied from the system defaults: {', '.join(written)}.",
     ]
+    if pattern == "pattern-1":
+        lines.append("# Processing mode: Blueprint mode (use_aws_blueprints: true).")
     if disabled:
         lines.append(f"# Sections switched off: {', '.join(disabled)}.")
     if confidence_mode and confidence_mode != "off":
@@ -916,13 +918,12 @@ def generate_config_template(
 
     # Always include notes
     template["notes"] = "My IDP Configuration - customize as needed"
-    # A Blueprint-mode template has to say so: an upload, a deploy's custom
+    # A Blueprint-mode template has to say so. An upload, a deploy's custom
     # configuration and validation all pick the defaults from that flag
     # (`pattern_for_config`), so without it the template is read and stored as
     # Pipeline mode, the same silent mode switch as a minimal download without
-    # the flag (#2905). A
-    # Pipeline-mode template leaves the flag out, so uploading it over a
-    # Blueprint-mode profile keeps that profile's mode.
+    # the flag (#2905). A Pipeline-mode template leaves the flag out, so
+    # uploading it over a Blueprint-mode profile keeps that profile's mode.
     if pattern == "pattern-1":
         template["use_aws_blueprints"] = True
 

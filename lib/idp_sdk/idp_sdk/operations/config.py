@@ -310,7 +310,7 @@ class ConfigOperation:
     def validate(
         self,
         config_file: str,
-        pattern: str = "pattern-2",
+        pattern: Optional[str] = None,
         show_merged: bool = False,
         strict: bool = False,
         region: Optional[str] = None,
@@ -320,7 +320,10 @@ class ConfigOperation:
 
         Args:
             config_file: Path to configuration file
-            pattern: Pattern to validate against
+            pattern: The system defaults to validate against (``pattern-1`` or
+                ``pattern-2``). Defaults to the ones the file's own processing
+                mode (``use_aws_blueprints``) selects, so a Blueprint-mode file is
+                checked as the configuration it will run as (#2905).
             show_merged: Include merged configuration in result
             strict: If True, report deprecated/unknown fields as errors
                     (the caller decides whether to fail — the SDK only reports them)
@@ -363,7 +366,10 @@ class ConfigOperation:
         # module and per cause, and a rule written against any of them misses the
         # rest.
         try:
-            from idp_common.config.merge_utils import validate_config
+            from idp_common.config.merge_utils import (
+                pattern_for_config,
+                validate_config,
+            )
         except ImportError as e:
             # Before the file is opened, so nothing is known about it either.
             return ConfigOperation._validation_unavailable(e, document_loaded=False)
@@ -375,6 +381,10 @@ class ConfigOperation:
                 valid=False, document_loaded=False, errors=[str(e)]
             )
 
+        if not pattern:
+            pattern = pattern_for_config(
+                user_config if isinstance(user_config, dict) else {}
+            )
         try:
             result = validate_config(user_config, pattern=pattern, region=region)
         except ImportError as e:
@@ -764,7 +774,8 @@ class ConfigOperation:
                 config_version; either may be given, not both with different values).
             stack_name: Optional stack name override
             validate: Validate before uploading
-            pattern: Pattern for validation
+            pattern: Pattern for validation; defaults to the one the file's own
+                processing mode selects
             description: Description for the configuration version
             revision_notes: What this upload changed, recorded on the revision and
                 shown as "Notes" in the revision history — e.g. "raised topK to 20".
@@ -830,21 +841,15 @@ class ConfigOperation:
         # `config-validate`, never the command that stores the configuration.
         validation_warnings: list[str] = []
         if validate:
-            from idp_common.config.merge_utils import pattern_for_config
             from idp_sdk._core.region import resolve_region
 
             # The Region the stack is looked up in (see _configure_config_env), so
             # a model ID that Region cannot call is refused before it is stored.
-            # Validated against the defaults the file's own processing mode
-            # selects unless `pattern` names them: a Blueprint-mode file checked
-            # against the Pipeline defaults is checked as a configuration it will
-            # not run as (#2905).
+            # With no `pattern`, `validate` checks the file against the defaults
+            # its own processing mode selects, as `config-validate` does (#2905).
             result = self.validate(
                 config_file,
-                pattern=pattern
-                or pattern_for_config(
-                    user_config if isinstance(user_config, dict) else {}
-                ),
+                pattern=pattern,
                 region=resolve_region(self._client._region),
             )
             validation_warnings = list(result.warnings)
