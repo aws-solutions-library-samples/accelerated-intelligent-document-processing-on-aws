@@ -699,6 +699,10 @@ module creates a bucket of its own, so setting it to an attribute that is not kn
 until apply (`reporting_bucket_name = aws_s3_bucket.analytics.id`, for a bucket
 created in the same apply) leaves the condition unknown, and `terraform plan` fails
 with `Invalid count argument` or `Invalid for_each argument`.
+`cognito_email_ses_identity_arn` is another: it decides whether the user pool's
+`email_configuration` sends through Amazon SES, so create or verify the SES identity
+in an earlier apply and pass its ARN as a value known at plan time (see
+[Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)).
 
 The same holds for an input that only a nested module's conditions read, which is
 easier to miss because no condition in the root module names it. `log_level` and

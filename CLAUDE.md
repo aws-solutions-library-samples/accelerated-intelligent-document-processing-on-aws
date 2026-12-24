@@ -1679,7 +1679,9 @@ previous release's functions so that the old custom resources' Deletes do nothin
 `SUPPORTED_FROM`. The `--headless` and `--govcloud` transforms read only the template
 layout `Metadata.IdpTransformFormat` declares (`SUPPORTED_TRANSFORM_FORMAT` in
 `idp_sdk/_core/template_transform.py`); raise both together when a template change
-alters what a transform removes. See `docs/migration-v0618-to-v070.md`.
+would make a transform written for the previous value remove the wrong set or leave an
+invalid template (an addition it would leave in place harmlessly needs no raise). See
+`docs/migration-v0618-to-v070.md`.
 
 Docker is also needed for `make images-smoke` and for the containerised dry run of the
 MR UX test.
