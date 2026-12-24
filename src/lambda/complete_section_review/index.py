@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
@@ -80,9 +81,7 @@ def handler(event, context):
     identity = event.get("identity", {})
     username = identity.get("username", "")
     user_email = identity.get("claims", {}).get("email", "")
-    user_groups = identity.get("claims", {}).get("cognito:groups", [])
-    if isinstance(user_groups, str):
-        user_groups = [user_groups]
+    user_groups = groups_from_claim(identity.get("claims", {}).get("cognito:groups"))
     is_admin = "Admin" in user_groups
 
     # RBAC: HITL review operations are Admin+Reviewer, plus Annotator for test-set
@@ -235,9 +234,9 @@ def _assert_test_set_assignee(event, object_key, user_email):
     Admins and Authors assign the work and are not held to it. Documents outside a
     test set are unaffected. Refusals leave as ``ValueError`` (400).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if {"Admin", "Author"} & set(groups):
         return
     test_set_id, filename, _ = _test_set_of(object_key)

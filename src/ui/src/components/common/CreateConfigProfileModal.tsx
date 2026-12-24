@@ -22,6 +22,7 @@ import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Alert } fro
 import type { SelectProps } from '@cloudscape-design/components';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { deepMerge } from '../../utils/configUtils';
+import { useProfileCreateAbility } from './profileCreateScope';
 
 interface CreateConfigProfileModalProps {
   visible: boolean;
@@ -50,6 +51,10 @@ const CreateConfigProfileModal = ({
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An Author scoped by pattern may create only a name one of their patterns
+  // matches: the field says which, and checks the name as it is typed.
+  const createAbility = useProfileCreateAbility();
+  const scopeError = createAbility.nameError(newVersionName);
 
   // Reset form and preselect the source profile each time the modal opens.
   useEffect(() => {
@@ -78,8 +83,9 @@ const CreateConfigProfileModal = ({
     if (versions.some((v) => v.versionName === name)) {
       return `A configuration profile named "${name}" already exists. Please choose a different name.`;
     }
+    if (scopeError) return scopeError;
     return null;
-  }, [selectedSource, newVersionName, versions]);
+  }, [selectedSource, newVersionName, versions, scopeError]);
 
   const handleCreate = async () => {
     const validationError = validate();
@@ -128,7 +134,12 @@ const CreateConfigProfileModal = ({
             <Button variant="link" onClick={onDismiss} disabled={creating}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleCreate} loading={creating} disabled={!selectedSource || !newVersionName.trim()}>
+            <Button
+              variant="primary"
+              onClick={handleCreate}
+              loading={creating}
+              disabled={!selectedSource || !newVersionName.trim() || !!scopeError}
+            >
               Create profile
             </Button>
           </SpaceBetween>
@@ -160,8 +171,9 @@ const CreateConfigProfileModal = ({
 
         <FormField
           label="New profile name"
-          description="A unique name for the new configuration profile"
+          description={createAbility.hint ?? 'A unique name for the new configuration profile'}
           constraintText="Letters, numbers, periods, hyphens, underscores. Max 50 characters. Cannot be 'default'."
+          errorText={scopeError || undefined}
         >
           <Input value={newVersionName} onChange={({ detail }) => setNewVersionName(detail.value)} placeholder="e.g., my-custom-config" />
         </FormField>

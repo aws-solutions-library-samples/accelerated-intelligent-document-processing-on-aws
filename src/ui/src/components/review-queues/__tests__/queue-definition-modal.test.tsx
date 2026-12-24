@@ -494,6 +494,15 @@ describe('what a screen reader is told', () => {
     expect(updateReviewQueue).not.toHaveBeenCalled();
   });
 
+  it('refuses an empty priority rather than saving 0', async () => {
+    open({ queue: queue() });
+    setInput('Priority', '');
+    clickSave();
+    expect(field('Priority').findError()?.getElement().textContent).toBe('Enter a whole number from 0 to 100.');
+    await act(async () => undefined);
+    expect(updateReviewQueue).not.toHaveBeenCalled();
+  });
+
   it('names the Enabled switch once, by its field label', () => {
     open({ queue: queue() });
     const input = field('Enabled').findControl()!.findToggle()!.findNativeInput().getElement();

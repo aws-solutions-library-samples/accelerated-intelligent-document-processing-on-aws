@@ -212,6 +212,63 @@ class TestNextItem:
         sixth = service.claim_next(_annotator())
         assert sixth.item is not None and sixth.item.object_key == "d5.pdf"
 
+    def test_a_release_stamped_ahead_of_the_clock_is_not_recent_for_ever(self):
+        from idp_common.review_queues.models import ReviewResultEntry
+        from idp_common.review_queues.service import ReviewQueueService as S
+
+        now_ms = int(time.time() * 1000)
+        record = ReviewItemRecord(
+            doc_key="skew.pdf",
+            cycle_id="0" * 21,
+            profile="default",
+            queue="listed",
+            state="OPEN",
+            enqueued_at="2026-10-16T00:00:00Z",
+            enqueued_at_ms=now_ms,
+            sections=["1"],
+            recorded_results=[
+                ReviewResultEntry(
+                    review_result="released",
+                    reviewed_by=ANN,
+                    # An hour in the future, as a skewed writer could stamp it.
+                    reviewed_at=time.strftime(
+                        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ms / 1000 + 3600)
+                    ),
+                )
+            ],
+        )
+        assert S._recently_released_by(_annotator(), record, now_ms) is False
+
+    def test_a_release_stamp_without_a_zone_is_read_as_utc(self, monkeypatch):
+        from idp_common.review_queues.models import ReviewResultEntry
+        from idp_common.review_queues.service import ReviewQueueService as S
+
+        # A host whose local time is far from UTC must not move the window.
+        monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+        time.tzset()
+        try:
+            now_ms = int(time.time() * 1000)
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now_ms / 1000 - 60))
+            record = ReviewItemRecord(
+                doc_key="naive.pdf",
+                cycle_id="0" * 21,
+                profile="default",
+                queue="listed",
+                state="OPEN",
+                enqueued_at="2026-10-16T00:00:00Z",
+                enqueued_at_ms=now_ms,
+                sections=["1"],
+                recorded_results=[
+                    ReviewResultEntry(
+                        review_result="released", reviewed_by=ANN, reviewed_at=stamp
+                    )
+                ],
+            )
+            assert S._recently_released_by(_annotator(), record, now_ms) is True
+        finally:
+            monkeypatch.delenv("TZ")
+            time.tzset()
+
     def test_a_released_item_is_still_offered_when_it_is_the_only_one(
         self, directory, review_table
     ):

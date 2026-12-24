@@ -480,6 +480,11 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // How many reads the user started (a Refresh or a load after an action) are running.
+  // Load more is off while one is, since it would supersede Load more's page; a poll
+  // read does not hold Load more back, because Load more supersedes the poll instead.
+  const userReads = useRef(0);
+  const [userReading, setUserReading] = useState(false);
   // The server refused the token for the next page (BAD_CURSOR): the items already
   // shown stay, and the list can be loaded again from the start.
   const [tokenRefused, setTokenRefused] = useState(false);
@@ -528,11 +533,22 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     if (mine) setMySummary(mine.queues.find((q) => q.name === queueId) ?? null);
   }, [isAdmin, queueId, savedDefinitions]);
 
+  // How the list is read. Four refs work together: `pagesShown` is how many pages the list
+  // shows (Load more adds one, a full read records what it read); `firstPageIds` is the
+  // first page as last read, so a poll knows which rows it replaces; `loadsInFlight` and
+  // `loadSeq` let only the latest read apply its result and keep a poll from overlapping
+  // another read; `userReads` counts the reads the user started, which hold Load more
+  // back. The invariant: the rows shown are the first page as last read, followed by the
+  // later pages as last read, and `nextToken` resumes after the last of them.
   const readQueue = useCallback(
     async (mode: 'all' | 'poll') => {
       if (roleLoading) return;
       const seq = ++loadSeq.current;
       loadsInFlight.current += 1;
+      if (mode === 'all') {
+        userReads.current += 1;
+        setUserReading(true);
+      }
       const toWork = fromReviewItem(isAdmin ? 'review' : 'queues');
       try {
         const [first] = await Promise.all([fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE }), loadContext()]);
@@ -541,18 +557,33 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         const firstItems = first.items.map(toWork);
         const previousFirst = firstPageIds.current;
         firstPageIds.current = new Set(firstItems.map((i) => i.id));
-        if (mode === 'poll' && pages > 1) {
+        // A poll with no token falls through to the full read below: the first page is
+        // the whole queue in the caller's scope now, so the later pages shown are gone,
+        // the list is just this page, and the page count is reset to the one page read.
+        if (mode === 'poll' && pages > 1 && first.nextToken != null) {
           // Replace the first page and keep the later pages, and their token, as shown.
+          // A refused-token prompt (Load from the start) is left up too: a poll showing more
+          // than the first page does not clear it, while a single-page poll re-reads and
+          // clears it by itself.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
-          // there, or if it now sorts after the last item of a full first page: an item
+          // there, or if it now sorts at or after the last item of the first page read: an item
           // that sorts earlier (a moved or released item keeps its enqueue time) can push
           // it onto page 2, which the poll does not read. An old first-page item that
           // would still sort within the first page and is missing from it has left the
-          // queue, so it is dropped.
-          const firstFull = firstItems.length >= PAGE;
+          // queue, so it is dropped. The comparison is at-or-after on purpose: on an equal
+          // enqueue time the server orders by a hash of the key, which the client cannot
+          // compute, so keeping the item until the next Refresh is the recoverable choice.
+          // That retention is unconditional: once kept, the item is no longer on the first
+          // page read, so later polls keep it too, and only a Refresh re-reads it.
+          // The server's token, not the page's length, says whether there is a page 2:
+          // a scoped caller's page can be short, or empty, and still have one.
+          // (This branch runs only when there is one.) An empty first page with a token
+          // says nothing about the items shown, so they all stay.
           const lastAt = firstItems.at(-1)?.enqueuedAt ?? null;
-          const pushedOff = (item: WorkItem) => firstFull && lastAt != null && item.enqueuedAt != null && item.enqueuedAt >= lastAt;
+          const pushedOff = (item: WorkItem) => lastAt == null || (item.enqueuedAt != null && item.enqueuedAt >= lastAt);
+          // `fresh.has` matters only to the selection: the row filter below has already
+          // set aside the rows of the fresh first page.
           const stays = (item: WorkItem) => fresh.has(item.id) || !previousFirst.has(item.id) || pushedOff(item);
           setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i))]);
           setSelected((prev) => prev.filter((sel) => stays(sel)));
@@ -562,6 +593,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         let page = first;
         const read = [...firstItems];
         let refused = false;
+        let readPages = 1;
         for (let shown = 1; shown < pages && page.nextToken; shown += 1) {
           try {
             page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken: page.nextToken });
@@ -573,7 +605,11 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           }
           if (seq !== loadSeq.current) return;
           read.push(...page.items.map(toWork));
+          readPages += 1;
         }
+        // The pages actually read: fewer than were shown when the queue has shrunk, so
+        // a later poll judges page 2 by what is on screen now.
+        pagesShown.current = { queue: queueId, pages: readPages };
         setItems(read);
         setSelected((prev) => prev.filter((sel) => read.some((i) => i.id === sel.id)));
         setNextToken(refused ? null : (page.nextToken ?? null));
@@ -585,6 +621,10 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         setError(err);
       } finally {
         loadsInFlight.current -= 1;
+        if (mode === 'all') {
+          userReads.current -= 1;
+          if (userReads.current === 0) setUserReading(false);
+        }
       }
     },
     [queueId, roleLoading, loadContext],
@@ -770,7 +810,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   };
 
   const loadMore = async () => {
-    if (!nextToken) return;
+    // A read already running would supersede this one, so the button is off while one
+    // runs (`userReading`); this guards a click that lands before that renders.
+    if (!nextToken || userReads.current > 0) return;
     setLoadingMore(true);
     // Load more takes part in the same guard as the other loads: a poll tick waits for
     // it, and a Refresh started meanwhile (which already reads the added page, as the
@@ -997,7 +1039,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           footer={
             nextToken ? (
               <Box textAlign="center">
-                <Button loading={loadingMore} onClick={() => void loadMore()}>
+                <Button loading={loadingMore} disabled={userReading} onClick={() => void loadMore()}>
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>

@@ -22,6 +22,7 @@ from idp_common.api_arguments import (  # type: ignore
     PAGE_CURSOR_REFUSAL,
     require_choice,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (  # type: ignore
     SCOPE_KEY_CLAIM,
     SCOPE_SUB_CLAIM,
@@ -301,9 +302,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 
@@ -2314,9 +2315,7 @@ def _runner_on_behalf_of(event, test_set_id, meta):
     if identity is None:
         return None
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     exempt = None
     if "Admin" not in groups:
         exempt = _resolve_set_config_version(test_set_id, meta)[0]

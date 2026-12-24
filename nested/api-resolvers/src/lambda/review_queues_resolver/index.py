@@ -25,6 +25,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     ConfigurationValidationError,
@@ -165,8 +166,7 @@ _DIRECT_INVOKE_KEY = "iam:direct-invoke"
 
 def _groups(event: dict) -> list:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_context(event: dict) -> CallerContext:

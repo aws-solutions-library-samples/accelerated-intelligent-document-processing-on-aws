@@ -381,6 +381,39 @@ class TestDelete:
         assert env.service.delete_job(SCOPED, job_id) is False
         assert env.service.get_job(REV, job_id) is not None
 
+    def test_a_job_deleted_between_documents_skips_at_most_one_more(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        real = env.jobs.record_result
+
+        def delete_after_first(job, result, *a, **kw):
+            recorded = real(job, result, *a, **kw)
+            if result.object_key == "d0.pdf":
+                # Deleted after d0 is recorded and before the next document starts.
+                env.service.cancel_job(ADMIN, job_id)
+                env.jobs.delete(env.jobs.get(job_id))
+            return recorded
+
+        with patch.object(env.jobs, "record_result", side_effect=delete_after_first):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        # d0 finished before the job was deleted; the worker stops when it records
+        # the next one, and no job record comes back.
+        assert [k for k in keys if env.status(k) == "Review Skipped"] == [
+            "d0.pdf",
+            "d1.pdf",
+        ]
+        assert env.jobs.get(job_id) is None
+
+    def test_a_heartbeat_does_not_bring_a_deleted_job_back(self, env):
+        job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        env.service.cancel_job(REV, job_id)
+        assert env.service.delete_job(REV, job_id) is True
+
+        # The waiting step's heartbeat is a conditional update of an existing row.
+        env.service._heartbeat(job_id)
+
+        assert env.jobs.get(job_id) is None
+
     def test_deleting_a_cancelled_job_frees_the_lock_it_held(self, env):
         job_id, wake = _job(env, REV, [f"d{i:02d}.pdf" for i in range(30)])
         left = iter([800.0, 10.0])

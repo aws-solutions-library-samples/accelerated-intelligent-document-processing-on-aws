@@ -226,6 +226,8 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [editingUser, setEditingUser] = useState<User | null>(null);
   // The user the Delete dialog asks about; null while it is closed.
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
+  const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
   const [persona, setPersona] = useState('Reviewer');
   const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
@@ -468,6 +470,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     }
 
     setLoading(true);
+    setDeleting(true);
     setError('');
     setSuccess('');
 
@@ -487,6 +490,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       setError(`Failed to delete user: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
+      setDeleting(false);
       // Closed once the call settles, so its Delete button shows the call running.
       setDeletingUser(null);
     }
@@ -826,17 +830,19 @@ const UserManagementLayout = (): React.JSX.Element => {
 
         <Modal
           visible={deletingUser != null}
-          onDismiss={() => setDeletingUser(null)}
+          onDismiss={() => {
+            if (!deleting) setDeletingUser(null);
+          }}
           header={intl.formatMessage(messages.deleteTitle)}
           footer={
             <Box float="right">
               <SpaceBetween direction="horizontal" size="xs">
-                <Button variant="link" onClick={() => setDeletingUser(null)}>
+                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
                   {intl.formatMessage(messages.deleteCancel)}
                 </Button>
                 <Button
                   variant="primary"
-                  loading={loading}
+                  loading={deleting}
                   onClick={() => deletingUser && void deleteUser(deletingUser.userId, deletingUser.email)}
                 >
                   {intl.formatMessage(messages.deleteConfirm)}

@@ -720,6 +720,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             focusFieldPath: focusField,
             buildFieldLink,
             mergedConfig: config,
+            // Annotators add and remove list items and add missing fields (#1325).
+            structureEdits: true,
             defaultFilter: alertCount > 0 ? 'confidence-alerts' : 'none',
             slots: {
               headerExtras: slots.headerExtras,

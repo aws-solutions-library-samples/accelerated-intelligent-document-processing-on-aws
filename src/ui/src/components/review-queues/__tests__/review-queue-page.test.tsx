@@ -538,6 +538,128 @@ describe('Load more', () => {
     expect(document.body.textContent).not.toContain('s000.pdf');
   });
 
+  it('keeps an item a poll pushed off a short first page that has a next page', async () => {
+    // A scoped caller's page can be short and still have a token: the server skipped items it may not see.
+    const at = (n: number) => `2026-10-22T00:00:${String(n).padStart(2, '0')}.000Z`;
+    const item = (n: number) => ({ ...firstPage().items[0], objectKey: `in/k${n}.pdf`, cycleId: `k${n}`, enqueuedAt: at(n) });
+    fetchQueueItems.mockImplementation((args: unknown) =>
+      Promise.resolve(
+        (args as { nextToken?: string }).nextToken === 'pt1'
+          ? { items: [item(20)], nextToken: null }
+          : { items: [item(1), item(2)], nextToken: 'pt1' },
+      ),
+    );
+    await renderPage(undefined, 2);
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(3));
+
+    // An older item arrives; the short first page now ends before k2.
+    fetchQueueItems.mockResolvedValue({ items: [item(0), item(1)], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(4);
+    expect(document.body.textContent).toContain('k2.pdf');
+  });
+
+  it('shows only the first page when a poll finds no next page', async () => {
+    await loadTwoPages();
+    // The queue shrank to one page: the server returns no token.
+    fetchQueueItems.mockResolvedValue(firstPage(null));
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(false);
+  });
+
+  it('keeps the rows shown when a poll gets an empty first page with a token', async () => {
+    await loadTwoPages();
+    // Every item the server read was outside the caller's scope: nothing to show, but a next page.
+    fetchQueueItems.mockResolvedValue({ items: [], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
+  it('offers Load more again after a Refresh found fewer pages and the queue grew back', async () => {
+    await loadTwoPages();
+    // The queue shrinks to one page, and the user refreshes.
+    fetchQueueItems.mockImplementation(() => Promise.resolve(firstPage(null)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(1));
+
+    // Documents arrive: the first page has a next page again.
+    fetchQueueItems.mockImplementation(pageFor);
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(true);
+  });
+
+  it('does not start Load more while a Refresh is still reading', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    // The button is off while the Refresh reads, and a click reads nothing.
+    const button = await findButton('Load more');
+    expect(button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true').toBe(true);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      answer(firstPage('pt1'));
+    });
+    await waitFor(() =>
+      expect(
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Load more') as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('lets Load more run while a poll is reading, and keeps its page', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    let tick: Promise<void> = Promise.resolve();
+    await act(async () => {
+      tick = poll.tick();
+    });
+
+    // The poll is still reading; Load more is on and reads its page.
+    const button = await findButton('Load more');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+
+    // The poll's late answer is superseded and does not take the page away.
+    await act(async () => {
+      answer(firstPage('pt1'));
+      await tick;
+    });
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

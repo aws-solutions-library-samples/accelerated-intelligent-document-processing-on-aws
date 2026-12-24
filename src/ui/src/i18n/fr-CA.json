@@ -2639,6 +2639,22 @@
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "« {name} » fait partie de votre périmètre par son nom exact, ce qui ne vous permet pas de le créer. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "Vous pouvez créer des profils nommés {patterns}.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "rendre ce profil de configuration actif",
     "sourceHash": "1372e66e224e14da"
@@ -3344,8 +3360,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
@@ -5035,6 +5051,26 @@
     "message": "Aperçu du document",
     "sourceHash": "7009e4afe3c497d5"
   },
+  "documents.formField.addField": {
+    "message": "Ajouter un champ",
+    "sourceHash": "5f42d901b61b789b"
+  },
+  "documents.formField.addFieldAriaLabel": {
+    "message": "Ajouter un champ à {label}",
+    "sourceHash": "da0880a7ee259119"
+  },
+  "documents.formField.addItem": {
+    "message": "Ajouter un article",
+    "sourceHash": "d1a0b329a72b8f16"
+  },
+  "documents.formField.addItemAriaLabel": {
+    "message": "Ajouter un article à {label}",
+    "sourceHash": "602f6f26649087de"
+  },
+  "documents.formField.addItemAtMax": {
+    "message": "Le schéma de la classe permet au plus {max, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "94daa17c0901b5de"
+  },
   "documents.formField.baselineEdited": {
     "message": "✏️ Référence d’évaluation modifiée",
     "sourceHash": "b2c1b67dbf3108a7"
@@ -5083,6 +5119,14 @@
     "message": "Attendu (référence d’évaluation) :",
     "sourceHash": "cb08332d333819a7"
   },
+  "documents.formField.fillFields": {
+    "message": "Ajouter ses champs",
+    "sourceHash": "1f187f6d2a3c44fa"
+  },
+  "documents.formField.fillFieldsAriaLabel": {
+    "message": "Ajouter les champs de {label}",
+    "sourceHash": "91e8056e6300691d"
+  },
   "documents.formField.groupScore": {
     "message": "Score du groupe : {score}",
     "sourceHash": "fe2d8494b3c6e12c"
@@ -5118,6 +5162,14 @@
   "documents.formField.nullPlaceholder": {
     "message": "null (entrez une valeur pour la modifier)",
     "sourceHash": "d461eeb90c2e4bb1"
+  },
+  "documents.formField.removeItemAriaLabel": {
+    "message": "Retirer l’article {index} de {label}",
+    "sourceHash": "e3f7bac586f1138d"
+  },
+  "documents.formField.removeItemAtMin": {
+    "message": "Le schéma de la classe exige au moins {min, plural, one {# article} other {# articles}} dans cette liste.",
+    "sourceHash": "f37d1b193f666f07"
   },
   "documents.formField.rootHeading": {
     "message": "Données du document",
@@ -6342,6 +6394,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "message": "Extraction clairsemée",
     "sourceHash": "18a1fd596267647e"
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "Lignes possiblement en double",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "Délai d’extraction atteint",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "Listes d’extraction inachevées",
+    "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "échec de la validation de l’extraction",
@@ -8695,6 +8759,26 @@
     "message": "Cette section n’a aucun inference_result.",
     "sourceHash": "ff9aea79ae537fdc"
   },
+  "editScreen.sectionEditor.problem.maxItems": {
+    "message": "{path} peut contenir au plus {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "45f7f7b1d53ca4e8"
+  },
+  "editScreen.sectionEditor.problem.minItems": {
+    "message": "{path} doit contenir au moins {limit, plural, one {# article} other {# articles}}",
+    "sourceHash": "c43fc21dd56811de"
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "message": "{count, plural, one {# autre problème} other {# autres problèmes}}",
+    "sourceHash": "73aac22169798024"
+  },
+  "editScreen.sectionEditor.problem.required": {
+    "message": "il manque à {path} le champ obligatoire {field}",
+    "sourceHash": "95a91cd2c31cc19f"
+  },
+  "editScreen.sectionEditor.problem.requiredRoot": {
+    "message": "il manque à la section le champ obligatoire {field}",
+    "sourceHash": "dd58a0173a8b177f"
+  },
   "editScreen.sectionEditor.renderingPages": {
     "message": "Rendu des pages du document…",
     "sourceHash": "281db6f7ee4f65d1"
@@ -8722,6 +8806,18 @@
   "editScreen.sectionEditor.showEvaluation": {
     "message": "Afficher l’évaluation",
     "sourceHash": "8d44747ec2f460f3"
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ s’affichent lorsque Afficher les champs est réglé sur Tous les champs.",
+    "sourceHash": "378ff837bb370350"
+  },
+  "editScreen.sectionEditor.structureInvalid": {
+    "message": "Non enregistré : ces étiquettes ne respectent plus le schéma {documentClass} : {problems}. Annulez ces modifications, puis enregistrez de nouveau.",
+    "sourceHash": "6b67ebcbdc7b8ef4"
+  },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "message": "Ajouter un article, les boutons de retrait et Ajouter un champ nécessitent le schéma {documentClass}, qui n’est pas disponible ici : la configuration sous laquelle ces étiquettes ont été rédigées est encore en cours de chargement, ne fait pas partie de celles que vous pouvez lire, ou ne définit pas cette classe sous une forme que ces commandes peuvent lire.",
+    "sourceHash": "4e7f5242e29ae61c"
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "message": "Vous avez des modifications de vérité terrain non enregistrées. Voulez-vous les abandonner et changer de section?",
@@ -8859,9 +8955,17 @@
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "5a300e6a35dfe8dc"
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, qui réextrait cette section uniquement et laisse les autres telles quelles, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "92fb988ac944c422"
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
     "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou utilisez l’onglet <b>Éditeur JSON</b> pour saisir des valeurs à la main.",
     "sourceHash": "32de7303c33243f8"
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "message": "Pour que le modèle la remplisse, changez sa classe dans <b>Modifier le regroupement de pages</b> et choisissez <b>Réextraire</b>, ou saisissez des valeurs à la main, avec les commandes ci-dessous ou dans l’onglet <b>Éditeur JSON</b>.",
+    "sourceHash": "e57f01c1fc0cb5b4"
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "message": "Cette section n’a pas de classe de document, il n’y a donc aucun schéma selon lequel extraire — c’est pourquoi elle n’a pas de champs. Définissez d’abord sa classe dans Modifier le regroupement de pages; réextraire avant cela ne produira rien.",
@@ -16447,9 +16551,61 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "Description pour le modèle de décision (facultative)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "Clé de ligne (facultatif)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "Aucune clé de ligne",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
+    "sourceHash": "1f21d922fff60d89"
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "Une clé de ligne ne peut pas être combinée avec les sections multi-instance : celles-ci placent la classe dans une liste d’instances, de sorte que ses listes ne sont plus de premier niveau et que la clé de ligne serait ignorée.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "Une clé de ligne est définie à l’intérieur de « {field} ». Une clé de ligne n’est lue que sur une liste de premier niveau d’une classe de document; sur une liste imbriquée, elle serait ignorée. Déplacez-la ou retirez-la.",
+    "sourceHash": "004c2b51af870455"
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "La clé de ligne est définie sur « {field} », dont les lignes ne sont pas des objets avec des champs. Retirez la clé de ligne ou faites de chaque ligne un objet.",
+    "sourceHash": "dccea071f9031c14"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
+    "sourceHash": "b9f19fdae68c7555"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",

@@ -4029,7 +4029,9 @@ Resources:
               Action:
                 - cognito-idp:CreateUserPoolClient
                 - cognito-idp:DeleteUserPoolClient
-                - cognito-idp:DescribeUserPoolClient
+                # The Inbox expands a group recipient through this when the
+                # function has USER_POOL_ID (scripts/tests/test_cognito_grants.py).
+                - cognito-idp:ListUsersInGroup
               Resource: !GetAtt UserPool.Arn
             - Effect: Allow
               Action:
@@ -11028,6 +11030,9 @@ Resources:
           # Document history entries (run_finished, review finalize) are written
           # to the tracking table (Crud grant below).
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
+          # Named in each "IDP Document Status Change" event, so a consumer can
+          # tell this stack's documents from another's on the shared default bus.
+          STACK_NAME: !Ref AWS::StackName
       Policies:
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
@@ -11163,6 +11168,17 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTrackerLogGroup}"
                 - !GetAtt WorkflowTrackerLogGroup.Arn
+        # The "IDP Document Status Change" event, published after the final
+        # status write (docs/document-status-events.md): the default bus only,
+        # and only events with this function's source. Last in the list, so the
+        # inline policies before it keep their names.
+        - Statement:
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default"
+              Condition:
+                StringEquals:
+                  "events:source": idp.workflow-tracker
 
   WorkflowTrackerLogGroup:
     Type: AWS::Logs::LogGroup
@@ -12665,7 +12681,7 @@ Resources:
             # Inbox producer grants (lease notices go to one user; no Cognito).
             # No USER_POOL_ID and no cognito-idp grant: a group notice is refused
             # before any Cognito call. Held to the code by
-            # scripts/tests/test_review_queue_sweeper_cognito_grants.py.
+            # scripts/tests/test_cognito_grants.py.
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -18930,12 +18946,15 @@ Resources:
                   dynamodb:LeadingKeys:
                     - "TenantIndex#__index"
         - Statement:
+            # Exactly the Cognito calls the handler makes (scripts/tests/
+            # test_cognito_grants.py). Group membership changes after creation are
+            # the user-sync stream's, not this function's. ListUsersInGroup reads
+            # the Annotator group's members for the user list.
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminAddUserToGroup
-                - cognito-idp:AdminRemoveUserFromGroup
                 - cognito-idp:AdminListGroupsForUser
                 - cognito-idp:ListUsers
                 - cognito-idp:ListUsersInGroup
@@ -20119,27 +20138,14 @@ Resources:
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
             # One resolver also backs a custom resource and so is a target: the MCP
             # credential manager. No release's zip copy of it carries the resolver
-            # tag, but a stack deployed from a development build made after the tag
-            # was added and before the functions became images has one that does,
-            # and the probe this role sends it (which the shim answers) would be
-            # refused. So that logical id is left out of the tag deny, and the
-            # current image, which has the same logical id, is denied by its name
-            # below: what stays invocable is only the old copy, under its old name.
-            # The carve-out can go once no stack from those builds remains (#2783).
+            # tag, so the probe still reaches the previous release's copy, and the
+            # current image, which carries it, is denied with every other resolver.
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
               Condition:
                 StringEquals:
                   "aws:ResourceTag/idp:api-resolver": "true"
-                StringNotEquals:
-                  "aws:ResourceTag/aws:cloudformation:logical-id":
-                    - McpCredentialManagerFunction
-            - Effect: Deny
-              Action: lambda:InvokeFunction
-              Resource:
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img:*"
             - Effect: Allow
               Action: lambda:GetCodeSigningConfig
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"
