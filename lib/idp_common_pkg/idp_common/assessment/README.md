@@ -333,6 +333,18 @@ retry (`ExtractionService._retry_missing_integrated_rows`). Simple `separate`
 extraction — the granular-assessment replacement — goes through the standalone
 step and is fully covered.
 
+Before a truncated slice is halved, the rows that did come back are kept:
+`repair_truncated_json` (`idp_common.utils`) cuts the reply after its last
+complete element and closes the structures open there, in nesting order. One pass
+over the reply records every place it can be cut, and a binary search finds the
+latest cut that parses, so a reply of any length costs a few dozen parse attempts.
+That bound matters because the repair is not a model call: the `deadline_epoch`
+checks bound every dispatch, but nothing can interrupt a parse, and a search over
+every shorter prefix kept a shard's Lambda function busy until its 900-second
+timeout on a Nova Lite reply cut off at its 10,000-token limit
+([#2921](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2921)).
+Simple extraction's truncated-reply recovery uses the same function.
+
 The activity is surfaced for visibility (only when a run actually had to shrink):
 
 - **`metadata.assessment_batch_split_stats`** on the section result — a dict with
