@@ -40,6 +40,7 @@ def mock_batch_processor():
         mock_batch_status.success_rate = 0.0
         mock_batch_status.all_complete = True
         mock_instance.batch.get_status.return_value = mock_batch_status
+        mock_instance.batch.get_documents_status.return_value = mock_batch_status
         mock.return_value = mock_instance
         yield mock_instance
 
@@ -474,7 +475,8 @@ class TestStatusCommandDocumentId:
     def test_status_with_document_id(
         self, runner, mock_batch_processor, mock_progress_monitor
     ):
-        """Test status command with document-id uses IDPClient.batch.get_status()."""
+        """A document id is read with ``batch.get_documents_status``, never as a
+        batch id: ``batch.get_status`` answers "Batch not found" for it (#2961)."""
         with patch("idp_cli.cli.display") as mock_display:
             mock_display.show_final_status_summary.return_value = 0
 
@@ -489,10 +491,32 @@ class TestStatusCommandDocumentId:
                 ],
             )
 
-            # Verify IDPClient.batch.get_status() was called with the document id
-            mock_batch_processor.batch.get_status.assert_called_once_with(
-                "batch-123/doc1.pdf"
+            mock_batch_processor.batch.get_documents_status.assert_called_once_with(
+                ["batch-123/doc1.pdf"]
             )
+            mock_batch_processor.batch.get_status.assert_not_called()
+
+    def test_waiting_on_a_document_watches_the_document(self, runner):
+        """``--wait`` hands the document id to the monitor, which reads it the same
+        way as the single read above
+        (``test_monitor_and_display_mapping``)."""
+        with (
+            patch("idp_sdk.IDPClient"),
+            patch("idp_cli.cli._monitor_progress", return_value=0) as monitor,
+        ):
+            runner.invoke(
+                cli,
+                [
+                    "status",
+                    "--stack-name",
+                    "test-stack",
+                    "--document-id",
+                    "batch-123/doc1.pdf",
+                    "--wait",
+                ],
+            )
+
+        assert monitor.call_args.kwargs["document_id"] == "batch-123/doc1.pdf"
 
 
 class TestStatusCommandOptions:
@@ -785,7 +809,7 @@ class TestStatusOfOneReviewedDocument:
         )
         with patch("idp_sdk.IDPClient") as client_class:
             client = client_class.return_value
-            client.batch.get_status.return_value = batch
+            client.batch.get_documents_status.return_value = batch
             client.document.get_status.return_value = DocumentStatus(
                 document_id="batch-1/claim.pdf", status="COMPLETED", review=full
             )

@@ -103,13 +103,154 @@ def test_every_get_resources_key_is_read_from_a_contract_name():
     )
 
 
-def test_every_client_value_is_read_by_stack_info():
+def contract_reads() -> Dict[str, Any]:
+    """``{contract name: what the CloudFormation path reads instead}`` for every
+    name the SDK reads from the contract, each a set of ``(kind, name)`` (one name
+    can stand for an output on one path and a resource on another, and both must
+    hold): ``resource`` (a
+    main-stack resource by logical id), ``output`` (a main-stack output),
+    ``parameter`` (a main-stack parameter), ``api-output`` (an output of the API
+    resolver stack) and ``api-resource`` (a resource of that stack by logical id)."""
+    from idp_sdk._core import chat_processor, ui_api
+
+    reads: Dict[str, Any] = {}
+
+    def add(name: str, source: tuple) -> None:
+        reads.setdefault(name, set()).add(source)
+
+    for key, name in stack_info.CONTRACT_RESOURCES.items():
+        add(name, CLOUDFORMATION_SOURCE[key])
+    for lid, (name, _revision) in stack_info.CONTRACT_STACK_RESOURCES.items():
+        add(name, ("resource", lid))
+    for key, name in stack_info.CONTRACT_STACK_PARAMETERS.items():
+        add(name, ("parameter", key))
+    for output, name in stack_info.CONTRACT_API_RESOLVER_OUTPUTS.items():
+        add(name, ("api-output", output))
+    for lid, name in stack_info.CONTRACT_API_RESOLVER_FUNCTIONS.items():
+        add(name, ("api-resource", lid))
+    for source, name in chat_processor.CHAT_CONTRACT.items():
+        add(
+            name,
+            ("output", source)
+            if source.startswith(("S3", "Reporting"))
+            else ("resource", source),
+        )
+    ui_sources = {
+        "user_pool": ("resource", "UserPool"),
+        "client": ("resource", "UserPoolClient"),
+        "api_base": ("api-output", "HttpApiEndpoint"),
+        "users_table": ("resource", "UsersTable"),
+    }
+    assert set(ui_sources) == set(ui_api.UI_CONTEXT_CONTRACT)
+    for field, name in ui_api.UI_CONTEXT_CONTRACT.items():
+        add(name, ui_sources[field])
+    return reads
+
+
+def test_every_client_value_is_read_by_the_sdk():
     """A client value nothing reads is a name the contract carries for no one."""
-    unread = sorted(
-        set(host_values.CLIENT_VALUE_NAMES)
-        - set(stack_info.CONTRACT_RESOURCES.values())
-    )
+    unread = sorted(set(host_values.CLIENT_VALUE_NAMES) - set(contract_reads()))
     assert not unread
+
+
+def test_every_name_the_sdk_reads_is_in_the_contract():
+    contract = set(host_values.HOST_VALUE_NAMES) | set(host_values.CLIENT_VALUE_NAMES)
+    unknown = sorted(set(contract_reads()) - contract)
+    assert not unknown, (
+        f"{unknown} are in neither HOST_VALUE_NAMES nor CLIENT_VALUE_NAMES"
+    )
+
+
+API_TEMPLATE = "nested/api-resolvers/template.yaml"
+_API_NAME = re.compile(r"^/idp/\$\{StackName\}/(?P<name>[A-Za-z0-9]+)$")
+#: The client values of revision 3 (published by the API resolver stack).
+REVISION_3 = sorted(
+    set(host_values.CLIENT_VALUE_NAMES) - set(stack_info.CONTRACT_RESOURCES.values())
+)
+
+
+def published_by_api_stack() -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for body in (_load(API_TEMPLATE).get("Resources") or {}).values():
+        if (body or {}).get("Type") != "AWS::SSM::Parameter":
+            continue
+        match = _API_NAME.match(_sub((body.get("Properties") or {}).get("Name")))
+        if match:
+            out[match.group("name")] = body
+    return out
+
+
+def test_revision_3_is_published_by_the_api_resolver_stack_with_the_platform():
+    """The API resolver stack publishes the revision 3 client values, under the
+    condition the root sets exactly when the Feature Platform stack, which
+    publishes ContractRevision, exists; an optional name also needs a value."""
+    assert stack_info.CLIENT_VALUES_REVISION == 3
+    assert int(host_values.CONTRACT_REVISION) >= stack_info.CLIENT_VALUES_REVISION
+    api = published_by_api_stack()
+    assert sorted(api) == REVISION_3
+    conditions = _load(API_TEMPLATE)["Conditions"]
+    assert conditions["PublishClientValuesCondition"] == {
+        "!Equals": [{"!Ref": "PublishClientValues"}, "true"]
+    }
+    for name, body in api.items():
+        if name in stack_info.OPTIONAL_CONTRACT_NAMES:
+            assert body["Condition"] == "PublishAllowedSignUpEmailDomain", name
+            assert conditions[body["Condition"]]["!And"][0] == {
+                "!Condition": "PublishClientValuesCondition"
+            }
+        else:
+            assert body["Condition"] == "PublishClientValuesCondition", name
+    root = _load("template.yaml")["Resources"]
+    assert root["FeaturePlatformStack"]["Condition"] == "IsFeaturePlatformEnabled"
+    passed = root["APIRESOLVERSTACK"]["Properties"]["Parameters"]
+    assert passed["PublishClientValues"] == {
+        "!If": ["IsFeaturePlatformEnabled", "true", "false"]
+    }
+
+
+def _root_expression(name: str) -> tuple:
+    """``(where, expression)``: the value ``/idp/<host>/<name>`` carries, as the main
+    template writes it (``root``), or as the API resolver stack does for a value of
+    its own (``api``)."""
+    root = _load("template.yaml")["Resources"]
+    fp, api = published(), published_by_api_stack()
+    if name in fp:
+        parameter = _ref(fp[name]["Properties"]["Value"])
+        assert parameter, f"/idp/<host>/{name} is not a Ref of a stack parameter"
+        return "root", root["FeaturePlatformStack"]["Properties"]["Parameters"][
+            parameter
+        ]
+    value = api[name]["Properties"]["Value"]
+    parameter = _ref(value)
+    declared = _load(API_TEMPLATE).get("Parameters") or {}
+    if parameter in declared:
+        return "root", root["APIRESOLVERSTACK"]["Properties"]["Parameters"][parameter]
+    return "api", value
+
+
+@pytest.mark.parametrize("name", sorted(contract_reads()))
+def test_each_name_the_sdk_reads_has_the_value_cloudformation_gives(name):
+    """Whichever source answers, a command reads the same value (#2963)."""
+    for kind, source in sorted(contract_reads()[name]):
+        _check_source(name, kind, source)
+
+
+def _check_source(name: str, kind: str, source: str) -> None:
+    where, expression = _root_expression(name)
+    root = _load("template.yaml")
+    if kind == "resource":
+        assert where == "root" and _ref(expression) == source, (name, expression)
+    elif kind == "output":
+        assert where == "root", name
+        assert expression == root["Outputs"][source]["Value"], (name, expression)
+    elif kind == "parameter":
+        assert where == "root" and _ref(expression) == source, (name, expression)
+        assert source in root["Parameters"]
+    elif kind == "api-output":
+        assert where == "api", name
+        assert expression == _load(API_TEMPLATE)["Outputs"][source]["Value"], name
+    else:
+        assert where == "api" and _ref(expression) == source, (name, expression)
 
 
 def _non_empty_parameter(condition: Any) -> Any:

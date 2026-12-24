@@ -212,6 +212,35 @@ def test_a_published_contract_does_not_validate_a_stack_in_a_failed_state(aws):
     assert info.validate_stack() is False
 
 
+def test_a_terraform_host_is_valid_without_reading_its_label(aws):
+    """A contract that says Terraform deployed the host is enough: a label stack's
+    status says nothing about the deployment, and reading it is a CloudFormation
+    call that a caller denied ``cloudformation:*`` makes for nothing (#2965)."""
+    publish()
+    boto3.client("ssm", region_name=REGION).put_parameter(
+        Name=f"/idp/{HOST}/HostDeploymentTool", Value="terraform", Type="String"
+    )
+    info = StackInfo(HOST, REGION)
+    info.cfn = MagicMock()
+    info.cfn.describe_stacks.side_effect = AssertionError("read the label stack")
+
+    assert info.validate_stack() is True
+    assert info.get_resources() == SSM_ANSWER
+
+
+def test_a_cloudformation_host_still_has_its_status_checked(aws):
+    publish()
+    boto3.client("ssm", region_name=REGION).put_parameter(
+        Name=f"/idp/{HOST}/HostDeploymentTool", Value="cloudformation", Type="String"
+    )
+    info = StackInfo(HOST, REGION)
+    info.cfn = MagicMock()
+    info.cfn.describe_stacks.return_value = {
+        "Stacks": [{"StackStatus": "ROLLBACK_COMPLETE"}]
+    }
+    assert info.validate_stack() is False
+
+
 def test_the_contract_is_read_once_per_instance(aws):
     publish()
     info = StackInfo(HOST, REGION)
@@ -372,5 +401,10 @@ def test_api_resolver_function_without_a_nested_stack_id_is_none():
     function, so the second lookup is not made."""
     cfn = MagicMock()
     cfn.describe_stack_resource.return_value = {"StackResourceDetail": {}}
-    assert si.api_resolver_function(cfn, HOST, "TestRunnerFunction") is None
+    no_contract = MagicMock()
+    no_contract.get_parameters.return_value = {"Parameters": []}
+    assert (
+        si.api_resolver_function(cfn, HOST, "TestRunnerFunction", ssm=no_contract)
+        is None
+    )
     assert cfn.describe_stack_resource.call_count == 1

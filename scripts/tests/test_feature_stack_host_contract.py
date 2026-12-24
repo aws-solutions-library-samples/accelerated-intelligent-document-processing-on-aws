@@ -46,10 +46,19 @@ sys.path.insert(0, str(REPO / "scripts"))
 import git_revisions  # noqa: E402
 import image_inventory  # noqa: E402
 
+sys.path.insert(0, str(REPO / "scripts" / "tests"))
+import release_history  # noqa: E402
+
 pytestmark = pytest.mark.unit
 
-#: The release whose host every extension template of this release must work on.
-PREVIOUS_RELEASE = "0.6.18"
+#: The release whose host every extension template of this release must work on:
+#: the newest released section of CHANGELOG.md, derived rather than written so it
+#: follows each release (``release_history``). It was once a literal, and stayed on
+#: 0.6.18 after 0.7.0 shipped, so the host-value append-only check below compared
+#: against a release that published none and passed whatever the host did (#2962).
+#: ``test_the_previous_release_is_the_newest_release_tag`` fails when it, or the
+#: snapshot below, lags the newest release tag.
+PREVIOUS_RELEASE = release_history.latest_released_version(REPO)
 PREVIOUS_HOST_EXPORTS = REPO / "scripts" / "tests" / "previous_host_exports.json"
 HOST_TEMPLATE = "feature-platform/main-stack-extensions/template.yaml"
 WORKFLOWS_TEMPLATE = "nested/workflows/template.yaml"
@@ -1154,6 +1163,33 @@ def tagged_host_values(release: str) -> Optional[Set[str]]:
         return None
 
 
+def tagged_contract_names(release: str) -> Optional[Set[str]]:
+    """The names under ``/idp/<host>/`` at ``v<release>`` that are not host values
+    (``ContractVersion``, the client values, ...), or None without the tag."""
+
+    def read(path: str) -> Dict[str, Any]:
+        text = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"v{release}:{path}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return image_inventory.load_text(text)
+
+    try:
+        published = set(host_value_parameters(read))
+    except subprocess.CalledProcessError:
+        return None
+    values = tagged_host_values(release)
+    return None if values is None else published - values
+
+
+def previous_contract_names() -> Set[str]:
+    data = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))
+    assert data["release"] == PREVIOUS_RELEASE
+    return set(data["contractNames"])
+
+
 def previous_host_values() -> Set[str]:
     data = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))
     assert data["release"] == PREVIOUS_RELEASE
@@ -1355,6 +1391,10 @@ def test_the_previous_host_values_snapshot_matches_its_tag():
     tagged = tagged_host_values(PREVIOUS_RELEASE)
     if tagged is None:
         pytest.skip(f"no v{PREVIOUS_RELEASE} tag in this clone; the snapshot is used")
+    assert tagged_contract_names(PREVIOUS_RELEASE) == previous_contract_names(), (
+        f"{PREVIOUS_HOST_EXPORTS.name} differs from v{PREVIOUS_RELEASE}'s templates; "
+        "run python3 scripts/tests/test_feature_stack_host_contract.py --write"
+    )
     assert tagged == previous_host_values(), (
         f"{PREVIOUS_HOST_EXPORTS.name} differs from v{PREVIOUS_RELEASE}'s templates; "
         "run python3 scripts/tests/test_feature_stack_host_contract.py --write"
@@ -1366,15 +1406,71 @@ def test_the_host_values_are_append_only_against_the_previous_release():
 
     CloudFormation refuses to delete an export another stack imports, and does not
     refuse deleting a parameter an extension reads: this is what stands in for
-    that. While the previous release is 0.6.18, which published none, there is
-    nothing to compare against and the check passes by construction; it binds from
-    the release after the first that publishes the set.
+    that. The comparison is with what the previous release published, so it binds
+    only while that is not empty, which
+    ``test_the_previous_release_published_host_values`` holds; the contract's other
+    names are compared in
+    ``test_the_contract_names_are_append_only_against_the_previous_release``.
     """
     gone = sorted(previous_host_values() - set(host_values.HOST_VALUE_NAMES))
     assert not gone, (
         f"{gone} were published by {PREVIOUS_RELEASE} and are not now; host values "
         "are append-only within contract version "
         f"{host_values.CONTRACT_VERSION}"
+    )
+
+
+def test_the_contract_names_are_append_only_against_the_previous_release():
+    """No other name the previous release published under ``/idp/<host>/`` is gone:
+    ``ContractVersion``, ``ContractRevision`` and the client values ``idp-cli`` and
+    the SDK read (``idp_feature_sdk.host_values.CLIENT_VALUE_NAMES``) follow the same
+    rule as the host values, and a client of that release reads them."""
+    gone = sorted(previous_contract_names() - set(current_host_values()))
+    assert not gone, (
+        f"{gone} were published by {PREVIOUS_RELEASE} and are not now; the names "
+        "under /idp/<host>/ are append-only within contract version "
+        f"{host_values.CONTRACT_VERSION}"
+    )
+
+
+def test_the_previous_release_published_host_values():
+    """The append-only check above is vacuous against a release that published no
+    host value, as 0.6.18 did; every release from 0.7.0 publishes them."""
+    assert previous_host_values(), (
+        f"{PREVIOUS_HOST_EXPORTS.name} lists no host value for {PREVIOUS_RELEASE}, so "
+        "the append-only check compares against nothing"
+    )
+
+
+def test_the_previous_release_is_the_newest_release_tag():
+    """``PREVIOUS_RELEASE`` and its snapshot are the newest release tag (#2962).
+
+    The CHANGELOG is what ``PREVIOUS_RELEASE`` is read from; a release tag that is
+    newer means the CHANGELOG or the snapshot was not moved on with it, and every
+    comparison in this file would be against an older host than the one an
+    extension of this release meets. The release this checkout builds is left out,
+    so the check reads the same at a release tag. Regenerate the snapshot with
+    ``python3 scripts/tests/test_feature_stack_host_contract.py --write``, which
+    ``make release`` runs when it starts the next cycle.
+    """
+    building = release_history.building_version(REPO)
+    tags = [t[1:] for t in fun.released_tags() if t[1:] != building]
+    if not tags:
+        message = "no release tags in this clone; fetch them (git fetch --tags)"
+        if IN_CI and not OUT_OF_TREE:
+            pytest.fail(
+                f"{message}. This CI job must clone with full history and tags."
+            )
+        pytest.skip(message)
+    newest = tags[-1]
+    assert PREVIOUS_RELEASE == newest, (
+        f"the newest release tag is v{newest} and CHANGELOG.md's newest released "
+        f"section is {PREVIOUS_RELEASE}"
+    )
+    recorded = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))["release"]
+    assert recorded == newest, (
+        f"{PREVIOUS_HOST_EXPORTS.name} is for {recorded}, not v{newest}; run "
+        "python3 scripts/tests/test_feature_stack_host_contract.py --write"
     )
 
 
@@ -1601,7 +1697,8 @@ def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
 def _write() -> int:
     tagged = tagged_host_exports(PREVIOUS_RELEASE)
     tagged_values = tagged_host_values(PREVIOUS_RELEASE)
-    if tagged is None or tagged_values is None:
+    tagged_names = tagged_contract_names(PREVIOUS_RELEASE)
+    if tagged is None or tagged_values is None or tagged_names is None:
         print(f"no v{PREVIOUS_RELEASE} tag; fetch the tags first", file=sys.stderr)
         return 1
     PREVIOUS_HOST_EXPORTS.write_text(
@@ -1616,6 +1713,7 @@ def _write() -> int:
                 ),
                 "exports": sorted(tagged),
                 "hostValues": sorted(tagged_values),
+                "contractNames": sorted(tagged_names),
             },
             indent=2,
         )

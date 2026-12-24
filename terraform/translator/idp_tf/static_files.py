@@ -367,8 +367,8 @@ def label_tf(
     Terraform deployment's resources by --stack-name. Set to false to skip it, for
     example where the deploying role may not use CloudFormation; idp-cli then
     finds this deployment through its Parameter Store values (/idp/<name>/), which
-    serve the commands that work on documents but not those that look a resource
-    up in the stack tree.
+    serve the commands that work on documents and, from contract revision 3, the
+    configuration, Test Studio, chat, attributes and tenancy commands.
   EOT
 }}
 
