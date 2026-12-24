@@ -2350,8 +2350,12 @@ CloudFormation deployment of the same version, but these things differ:
   applied with `DeployInVPC=true` into a VPC with private subnets, NAT egress and an
   `execute-api` interface endpoint, in `us-east-1` with Terraform: it re-planned with no
   changes, processed a sample document end to end with the pipeline's functions in the
-  VPC, and was destroyed. The headless and GovCloud modules are validated offline on
-  every pull request, but neither has been applied.
+  VPC, and was destroyed. The headless module has been applied with every
+  `cloudformation:` action denied, re-planned with no changes, processed a sample
+  document end to end and destroyed, in `us-west-2` with Terraform, by `make
+  stacktest-terraform-no-cloudformation`, which release validation runs against each
+  release's headless module. The GovCloud module is validated offline on every pull
+  request but has not been applied.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.
