@@ -344,15 +344,40 @@ class TestPolicyClassRegexCoverage:
             pc.get("x-aws-idp-policy-type", f"index {i}")
             for i, pc in enumerate(policy_classes)
             if not pc.get("x-aws-idp-document-name-regex")
-            and not pc.get("x-aws-idp-page-content-regex")
+            and not pc.get("x-aws-idp-document-page-content-regex")
         ]
         assert not missing, (
             f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
             f"{len(missing)} of {len(policy_classes)} policy classes have no "
-            f"x-aws-idp-document-name-regex and no x-aws-idp-page-content-regex: "
+            f"x-aws-idp-document-name-regex and no "
+            f"x-aws-idp-document-page-content-regex: "
             f"{missing}. With multiple policy classes only regex-matched classes "
             f"are evaluated, so these classes' rules can never fire."
         )
+
+    def test_page_content_regex_counts_as_a_matching_regex(self, tmp_path: Path):
+        """#2974: the key rule validation reads is
+        x-aws-idp-document-page-content-regex, so a class that sets only it
+        is reachable and the gate must accept it."""
+        preset = tmp_path / "config.yaml"
+        preset.write_text(
+            yaml.safe_dump(
+                {
+                    "policy_classes": [
+                        {
+                            "x-aws-idp-policy-type": "a",
+                            "x-aws-idp-document-page-content-regex": "(?i)alpha",
+                        },
+                        {
+                            "x-aws-idp-policy-type": "b",
+                            "x-aws-idp-document-name-regex": "(?i)beta",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.test_every_policy_class_has_a_matching_regex(preset)
 
     def test_rule_validation_preset_matches_its_own_sample(self):
         """The rule-validation preset must evaluate ALL its rules on its sample.

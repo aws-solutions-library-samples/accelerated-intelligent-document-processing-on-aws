@@ -28,6 +28,11 @@ X_AWS_IDP_CLASSIFICATION = "x-aws-idp-classification"
 # Regex patterns for classification optimization
 X_AWS_IDP_DOCUMENT_NAME_REGEX = "x-aws-idp-document-name-regex"
 X_AWS_IDP_PAGE_CONTENT_REGEX = "x-aws-idp-document-page-content-regex"
+# A misspelling of the key above that the policy-class "no regex configured"
+# warning once told users to set, and that rules discovery and the preset gate
+# counted as a pattern. Rule validation reads it on a policy class that does
+# not set X_AWS_IDP_PAGE_CONTENT_REGEX, with a warning to rename it.
+LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX = "x-aws-idp-page-content-regex"
 
 # Classes whose pages contain only static content (instructions, legal
 # boilerplate, cover pages, etc.) can be marked with this extension. When

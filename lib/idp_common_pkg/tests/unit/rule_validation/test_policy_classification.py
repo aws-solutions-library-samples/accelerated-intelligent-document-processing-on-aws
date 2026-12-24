@@ -166,6 +166,63 @@ class TestPolicyClassificationMultipleClasses:
         assert result.matched_policy_types == ["medicare"]
         assert result.matched_page_ids == {"medicare": "1"}
 
+    def test_legacy_page_content_key_is_honoured_with_a_warning(self, caplog):
+        """#2974: the "no regex" warning once named x-aws-idp-page-content-regex,
+        so profiles may carry it. It is read when the current key is absent,
+        and the class is named in a rename warning."""
+        cfg = _config_with_policies(
+            {
+                "x-aws-idp-policy-type": "medicare",
+                "x-aws-idp-page-content-regex": r"(?i)medicare number",
+            },
+            {
+                "x-aws-idp-policy-type": "invoice",
+                "x-aws-idp-document-page-content-regex": r"(?i)invoice number",
+            },
+        )
+        with caplog.at_level("WARNING"):
+            service = PolicyClassificationService(config=cfg)
+        doc = _doc("unknown.pdf", pages_text={"1": "page 1 text"})
+
+        with patch(
+            "idp_common.rule_validation.policy_classification.s3.get_text_content",
+            return_value="Claim submitted with Medicare Number 12345",
+        ):
+            result = service.classify_document(doc)
+
+        assert result.matched_policy_types == ["medicare"]
+        renames = [
+            r.getMessage()
+            for r in caplog.records
+            if "x-aws-idp-page-content-regex" in r.getMessage()
+        ]
+        assert len(renames) == 1
+        assert "'medicare'" in renames[0]
+        assert "x-aws-idp-document-page-content-regex" in renames[0]
+
+    def test_current_page_content_key_wins_over_the_legacy_one(self):
+        cfg = _config_with_policies(
+            {
+                "x-aws-idp-policy-type": "medicare",
+                "x-aws-idp-document-page-content-regex": r"(?i)current",
+                "x-aws-idp-page-content-regex": r"(?i)legacy",
+            },
+            {"x-aws-idp-policy-type": "other"},
+        )
+        service = PolicyClassificationService(config=cfg)
+        assert service.policy_classes[0].document_page_content_regex == r"(?i)current"
+
+    def test_no_regex_warning_names_the_key_the_runtime_reads(self, caplog):
+        cfg = _config_with_policies(
+            {"x-aws-idp-policy-type": "a"}, {"x-aws-idp-policy-type": "b"}
+        )
+        service = PolicyClassificationService(config=cfg)
+        with caplog.at_level("WARNING"):
+            result = service.classify_document(_doc("x.pdf"))
+        assert result.matched_policy_types == []
+        assert "x-aws-idp-document-page-content-regex" in caplog.text
+        assert "x-aws-idp-page-content-regex" not in caplog.text
+
     def test_page_content_regex_read_failure_swallowed(self):
         """An exception reading page text should not crash classification."""
         cfg = _config_with_policies(
