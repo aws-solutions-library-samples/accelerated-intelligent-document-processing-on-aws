@@ -198,10 +198,15 @@ def field_diffs(previous: Optional[dict], saved: dict) -> dict:
 
 
 def _record(diffs: dict, path: str, original: Any, new: Any) -> None:
-    """One change. A path already recorded (a removed row and a different row now
-    at the same index) keeps the first original value and takes the new one."""
+    """One change. A path already recorded (a row removed and another added at the
+    same index, from two different gaps) becomes the replacement it is: each side
+    keeps the value one of the two records carried."""
     if path in diffs:
-        diffs[path]["newValue"] = new
+        entry = diffs[path]
+        if entry["originalValue"] is None:
+            entry["originalValue"] = original
+        if new is not None:
+            entry["newValue"] = new
         return
     diffs[path] = {"originalValue": original, "newValue": new}
 

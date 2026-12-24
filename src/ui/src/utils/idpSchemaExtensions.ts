@@ -50,8 +50,9 @@ import {
  * An unresolvable ref (remote, dangling, cyclic, or `$defs` simply absent —
  * which is the case in the designer's in-memory shape, where `$defs` is only
  * synthesized at export time) returns the node as-is, so it degrades to the
- * un-dereferenced check exactly as the backend does. `unresolvedRefs` lists those
- * references, so the editors can say so instead of degrading silently.
+ * un-dereferenced check exactly as the backend does. `unresolvedRefs` lists the
+ * dangling and non-local ones, so the editors can say so instead of degrading
+ * silently; a cycle names a definition that exists and is not listed.
  */
 export const derefLocal = (node: unknown, root: Record<string, unknown>, seen = new Set<string>()): Record<string, unknown> => {
   if (!node || typeof node !== 'object') return {};

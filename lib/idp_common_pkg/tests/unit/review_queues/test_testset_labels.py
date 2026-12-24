@@ -407,6 +407,20 @@ class TestFieldDiffsByRow:
             "new.a": {"originalValue": None, "newValue": "y"},
         }
 
+    def test_a_row_removed_and_another_added_at_one_index_is_a_replacement(self):
+        """Two gaps can reach one index from both sides; both rows must survive."""
+        rows = {k: {"n": k} for k in "ABCDEFP"} | {
+            f"X{i}": {"n": f"X{i}"} for i in range(1, 5)
+        }
+        before = [rows[k] for k in "ABCDEF"]
+        after = [rows["X1"], rows["X2"], rows["X3"], rows["X4"], rows["B"], rows["P"]]
+        diffs = _diff(before, after)
+        assert diffs["lines[3]"] == {"originalValue": rows["D"], "newValue": rows["X4"]}
+        assert all(
+            d["originalValue"] is not None or d["newValue"] is not None
+            for d in diffs.values()
+        )
+
     def test_a_list_too_large_to_align_falls_back_to_position(self, monkeypatch):
         monkeypatch.setattr(testset_labels, "MAX_ALIGNMENT_CELLS", 4)
         rows = _rows(6)
