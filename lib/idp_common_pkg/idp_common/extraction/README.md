@@ -2305,10 +2305,23 @@ Key behaviors:
   collation when a keyed list's assessment is not index-aligned with its rows. An
   unkeyed list is left as it is and checked by `_suspected_duplicates`: rows from
   different shards that hold at least two scalar values in common, all equal, and
-  covering at least half of the sparser row. Pairwise, so skipped above
-  `DUPLICATE_CHECK_MAX_ROWS` (1,000) rows. Findings ride as
-  `_shard_suspected_duplicate_rows` into `metadata.shard_suspected_duplicate_rows`
-  and an `extraction_suspected_duplicate_rows` warning. `IDPConfig.validate_row_keys`
+  covering at least half of the sparser row. Rows identical in every value are
+  grouped by signature and counted per group; any other row is compared only with
+  the rows from other shards that hold one of its normalised values, skipping a
+  value more than `DUPLICATE_CHECK_BLOCK_LIMIT` (50) rows hold, so the cost is
+  about linear in the row count (#3034). It reads the clock after every 64 rows (so a
+  shorter list is always checked in full) and stops
+  `DUPLICATE_CHECK_RESERVE_SECONDS` (240: the correction pass's start floor plus its
+  reserve, so the pass still has room) before the invocation's deadline
+  (`lambda_deadline.get_lambda_deadline_epoch`; no deadline outside Lambda), and a
+  stopped list's entry carries `stopped_at_deadline`, `rows_checked` and
+  `rows_to_check`. `rows` lists at most `DUPLICATE_CHECK_MAX_REPORTED_ROWS` (200)
+  indices, because the record is persisted in the section and an issue's details,
+  with `rows_total` giving the full number; `pairs` is always the full count.
+  Findings ride as `_shard_suspected_duplicate_rows` into
+  `metadata.shard_suspected_duplicate_rows`, and become an
+  `extraction_suspected_duplicate_rows` warning for the lists with pairs and an
+  `extraction_duplicate_check_incomplete` info issue for the lists it stopped on. `IDPConfig.validate_row_keys`
   refuses a key naming a field the rows do not declare, and a key anywhere the merge
   does not read it (a list nested in a row, or a `$defs` entry no top-level property
   references), which would otherwise be ignored silently, and a key on a class that

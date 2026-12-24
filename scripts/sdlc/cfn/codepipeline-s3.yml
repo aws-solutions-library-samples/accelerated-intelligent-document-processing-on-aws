@@ -505,6 +505,9 @@ Resources:
                       - !Sub 'lambda.${AWS::URLSuffix}'
                       - !Sub 'states.${AWS::URLSuffix}'
                       - !Sub 'bedrock.${AWS::URLSuffix}'
+                      # UpdateSchedule passes the knowledge base schedule's role
+                      # again (kb_ingestion.disable_schedules, below).
+                      - !Sub 'scheduler.${AWS::URLSuffix}'
               # Service-linked roles
               - Effect: Allow
                 Action:
@@ -554,6 +557,15 @@ Resources:
                   - glue:GetCrawler
                   - glue:StopCrawler
                 Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-*'
+              # Scheduler: `idp-cli delete` disables the knowledge base's ingestion
+              # schedules before the delete, since Bedrock cannot delete a data
+              # source while a job runs (idp_sdk._core.kb_ingestion). Read and
+              # update only, on the schedules of idp- stacks.
+              - Effect: Allow
+                Action:
+                  - scheduler:GetSchedule
+                  - scheduler:UpdateSchedule
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/idp-*'
               # DynamoDB
               - Effect: Allow
                 Action:

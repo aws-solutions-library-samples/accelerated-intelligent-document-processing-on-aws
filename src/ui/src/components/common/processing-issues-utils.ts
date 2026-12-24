@@ -308,6 +308,12 @@ const issueCodeMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section's class does not exist in the configuration the document was processed under, so nothing was extracted from the section. English is the code itself; translate it as a short readable label.",
   },
+  extraction_duplicate_check_incomplete: {
+    id: 'documents.processingIssue.code.extractionDuplicateCheckIncomplete',
+    defaultMessage: 'extraction_duplicate_check_incomplete',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and the check for list rows that different shards both extracted stopped at the Lambda time limit before it had compared every row; the rows are unchanged. English is the code itself; translate it as a short readable label.",
+  },
   extraction_failed: {
     id: 'documents.processingIssue.code.extractionFailed',
     defaultMessage: 'extraction_failed',
