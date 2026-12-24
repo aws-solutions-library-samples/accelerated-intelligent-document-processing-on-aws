@@ -181,13 +181,39 @@ class TestCheckLabels:
         self._check({"InvoiceNumber": "1", "LineItems": [{"Amount": 1}]}, load=load)
         assert seen == ["lending-v2", "set-profile", None]
 
-    def test_the_stamp_on_the_labels_sent_wins_over_the_stored_one(self):
+    def test_a_stamp_on_the_labels_sent_is_never_read(self):
+        """The caller chose it, and the refusal names fields of the profile it selects."""
+        seen = []
+
+        def load(version):
+            seen.append(version)
+            return CONFIG
+
+        label = {
+            "document_class": {"type": "Invoice"},
+            "metadata": {"config_version": "another-tenants-profile"},
+            "inference_result": {},
+        }
+        check_labels(label, self.STORED, declared_config_version=None, load_config=load)
+        assert seen == [None]
         assert (
-            class_config_version(
-                {"metadata": {"config_version": " new "}},
-                {"metadata": {"config_version": "old"}},
-                "declared",
-            )
-            == "new"
+            class_config_version({"metadata": {"config_version": " old "}}, "d")
+            == "old"
         )
-        assert class_config_version({}, {}, "  ") is None
+        assert class_config_version({}, "  ") is None
+
+    def test_a_problem_the_current_draft_already_had_is_not_new(self):
+        draft = {"inference_result": {"InvoiceNumber": "1", "LineItems": []}}
+        after = {"InvoiceNumber": "1", "LineItems": [], "Note": "x"}
+        assert self._check(after) is not None
+        label = {"document_class": {"type": "Invoice"}, "inference_result": after}
+        assert (
+            check_labels(
+                label,
+                self.STORED,
+                declared_config_version=None,
+                load_config=lambda v: CONFIG,
+                also_before=[draft],
+            )
+            is None
+        )

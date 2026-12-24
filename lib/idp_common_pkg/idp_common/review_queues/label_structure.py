@@ -19,7 +19,10 @@ server a save the editor offered.
 The class schema comes from the configuration the labels were written under, chosen as
 the editor chooses it (``resolveClassConfigVersion`` in
 ``src/ui/src/components/test-studio/classConfigVersion.ts``): the profile stamped on the
-label, then the set's declared profile, then the active one.
+**stored** label, then the set's declared profile, then the active one. A stamp on the
+labels being sent is never read: the caller chose it, and the refusal names fields of
+the profile it selects. The caller that loads the profile holds it to the writer's
+configuration scope as well (``load_config`` raising skips the check).
 """
 
 from __future__ import annotations
@@ -199,7 +202,7 @@ _INDEX = re.compile(r"\[\d+\]")
 
 
 def introduced_violations(
-    root: Optional[dict], before: Any, after: Any
+    root: Optional[dict], before: Any, after: Any, *, also_before: Iterable[Any] = ()
 ) -> list[SchemaViolation]:
     """The violations ``after`` has that ``before`` did not (``introducedViolations`` in
     the editor): compared per kind, field and path with list indices dropped, counting
@@ -211,9 +214,15 @@ def introduced_violations(
     def key(v: SchemaViolation) -> str:
         return f"{v.kind}|{_INDEX.sub('[]', v.path)}|{v.field or ''}"
 
+    # A violation any earlier value had is not new; ``also_before`` holds the other
+    # baselines the writer may have been editing from (the section's current draft).
     counts: dict[str, int] = {}
-    for v in structure_violations(root, before):
-        counts[key(v)] = counts.get(key(v), 0) + 1
+    for earlier in (before, *also_before):
+        here: dict[str, int] = {}
+        for v in structure_violations(root, earlier):
+            here[key(v)] = here.get(key(v), 0) + 1
+        for k, n in here.items():
+            counts[k] = max(counts.get(k, 0), n)
     introduced = []
     for v in structure_violations(root, after):
         left = counts.get(key(v), 0)
@@ -243,14 +252,11 @@ def _stamp(label: Any) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def class_config_version(
-    label: Any, stored: Any, declared: Optional[str]
-) -> Optional[str]:
+def class_config_version(stored: Any, declared: Optional[str]) -> Optional[str]:
     """The profile whose class schema the labels are held to, or None for the active
-    one: the profile stamped on the labels (as sent, else as stored), then the set's
-    declared profile."""
+    one: the profile stamped on the stored label, then the set's declared profile."""
     declared = declared.strip() if isinstance(declared, str) else None
-    return _stamp(label) or _stamp(stored) or declared or None
+    return _stamp(stored) or declared or None
 
 
 def check_labels(
@@ -259,12 +265,15 @@ def check_labels(
     *,
     declared_config_version: Optional[str],
     load_config: Callable[[Optional[str]], Any],
+    also_before: Iterable[Any] = (),
 ) -> Optional[str]:
     """The refusal for labels that newly break their class schema, or None.
 
     None as well when the schema cannot be read (the configuration fails to load, or
     does not define the class in a form these rules read), as the editor offers the
     save then: logged at WARNING when the configuration fails to load.
+    ``also_before`` holds other labels whose violations are not new (a section's
+    current draft, which is what the editor compares against).
     """
     if not isinstance(label, dict):
         return None
@@ -272,7 +281,7 @@ def check_labels(
     class_type = doc_class.get("type") if isinstance(doc_class, dict) else None
     if not isinstance(class_type, str) or not class_type:
         return None
-    version = class_config_version(label, stored, declared_config_version)
+    version = class_config_version(stored, declared_config_version)
     try:
         config = load_config(version)
     except Exception as e:  # noqa: BLE001 -- an unreadable schema is no schema, as in the editor
@@ -287,5 +296,8 @@ def check_labels(
     before = (
         (stored or {}).get("inference_result") if isinstance(stored, dict) else None
     )
-    introduced = introduced_violations(schema, before, label.get("inference_result"))
+    earlier = [x.get("inference_result") for x in also_before if isinstance(x, dict)]
+    introduced = introduced_violations(
+        schema, before, label.get("inference_result"), also_before=earlier
+    )
     return refusal_message(class_type, introduced) if introduced else None

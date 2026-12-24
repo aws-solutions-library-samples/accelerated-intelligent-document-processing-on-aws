@@ -1256,10 +1256,14 @@ required fields, which the **JSON Editor** tab can still do, and name the first 
 problems with a count of the rest; problems the labels already had when you opened them
 do not block a save. The server applies the same rule when a section's labels are saved
 as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
-`saveTestSetDocumentSection`), against the stored labels and the class schema of the
-profile stamped on them, else the set's profile, else the active one, so labels sent by
-another client or through the API are refused with the problems named
-(`LABELS_BREAK_SCHEMA`). Labels whose class schema cannot be read are not checked.
+`saveTestSetDocumentSection`), against the stored labels (and, for a draft, the
+section's current draft) and the class schema of the profile stamped on the stored
+labels, else the set's profile, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+not checked where the class schema or the stored labels cannot be read, or where that
+profile is not one you may read: the set's own profile always is, another profile must
+be in your configuration scope, and the active one is used only for an account with no
+scope.
 Labels uploaded in a zip and the completion of a review copy (`completeSectionReview`)
 are not checked on the server.
 
