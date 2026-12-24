@@ -149,9 +149,13 @@ class TestFloatThresholds:
 
     def test_a_float_is_not_allowed_by_its_binary_value(self):
         # The exact binary value of the double 0.1. The allowed-values check goes
-        # through the same reader as a rule entry: read as written, 0.1 is not
-        # this value, so the table does not apply; read as its binary value it
-        # would be.
+        # through the same reader as a rule entry, so 0.1 is read as written and
+        # is not this value. The test above already fails if the input is read
+        # as its binary value; this one fails if the check collapses the written
+        # literal to a double, as a float() comparison would.
+        # str(Decimal(x)) prints in scientific notation for magnitudes around
+        # 1e-6 and below, which the S-FEEL number syntax rejects, so keep x
+        # well above that.
         double = str(Decimal(0.1))
         result = evaluate(
             self._one_input("-", allowed_values=double), {"confidence": 0.1}
