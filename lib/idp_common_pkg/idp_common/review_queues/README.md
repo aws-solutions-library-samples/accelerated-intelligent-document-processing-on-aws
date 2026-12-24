@@ -900,7 +900,10 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   projected run-record
   read per distinct folder per request, none for a key with no folder and none for
   a caller with Test Studio; the tracking row's markers are not read, since no route
-  places an item for a document carrying one. The counts are not adjusted. The
+  places an item for a document carrying one. The counts are not adjusted, and an
+  item a Reviewer already holds stays counted against their claim cap (a claim does
+  not expire) until an Admin unassigns or reassigns it, since they no longer see it.
+  The
   service reads the run record from the `tracking_table` it is given
   (`create_review_queue_service` passes `TRACKING_TABLE`).
 - **Page tokens are sealed.** Every `nextToken` these listings return

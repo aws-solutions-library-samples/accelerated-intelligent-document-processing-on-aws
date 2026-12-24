@@ -92,8 +92,9 @@ TEST_STUDIO_SOURCE = "test-studio"
 #: ``testrun#<id>`` record is written before any of its documents is copied, and a
 #: run id carries the time the run started, so a folder that was not a run's when a
 #: document under it was routed does not become one minutes later. The bound keeps
-#: the answer from living as long as the process. A "this is a run" answer is kept
-#: for the life of the process: a run's folder stays its folder.
+#: the answer from living as long as the process. A "this is a run" answer is not
+#: re-read (a run's folder stays its folder) until the memo is emptied at
+#: :data:`RUN_RECORD_MEMO_LIMIT`.
 RUN_RECORD_NEGATIVE_TTL_SECONDS = 300.0
 #: The most folders the memo holds; it is emptied when it reaches this.
 RUN_RECORD_MEMO_LIMIT = 4096
