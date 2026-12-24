@@ -17,6 +17,7 @@ export const profileCreateMessages = defineMessages<{
   nameOutsideScope: { readonly name: string; readonly patterns: string };
   nameExactEntry: { readonly name: string };
   exactScopeReason: NoMessageValues;
+  noTenantReason: NoMessageValues;
 }>({
   patternsHint: {
     id: 'configuration.profileCreate.patternsHint',
@@ -44,6 +45,13 @@ export const profileCreateMessages = defineMessages<{
     description:
       'Why the Create profile and Save as Profile actions are disabled for an Author whose configuration scope lists exact profile names only. Shown as the disabled reason of those buttons and menu items.',
   },
+  noTenantReason: {
+    id: 'configuration.profileCreate.noTenantReason',
+    defaultMessage:
+      'This stack keeps tenants apart, and your account has no tenant or configuration scope, so you cannot create a profile. Ask an Admin to grant you one.',
+    description:
+      'Why the Create profile and Save as Profile actions are disabled for an Author with no configuration scope on a stack that isolates tenants, where such an account may use no profile. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items.',
+  },
 });
 
 export interface ProfileCreateAbility {
@@ -66,21 +74,27 @@ export interface ProfileCreateAbility {
 /**
  * Whether the signed-in caller may create a configuration profile, with the text
  * that explains it. An Author scoped to exact names is offered the action disabled,
- * with the reason, rather than shown nothing.
+ * with the reason, rather than shown nothing, and so is one the server resolves to no
+ * profile (`noTenant`).
  */
 export const useProfileCreateAbility = (): ProfileCreateAbility => {
   const intl = useIntl();
-  const { isAdmin, isAuthor, allowedConfigVersions, loading } = useUserRole();
+  const { isAdmin, isAuthor, allowedConfigVersions, configScopeDenied, loading } = useUserRole();
   return useMemo(() => {
-    const rule = profileCreateRule({ isAdmin, isAuthor, allowedConfigVersions });
+    const rule = profileCreateRule({ isAdmin, isAuthor, allowedConfigVersions, configScopeDenied });
     const enabled = !loading && canCreateProfiles(rule);
     const patterns = rule.kind === 'patterns' ? rule.patterns.join(', ') : '';
     return {
       rule,
       loading,
-      offered: !loading && (enabled || rule.kind === 'exactScope'),
+      offered: !loading && (enabled || rule.kind === 'exactScope' || rule.kind === 'noTenant'),
       enabled,
-      disabledReason: rule.kind === 'exactScope' ? intl.formatMessage(profileCreateMessages.exactScopeReason) : undefined,
+      disabledReason:
+        rule.kind === 'exactScope'
+          ? intl.formatMessage(profileCreateMessages.exactScopeReason)
+          : rule.kind === 'noTenant'
+            ? intl.formatMessage(profileCreateMessages.noTenantReason)
+            : undefined,
       hint: rule.kind === 'patterns' ? intl.formatMessage(profileCreateMessages.patternsHint, { patterns }) : undefined,
       nameError: (name: string) => {
         const trimmed = name.trim();
@@ -89,5 +103,5 @@ export const useProfileCreateAbility = (): ProfileCreateAbility => {
         return intl.formatMessage(profileCreateMessages.nameOutsideScope, { name: trimmed, patterns });
       },
     };
-  }, [intl, isAdmin, isAuthor, allowedConfigVersions, loading]);
+  }, [intl, isAdmin, isAuthor, allowedConfigVersions, configScopeDenied, loading]);
 };

@@ -823,7 +823,7 @@ All pages with configuration profile selectors automatically respect scope:
 |------|----------|
 | **View/Edit Configuration** | Shows only scoped profiles in the Configuration Profiles table. Waits for that list, then opens the active profile if it is in scope, otherwise the first scoped one; a `?version=` link opens its profile directly. When no existing profile is in the user's scope the page says so instead of opening one |
 | **Upload Documents** | Profile picker shows only scoped profiles |
-| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins and to Authors who may create a profile within their scope, and disabled, with the reason, for an Author scoped to exact names |
+| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins and to Authors who may create a profile within their scope, and disabled, with the reason, for an Author scoped to exact names and for an unscoped Author under `TenantIsolationMode=Strict` or an external tenant grant, whose scope the server resolves to no profile (`getMyProfile` reports it as `configScopeDenied`) |
 | **Test Studio** | Test runner profile picker shows only scoped profiles |
 | **Capacity Planning** | Profile picker shows only scoped profiles, and says so when none is in the user's scope |
 | **Reprocess Document** | Defaults to the document's current profile (`ConfigVersion`), if in scope |

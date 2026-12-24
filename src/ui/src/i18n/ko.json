@@ -2651,6 +2651,10 @@
     "message": "\"{name}\"은(는) 내 범위({patterns})를 벗어납니다. 관리자에게 이 이름을 포함하는 범위 항목을 추가해 달라고 요청하세요.",
     "sourceHash": "9ae72cd8a04ce784"
   },
+  "configuration.profileCreate.noTenantReason": {
+    "message": "이 스택은 테넌트를 서로 분리하며, 내 계정에는 테넌트나 구성 범위가 없어 프로필을 만들 수 없습니다. 관리자에게 부여해 달라고 요청하세요.",
+    "sourceHash": "904f13933250fb78"
+  },
   "configuration.profileCreate.patternsHint": {
     "message": "{patterns} 이름의 프로필을 만들 수 있습니다.",
     "sourceHash": "f5890de1521d988f"

@@ -2651,6 +2651,10 @@
     "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
     "sourceHash": "9ae72cd8a04ce784"
   },
+  "configuration.profileCreate.noTenantReason": {
+    "message": "Cette pile garde les locataires séparés, et votre compte n’a ni locataire ni périmètre de configuration; vous ne pouvez donc pas créer de profil. Demandez à un administrateur de vous en accorder un.",
+    "sourceHash": "904f13933250fb78"
+  },
   "configuration.profileCreate.patternsHint": {
     "message": "Vous pouvez créer des profils nommés {patterns}.",
     "sourceHash": "f5890de1521d988f"

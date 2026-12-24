@@ -189,7 +189,10 @@ class TestUserResponseShape:
 
         # isAnnotator is the one field only the Admin's list carries: it is read
         # from the Annotator group for every row at once (TestAnnotatorMembership).
-        assert set(listed) - {"isAnnotator"} == set(profile) == set(updated)
+        # configScopeDenied is the one only the caller's own profile carries: the
+        # scope as the server resolves it for that caller (TestResolvedConfigScope).
+        assert set(listed) - {"isAnnotator"} == set(profile) - {"configScopeDenied"}
+        assert set(profile) - {"configScopeDenied"} == set(updated)
         assert listed["isAnnotator"] is True  # the row's persona is Annotator
         for path in (listed, profile, updated):
             assert path["allowedTestSets"] == ["w2-synth-freelance-misclassified"]
@@ -473,6 +476,76 @@ class TestOwnProfileLookupKey:
 
         assert profile["userId"] != "u-1"
         assert "allowedTestSets" not in profile
+        assert "allowedConfigVersions" not in profile
+
+
+class TestResolvedConfigScope:
+    """`getMyProfile` reports the scope as the server resolves it (#2992).
+
+    Under `TenantIsolationMode=Strict`, or with tenants granted by an identity
+    provider claim, an unscoped non-admin caller resolves to a scope no profile
+    matches while their stored `allowedConfigVersions` is empty. The web UI read
+    the stored scope as unrestricted and offered Create profile, which the server
+    then refused. `configScopeDenied` is the resolved answer.
+    """
+
+    AUTHOR_ITEM = {
+        "PK": "USER#u-2",
+        "SK": "USER#u-2",
+        "userId": "u-2",
+        "email": "author@example.com",
+        "persona": "Author",
+        "status": "active",
+    }
+
+    def _profile(self, groups="[Author]", email="author@example.com", sub=""):
+        index = _load_index()
+        claims = {"cognito:groups": groups, "email": email, "sub": sub}
+        return index.get_my_profile(
+            {"info": {"fieldName": "getMyProfile"}, "identity": {"claims": claims}}
+        )
+
+    @pytest.mark.parametrize(
+        "mode,source,stored,denied",
+        [
+            ("Strict", "Manual", None, True),
+            ("Off", "Manual", None, False),
+            ("Strict", "Manual", ["claims-*"], False),
+            ("Off", "IdpClaim", None, True),
+            ("Off", "Api", ["acme-*"], False),
+        ],
+    )
+    def test_an_author_is_reported_as_the_server_resolves_them(
+        self, users_table, mode, source, stored, denied
+    ):
+        item = dict(self.AUTHOR_ITEM)
+        if stored is not None:
+            item["allowedConfigVersions"] = stored
+        users_table.put_item(Item=item)
+        with patch.dict(
+            os.environ,
+            {"TENANT_ISOLATION_MODE": mode, "TENANT_GRANT_SOURCE": source},
+        ):
+            profile = self._profile()
+
+        assert profile["configScopeDenied"] is denied
+        # The stored scope is still reported as stored.
+        assert profile.get("allowedConfigVersions") == stored
+
+    def test_a_caller_with_no_row_is_denied_under_strict_isolation(self, users_table):
+        with patch.dict(os.environ, {"TENANT_ISOLATION_MODE": "Strict"}):
+            assert self._profile(email="nobody@example.com")["configScopeDenied"]
+        assert not self._profile(email="nobody@example.com")["configScopeDenied"]
+
+    def test_an_admin_is_never_denied(self, users_table):
+        users_table.put_item(Item=dict(self.AUTHOR_ITEM))
+        with patch.dict(os.environ, {"TENANT_ISOLATION_MODE": "Strict"}):
+            assert self._profile(groups="[Admin]")["configScopeDenied"] is False
+
+    def test_a_scope_that_cannot_be_evaluated_is_reported_denied(self, users_table):
+        """No email and no sub: every scope check refuses this caller."""
+        profile = self._profile(email="", sub="")
+        assert profile["configScopeDenied"] is True
         assert "allowedConfigVersions" not in profile
 
 

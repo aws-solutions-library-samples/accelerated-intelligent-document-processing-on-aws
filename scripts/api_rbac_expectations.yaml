@@ -2063,7 +2063,10 @@ operations:
       own-record-only IS record ownership: the schema declares no arguments and the
       handler resolves the row from the verified `sub` and `email` claims, so there
       is no arbitrary-user read path. It was previously unflagged, which understated
-      by one the count of ANY operations carrying a per-caller narrowing.
+      by one the count of ANY operations carrying a per-caller narrowing. It also
+      reports the caller's configuration scope as the server resolves it
+      (`configScopeDenied`, through `resolve_allowed_config_versions`, the lookup every
+      scope check runs), which reads only the caller's own row, so it adds no read path.
 
   # ==========================================================================
   # Fine-tuning

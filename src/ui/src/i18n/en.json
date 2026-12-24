@@ -2651,6 +2651,10 @@
     "defaultMessage": "\"{name}\" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.",
     "description": "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*."
   },
+  "configuration.profileCreate.noTenantReason": {
+    "defaultMessage": "This stack keeps tenants apart, and your account has no tenant or configuration scope, so you cannot create a profile. Ask an Admin to grant you one.",
+    "description": "Why the Create profile and Save as Profile actions are disabled for an Author with no configuration scope on a stack that isolates tenants, where such an account may use no profile. A tenant is a customer or business unit whose profiles and documents are kept apart. Shown as the disabled reason of those buttons and menu items."
+  },
   "configuration.profileCreate.patternsHint": {
     "defaultMessage": "You can create profiles named {patterns}.",
     "description": "Help text under the new profile name field, shown to an Author whose configuration scope is limited by name patterns. {patterns} is the comma-separated list of their patterns, such as claims-*."

@@ -4113,6 +4113,7 @@ export type UpdateTestSetInput = {
 export type User = {
   allowedConfigVersions?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   allowedTestSets?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  configScopeDenied?: Maybe<Scalars['Boolean']['output']>;
   createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
   eligibleTenants?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   email: Scalars['String']['output'];
@@ -5262,7 +5263,7 @@ export type GetMyAnnotationClaimsQuery = { getAnnotationQueue?: { testSetId: str
 export type GetMyProfileQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetMyProfileQuery = { getMyProfile?: { userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeTenant?: string | null, eligibleTenants?: Array<string | null> | null } | null };
+export type GetMyProfileQuery = { getMyProfile?: { userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeTenant?: string | null, eligibleTenants?: Array<string | null> | null, configScopeDenied?: boolean | null } | null };
 
 export type GetMyReviewQueuesQueryVariables = Exact<{
   itemLimit?: InputMaybe<Scalars['Int']['input']>;
