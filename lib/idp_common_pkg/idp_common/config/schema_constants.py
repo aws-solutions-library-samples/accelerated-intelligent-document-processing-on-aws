@@ -40,6 +40,14 @@ X_AWS_IDP_EXCLUDE_FROM_PROCESSING = "x-aws-idp-exclude-from-processing"
 # evaluation report annotations.
 X_AWS_IDP_EXCLUSION_REASON = "x-aws-idp-exclusion-reason"
 
+# Optional class description for the decision-model section labeler
+# (``section_classification.method: decision_model``), used in place of the class
+# ``description`` when set. A decision model scores a section against each class's
+# criterion directly and does best with short, visual wording, which the LLM
+# prompt, the boundary step and the Glue table description, the other readers of
+# ``description``, need not share (#2040).
+X_AWS_IDP_DECISION_MODEL_DESCRIPTION = "x-aws-idp-decision-model-description"
+
 # The class label classification assigns when it determined no class: a page with
 # no text and no image, a page whose classification failed, an out-of-vocabulary
 # prediction after ``maxValidationRetries`` (the default

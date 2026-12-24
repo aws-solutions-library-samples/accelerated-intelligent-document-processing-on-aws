@@ -188,7 +188,8 @@ def _crawler_state(glue: Any, name: str) -> Optional[str]:
         ):
             return None
         raise
-    return str(crawler.get("State") or "")
+    # A crawler with no State reported is not one there is anything to wait for.
+    return str(crawler.get("State") or "READY")
 
 
 def _is_tolerated_stop_error(exc: BaseException) -> bool:
@@ -199,6 +200,8 @@ def _is_tolerated_stop_error(exc: BaseException) -> bool:
     return any(c in str(exc) for c in CRAWLER_NOTHING_TO_STOP_CODES)
 
 
+# The product copy of this logic, with the same bounds and tolerated answers, is
+# idp_sdk/_core/glue_crawlers.py, which idp-cli delete uses (#2774); fix both together.
 def stop_crawlers(
     glue: Any,
     crawlers: List[str],
@@ -242,8 +245,10 @@ def stop_crawlers(
         for name in waiting:
             try:
                 state = _crawler_state(glue, name)
-            except Exception as e:  # noqa: BLE001 - reported per crawler
-                findings.append(f"Glue crawler {name} state unreadable: {e}")
+            except Exception as e:  # noqa: BLE001 - polled again until the deadline
+                # A failed read (a throttle, most likely) says nothing about the
+                # crawler, so it stays waited for; only the deadline reports it.
+                pending.append((name, f"state unreadable: {e}"))
                 continue
             if state is None or state == "READY":
                 stopped.append(name)

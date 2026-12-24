@@ -387,6 +387,11 @@ SCHEMA_KEYS_NOT_A_MODEL_CALL: dict[str, str] = {
         "the name of the Stickler model class the evaluator builds for a "
         "document class, not a Bedrock model"
     ),
+    "x-aws-idp-decision-model-description": (
+        "a class's text for the decision-model section labeler's choice "
+        "criterion, not a model; the decision model it is sent to is named by "
+        "section_classification.decision_model"
+    ),
 }
 
 _AGENT_REASON = (

@@ -281,6 +281,10 @@ export default defineConfig({
               slug: "post-processing-lambda-hook",
             },
             {
+              label: "Document Status Events",
+              slug: "document-status-events",
+            },
+            {
               label: "Lambda Hook Inference",
               slug: "lambda-hook-inference",
             },

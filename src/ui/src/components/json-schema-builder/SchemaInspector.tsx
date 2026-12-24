@@ -55,6 +55,7 @@ import {
   EXTRACTION_MODEL_OVERRIDE_OPTIONS,
   X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
   X_AWS_IDP_EXCLUSION_REASON,
+  X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
   X_AWS_IDP_INSTANCE_ARRAY,
   X_AWS_IDP_MULTI_INSTANCE,
   X_AWS_IDP_PAGE_TYPES,
@@ -495,7 +496,28 @@ const MultiInstanceModeField = ({
   );
 };
 
-const messages = defineMessages<{ excludeDescription: NoMessageValues }>({
+const messages = defineMessages<{
+  excludeDescription: NoMessageValues;
+  decisionModelDescriptionLabel: NoMessageValues;
+  decisionModelDescriptionHelp: NoMessageValues;
+  decisionModelDescriptionPlaceholder: NoMessageValues;
+}>({
+  decisionModelDescriptionLabel: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.label',
+    defaultMessage: 'Decision Model Description (Optional)',
+    description: 'Label of the optional per-class text field the decision-model section labeler reads, in the schema builder.',
+  },
+  decisionModelDescriptionHelp: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.help',
+    defaultMessage:
+      'Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.',
+    description: 'Help under the Decision Model Description field of a document class in the schema builder.',
+  },
+  decisionModelDescriptionPlaceholder: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.placeholder',
+    defaultMessage: 'e.g., a typed formal letter with a salutation and a signature',
+    description: 'Example text shown in the empty Decision Model Description field of a document class in the schema builder.',
+  },
   excludeDescription: {
     id: 'schemaBuilder.inspector.excludeDescription',
     defaultMessage:
@@ -618,6 +640,20 @@ const SchemaInspector = ({
               placeholder="Describe what this class represents"
             />
           </FormField>
+
+          {!isRuleSchema && (
+            <FormField
+              label={intl.formatMessage(messages.decisionModelDescriptionLabel)}
+              description={intl.formatMessage(messages.decisionModelDescriptionHelp)}
+            >
+              <Textarea
+                value={(selectedClass[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] as string) || ''}
+                onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: detail.value || undefined })}
+                rows={2}
+                placeholder={intl.formatMessage(messages.decisionModelDescriptionPlaceholder)}
+              />
+            </FormField>
+          )}
 
           {/* Only for a class Policy Discovery built: one with an upload record (#608). */}
           {isRuleSchema &&

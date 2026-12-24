@@ -292,10 +292,10 @@ MODEL_RATES: dict[str, dict[str, float]] = {
         "cache_write": 5.0e-6,
     },
     "us.anthropic.claude-opus-5": {
-        "input": 5.0e-6,
-        "output": 2.5e-5,
-        "cache_read": 5.0e-7,
-        "cache_write": 6.25e-6,
+        "input": 5.5e-6,
+        "output": 2.75e-5,
+        "cache_read": 5.5e-7,
+        "cache_write": 6.875e-6,
     },
     "global.anthropic.claude-opus-5": {
         "input": 5.0e-6,
