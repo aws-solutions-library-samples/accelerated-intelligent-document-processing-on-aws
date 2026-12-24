@@ -1214,7 +1214,9 @@ def grant_public_read_on_objects(
     )
 
 
-def revoke_public_read_on_objects(s3: Any, bucket: str, keys: List[str]) -> List[str]:
+def revoke_public_read_on_objects(
+    s3: Any, bucket: str, keys: List[str], *, console: Optional[Console] = None
+) -> List[str]:
     """Remove the statements :func:`grant_public_read_on_objects` added for
     ``keys``, and nothing else; returns the Sids removed.
 
@@ -1223,8 +1225,11 @@ def revoke_public_read_on_objects(s3: Any, bucket: str, keys: List[str]) -> List
     rewrite does not touch, so a caller that wants the object private removes its
     statement explicitly. A policy left with no statement is deleted. A wider
     statement that also covers a key (an extension's ``--public`` prefix grant)
-    is left as it is. Raises ``RuntimeError`` when the policy cannot be read or
-    written.
+    is left as it is. Each removed statement is printed, because this edits a
+    policy the operator may also maintain. Like every policy edit here it is a
+    read-modify-write: a change another writer makes to the policy between the
+    read and the write is lost, as S3 offers no conditional policy write. Raises
+    ``RuntimeError`` when the policy cannot be read or written.
     """
     sids = {public_read_sid(key.lstrip("/")) for key in keys}
     try:
@@ -1265,6 +1270,12 @@ def revoke_public_read_on_objects(s3: Any, bucket: str, keys: List[str]) -> List
             f"{', '.join(k.lstrip('/') for k in keys)} from the policy of "
             f"{bucket!r}: {exc}. Nothing was written."
         ) from exc
+    cons = console or Console()
+    for sid in removed:
+        cons.log(
+            f"removed public-read statement {sid} from the policy of {bucket}"
+            + ("" if kept else "; the policy held nothing else and was deleted")
+        )
     return removed
 
 

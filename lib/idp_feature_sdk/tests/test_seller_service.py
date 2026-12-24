@@ -761,6 +761,25 @@ def test_a_private_republish_makes_a_public_pointer_private_again():
     assert s3.policy is None
 
 
+def test_a_private_publish_that_cannot_read_the_policy_writes_nothing():
+    s3 = _FakeS3()
+    s3.policy = "{}"
+
+    def _denied(Bucket):  # noqa: N803
+        raise RuntimeError("AccessDenied: s3:GetBucketPolicy")
+
+    s3.get_bucket_policy = _denied  # type: ignore[method-assign]
+    with pytest.raises(SellerServiceError, match="Nothing was written"):
+        publish_activation_pointer(
+            s3_client=s3,
+            bucket="b",
+            feature_ids=["f"],
+            document=build_activation_pointer(activation_endpoint=_ENDPOINT),
+            make_public=False,
+        )
+    assert s3.puts == []
+
+
 def test_pointer_publish_failure_is_actionable():
     s3 = _FakeS3(error=RuntimeError("AccessDenied"))
     with pytest.raises(SellerServiceError, match="could not write s3://"):
