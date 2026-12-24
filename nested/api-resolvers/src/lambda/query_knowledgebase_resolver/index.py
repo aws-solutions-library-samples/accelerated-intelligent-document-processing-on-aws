@@ -30,6 +30,7 @@ from idp_common.testrun_documents import (
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_common.utils.settings_helper import get_setting
+from idp_common.cognito_groups import groups_from_claim
 
 # Configure logging
 logger = logging.getLogger()
@@ -266,9 +267,7 @@ def _refuse_non_admin_when_unscoped_is_denied(event):
     identity = event.get("identity")
     if identity is None:
         return
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
     if "Admin" not in groups:
         logger.warning(
             "Rejecting queryKnowledgeBase: tenant isolation restricts the "

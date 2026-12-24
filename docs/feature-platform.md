@@ -343,14 +343,6 @@ extension's **live** `latestVersion`, resolved in this order:
 2. **The catalog's `latestVersion`** — the fallback, used when `latest.json`
    isn't reachable.
 
-In the **Extensions** side navigation, an Admin sees **Update** beside an
-installed extension only where its page offers the update button: the
-subscription is active and the host can install the newer release. The
-navigation has no per-extension subscription verdict, so it shows **Update**
-only for an open-source extension, which is always entitled. Everyone else, and
-an Admin looking at an AWS Marketplace extension or at a release a Terraform host
-cannot install, sees **Update available**.
-
 The runtime read is designed to be invisible when it fails, because it runs on
 every page load:
 
@@ -385,6 +377,42 @@ artifacts bucket on every release, and the `getLatestPublishedVersion` resolver
 reads that one known key with a single `GetObject` (no `ListObjectsV2`, so it
 works against the public release bucket). The check is disabled when
 `PUBLIC_ARTIFACTS_BUCKET` is unset.
+
+### Badges in the side navigation
+
+The **Extensions** section of the side navigation puts a badge beside an
+extension that needs an action, and names the action only where the
+extension's page offers it. The page and the navigation take that decision from
+the same functions (`src/ui/src/components/feature-page/install-offer.ts`), so a
+badge cannot invite an action its page does not offer. The navigation has no
+per-extension subscription verdict: the page asks for one, and the navigation
+does not, because that check can call AWS Marketplace and the navigation is drawn
+on every page. So it treats an open-source extension as entitled, which it
+always is, and an AWS Marketplace extension as not known to be entitled.
+
+For an extension that is not installed:
+
+- **Not in this Region** when the catalog says the extension is not published
+  for the deployment's Region. This comes first, because a subscription could
+  not be used here.
+- **Install**, for an Admin, only where the page offers the install button: an
+  open-source extension, on a host that can install the release. On a
+  Terraform host, a release that publishes no Terraform module does not count.
+- **Not installed** in every other case: a user who is not an Admin, an AWS
+  Marketplace extension, whose page shows the subscription state first, or a
+  release the host cannot install. For a Marketplace extension the hover text
+  adds that it requires an AWS Marketplace subscription.
+
+For an installed extension whose published version is newer (see
+["Update available" badges](#update-available-badges) above):
+
+- **Update**, for an Admin, only where the page offers the update button: the
+  subscription is active and the host can install the newer release, which from
+  the navigation means an open-source extension.
+- **Update available** in every other case: a user who is not an Admin, an AWS
+  Marketplace extension, or a release a Terraform host cannot install.
+
+An installed extension that is up to date has no badge.
 
 ## Architecture
 

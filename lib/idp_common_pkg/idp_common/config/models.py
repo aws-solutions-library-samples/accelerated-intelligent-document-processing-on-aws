@@ -587,6 +587,20 @@ class AgenticConfig(BaseModel):
         "token-balanced shards and this value no longer applies. 0 = disabled "
         "(token budget alone bounds shards; not recommended for large docs).",
     )
+    single_agent_token_limit: int = Field(
+        default=0,
+        ge=0,
+        description="Opt-in (#2873). A section whose whole OCR text is estimated at "
+        "no more than this many tokens (~chars/4) goes to ONE agent instead of being "
+        "sharded, so values that depend on two parts of the section can be worked "
+        "out; a longer section is sharded as before. Clamped to what the extraction "
+        "model's context window leaves for page text (the same derivation as the "
+        "shard token budget), so a smaller-context model is never handed more than "
+        "it can read. One agent runs longer than a shard, and a section kept by the "
+        "Lambda time limit is reported as extraction_time_limit_reached. 0 = off "
+        "(default): every section over the shard bounds is sharded. 150000 was used "
+        "in the ExtractBench Pro prototype.",
+    )
     max_images_per_agent: int = Field(
         default=20,
         ge=0,
@@ -596,7 +610,8 @@ class AgenticConfig(BaseModel):
         "first turns (a long doc with 25+ page images is the classic case). When "
         "the section (or a shard) has more images than this, only the first N are "
         "attached and a warning is logged; the agent still has the full OCR text "
-        "and can fetch specific pages with the view_image tool. 0 = unlimited "
+        "and can fetch any page of the section with the view_image tool, which may "
+        "open at most this many different pages. 0 = unlimited "
         "(legacy behavior). Per-shard sharding already bounds this; the cap is the "
         "backstop for the single-agent path.",
     )
@@ -6408,6 +6423,167 @@ class IDPConfig(BaseModel):
                     f"'{items.get(SCHEMA_TYPE)}' — each element must be an "
                     f"object representing one document instance"
                 )
+        return v
+
+    @field_validator("classes", mode="after")
+    @classmethod
+    def validate_row_keys(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Validate ``x-aws-idp-row-key`` names fields of the list's rows (#2857).
+
+        The key says which rows of a top-level list are the same record, so the
+        shard merge can combine them. A name the rows do not declare would never
+        match, leaving the rows duplicated with nothing to say why, so it is
+        rejected here, as ``x-aws-idp-instance-array`` is.
+        """
+        from idp_common.config.schema_constants import (
+            SCHEMA_ITEMS,
+            SCHEMA_PROPERTIES,
+            SCHEMA_TYPE,
+            TYPE_ARRAY,
+            X_AWS_IDP_DOCUMENT_TYPE,
+            X_AWS_IDP_ROW_KEY,
+        )
+        from idp_common.config.schema_utils import deref_schema
+        from idp_common.schema.multi_instance import is_multi_instance
+
+        def _nested_row_keys(node: Any, path: str, out: list[str]) -> None:
+            if isinstance(node, dict):
+                if X_AWS_IDP_ROW_KEY in node:
+                    out.append(path or "(class)")
+                for key, value in node.items():
+                    _nested_row_keys(value, f"{path}.{key}" if path else key, out)
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    _nested_row_keys(value, f"{path}[{i}]", out)
+
+        for doc_class in v:
+            if not isinstance(doc_class, dict):
+                continue
+            label = (
+                doc_class.get("$id") or doc_class.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+            )
+            properties = doc_class.get(SCHEMA_PROPERTIES)
+            if not isinstance(properties, dict):
+                continue
+            # The merge reads a row key only on a top-level list, or on the $defs
+            # entry a top-level property references directly. Anywhere else it
+            # would be ignored silently, so it is refused instead.
+            top_refs = {
+                str(spec["$ref"]).split("/")[-1]
+                for spec in properties.values()
+                if isinstance(spec, dict) and isinstance(spec.get("$ref"), str)
+            }
+            misplaced: list[str] = []
+            for name, spec in properties.items():
+                if isinstance(spec, dict):
+                    for key, value in spec.items():
+                        if key != X_AWS_IDP_ROW_KEY:
+                            _nested_row_keys(
+                                value, f"properties.{name}.{key}", misplaced
+                            )
+            defs = doc_class.get("$defs")
+            if isinstance(defs, dict):
+                for def_name, def_schema in defs.items():
+                    if not isinstance(def_schema, dict):
+                        continue
+                    for key, value in def_schema.items():
+                        if key == X_AWS_IDP_ROW_KEY and def_name in top_refs:
+                            continue
+                        if key == X_AWS_IDP_ROW_KEY:
+                            misplaced.append(f"$defs.{def_name}")
+                        else:
+                            _nested_row_keys(
+                                value, f"$defs.{def_name}.{key}", misplaced
+                            )
+            if not misplaced and not doc_class.get(X_AWS_IDP_DOCUMENT_TYPE):
+                # A class that is not a document type is never extracted as a
+                # section, so the merge never reads a row key on its lists.
+                keyed_here = [
+                    name
+                    for name, spec in properties.items()
+                    if isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                ]
+                if keyed_here:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on {keyed_here} of '{label}', "
+                        f"which is not a document class (no "
+                        f"{X_AWS_IDP_DOCUMENT_TYPE}). A row key is read only on a "
+                        f"top-level list of a document class, so it would be "
+                        f"ignored. Move it or remove it."
+                    )
+            if (
+                not misplaced
+                and is_multi_instance(doc_class)
+                and any(
+                    isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                    for spec in properties.values()
+                )
+            ):
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' cannot be combined with "
+                    f"x-aws-idp-multi-instance: that wraps the class in an "
+                    f"'instances' list, so its lists are no longer top-level and the "
+                    f"shard merge would ignore the row key. Remove one of the two."
+                )
+            if misplaced:
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' is set at {misplaced}. A row "
+                    f"key is read only on a top-level list of the class (or the "
+                    f"$defs entry such a list references directly), so a key on a "
+                    f"nested list would be ignored. Move it to a top-level list or "
+                    f"remove it."
+                )
+            for name, spec in properties.items():
+                if not isinstance(spec, dict):
+                    continue
+                # Read through a $ref too, as the merge does
+                # (runtime.row_keys_from_schema), so a key on a referenced array
+                # definition is checked rather than honoured unchecked.
+                resolved = deref_schema(spec, doc_class)
+                if X_AWS_IDP_ROW_KEY in spec:
+                    declared = spec.get(X_AWS_IDP_ROW_KEY)
+                elif X_AWS_IDP_ROW_KEY in resolved:
+                    declared = resolved.get(X_AWS_IDP_ROW_KEY)
+                else:
+                    continue
+                fields = [declared] if isinstance(declared, str) else declared
+                if (
+                    not isinstance(fields, list)
+                    or not fields
+                    or not all(isinstance(f, str) and f for f in fields)
+                ):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' must be a field "
+                        f"name or a list of field names, got {declared!r}"
+                    )
+                if resolved.get(SCHEMA_TYPE) != TYPE_ARRAY:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', which is "
+                        f"not an array; it names the field that identifies a row "
+                        f"of a list"
+                    )
+                items = deref_schema(resolved.get(SCHEMA_ITEMS) or {}, doc_class)
+                item_props = items.get(SCHEMA_PROPERTIES)
+                if not isinstance(item_props, dict):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', whose "
+                        f"rows are not objects with properties"
+                    )
+                unknown = [f for f in fields if f not in item_props]
+                if unknown:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' names {unknown}, "
+                        f"which its rows do not declare. Available fields: "
+                        f"{sorted(item_props)}"
+                    )
         return v
 
     policy_classes: List[Dict[str, Any]] = Field(

@@ -72,6 +72,7 @@ from idp_common.extraction.validation import (
     build_subset_schema,
     coerce_numeric_schema_keywords,
     find_empty_declared_lists,
+    find_unfinished_lists,
     required_null_paths,
     select_escalated_fields,
     shard_validation_schema,
@@ -755,6 +756,19 @@ class ExtractionService:
         if num_pages <= 1:
             # Nothing to shard; let the caller use the single-pass path.
             return []
+        # #2873: a section one agent can read whole goes to one agent, so values
+        # that depend on two parts of it can be worked out. Both runtimes plan
+        # through here (the Step Functions planning step via
+        # _build_agentic_shard_plan), so both honour it.
+        if self._section_fits_one_agent(page_texts):
+            logger.info(
+                "Not sharding: the section's %d page(s), ~%d OCR tokens, are within "
+                "single_agent_token_limit (%d), so one agent reads it whole",
+                num_pages,
+                estimate_tokens("".join(page_texts)),
+                self._single_agent_token_limit(),
+            )
+            return []
 
         # Header context = the first page's *header region* (title / account
         # context / table COLUMN HEADERS), prepended to later shards so they
@@ -1332,6 +1346,52 @@ class ExtractionService:
             logger.warning("Auto-sizing shard budget failed (%s); using default", e)
             return DEFAULT_SHARD_TOKEN_BUDGET
 
+    def _single_agent_token_limit(self) -> int:
+        """``extraction.agentic.single_agent_token_limit``, clamped to the model (#2873).
+
+        0 means off. A positive limit is lowered to the page-text room the
+        extraction model's context window leaves (the shard budget's derivation,
+        ignoring any ``shard_token_budget`` override, which bounds a SHARD and is
+        not a statement about what one agent can read), so a configured 150,000
+        on a 200K-context model does not send one agent more than it can read.
+        """
+        agentic = self.config.extraction.agentic
+        limit = int(getattr(agentic, "single_agent_token_limit", 0) or 0)
+        if limit <= 0:
+            return 0
+        try:
+            plan = self._get_sizing_plan()
+            room = (
+                int(plan.max_input_tokens * (1.0 - plan.context_buffer))
+                - plan.output_reserve_tokens
+                - plan.image_reserve_tokens
+                - plan.prompt_overhead_tokens
+            )
+        except Exception as e:  # noqa: BLE001 - sizing must never break extraction
+            logger.warning(
+                "Could not size single_agent_token_limit against the model (%s); "
+                "using the configured %d",
+                e,
+                limit,
+            )
+            return limit
+        if room < limit:
+            logger.info(
+                "single_agent_token_limit %d lowered to %d: the extraction model's "
+                "context window leaves no more room for page text",
+                limit,
+                max(0, room),
+            )
+            return max(0, room)
+        return limit
+
+    def _section_fits_one_agent(self, page_texts: list[str] | None) -> bool:
+        """Whether this section goes to one agent under ``single_agent_token_limit``."""
+        if not page_texts:
+            return False
+        limit = self._single_agent_token_limit()
+        return limit > 0 and estimate_tokens("".join(page_texts)) <= limit
+
     def _max_pages_per_shard(self) -> int:
         """Per-shard page ceiling (config override or default).
 
@@ -1790,8 +1850,8 @@ class ExtractionService:
         request's image count, and on the agentic path a section is not one
         request. Two things bound it, and only one is a ceiling on page COUNT:
 
-        * ``max_images_per_agent`` is — ``_cap_agent_images`` truncates the
-          attached list to it before every invocation.
+        * ``max_images_per_agent`` is — ``_limit_content_images`` trims the
+          prompt's attached images to it before every invocation.
         * ``max_pages_per_shard`` is not, and nor is any arithmetic on it.
           ``plan_shards`` closes a shard at that many pages, but when that would
           produce more shards than ``max_concurrent_batches``,
@@ -1850,7 +1910,14 @@ class ExtractionService:
         """
         agentic = self.config.extraction.agentic
         bound = pages_to_attach
-        if agentic.max_concurrent_batches > 1 and page_texts and pages_to_attach > 1:
+        if (
+            agentic.max_concurrent_batches > 1
+            and page_texts
+            and pages_to_attach > 1
+            # #2873: a section within single_agent_token_limit is not sharded, so
+            # one request can carry every page up to max_images_per_agent.
+            and not self._section_fits_one_agent(page_texts)
+        ):
             try:
                 n = len(page_texts)
                 max_shards = min(agentic.max_concurrent_batches, n)
@@ -2679,6 +2746,24 @@ class ExtractionService:
     #: this code too would fail runs that complete today on a deployment that has
     #: already opted into ``fail``.
     OUTPUT_TRUNCATED_CODE = "extraction_output_truncated"
+
+    #: The ``ProcessingIssue.code`` for an Advanced extraction the Lambda time
+    #: limit cut short, whose already-validated extraction was kept rather than
+    #: discarded for a retry (#2875). ``warning``: the section completes, but the
+    #: agent may not have finished, so a reviewer should look.
+    TIME_LIMIT_CODE = "extraction_time_limit_reached"
+
+    #: The ``ProcessingIssue.code`` for lists an Advanced extraction agent left
+    #: empty or mostly empty while the OCR text holds a substantial table, after
+    #: it was asked to finish them (#2874). ``warning``: the document may
+    #: genuinely hold no such rows, which is why a reviewer is asked to look.
+    UNFINISHED_LISTS_CODE = "extraction_unfinished_lists"
+
+    #: The ``ProcessingIssue.code`` for list rows that several shards each seem
+    #: to have extracted for the same record, in a list whose schema declares no
+    #: ``x-aws-idp-row-key`` (#2857). ``warning``: the rows are left as they are,
+    #: so counts and sums over the list may be inflated.
+    SUSPECTED_DUPLICATE_ROWS_CODE = "extraction_suspected_duplicate_rows"
 
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
@@ -4748,6 +4833,109 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
             )
 
+        # 1c) The Lambda time limit cut an Advanced extraction agent short and
+        # the extraction it had already committed was kept (#2875). Like the
+        # output-ceiling salvage, keeping it is only right if it is visible.
+        if metadata.get("time_limit_reached"):
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.TIME_LIMIT_CODE,
+                    message=(
+                        "The extraction agent was stopped by the Lambda time limit "
+                        "before it finished. The extraction it had already "
+                        "committed was kept, so later rows or corrections may be "
+                        "missing, and its confidence was left to the Assessment "
+                        "step. Give each agent less to read: let the section be "
+                        "sharded (extraction.agentic.max_concurrent_batches above "
+                        "1, with single_agent_token_limit lowered if it is set) "
+                        "or lower max_pages_per_shard, or split the document."
+                    ),
+                    root_cause=(
+                        "agentic extraction with model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}; "
+                        "the Lambda deadline was reached during the agent's run"
+                    ),
+                    section_id=section_id,
+                    details={"agentic": True},
+                )
+            )
+
+        # 1d) The single agent left lists unfinished and its follow-up turns did
+        # not finish them (#2874).
+        unfinished = metadata.get("unfinished_lists")
+        if isinstance(unfinished, list) and unfinished:
+            described = " ".join(
+                str(f.get("message")) for f in unfinished if isinstance(f, dict)
+            )
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.UNFINISHED_LISTS_CODE,
+                    message=(
+                        "The extraction agent left list fields empty or mostly "
+                        "empty although the section's OCR text holds a substantial "
+                        f"table, and it did not finish them when asked. {described} "
+                        "Check these lists against the document; it may genuinely "
+                        "not hold them."
+                    ),
+                    root_cause=(
+                        "agentic extraction with model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}; "
+                        f"{metadata.get('completeness_follow_up_turns') or 0} "
+                        "completeness follow-up turn(s)"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [
+                            f.get("field") for f in unfinished if isinstance(f, dict)
+                        ],
+                        "kinds": [
+                            f.get("kind") for f in unfinished if isinstance(f, dict)
+                        ],
+                    },
+                )
+            )
+
+        # 1e) Rows several shards each extracted for the same record in a list
+        # with no declared row key (#2857). Reported, never changed: merging
+        # them would guess at an identity the schema does not state.
+        suspected = metadata.get("shard_suspected_duplicate_rows")
+        if isinstance(suspected, list) and suspected:
+            entries = [s for s in suspected if isinstance(s, dict)]
+            described = ", ".join(
+                f"'{s.get('field')}' ({s.get('pairs')} pair(s))" for s in entries
+            )
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.SUSPECTED_DUPLICATE_ROWS_CODE,
+                    message=(
+                        "This section was extracted in shards, and rows from "
+                        "different shards look like the same record in "
+                        f"{described}. They were kept as they are, so the list may "
+                        "hold a record more than once and counts or sums over it "
+                        "may be too high. If a field identifies a row, declare it "
+                        "with x-aws-idp-row-key on the list (Row key in the schema "
+                        "editor) so the merge combines such rows."
+                    ),
+                    root_cause=(
+                        "sharded agentic extraction; the shard merge concatenates "
+                        "list rows and the list declares no row key"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [s.get("field") for s in entries],
+                        "row_indices": {
+                            str(s.get("field")): s.get("rows") for s in entries
+                        },
+                    },
+                )
+            )
+
         # 2) Off-schema fields dropped by the simple-mode schema-compliance filter.
         # The model returned attributes the class schema does not define; they were
         # dropped (mirroring agentic Pydantic validation) so they can't corrupt
@@ -6020,13 +6208,22 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         (``runtime._merge_shard_results``), so for a list the merged value is
         unchanged by this; it is the per-shard round that is saved.
         """
-        return create_pydantic_model_from_json_schema(
+        from idp_common.extraction.runtime import (
+            attach_row_keys,
+            row_keys_from_schema,
+        )
+
+        model = create_pydantic_model_from_json_schema(
             schema=nullable_required_containers_for_shard(
                 nullable_leaves_for_transport(schema)
             ),
             class_label=class_label,
             clean_schema=False,
         )
+        # #2857: the generated model drops x-aws-idp-* extensions, so the row
+        # keys the merge needs are carried on the model both merge paths receive.
+        attach_row_keys(model, row_keys_from_schema(schema))
+        return model
 
     def _shard_schema_validator(self):
         """The in-loop validator for ONE shard: types/formats/enums only.
@@ -6168,6 +6365,37 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             return report.valid, report.agent_feedback()
 
         return _validate
+
+    def _build_completeness_checker(
+        self, ocr_analysis: dict[str, Any] | None
+    ) -> Callable[[dict[str, Any]], list[dict[str, Any]]] | None:
+        """The single agent's unfinished-list check, or None (#2874).
+
+        Applied only where the OCR pre-flight found a substantial table (the same
+        evidence the empty-list check above uses), because a list with no rows is
+        then likely a loss rather than a genuinely absent table. Never built for a
+        shard: a shard legitimately holds none of most lists' rows.
+        """
+        ocr = ocr_analysis or {}
+        if not (ocr.get("tool_usage_recommended") and ocr.get("tables_detected")):
+            return None
+        class_schema = self._class_schema or {}
+        from idp_common.schema.multi_instance import is_wrapped
+
+        if is_wrapped(class_schema):
+            # A multi-instance class is wrapped in instances[], whose rows are
+            # whole records rather than table rows, so the rules would judge the
+            # wrong thing. Not checked.
+            return None
+
+        def _check(data: dict[str, Any]) -> list[dict[str, Any]]:
+            from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+
+            if isinstance(data, dict) and INSTANCE_PROBE_FIELD in data:
+                data = {k: v for k, v in data.items() if k != INSTANCE_PROBE_FIELD}
+            return find_unfinished_lists(data, class_schema)
+
+        return _check
 
     def _coerce_simple_result(
         self, extracted_fields: dict[str, Any]
@@ -6495,6 +6723,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         custom_instruction: str | None,
         section_info: SectionInfo,
         parsing_succeeded: bool,
+        skip_escalation_reason: str | None = None,
     ) -> tuple[dict[str, Any], Any, dict[str, Any] | None, dict[str, Any], bool]:
         """Validate the final extraction and optionally escalate to a stronger model.
 
@@ -6502,6 +6731,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         escalation_metering, parsing_succeeded)``. A no-op (returns inputs
         unchanged with ``validation_metadata=None``) unless
         ``extraction.validation.enabled``.
+
+        ``skip_escalation_reason`` turns ``fail_action: escalate`` into ``warn``
+        for this section and is recorded as ``escalation_skipped``. It is set when
+        the Lambda time limit cut the agent short (#2875): an escalation model
+        call started then would itself be stopped, and the extraction kept from
+        the agent would be lost with it.
         """
         vcfg = self.config.extraction.validation
         escalation_metering: dict[str, Any] = {}
@@ -6541,7 +6776,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # model, then merge the corrected fields back into the full result. This
         # is cheaper/faster than re-running the whole section and preserves the
         # fields that already validated.
-        if not report.valid and vcfg.fail_action == "escalate":
+        if (
+            not report.valid
+            and vcfg.fail_action == "escalate"
+            and skip_escalation_reason is None
+        ):
             escalation_model = self._resolve_escalation_model() or model_id
             escalated = True
             escalation_fields = initial_failed_fields
@@ -6580,6 +6819,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             "initial_error_count": initial_error_count,
             "initial_failed_fields": initial_failed_fields,
         }
+        if (
+            skip_escalation_reason is not None
+            and not report.valid
+            and vcfg.fail_action == "escalate"
+        ):
+            validation_metadata["escalation_skipped"] = skip_escalation_reason
         if escalated:
             validation_metadata["escalation_model"] = escalation_model
             validation_metadata["escalation_scope"] = escalation_scope
@@ -7157,14 +7402,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             #   ``view_image`` remains available in addition to the
             #   attached images (a page N > cap can still be fetched).
             #
-            # ``_cap_agent_images`` is applied to the pool so ``view_image``
-            # respects the operator's ``max_images_per_agent`` cap — the
-            # original PR (#396) capped this pool and a later refactor
-            # dropped it. Without the cap, ``view_image`` could pull a
-            # page beyond the operator's constraint on demand.
-            agentic_images = (
-                self._cap_agent_images(self._page_images) if prompt_wants_images else []
-            )
+            # The pool holds EVERY page of the section, so the agent can open a
+            # page past ``max_images_per_agent`` (#2872). That setting bounds
+            # how many different pages ``view_image`` may open instead (see
+            # ``create_view_image_tool``), which keeps the operator's limit
+            # without hiding the end of a long section, and the request-size
+            # guard (#2601) bounds each model call.
+            agentic_images = self._page_images if prompt_wants_images else []
 
             if not prompt_wants_images and self._page_images:
                 logger.info(
@@ -7284,11 +7528,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     # parse_table parses this section text itself rather than
                     # a copy the model retypes (see create_parse_table_tool).
                     table_source_text=self._document_text,
+                    # #2874: ask the agent to finish a list it left empty or
+                    # mostly empty, where the OCR text holds a substantial table.
+                    completeness_checker=self._build_completeness_checker(ocr_analysis),
                 )
 
             extracted_fields = structured_data.model_dump(mode="json")
             metering = response_with_metering["metering"]
             parsing_succeeded = True
+            # #2875: the Lambda time limit cut an agent short and its validated
+            # extraction was kept. This invocation is then within seconds of its
+            # end, so nothing below may start a model call: escalation is skipped
+            # and confidence is left to the Assessment step.
+            time_limited = bool(metering.get("_time_limit_reached"))
             # Multi-instance detection probe (#772): read and REMOVE it now, before
             # validation/escalation rebuild the model and before the integrated
             # assessment is lifted, so only declared fields flow on. Popped
@@ -7332,6 +7584,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 custom_instruction=custom_instruction,
                 section_info=section_info,
                 parsing_succeeded=parsing_succeeded,
+                skip_escalation_reason=(
+                    "the Lambda time limit cut the extraction short"
+                    if time_limited
+                    else None
+                ),
             )
             if validation_metadata is not None:
                 self._pending_validation_metadata = validation_metadata
@@ -7364,7 +7621,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # shard: assess the final (post-escalation) values over all pages,
             # then let _save_results ground + emit explainability_info. Mirrors
             # the sharded path's _merged_assessment metering marker.
-            if not shard_payloads and self._inshard_assessment_enabled():
+            if time_limited:
+                logger.warning(
+                    "The Lambda time limit cut this section's extraction short; "
+                    "its confidence is left to the Assessment step."
+                )
+            elif not shard_payloads and self._inshard_assessment_enabled():
                 self._assess_single_agent(
                     extracted_fields=extracted_fields,
                     section_info=section_info,
@@ -8457,6 +8719,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         table_stats = None
         shard_conflicts = None
         shard_dropped_rows = None
+        shard_merged_rows = None
+        shard_suspected_duplicates = None
         merged_assessment = None
         merged_assessment_alerts = None
         alert_rows_shard_local = False
@@ -8471,6 +8735,23 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         agent_output_truncated = bool(
             (result.metering or {}).pop("_output_truncated", False)
         )
+        # #2875: the Lambda time limit cut an agent run short and its validated
+        # extraction was kept. Same carrier as ``_output_truncated``.
+        time_limit_reached = bool(
+            (result.metering or {}).pop("_time_limit_reached", False)
+        )
+        # The same, carried by a shard an earlier invocation kept and this one
+        # reused (runtime._resumed_metering).
+        time_limit_reached = (
+            bool((result.metering or {}).pop("_time_limit_reached_earlier", False))
+            or time_limit_reached
+        )
+        # #2874: lists the single agent still left unfinished after its
+        # completeness follow-up turns, and how many turns it was given.
+        unfinished_lists = (result.metering or {}).pop("_unfinished_lists", None)
+        completeness_turns = (result.metering or {}).pop(
+            "_completeness_follow_up_turns", None
+        )
         if extraction_method == "agentic" and result.metering:
             table_stats = result.metering.pop("_table_parsing_stats", None)
             tool_used = table_stats is not None
@@ -8481,6 +8762,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # Phantom list rows the shard merge dropped, one record per field and
             # shard (#2800). Popped so it does not leak into metering.
             shard_dropped_rows = result.metering.pop("_shard_dropped_rows", None)
+            # #2857: rows the merge combined by row key, and rows of an unkeyed
+            # list that several shards each seem to have extracted.
+            shard_merged_rows = result.metering.pop("_shard_merged_rows", None)
+            shard_suspected_duplicates = result.metering.pop(
+                "_shard_suspected_duplicate_rows", None
+            )
             # Per-field confidence/bbox assessment collated from in-shard
             # assessment (integrated-assessment feature). Popped here so it does
             # not leak into metering; emitted as explainability_info below.
@@ -8693,6 +8980,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # Add truncation/repair metadata when relevant
         if result.output_truncated or agent_output_truncated:
             metadata["output_truncated"] = True
+        if time_limit_reached:
+            metadata["time_limit_reached"] = True
+        if unfinished_lists:
+            metadata["unfinished_lists"] = unfinished_lists
+        if completeness_turns:
+            metadata["completeness_follow_up_turns"] = completeness_turns
         if result.output_repaired:
             metadata["output_repaired"] = True
             metadata["repair_method"] = result.repair_method
@@ -8736,6 +9029,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # own output is accounted for.
         if shard_dropped_rows:
             metadata["shard_dropped_rows"] = shard_dropped_rows
+        if shard_merged_rows:
+            metadata["shard_merged_rows"] = shard_merged_rows
+        if shard_suspected_duplicates:
+            metadata["shard_suspected_duplicate_rows"] = shard_suspected_duplicates
 
         # Apply BLANK vs MISSING field handling (no-op unless configured + declared).
         fields_for_output, missing_fields_report = self._apply_missing_field_handling(
@@ -10095,6 +10392,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         ``merge_shard_dicts`` (page-ordered), runs the same validation/escalation
         + completeness checks as the in-process path, and saves results — so the
         SFN path and in-process path produce identical output.
+
+        One deliberate difference: when a shard's agent was cut short by the
+        Lambda time limit (``_time_limit_reached``, #2875), the in-process path
+        skips escalation, because its merge runs in that same nearly-spent
+        invocation. This merge runs in a fresh invocation with its own budget, so
+        an escalation call cannot cost the kept extraction, and it escalates as
+        usual.
 
         ``deadline_epoch`` (from the merge Lambda's remaining time) bounds any
         residual confidence self-healing done here (e.g. re-scoring reconcile-padded

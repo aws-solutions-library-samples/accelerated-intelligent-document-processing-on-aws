@@ -2302,7 +2302,7 @@ def put_baseline(mod, section_id, label_source):
 
 @pytest.mark.unit
 def test_the_last_reviewed_section_ends_the_annotators_task(mod, table, hitl_table):
-    """Every section reviewed: the item is marked reviewed and leaves My Work › Tasks.
+    """Every section reviewed: the item is marked reviewed and leaves Home › Tasks.
 
     The set's metadata is recounted too, so Queue Management stops listing the
     document as assigned.

@@ -111,7 +111,7 @@ _PROFILE_SCOPE_RULE = "_admits"
 
 # Test Studio queue reads an Annotator reaches across sets, which a single
 # `testSetId` cannot confine: the queue list is filtered to the sets whose queue
-# lists the caller, and My Work › Tasks to the caller's own assignments, keyed on
+# lists the caller, and Home › Tasks to the caller's own assignments, keyed on
 # the verified-claims email. Read axes only: a write to a test-set document is
 # still required to reach the test-set rule.
 TEST_SET_QUEUE_LISTING_RULE = "_queue_annotators("
