@@ -677,7 +677,10 @@ release has no such metadata, so its `document_id` column is read instead. When
 this document's rows, it is deleted, so a reprocessed document is not counted twice
 (within one `date=` partition: a run with a new event time writes a new partition, as
 before). An object that exists but cannot be read (`ClientError` on `GetObject`) is
-treated as another document's. The sections, document-review and rule-validation
+treated as another document's. A writer that declines returns `statusCode: 409`, and
+the `save_reporting_data` Lambda returns that status to its caller, which logs a warning
+(the workflow tracker then does not record the metering as reported). The sections,
+document-review and rule-validation
 writers pass a `legacy_key`, and so does the metering writer for an execution-named
 object, because a redelivery in the same hour replaces it; the evaluation writers and
 the time-named metering objects do not, because each run writes a new object there.
