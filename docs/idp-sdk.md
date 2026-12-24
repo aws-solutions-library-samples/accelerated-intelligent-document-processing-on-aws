@@ -734,8 +734,10 @@ ended it settles as described below. A run that ended before any file was listed
 raises `IDPProcessingError` with the run's status and error. Reading the run's
 record needs `dynamodb:GetItem` on the stack's tracking table; when that read
 fails for any reason other than a missing table, `IDPProcessingError` is raised
-rather than "Batch not found". `batch.get_document_ids`, `download_results` and the
-other batch-id operations read a test run the same way.
+rather than "Batch not found". `batch.get_document_ids`, `get_results`,
+`get_confidence` and `download_sources` read a test run the same way.
+`download_results` does not need the record: it lists the output bucket under the
+run id directly.
 
 ⚠️ **`all_complete` is the only correct thing to poll on.** It is
 `completed + failed + awaiting_review == total` — true once no document is
