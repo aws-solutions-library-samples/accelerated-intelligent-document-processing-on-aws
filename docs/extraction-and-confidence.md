@@ -548,7 +548,8 @@ How the merge treats each kind of value:
   recorded in `metadata.shard_scalar_conflicts` under `<list>[<key>].<field>`. Each
   merge is recorded in `metadata.shard_merged_rows`, and the per-row confidence
   follows the values kept. A row with an empty key is never merged, and the
-  configuration refuses a key naming a field the rows do not declare. A list with
+  configuration refuses a key naming a field the rows do not declare, or set on a
+  list nested inside a row (the schema editor blocks Save for the first). A list with
   no row key keeps its rows; when rows from different shards hold the same values
   in at least two fields, and nothing they both hold differs, the section carries an
   `extraction_suspected_duplicate_rows` warning naming the list, and

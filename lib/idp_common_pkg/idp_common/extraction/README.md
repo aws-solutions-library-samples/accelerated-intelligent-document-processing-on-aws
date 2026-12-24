@@ -1359,8 +1359,14 @@ from the standalone Assessment step. On the Step Functions runtime the merge
 validates and escalates the merged result as usual; only the time-limited shard's
 own invocation is the one starting no model call. `_save_results` turns the marker into
 `metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
-A shard kept this way is persisted as complete, so on the in-process runtime a
-retry of the section reuses it and reruns only the shards that had nothing to keep.
+A section with any time-limited shard is never collated (`collate_shard_assessments`
+returns `None` whatever the shard holds), because collating the other shards would
+write `explainability_info` and the Assessment step skips a section that has it. A
+shard kept this way is persisted as complete, so on the in-process runtime a retry of
+the section reuses it and reruns only the shards that had nothing to keep. The reused
+shard's marker becomes `_time_limit_reached_earlier` (`runtime._resumed_metering`): the
+section is still reported and left to the Assessment step, but the retry, which has a
+fresh budget, escalates as usual.
 Tests: `tests/unit/extraction/test_deadline_salvage.py`.
 
 ### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
@@ -2242,7 +2248,11 @@ Key behaviors:
   `DUPLICATE_CHECK_MAX_ROWS` (1,000) rows. Findings ride as
   `_shard_suspected_duplicate_rows` into `metadata.shard_suspected_duplicate_rows`
   and an `extraction_suspected_duplicate_rows` warning. `IDPConfig.validate_row_keys`
-  refuses a key naming a field the rows do not declare. Tests:
+  refuses a key naming a field the rows do not declare, and a key anywhere the merge
+  does not read it (a list nested in a row, or a `$defs` entry no top-level property
+  references), which would otherwise be ignored silently. The schema editor's save
+  gate (`validateIdpClassExtensions` in `src/ui/src/utils/idpSchemaExtensions.ts`)
+  mirrors the unknown-field and not-a-list cases. Tests:
   `tests/unit/extraction/test_shard_row_key.py`.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and

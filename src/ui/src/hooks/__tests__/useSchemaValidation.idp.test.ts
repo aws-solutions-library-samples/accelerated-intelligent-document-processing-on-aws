@@ -209,3 +209,39 @@ describe('IDP class-level preflight validation', () => {
     expect(validate(exported).valid).toBe(false);
   });
 });
+
+describe('row key preflight (#2857)', () => {
+  const validateWith = (c: Record<string, unknown>, classes: unknown[] = []) => {
+    const { result } = renderHook(() => useSchemaValidation());
+    return result.current.validateSchema(c, classes);
+  };
+  const notice = { name: 'Notice', attributes: { properties: { award_number: { type: 'string' } } } };
+  const keyed = (key: unknown, items: Record<string, unknown> = { $ref: '#/$defs/Notice' }) =>
+    cls({}, { history: { type: 'array', items, 'x-aws-idp-row-key': key } });
+
+  it('accepts a key naming a field of the referenced row class', () => {
+    expect(validateWith(keyed('award_number'), [notice]).valid).toBe(true);
+  });
+
+  it('blocks Save when the key names a field the rows do not have', () => {
+    const result = validateWith(keyed('award_no'), [notice]);
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].message).toContain('award_no');
+    expect(result.errors[0].message).toContain('award_number');
+  });
+
+  it('checks inline rows too', () => {
+    const result = validateWith(keyed(['a', 'b'], { type: 'object', properties: { a: {} } }));
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].message).toContain('names b,');
+  });
+
+  it('blocks a key on an attribute that is not a list, or that names nothing', () => {
+    expect(validateWith(cls({}, { title: { type: 'string', 'x-aws-idp-row-key': 'x' } })).valid).toBe(false);
+    expect(validateWith(keyed(''), [notice]).valid).toBe(false);
+  });
+
+  it('is lenient when the row class cannot be resolved, as the backend has $defs to resolve it', () => {
+    expect(validateWith(keyed('anything'), []).valid).toBe(true);
+  });
+});

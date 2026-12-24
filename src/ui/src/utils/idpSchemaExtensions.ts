@@ -1,5 +1,6 @@
+import { createIntl, defineMessages, type IntlShape } from 'react-intl';
 import { SchemaValidationError } from '../types/common';
-import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE } from '../constants/schemaConstants';
+import { X_AWS_IDP_INSTANCE_ARRAY, X_AWS_IDP_MULTI_INSTANCE, X_AWS_IDP_ROW_KEY } from '../constants/schemaConstants';
 
 /**
  * Client-side PREFLIGHT for the class-level `x-aws-idp-*` rules the BACKEND
@@ -102,10 +103,99 @@ export const designationProblem = (cls: unknown, designated: string): string | n
   return null;
 };
 
-export const validateIdpClassExtensions = (schema: unknown): SchemaValidationError[] => {
+const rowKeyMessages = defineMessages<{
+  notAList: { readonly field: string };
+  notFieldNames: { readonly field: string };
+  unknownFields: { readonly field: string; readonly fields: string; readonly available: string };
+}>({
+  notAList: {
+    id: 'schemaBuilder.rowKey.validation.notAList',
+    defaultMessage: 'Row key is set on "{field}", which is not a list. A row key names the field that identifies a row of a list.',
+    description:
+      'Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name.',
+  },
+  notFieldNames: {
+    id: 'schemaBuilder.rowKey.validation.notFieldNames',
+    defaultMessage: 'The row key of "{field}" must be a field name or a list of field names.',
+    description: 'Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name.',
+  },
+  unknownFields: {
+    id: 'schemaBuilder.rowKey.validation.unknownFields',
+    defaultMessage: 'The row key of "{field}" names {fields}, which its rows do not have. Available: {available}.',
+    description:
+      'Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names.',
+  },
+});
+
+let englishIntl: IntlShape | null = null;
+/** English formatting for callers without an IntlProvider, which is how the save gate runs. */
+const english = (): IntlShape => {
+  englishIntl ??= createIntl({ locale: 'en', messages: {}, onError: () => undefined });
+  return englishIntl;
+};
+
+/** Item field names of a list, through a local `$ref` or a designer class reference; null when unknown. */
+const rowFields = (spec: Record<string, unknown>, defsRoot: Record<string, unknown>, classes: readonly unknown[]): string[] | null => {
+  const items = spec.items;
+  if (!items || typeof items !== 'object') return null;
+  const resolved = derefLocal(items, defsRoot);
+  if (resolved.properties && typeof resolved.properties === 'object') return Object.keys(resolved.properties as object);
+  const ref = (items as Record<string, unknown>).$ref;
+  if (typeof ref !== 'string') return null;
+  const name = ref.replace('#/$defs/', '');
+  const target = classes.find((c) => c && typeof c === 'object' && (c as Record<string, unknown>).name === name);
+  if (!target) return null;
+  return Object.keys(readShape(target as Record<string, unknown>).properties);
+};
+
+/**
+ * Why each `x-aws-idp-row-key` on this class would be rejected, mirroring
+ * `IDPConfig.validate_row_keys` (#2857). Lenient where the backend could not judge
+ * from what is here either: rows whose fields cannot be resolved are not reported.
+ */
+const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[], intl: IntlShape): SchemaValidationError[] => {
+  const errors: SchemaValidationError[] = [];
+  const { properties, defsRoot } = readShape(cls);
+  for (const [field, raw] of Object.entries(properties)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const spec = derefLocal(raw, defsRoot);
+    if (!(X_AWS_IDP_ROW_KEY in spec)) continue;
+    const declared = spec[X_AWS_IDP_ROW_KEY];
+    const path = `/attributes/properties/${field}/${X_AWS_IDP_ROW_KEY}`;
+    const names = typeof declared === 'string' ? [declared] : declared;
+    if (!Array.isArray(names) || names.length === 0 || !names.every((n) => typeof n === 'string' && n.length > 0)) {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notFieldNames, { field }) });
+      continue;
+    }
+    if (spec.type !== 'array') {
+      errors.push({ path, message: intl.formatMessage(rowKeyMessages.notAList, { field }) });
+      continue;
+    }
+    const available = rowFields(spec, defsRoot, classes);
+    if (available === null) continue;
+    const unknown = (names as string[]).filter((n) => !available.includes(n));
+    if (unknown.length > 0) {
+      errors.push({
+        path,
+        message: intl.formatMessage(rowKeyMessages.unknownFields, {
+          field,
+          fields: unknown.join(', '),
+          available: [...available].sort().join(', '),
+        }),
+      });
+    }
+  }
+  return errors;
+};
+
+export const validateIdpClassExtensions = (
+  schema: unknown,
+  classes: readonly unknown[] = [],
+  intl: IntlShape = english(),
+): SchemaValidationError[] => {
   if (!schema || typeof schema !== 'object') return [];
   const cls = schema as Record<string, unknown>;
-  const errors: SchemaValidationError[] = [];
+  const errors: SchemaValidationError[] = rowKeyErrors(cls, classes, intl);
   const { properties } = readShape(cls);
 
   const designated = cls[X_AWS_IDP_INSTANCE_ARRAY];

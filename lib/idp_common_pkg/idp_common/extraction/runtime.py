@@ -116,6 +116,7 @@ _NON_ADDITIVE_METERING_KEYS = (
             "_table_parsing_stats",
             "_output_truncated",
             "_time_limit_reached",
+            "_time_limit_reached_earlier",
             "_completeness_follow_up_turns",
         }
     )
@@ -190,7 +191,11 @@ def _accumulate_metering(
                 merged_metering[mk] = _merge_table_parsing_stats(
                     merged_metering.get(mk) or {}, mv
                 )
-            elif mk in ("_output_truncated", "_time_limit_reached"):
+            elif mk in (
+                "_output_truncated",
+                "_time_limit_reached",
+                "_time_limit_reached_earlier",
+            ):
                 merged_metering[mk] = bool(merged_metering.get(mk)) or bool(mv)
             elif mk == "_completeness_follow_up_turns":
                 merged_metering[mk] = int(merged_metering.get(mk) or 0) + int(mv or 0)
@@ -581,6 +586,33 @@ def _suspected_duplicates(
         "rows": sorted({i for pair in pairs for i in pair}),
         "examples": pairs[:10],
     }
+
+
+def _was_time_limited(response: Any) -> bool:
+    """Whether a shard's result was kept after the Lambda time limit cut it short."""
+    metering = response.get("metering") if isinstance(response, dict) else None
+    if not isinstance(metering, dict):
+        return False
+    return bool(
+        metering.get("_time_limit_reached")
+        or metering.get("_time_limit_reached_earlier")
+    )
+
+
+def _resumed_metering(metering: Any) -> dict[str, Any]:
+    """A persisted shard's metering as a later invocation reuses it (#2875).
+
+    ``_time_limit_reached`` means "this invocation is nearly spent", which is why
+    the in-process merge skips escalation on it. A later invocation that loads the
+    shard has its own budget, so the marker becomes
+    ``_time_limit_reached_earlier``: the section still reports
+    ``extraction_time_limit_reached`` and is still left to the Assessment step,
+    but it escalates as usual.
+    """
+    out = dict(metering) if isinstance(metering, dict) else {}
+    if out.pop("_time_limit_reached", False):
+        out["_time_limit_reached_earlier"] = True
+    return out
 
 
 def _shard_page_range(response: Any) -> tuple[Any, Any]:
@@ -1234,7 +1266,9 @@ async def extract_one_shard(
                     page_start,
                     page_end,
                 )
-                hit_response: dict[str, Any] = {"metering": cached.get("metering", {})}
+                hit_response: dict[str, Any] = {
+                    "metering": _resumed_metering(cached.get("metering", {}))
+                }
                 if cached.get("assessment") is not None:
                     hit_response["_shard_assessment"] = {
                         "assessment": cached.get("assessment"),
@@ -1698,6 +1732,18 @@ def collate_shard_assessments(
     anyway, and it is the only outcome that is both complete and index-aligned.
     A shard with no assessment and no list rows shifts nothing and is ignored.
     """
+    # #2875: a shard the Lambda time limit cut short skipped its confidence pass
+    # (or had its inline confidence dropped). Collating the other shards would
+    # write explainability_info, and the Assessment step skips a section that has
+    # it, so the salvaged shard would never be scored. Leave the whole section to
+    # the Assessment step instead, whatever the shard holds.
+    if any(_was_time_limited(resp) for _data, resp in results):
+        logger.warning(
+            "Not collating the per-shard confidence assessment: a shard was cut "
+            "short by the Lambda time limit and has none. The standalone "
+            "Assessment step will score the section instead."
+        )
+        return None
     list_fields = _list_valued_fields(data_format)
     shard_assessments: list[dict[str, Any]] = []
     # Every shard's extracted fields and assessment, in page order, including the

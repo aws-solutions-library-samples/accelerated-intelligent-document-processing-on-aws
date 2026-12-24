@@ -8732,6 +8732,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         time_limit_reached = bool(
             (result.metering or {}).pop("_time_limit_reached", False)
         )
+        # The same, carried by a shard an earlier invocation kept and this one
+        # reused (runtime._resumed_metering).
+        time_limit_reached = (
+            bool((result.metering or {}).pop("_time_limit_reached_earlier", False))
+            or time_limit_reached
+        )
         # #2874: lists the single agent still left unfinished after its
         # completeness follow-up turns, and how many turns it was given.
         unfinished_lists = (result.metering or {}).pop("_unfinished_lists", None)

@@ -15883,6 +15883,18 @@
     "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
     "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
   },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
+    "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
+    "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
+  },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",
     "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term."

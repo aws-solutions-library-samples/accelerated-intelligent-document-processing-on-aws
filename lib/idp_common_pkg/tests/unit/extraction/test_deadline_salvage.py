@@ -397,3 +397,105 @@ def test_escalation_is_skipped_after_the_time_limit():
     assert meta["escalated"] is False
     assert meta["escalation_skipped"].startswith("the Lambda time limit")
     assert fields == {"invoice_number": "A-1"}
+
+
+class _Scalars(BaseModel):
+    invoice_number: str | None = None
+    lines: list[dict] | None = None
+
+
+def _collate_case(time_limited_marker: str):
+    from idp_common.extraction.runtime import collate_shard_assessments
+
+    assessed = (
+        _Scalars(invoice_number="G-7", lines=[{"a": 1}]),
+        {
+            "metering": {},
+            "_shard_assessment": {
+                "assessment": {
+                    "invoice_number": {"confidence": 0.9},
+                    "lines": [{"a": {"confidence": 0.8}}],
+                },
+                "alerts": [],
+                "page_start": 0,
+                "page_end": 5,
+            },
+        },
+    )
+    # The time-limited shard holds only a scalar and no list rows, the case the
+    # unassessed-rows guard does not see.
+    salvaged = (
+        _Scalars(invoice_number="G-7", lines=None),
+        {"metering": {time_limited_marker: True}, "_shard_page_range": [5, 10]},
+    )
+    return collate_shard_assessments([assessed, salvaged], _Scalars)
+
+
+@pytest.mark.parametrize(
+    "marker", ["_time_limit_reached", "_time_limit_reached_earlier"]
+)
+def test_a_time_limited_shard_leaves_the_section_to_the_assessment_step(marker):
+    """Collating the other shards would write explainability_info, and the
+    Assessment step skips a section that has it, so the salvaged shard would never
+    be scored. The collation is refused whatever the salvaged shard holds."""
+    assert _collate_case(marker) is None
+
+
+def test_a_section_with_no_time_limited_shard_still_collates():
+    from idp_common.extraction.runtime import collate_shard_assessments
+
+    one = (
+        _Scalars(invoice_number="G-7", lines=None),
+        {
+            "metering": {},
+            "_shard_assessment": {
+                "assessment": {"invoice_number": {"confidence": 0.9}},
+                "alerts": [],
+                "page_start": 0,
+                "page_end": 5,
+            },
+        },
+    )
+    two = (_Scalars(invoice_number=None, lines=None), {"metering": {}})
+    assert collate_shard_assessments([one, two], _Scalars) is not None
+
+
+class _Persisted:
+    def __init__(self, record):
+        self.record = record
+
+    def load(self, *_args):
+        return self.record
+
+    def save(self, *_args):
+        raise AssertionError("a cache hit saves nothing")
+
+
+def test_a_resumed_invocation_no_longer_reads_as_time_limited():
+    """A later invocation reusing a kept shard has its own budget: the marker that
+    makes the in-process merge skip escalation is cleared, and the one that keeps
+    the section reported and left to the Assessment step stays."""
+    from idp_common.config.models import IDPConfig
+    from idp_common.extraction.runtime import extract_one_shard
+
+    record = {
+        "extracted_fields": {"invoice_number": "H-8"},
+        "metering": {"m": {"outputTokens": 3}, "_time_limit_reached": True},
+    }
+    _fields, response = asyncio.run(
+        extract_one_shard(
+            shard_index=0,
+            total_shards=2,
+            payload={"page_start": 0, "page_end": 2},  # pyright: ignore[reportArgumentType]
+            model_id="us.anthropic.claude-sonnet-4-6",
+            data_format=_Invoice,
+            config=IDPConfig(),
+            section_id="1",
+            persistence=_Persisted(record),  # pyright: ignore[reportArgumentType]
+        )
+    )
+    assert "_time_limit_reached" not in response["metering"]
+    assert response["metering"]["_time_limit_reached_earlier"] is True
+    assert response["metering"]["m"] == {"outputTokens": 3}
+    # The persisted record itself is not changed.
+    assert record["metering"]["_time_limit_reached"] is True

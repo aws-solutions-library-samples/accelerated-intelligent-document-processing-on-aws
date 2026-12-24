@@ -15883,6 +15883,18 @@
     "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
     "sourceHash": "1f21d922fff60d89"
   },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
+    "sourceHash": "b9f19fdae68c7555"
+  },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",
     "sourceHash": "eec4493271f1ff77"

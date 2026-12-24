@@ -6404,6 +6404,16 @@ class IDPConfig(BaseModel):
         )
         from idp_common.config.schema_utils import deref_schema
 
+        def _nested_row_keys(node: Any, path: str, out: list[str]) -> None:
+            if isinstance(node, dict):
+                if X_AWS_IDP_ROW_KEY in node:
+                    out.append(path or "(class)")
+                for key, value in node.items():
+                    _nested_row_keys(value, f"{path}.{key}" if path else key, out)
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    _nested_row_keys(value, f"{path}[{i}]", out)
+
         for doc_class in v:
             if not isinstance(doc_class, dict):
                 continue
@@ -6413,6 +6423,44 @@ class IDPConfig(BaseModel):
             properties = doc_class.get(SCHEMA_PROPERTIES)
             if not isinstance(properties, dict):
                 continue
+            # The merge reads a row key only on a top-level list, or on the $defs
+            # entry a top-level property references directly. Anywhere else it
+            # would be ignored silently, so it is refused instead.
+            top_refs = {
+                str(spec["$ref"]).split("/")[-1]
+                for spec in properties.values()
+                if isinstance(spec, dict) and isinstance(spec.get("$ref"), str)
+            }
+            misplaced: list[str] = []
+            for name, spec in properties.items():
+                if isinstance(spec, dict):
+                    for key, value in spec.items():
+                        if key != X_AWS_IDP_ROW_KEY:
+                            _nested_row_keys(
+                                value, f"properties.{name}.{key}", misplaced
+                            )
+            defs = doc_class.get("$defs")
+            if isinstance(defs, dict):
+                for def_name, def_schema in defs.items():
+                    if not isinstance(def_schema, dict):
+                        continue
+                    for key, value in def_schema.items():
+                        if key == X_AWS_IDP_ROW_KEY and def_name in top_refs:
+                            continue
+                        if key == X_AWS_IDP_ROW_KEY:
+                            misplaced.append(f"$defs.{def_name}")
+                        else:
+                            _nested_row_keys(
+                                value, f"$defs.{def_name}.{key}", misplaced
+                            )
+            if misplaced:
+                raise ValueError(
+                    f"{X_AWS_IDP_ROW_KEY} on '{label}' is set at {misplaced}. A row "
+                    f"key is read only on a top-level list of the class (or the "
+                    f"$defs entry such a list references directly), so a key on a "
+                    f"nested list would be ignored. Move it to a top-level list or "
+                    f"remove it."
+                )
             for name, spec in properties.items():
                 if not isinstance(spec, dict):
                     continue

@@ -383,3 +383,41 @@ def test_the_config_checks_a_key_declared_through_a_ref():
     schema["$defs"]["History"]["x-aws-idp-row-key"] = "award_number"
     IDPConfig(classes=[schema])
     assert runtime.row_keys_from_schema(schema) == {"history": ("award_number",)}
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["nested_property", "unreferenced_def", "nested_in_def"],
+)
+def test_a_row_key_the_merge_would_ignore_is_refused(where):
+    """The merge reads a row key only on a top-level list (or the $defs entry one
+    references directly). Anywhere else it would be ignored silently."""
+    from idp_common.config.models import IDPConfig
+
+    row = {
+        "type": "object",
+        "properties": {
+            "award_number": {"type": "string"},
+            "budget": {
+                "type": "array",
+                "items": {"type": "object", "properties": {"line": {"type": "string"}}},
+            },
+        },
+    }
+    schema: dict = {
+        "$id": "Grant",
+        "type": "object",
+        "x-aws-idp-document-type": "Grant",
+        "properties": {"history": {"type": "array", "items": row}},
+    }
+    if where == "nested_property":
+        row["properties"]["budget"]["x-aws-idp-row-key"] = "line"
+    elif where == "unreferenced_def":
+        schema["$defs"] = {
+            "Other": {"type": "array", "x-aws-idp-row-key": "line", "items": row}
+        }
+    else:
+        nested = {"type": "array", "items": row, "x-aws-idp-row-key": "award_number"}
+        schema["$defs"] = {"Wrapper": {"type": "object", "properties": {"x": nested}}}
+    with pytest.raises(ValueError, match="nested list would be ignored"):
+        IDPConfig(classes=[schema])

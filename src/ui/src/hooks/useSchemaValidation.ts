@@ -40,7 +40,7 @@ interface ValidationResult {
 }
 
 interface UseSchemaValidationReturn {
-  validateSchema: (schema: unknown) => ValidationResult;
+  validateSchema: (schema: unknown, classes?: readonly unknown[]) => ValidationResult;
   validateAttribute: (attribute: unknown) => ValidationResult;
   detectCircularReferences: (schema: unknown, visited?: Set<string>, path?: string[]) => SchemaValidationError[];
   validateReferences: (schema: unknown, availableClasses?: Array<{ name: string }>) => SchemaValidationError[];
@@ -89,11 +89,12 @@ export const validateClassShape = (data: unknown): SchemaValidationError[] => {
 export const useSchemaValidation = (): UseSchemaValidationReturn => {
   const [validationErrors, setSchemaValidationErrors] = useState<SchemaValidationError[]>([]);
 
-  const validateSchema = useCallback((schema: unknown): ValidationResult => {
+  const validateSchema = useCallback((schema: unknown, classes: readonly unknown[] = []): ValidationResult => {
     try {
       const shapeErrors = validateClassShape(schema);
 
-      const idpErrors = validateIdpClassExtensions(schema);
+      // The other classes resolve a list's `$ref`'d row class for the row-key check.
+      const idpErrors = validateIdpClassExtensions(schema, classes);
 
       if (shapeErrors.length > 0) {
         return { valid: false, errors: [...shapeErrors, ...idpErrors] };
