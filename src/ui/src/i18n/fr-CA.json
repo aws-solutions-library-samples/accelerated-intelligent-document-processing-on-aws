@@ -2583,6 +2583,14 @@
     "message": "Les classes de document ont été synchronisées vers le projet de plans.",
     "sourceHash": "cfdbdb62e4f09863"
   },
+  "configuration.builder.adminOnlyField": {
+    "message": "Seuls les administrateurs peuvent modifier ce paramètre, car il désigne ce que le pipeline exécute.",
+    "sourceHash": "fde95c713d8f52c4"
+  },
+  "configuration.builder.adminOnlySection": {
+    "message": "Seuls les administrateurs peuvent modifier ces paramètres, car ils déterminent ce que le pipeline exécute et comment les documents sont vérifiés et révisés.",
+    "sourceHash": "3584eba4b22241e4"
+  },
   "configuration.builder.blueprintModeOff": {
     "message": "La désactivation du mode Plans rétablit le pipeline OCR / classification / extraction et masque les paramètres du mode Plans. Enregistrez pour conserver cette modification.",
     "sourceHash": "e103f92fff460a25"

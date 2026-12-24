@@ -13,7 +13,10 @@ from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
 from idp_common.cognito_groups import groups_from_claim
-from idp_common.config.admin_settings import admin_only_setting_changes
+from idp_common.config.admin_settings import (
+    admin_only_setting_changes,
+    mark_admin_only_schema,
+)
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
 from idp_common.config.attribute_mappings import (
@@ -34,6 +37,7 @@ from idp_common.config.constants import (
     RESERVED_VERSION_NAMES,
 )
 from idp_common.config.flags import blueprint_mode_value, flag_is_true
+from idp_common.config.hook_function_names import check_hook_function_names
 from idp_common.config.hook_reachability import InertGatingHookError
 from idp_common.config.migrations import migrate_config
 from idp_common.config.models import IDPConfig, ModelConfigLimitsConfig, PricingConfig
@@ -125,29 +129,39 @@ def _admin_settings_write_guard(is_admin):
     write, so it holds for every way a save can change them: an edit, a restored
     revision, a reset to default, a Save as. A profile with nothing stored
     compares against the built-in defaults.
+
+    For every caller, Admin or not, it then refuses a save that sets or changes a
+    LambdaHook or decision-model function to one the pipeline cannot invoke
+    (``idp_common.config.hook_function_names``), rather than letting the profile
+    fail on its first document.
     """
 
     def guard(before, after, profile):
-        if is_admin:
-            return
-        changed = admin_only_setting_changes(before, after)
-        if not changed:
-            return
-        logger.warning(
-            f"Rejecting a change to Admin-only settings of profile '{profile}' "
-            f"({', '.join(changed)}): the caller is not an Admin"
-        )
-        if "routing" in changed:
-            others = [path for path in changed if path != "routing"]
-            raise PermissionError(
-                "ROLE: only Admins can change routing rules"
-                + (f", or these settings: {', '.join(others)}" if others else "")
-            )
-        raise PermissionError(
-            "ROLE: only Admins can change these settings: " + ", ".join(changed)
-        )
+        if not is_admin:
+            _refuse_admin_only_changes(before, after, profile)
+        check_hook_function_names(before, after)
 
     return guard
+
+
+def _refuse_admin_only_changes(before, after, profile):
+    """Raise ``PermissionError`` when the save changes an Admin-only setting."""
+    changed = admin_only_setting_changes(before, after)
+    if not changed:
+        return
+    logger.warning(
+        f"Rejecting a change to Admin-only settings of profile '{profile}' "
+        f"({', '.join(changed)}): the caller is not an Admin"
+    )
+    if "routing" in changed:
+        others = [path for path in changed if path != "routing"]
+        raise PermissionError(
+            "ROLE: only Admins can change routing rules"
+            + (f", or these settings: {', '.join(others)}" if others else "")
+        )
+    raise PermissionError(
+        "ROLE: only Admins can change these settings: " + ", ".join(changed)
+    )
 
 
 def _assert_may_write_profile(manager, caller, profile, creator_scope=NO_CREATE):
@@ -1207,6 +1221,9 @@ def handle_get_configuration(manager, version: str):
             )
         else:
             schema_dict = {}
+        # The editor shows these settings read-only to a caller who is not an
+        # Admin; the marks come from the definition the write guard enforces.
+        schema_dict = mark_admin_only_schema(schema_dict)
 
         # Get Default configuration (Pydantic validated - full stack baseline)
         default_config = manager.get_configuration(CONFIG_TYPE_CONFIG, DEFAULT_VERSION)

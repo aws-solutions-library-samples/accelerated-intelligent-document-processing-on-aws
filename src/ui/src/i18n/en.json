@@ -2583,6 +2583,14 @@
     "defaultMessage": "Document classes have been synchronized to the blueprint project.",
     "description": "Success message after Sync blueprints to project, when the server gave no message of its own."
   },
+  "configuration.builder.adminOnlyField": {
+    "defaultMessage": "Only Admins can change this setting, because it names what the pipeline runs.",
+    "description": "Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks."
+  },
+  "configuration.builder.adminOnlySection": {
+    "defaultMessage": "Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.",
+    "description": "Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings)."
+  },
   "configuration.builder.blueprintModeOff": {
     "defaultMessage": "Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.",
     "description": "Warning under the Blueprint mode toggle of the configuration form after it was turned off and not yet saved."

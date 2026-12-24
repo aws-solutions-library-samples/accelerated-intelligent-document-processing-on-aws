@@ -45,6 +45,8 @@ import { hookOnlyFieldMessages, hookOnlyOptionMessage, hookOnlySettingMessage } 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
   generateWritersOnly: NoMessageValues;
+  adminOnlySection: NoMessageValues;
+  adminOnlyField: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
 }>({
@@ -66,6 +68,19 @@ const messages = defineMessages<{
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
   },
+  adminOnlySection: {
+    id: 'configuration.builder.adminOnlySection',
+    defaultMessage:
+      'Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.',
+    description:
+      'Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings).',
+  },
+  adminOnlyField: {
+    id: 'configuration.builder.adminOnlyField',
+    defaultMessage: 'Only Admins can change this setting, because it names what the pipeline runs.',
+    description:
+      'Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks.',
+  },
   generateWritersOnly: {
     id: 'configuration.builder.generateWritersOnly',
     defaultMessage: 'Generating a test set is available to Admins and Authors.',
@@ -73,6 +88,28 @@ const messages = defineMessages<{
       'Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author.',
   },
 });
+
+// A setting only an Admin may change, shown read-only to anyone else. The API marks
+// these in the schema (`adminOnly`) from the same definition its write guard refuses
+// an Author's change to them with (idp_common.config.admin_settings). A disabled
+// fieldset makes every control inside it read-only.
+const AdminOnlySetting = ({ group, children }: { group: boolean; children: React.ReactNode }): React.JSX.Element => (
+  <SpaceBetween size="xxs">
+    {group && (
+      <Alert type="info">
+        <FormattedMessage {...messages.adminOnlySection} />
+      </Alert>
+    )}
+    <fieldset disabled data-admin-only="true" style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {children}
+    </fieldset>
+    {!group && (
+      <Box variant="small" color="text-body-secondary">
+        <FormattedMessage {...messages.adminOnlyField} />
+      </Box>
+    )}
+  </SpaceBetween>
+);
 
 const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
   const intl = useIntl();
@@ -286,7 +323,8 @@ interface SchemaProperty {
   // "Split and classify together (one call)"). A value with no entry shows as
   // itself.
   enumLabels?: Record<string, string>;
-  // Only Admins may change this object: other users see its fields read-only.
+  // Only Admins may change this setting: other users see it, and everything inside
+  // it, read-only. Set by the API on the schema it serves, never in the template.
   adminOnly?: boolean | string;
   // For nested sectionLabel objects: auto-expand the collapsible section when a
   // sibling field matches (e.g. expand "Agentic Extraction" when enabled=true).
@@ -1206,28 +1244,19 @@ const ConfigBuilder = ({
       }
     }
 
+    let rendered: React.JSX.Element | null;
     if (property.type === 'list' || property.type === 'array') {
-      return renderListField(key, property, currentPath);
+      rendered = renderListField(key, property, currentPath);
+    } else if (property.type === 'object') {
+      rendered = renderObjectField(key, property, path);
+    } else {
+      rendered = renderInputField(key, property, value, currentPath);
     }
-
-    if (property.type === 'object') {
-      const rendered = renderObjectField(key, property, path);
-      if (rendered && property.adminOnly && !isAdmin) {
-        // A disabled fieldset makes every control inside it read-only; the server
-        // refuses the change anyway, this keeps the UI from offering it.
-        return (
-          <SpaceBetween size="xs">
-            <Alert type="info">Only Admins can change review queue settings.</Alert>
-            <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-              {rendered}
-            </fieldset>
-          </SpaceBetween>
-        );
-      }
-      return rendered;
+    if (rendered && (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin) {
+      // The server refuses the change anyway; this keeps the editor from offering it.
+      return <AdminOnlySetting group={property.type === 'object'}>{rendered}</AdminOnlySetting>;
     }
-
-    return renderInputField(key, property, value, currentPath);
+    return rendered;
   }
 
   function renderObjectField(key: string, property: SchemaProperty, path: string): React.JSX.Element | null {
