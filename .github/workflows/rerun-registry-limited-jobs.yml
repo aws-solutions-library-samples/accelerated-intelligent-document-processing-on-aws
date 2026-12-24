@@ -24,7 +24,11 @@ name: Rerun Registry-Limited Jobs
 # even for a run a fork pull request started. That is safe here because nothing
 # from the pull request is executed: `actions/checkout` checks out the default
 # branch, and the job logs, which a pull request can write into, are only
-# searched for a fixed string. The token can rerun jobs and nothing else.
+# searched for a fixed string. `actions: write` is the narrowest permission that
+# allows a rerun, and it also allows cancelling runs, deleting runs, logs,
+# artifacts and caches, and approving a fork's run. What limits this job to a
+# rerun is the job itself: it runs one script from the default branch, which
+# makes no other write call.
 #
 # Not a check on any pull request: it is triggered by `workflow_run`, never by
 # `pull_request`, so it produces no status context and cannot be required.
