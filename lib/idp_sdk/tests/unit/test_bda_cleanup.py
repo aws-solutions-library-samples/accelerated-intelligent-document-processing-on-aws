@@ -122,23 +122,19 @@ class FakeBda:
         self.projects.pop(projectArn)
         return {"projectArn": projectArn, "status": "DELETED"}
 
-    def get_paginator(self, name: str):
-        assert name == "list_data_automation_projects"
-        outer = self
-
-        class P:
-            def paginate(self, **kwargs):
-                assert kwargs == {"projectStageFilter": "ALL"}
-                summaries = []
-                for arn, p in outer.projects.items():
-                    summaries.append({"projectArn": arn, "projectStage": "LIVE"})
-                    if p.get("dev_pins"):
-                        summaries.append(
-                            {"projectArn": arn, "projectStage": "DEVELOPMENT"}
-                        )
-                yield {"projects": summaries}
-
-        return P()
+    def list_data_automation_projects(self, **kwargs):
+        """Two summaries a page, so the nextToken loop is exercised."""
+        assert kwargs.get("projectStageFilter") == "ALL"
+        summaries = []
+        for arn, p in self.projects.items():
+            summaries.append({"projectArn": arn, "projectStage": "LIVE"})
+            if p.get("dev_pins"):
+                summaries.append({"projectArn": arn, "projectStage": "DEVELOPMENT"})
+        start = int(kwargs.get("nextToken") or 0)
+        page: Dict[str, Any] = {"projects": summaries[start : start + 2]}
+        if start + 2 < len(summaries):
+            page["nextToken"] = str(start + 2)
+        return page
 
     def get_blueprint(self, blueprintArn: str):  # noqa: N803
         if blueprintArn not in self.blueprints:
@@ -292,10 +288,10 @@ def test_a_project_the_service_names_differently_is_left_alone():
 def test_no_blueprint_is_deleted_when_the_remaining_projects_cannot_be_listed():
     _rows, service = _world()
 
-    def _denied(name):
+    def _denied(**_kw):
         raise _ClientError("AccessDeniedException")
 
-    service.get_paginator = _denied  # type: ignore[method-assign]
+    service.list_data_automation_projects = _denied  # type: ignore[method-assign]
     report = bda.delete_owned_projects(service, STACK, _owned(("arn:p1", "S1-default")))
     assert report.projects_deleted == ["S1-default"]
     assert report.blueprints_deleted == []

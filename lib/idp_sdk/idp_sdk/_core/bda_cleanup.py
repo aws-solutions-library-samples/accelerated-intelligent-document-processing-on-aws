@@ -100,22 +100,34 @@ def _associated_elsewhere(bda: Any, deleted: Set[str]) -> Set[str]:
     ``deleted`` are the projects this run has just deleted, left out even if the
     listing still reports one for a moment after its delete."""
     associated: Set[str] = set()
-    paginator = bda.get_paginator("list_data_automation_projects")
-    for page in paginator.paginate(projectStageFilter="ALL"):
-        for summary in page.get("projects") or []:
-            arn = summary.get("projectArn")
-            if not arn or arn in deleted:
+    # The list call with its own nextToken loop rather than a paginator: the
+    # paginator config ships separately from the service model in botocore, and
+    # the other callers of this operation do not assume it either.
+    summaries: List[Dict[str, Any]] = []
+    token = None
+    while True:
+        kwargs: Dict[str, Any] = {"projectStageFilter": "ALL"}
+        if token:
+            kwargs["nextToken"] = token
+        page = bda.list_data_automation_projects(**kwargs)
+        summaries.extend(page.get("projects") or [])
+        token = page.get("nextToken")
+        if not token:
+            break
+    for summary in summaries:
+        arn = summary.get("projectArn")
+        if not arn or arn in deleted:
+            continue
+        get: Dict[str, Any] = {"projectArn": arn}
+        if summary.get("projectStage"):
+            get["projectStage"] = summary["projectStage"]
+        try:
+            project = bda.get_data_automation_project(**get).get("project")
+        except Exception as exc:
+            if _error_code(exc) == "ResourceNotFoundException":
                 continue
-            kwargs: Dict[str, Any] = {"projectArn": arn}
-            if summary.get("projectStage"):
-                kwargs["projectStage"] = summary["projectStage"]
-            try:
-                project = bda.get_data_automation_project(**kwargs).get("project")
-            except Exception as exc:
-                if _error_code(exc) == "ResourceNotFoundException":
-                    continue
-                raise
-            associated.update(bp for bp, _v in _associated(project or {}))
+            raise
+        associated.update(bp for bp, _v in _associated(project or {}))
     return associated
 
 
