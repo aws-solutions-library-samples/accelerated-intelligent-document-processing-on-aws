@@ -57,5 +57,6 @@ export const availableLocales: readonly string[] = ['en'];
  */
 export const loaders = Object.freeze({
   'fr-CA': fixtureLoader('fr-CA'),
+  ko: fixtureLoader('ko'),
   'en-XA': fixtureLoader('en-XA'),
 });
