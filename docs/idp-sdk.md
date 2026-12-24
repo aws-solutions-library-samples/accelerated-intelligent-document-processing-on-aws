@@ -318,8 +318,9 @@ migration.check_destroy("destroy-plan.json")
 
 | Method | Returns | Notes |
 |---|---|---|
+| `remove_mcp(old_terraform_dir, terraform_bin="terraform", *, apply=False)` | `TerraformMigrationStepResult` | Before `plan`, for an old deployment with upstream's MCP integration: plans, checks and (with `apply`) applies a targeted destroy of it in the old directory, then checks the gateway and resource server are gone. `details["outsideMcp"]` lists what the destroy deletes outside the MCP module. See [MCP](./terraform-migration.md#mcp). |
 | `plan(old_state_path, admin_email, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` | `TerraformMigrationPlanResult` | Writes the root configuration, runs `terraform init`, writes `adopt.tf` and the migration plan. Raises `IDPConfigurationError` on an old stateful resource with no verdict. |
-| `check_retention(terraform_dir=None, accept_expiry=())` | `TerraformMigrationStepResult` | Reads only. `notes` says what was not checked. |
+| `check_retention(terraform_dir=None, accept_expiry=())` | `TerraformMigrationStepResult` | Reads only. A rule scoped to a key prefix is checked against the objects under it; each bucket row's `prefixRules` lists those. `notes` says what was not checked. |
 | `freeze(terraform_dir=None, *, apply=False, wait=False, timeout_seconds=1800, poll_seconds=30, ignore_documents=())` | `TerraformMigrationStepResult` | `details` separates documents in flight from documents awaiting review. |
 | `fix_config(terraform_dir=None, *, apply=False, restore=None, restore_after_apply=False)` | `TerraformMigrationStepResult` | `backup_path` names the backup. A `restore` is refused once the first apply has recorded a revision history for a backed-up profile, unless `restore_after_apply=True`, which discards that history; `restore_config` is the usual remedy. |
 | `adopt_user_pool(terraform_dir=None, terraform_bin="terraform", *, apply=False)` | `TerraformMigrationStepResult` | |

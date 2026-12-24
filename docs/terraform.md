@@ -1407,6 +1407,15 @@ addrs=(); while IFS= read -r a; do addrs+=("$a"); done < remove.txt
 terraform state rm "${addrs[@]}"
 ```
 
+Keep the logging bucket in that `terraform state rm` even when you mean to delete
+everything, and delete it yourself after the destroy. Most of the deployment's other
+buckets send their S3 server access logs to it, and S3 delivers those logs some time
+after the requests, so the requests `terraform destroy` itself makes refill the
+logging bucket while the destroy runs: emptying it first and letting `terraform
+destroy` delete it fails with `BucketNotEmpty` (seen in two live teardowns on
+2026-12-23). `idp-cli delete --terraform` retains the logging bucket in the same way,
+so its destroy does not meet this.
+
 Before `terraform destroy`, empty every bucket it will delete that holds objects, or
 its deletion fails. The module's own custom-resource bridge buckets (`cfn_bridge`)
 are created with `force_destroy` and need nothing. Run after the `terraform state rm`
@@ -1432,6 +1441,17 @@ resource yourself and `terraform state rm` its `aws_lambda_invocation` first.
 Buckets of your own in the same root configuration need the same treatment. Then run
 `terraform destroy`. Retained resources keep running up costs (storage, mostly) until
 you delete them yourself.
+
+To delete the logging bucket once the destroy has finished and nothing writes to it
+any more: it is versioned, so empty it of every object version (the S3 console's
+**Empty** action does that), then delete it:
+
+```bash
+aws s3api delete-bucket --region us-west-2 --bucket <logging bucket name>
+```
+
+If that also fails with `BucketNotEmpty`, logs for the last requests were still being
+delivered; empty it again and repeat.
 
 ## Upgrading
 
@@ -2030,10 +2050,16 @@ an upgrade between such releases replaces them. 0.7.0 builds the images when it 
 published and declares none of these resources, so an upgrade to it removes them.
 
 Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM
-propagates its policies, replaced when the role's policies change. Modules up to
-0.6.17 called it `<role>_iam`. An upgrade from one of those destroys each
-`<role>_iam` and creates the `<role>_iam_wait` in its place, each a 10-second wait
-and nothing else, because replacing the old sleep in the same plan as removing a
+propagates its policies, replaced when the role's policies change. The wait is 20
+seconds: in December 2026 a new role passed to Lambda was accepted 7.5 to 10.0
+seconds after it was created over 74 trials in two Regions, and up to 14.2 seconds
+in an earlier probe. Modules up to 0.7.0 waited 10 seconds; the first apply after an
+upgrade from one of them updates every role's wait in place, which takes no time and
+replaces nothing (measured with `hashicorp/time` 0.9.0, the lowest version the module
+accepts, and 0.14.2). Modules up to 0.6.17
+called the wait `<role>_iam`. An upgrade from one of those destroys each
+`<role>_iam` and creates the `<role>_iam_wait` in its place, a wait and nothing
+else, because replacing the old sleep in the same plan as removing a
 policy it waited on is a dependency cycle Terraform refuses before applying
 anything (`Error: Cycle`). The new sleep is `create_before_destroy`, which Terraform
 then records on the role's policies, so a later release that removes a policy plans

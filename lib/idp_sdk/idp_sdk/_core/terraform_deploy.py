@@ -3647,10 +3647,11 @@ def write_backend_tf(directory: Path, backend: Dict[str, Any]) -> None:
     (directory / BACKEND_FILE).write_text(render_backend_tf(backend))
 
 
-#: Where ``idp-cli terraform rewrite-dependencies`` and the move of a local state
-#: into S3 (:func:`migrate_local_state`) backs up the state, under the user's home
-#: directory: never inside the root configuration, which is typically a git
-#: repository, while the state holds the module's secret values.
+#: Where ``idp-cli terraform rewrite-dependencies``, the migration's ``remove-mcp``
+#: and the move of a local state into S3 (:func:`migrate_local_state`) back up the
+#: state, under the user's home directory: never inside the root configuration,
+#: which is typically a git repository, while the state holds the module's secret
+#: values.
 STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
 
 

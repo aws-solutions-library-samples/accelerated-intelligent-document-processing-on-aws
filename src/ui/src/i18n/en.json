@@ -5051,6 +5051,26 @@
     "defaultMessage": "Document preview",
     "description": "Alternative text of an image document in the source view."
   },
+  "documents.formField.addField": {
+    "defaultMessage": "Add field",
+    "description": "Menu button under a group of fields (or the open section's fields) in the Visual Editor tab of the ground-truth editor of a Test Studio document. It lists the fields the class schema declares that the extraction left out; choosing one adds it, empty."
+  },
+  "documents.formField.addFieldAriaLabel": {
+    "defaultMessage": "Add a field to {label}",
+    "description": "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's path in the results (such as Vendor, or LineItems[1] for a list row), shown as is, or Document Data for the open section's own fields."
+  },
+  "documents.formField.addItem": {
+    "defaultMessage": "Add item",
+    "description": "Button under a list (such as an invoice's line items) in the Visual Editor tab of the ground-truth editor of a Test Studio document: adds an empty item to the list, with every field the class schema gives its items."
+  },
+  "documents.formField.addItemAriaLabel": {
+    "defaultMessage": "Add an item to {label}",
+    "description": "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is, or the name of an empty list being filled in."
+  },
+  "documents.formField.addItemAtMax": {
+    "defaultMessage": "The class schema allows at most {max, plural, one {# item} other {# items}} in this list.",
+    "description": "Why the Add item button under a list in the ground-truth editor of a Test Studio document is unavailable: the list already holds the most items its schema's maxItems allows. {max} is that number."
+  },
   "documents.formField.baselineEdited": {
     "defaultMessage": "✏️ Baseline Edited",
     "description": "Badge beside a field's name in the Visual Editor tab of the edit page's section editor, once the user has changed the field's evaluation baseline value."
@@ -5099,6 +5119,14 @@
     "defaultMessage": "Expected (baseline):",
     "description": "Label before a field's evaluation baseline value in the Visual Editor tab of the edit page's section editor while Show Evaluation is on."
   },
+  "documents.formField.fillFields": {
+    "defaultMessage": "Add its fields",
+    "description": "Button in place of the input of an empty (null) group of fields, such as an address the extraction did not find, in the Visual Editor tab of the ground-truth editor of a Test Studio document: replaces the null with the group's fields from the class schema, each empty."
+  },
+  "documents.formField.fillFieldsAriaLabel": {
+    "defaultMessage": "Add the fields of {label}",
+    "description": "Screen-reader name of the Add its fields button of an empty group of fields in the ground-truth editor of a Test Studio document. {label} is the group's name, as the document holds it."
+  },
   "documents.formField.groupScore": {
     "defaultMessage": "Group Score: {score}",
     "description": "Under a group's heading in the Visual Editor tab of the edit page's section editor while Show Evaluation is on: the group's evaluation score. {score} is a percentage, already formatted."
@@ -5134,6 +5162,14 @@
   "documents.formField.nullPlaceholder": {
     "defaultMessage": "null (enter value to change)",
     "description": "Placeholder of the input of a field whose value is null, in the Visual Editor tab of the edit page's section editor. null is the JSON value, kept as is."
+  },
+  "documents.formField.removeItemAriaLabel": {
+    "defaultMessage": "Remove item {index} of {label}",
+    "description": "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is."
+  },
+  "documents.formField.removeItemAtMin": {
+    "defaultMessage": "The class schema requires at least {min, plural, one {# item} other {# items}} in this list.",
+    "description": "Why the remove button beside a list item in the ground-truth editor of a Test Studio document is unavailable: the list holds the fewest items its schema's minItems allows. {min} is that number."
   },
   "documents.formField.rootHeading": {
     "defaultMessage": "Document Data",
@@ -6358,6 +6394,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "defaultMessage": "extraction_sparse",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the share of the schema's fields that were populated is below a threshold: a possible silent extraction loss. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "defaultMessage": "extraction_suspected_duplicate_rows",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and rows from different shards look like the same record, in a list that declares no row key; the rows were kept as they are. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "defaultMessage": "extraction_time_limit_reached",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the Lambda time limit stopped the extraction agent before it finished and the extraction it had already made was kept. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "defaultMessage": "extraction_unfinished_lists",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the agent left list fields empty or mostly empty although the section's text holds a substantial table, and did not finish them when asked. English is the code itself; translate it as a short readable label."
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "defaultMessage": "extraction_validation_failed",
@@ -8711,6 +8759,26 @@
     "defaultMessage": "This section has no inference_result at all.",
     "description": "Text of the note in the edit page's section editor when the open section's results hold no inference_result. inference_result is the results' JSON key, kept as is."
   },
+  "editScreen.sectionEditor.problem.maxItems": {
+    "defaultMessage": "{path} can hold at most {limit, plural, one {# item} other {# items}}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds more items than its schema's maxItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the maximum."
+  },
+  "editScreen.sectionEditor.problem.minItems": {
+    "defaultMessage": "{path} needs at least {limit, plural, one {# item} other {# items}}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a list holds fewer items than its schema's minItems. {path} is the list's path in the results (such as LineItems), shown as is; {limit} is the minimum."
+  },
+  "editScreen.sectionEditor.problem.more": {
+    "defaultMessage": "{count, plural, one {# more problem} other {# more problems}}",
+    "description": "Last item of the list of problems in the structureInvalid error of the ground-truth editor, when the list names only the first few: how many more there are. {count} is that number. Starts lower-case because it follows other problems in a list."
+  },
+  "editScreen.sectionEditor.problem.required": {
+    "defaultMessage": "{path} is missing the required field {field}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: a group of fields lacks a field its schema requires. {path} is the group's path in the results (such as LineItems[0]) and {field} the missing field's name, both shown as is."
+  },
+  "editScreen.sectionEditor.problem.requiredRoot": {
+    "defaultMessage": "the section is missing the required field {field}",
+    "description": "One problem in the list of the structureInvalid error of the ground-truth editor: the section's own fields lack one the schema requires. {field} is the missing field's name, shown as is. Starts lower-case because it follows other problems in a list."
+  },
   "editScreen.sectionEditor.renderingPages": {
     "defaultMessage": "Rendering document pages…",
     "description": "Shown beside a spinner in the edit page's section editor while the document's page images load."
@@ -8738,6 +8806,18 @@
   "editScreen.sectionEditor.showEvaluation": {
     "defaultMessage": "Show Evaluation",
     "description": "Toggle in the header of the edit page's section editor that compares every field with the document's evaluation baseline."
+  },
+  "editScreen.sectionEditor.structureFiltered": {
+    "defaultMessage": "Add item, the remove buttons and Add field are shown when Show Fields is set to All fields.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document while the Show Fields menu hides some fields. Add item, Add field and All fields name controls of the editor, and Show Fields the menu."
+  },
+  "editScreen.sectionEditor.structureInvalid": {
+    "defaultMessage": "Not saved: these labels no longer fit the {documentClass} schema: {problems}. Undo those changes, then save again.",
+    "description": "Error in the ground-truth editor of a Test Studio document when Save or Process Changes is refused because the edits (usually made in the JSON Editor tab) break the class schema's list sizes or required fields. {documentClass} is the section's document class; {problems} is a list of the problems, each one of the problem messages, already joined."
+  },
+  "editScreen.sectionEditor.structureNoSchema": {
+    "defaultMessage": "Add item, the remove buttons and Add field need the {documentClass} schema, which is not available here: the configuration these labels were written under is still loading, is not one you may read, or does not define this class in a form these controls can read.",
+    "description": "Note in the Visual Editor tab of the ground-truth editor of a Test Studio document when the section's class schema cannot be read, so the controls that add and remove list items and fields are not offered. {documentClass} is the section's document class, as the document holds it."
   },
   "editScreen.sectionEditor.switchDiscardConfirm": {
     "defaultMessage": "You have unsaved ground truth changes. Discard them and switch sections?",
@@ -8875,9 +8955,17 @@
     "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with several sections. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
+  "editScreen.testSetSlots.emptyHintPerSectionControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with several sections. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
   "editScreen.testSetSlots.emptyHintSingle": {
     "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the <b>JSON Editor</b> tab to enter values by hand.",
     "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
+  },
+  "editScreen.testSetSlots.emptyHintSingleControls": {
+    "defaultMessage": "To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.",
+    "description": "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with one section. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor."
   },
   "editScreen.testSetSlots.emptyNoClass": {
     "defaultMessage": "This section has no document class, so there is no schema to extract against — that is why it has no fields. Set its class in Edit Page Grouping first; re-extracting before that will not produce anything.",
@@ -13823,6 +13911,10 @@
     "defaultMessage": "Accepted reasons",
     "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review."
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "defaultMessage": "Add Annotators",
+    "description": "Placeholder of the Eligible Annotators list once at least one Annotator is chosen; the chosen Annotators are shown under the list. Annotator is a user role."
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "defaultMessage": "No Annotator users. Add one in User Management.",
     "description": "Shown in the Eligible Annotators list when there is no Annotator user. User Management is the name of a page."
@@ -13843,8 +13935,12 @@
     "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every Production queue without being listed, and claim their own items.",
     "description": "Description of the Eligible Annotators field for a production queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "defaultMessage": "Remove {email}",
+    "description": "Accessible name of the button that takes a chosen Annotator off the Eligible Annotators list. {email} is the Annotator's e-mail address."
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every test set their configuration-profile scope admits without being listed, and claim their own items.",
+    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Only the Annotators listed here work a Test Studio queue; Reviewers work Production queues only.",
     "description": "Description of the Eligible Annotators field for a Test Studio queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
   "reviewQueues.queueSettings.cancel": {
@@ -13964,7 +14060,7 @@
     "description": "Error under the Name field of the Queue Settings dialog when it is empty."
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "defaultMessage": "A whole number. For information: orders the queues and Next item.",
+    "defaultMessage": "A whole number from 0 to 100. For information: orders the queues and Next item.",
     "description": "Text under the Priority field. Next item is the label of a button."
   },
   "reviewQueues.queueSettings.priority.description": {
@@ -13976,8 +14072,8 @@
     "description": "Label of the Queue Settings dialog's field for the queue's priority, a whole number."
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "defaultMessage": "Enter a whole number.",
-    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
+    "defaultMessage": "Enter a whole number from 0 to 100.",
+    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100."
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "defaultMessage": "The questionnaire was not saved: {reason}",
@@ -14252,8 +14348,8 @@
     "description": "Button of a Review Management load warning or error that loads the queues again."
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "defaultMessage": "Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
-    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
+    "defaultMessage": "Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
+    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. The queues also hold documents of other profiles, which have a switch of their own. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
   },
   "reviewQueues.queuesPage.rowActions": {
     "defaultMessage": "Actions for {name}",
@@ -14434,6 +14530,18 @@
   "reviewQueues.references.revisionColumn": {
     "defaultMessage": "Revision",
     "description": "Column header: which configuration of the profile holds the routing rule (the published revision, or the current one)."
+  },
+  "reviewQueues.references.routingColumn": {
+    "defaultMessage": "Review Routing",
+    "description": "Column header: whether the Review Routing switch is on in the configuration that holds the routing rule. Review Routing is the name of a processing step and of its switch."
+  },
+  "reviewQueues.references.routingOff": {
+    "defaultMessage": "Off: not evaluated",
+    "description": "Review Routing column of a routing rule reference: the switch is off in that configuration, so the rule is not evaluated and sends no document to the queue."
+  },
+  "reviewQueues.references.routingOn": {
+    "defaultMessage": "On",
+    "description": "Review Routing column of a routing rule reference: the switch is on, so the rule is evaluated."
   },
   "reviewQueues.references.ruleColumn": {
     "defaultMessage": "Routing rule",
@@ -16343,6 +16451,46 @@
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
   },
+  "schemaBuilder.rowKey.description": {
+    "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",
+    "description": "Help under the Row key field of a list of objects in the schema builder."
+  },
+  "schemaBuilder.rowKey.label": {
+    "defaultMessage": "Row key (optional)",
+    "description": "Label of the field, shown for a list of objects in the schema builder, that picks the item fields identifying one row."
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "defaultMessage": "No row key",
+    "description": "Placeholder of the Row key field in the schema builder when no field is selected."
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
+    "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "defaultMessage": "A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections."
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "defaultMessage": "A row key is set inside \"{field}\". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
+    "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
+    "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "defaultMessage": "Row key is set on \"{field}\", whose rows are not objects with fields. Remove the row key or make each row an object.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
+  },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",
     "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term."
@@ -17074,6 +17222,46 @@
   "topNavigation.user.withRole": {
     "defaultMessage": "{user} ({role})",
     "description": "Text of the user menu button in the top navigation. {user} is the display name or username, {role} the role label (Admin, Author, Reviewer, Viewer or Annotator)."
+  },
+  "userManagement.delete.ariaLabel": {
+    "defaultMessage": "Delete {email}",
+    "description": "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address."
+  },
+  "userManagement.delete.body": {
+    "defaultMessage": "Delete the user {email}? They can no longer sign in. This cannot be undone.",
+    "description": "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address."
+  },
+  "userManagement.delete.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Delete user dialog that closes it without deleting."
+  },
+  "userManagement.delete.confirm": {
+    "defaultMessage": "Delete",
+    "description": "Button of the Delete user dialog that deletes the user."
+  },
+  "userManagement.delete.row": {
+    "defaultMessage": "Delete",
+    "description": "Button in a row of the users table that opens the Delete user dialog for that user."
+  },
+  "userManagement.delete.title": {
+    "defaultMessage": "Delete user",
+    "description": "Title of the dialog that confirms deleting a user in User Management."
+  },
+  "userManagement.removeToken": {
+    "defaultMessage": "Remove {name}",
+    "description": "Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name."
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "defaultMessage": "Choose more profiles",
+    "description": "Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field."
+  },
+  "userManagement.table.actionsColumn": {
+    "defaultMessage": "Actions",
+    "description": "Header of the users table column that holds the Edit scope and Delete buttons of each user."
+  },
+  "userManagement.table.editScope": {
+    "defaultMessage": "Edit scope",
+    "description": "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets."
   },
   "userManagement.testSets.createDescription": {
     "defaultMessage": "The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.",
