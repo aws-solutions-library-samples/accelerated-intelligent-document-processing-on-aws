@@ -1361,7 +1361,13 @@ buckets (`cfn_bridge`, created with `force_destroy`): those hold the physical ID
 custom resource, which the resource's delete needs, and `terraform destroy` empties
 them itself after the custom resources are deleted. It then removes from Terraform state every
 resource whose CloudFormation `DeletionPolicy` keeps it (`Retain` or
-`RetainExceptOnCreate`), and then runs `terraform destroy`. Removing a resource from
+`RetainExceptOnCreate`), and then runs `terraform destroy`. Before emptying the
+buckets it disables the knowledge base's ingestion schedules and stops any running
+ingestion job, waiting up to 15 minutes, because Bedrock refuses to delete a data
+source while a job runs (see [Knowledge base ingestion](./idp-cli.md#delete)). Like the
+bucket emptying, that runs with the command's own credentials, not the role
+`--terraform-assume-role-arn` names for the providers, so those credentials need the
+permissions listed there. Removing a resource from
 state means Terraform forgets it without deleting it, so the resources CloudFormation
 would retain are retained here too: the logging bucket, the data buckets, the KMS key
 that encrypts them, and the other resources the templates mark that way. A resource
