@@ -2568,6 +2568,10 @@ def test_the_guides_targeted_destroy_is_accepted():
         # A stack the guide does not name, and a resource server outside MCP.
         _rc("module.x.aws_cloudformation_stack.other[0]", "aws_cloudformation_stack"),
         _rc("module.x.aws_cognito_resource_server.r", "aws_cognito_resource_server"),
+        # Processing resources outside MCP, which the step runs beside: the same
+        # rule remove-mcp applies (terraform_migrate.MCP_IN_FLIGHT_TYPES).
+        _rc("module.x.aws_sqs_queue.document_queue", "aws_sqs_queue"),
+        _rc("module.x.aws_sfn_state_machine.workflow", "aws_sfn_state_machine"),
         # Anything but a delete.
         _rc(tmt.FEATURE_DESTROY_TARGETS[1], "aws_cloudformation_stack", ("create",)),
         _rc(
