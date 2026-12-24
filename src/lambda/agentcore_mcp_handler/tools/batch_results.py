@@ -13,10 +13,9 @@ from .base import (
     BATCH_NOT_FOUND,
     NO_CALLER,
     IDPTool,
-    config_version_lookup,
     document_id_from_ref,
     tool_error_text,
-    tracking_table_resource,
+    tracking_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,13 +84,15 @@ class GetResultsTool(IDPTool):
             withholds = mcp_access.withholds_test_run_documents(caller)
 
             if document_id and not batch_id:
+                # One tracking-row read serves both checks below.
+                rows = tracking_rows() if scoped or withholds else None
                 if scoped:
                     # Refused with document_scope's one message, the same for a
                     # document outside the scope and for one that does not exist.
                     mcp_access.require_document_keys_in_scope(
                         caller,
                         [document_id_from_ref(document_id)],
-                        config_version_of=config_version_lookup(),
+                        config_version_of=rows.config_version_of,
                     )
                 if withholds:
                     # A Test Studio run's document, refused as getDocument refuses
@@ -99,7 +100,8 @@ class GetResultsTool(IDPTool):
                     mcp_access.require_document_keys_not_withheld(
                         caller,
                         [document_id_from_ref(document_id)],
-                        tracking_table=tracking_table_resource(),
+                        tracking_table=rows.table,
+                        item_of=rows.row,
                     )
                 logger.info(
                     f"Retrieving results for document: {document_id}, "
@@ -191,14 +193,16 @@ class GetResultsTool(IDPTool):
 
         from idp_sdk.exceptions import IDPResourceNotFoundError
 
+        # One tracking-row read per document serves both checks.
+        rows = tracking_rows()
         keys = mcp_access.document_keys_in_scope(
             caller,
             client.batch.get_document_ids(batch_id=batch_id),
-            config_version_of=config_version_lookup(),
+            config_version_of=rows.config_version_of,
         )
         if keys and mcp_access.withholds_test_run_documents(caller):
             keys = mcp_access.document_keys_not_withheld(
-                caller, keys, tracking_table=tracking_table_resource()
+                caller, keys, tracking_table=rows.table, item_of=rows.row
             )
         if not keys:
             raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))

@@ -43,7 +43,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from idp_common.cognito_groups import groups_from_claim
 
@@ -611,14 +611,20 @@ def withholds_test_run_documents(caller: Caller) -> bool:
 
 
 def document_keys_not_withheld(
-    caller: Caller, keys: Iterable[str], *, tracking_table: Any
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
 ) -> List[str]:
     """The keys in ``keys`` that are not Test Studio run documents withheld from
     ``caller``, in order.
 
     Each key is judged by ``document_scope.hides_test_run_document``. A caller who
     may read them is not looked up at all. ``tracking_table`` is a table or a
-    zero-argument callable returning one.
+    zero-argument callable returning one. ``item_of(key)``, when given, returns
+    the key's tracking row (``None`` for none) already read for another check,
+    so the row is not read again; it must carry the Test Studio markers.
     """
     from idp_common import document_scope, testrun_documents
 
@@ -630,25 +636,36 @@ def document_keys_not_withheld(
         key
         for key in keys
         if not document_scope.hides_test_run_document(
-            caller.roles, key, tracking_table=tracking_table, run_exists=runs
+            caller.roles,
+            key,
+            tracking_table=tracking_table,
+            item=item_of(key) if item_of is not None else document_scope.ABSENT,
+            run_exists=runs,
         )
     ]
 
 
 def require_document_keys_not_withheld(
-    caller: Caller, keys: Iterable[str], *, tracking_table: Any
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
 ) -> None:
     """Refuse unless no key names a Test Studio run document withheld from
     ``caller``.
 
     The refusal is ``document_scope``'s, the one an out-of-scope document gets, and
     a missing key under a test run's folder is refused like a present one.
+    ``item_of`` is :func:`document_keys_not_withheld`'s.
     """
     from idp_common import document_scope
 
     keys = list(keys)
     if keys and len(
-        document_keys_not_withheld(caller, keys, tracking_table=tracking_table)
+        document_keys_not_withheld(
+            caller, keys, tracking_table=tracking_table, item_of=item_of
+        )
     ) < len(keys):
         logger.warning(
             "Denied an MCP document read: the document was submitted by a Test "

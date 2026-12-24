@@ -13,9 +13,8 @@ from .base import (
     BATCH_NOT_FOUND,
     NO_CALLER,
     IDPTool,
-    config_version_lookup,
     tool_error_text,
-    tracking_table_resource,
+    tracking_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,14 +98,19 @@ class BatchStatusTool(IDPTool):
                 # no Test Studio role. A batch with none visible is answered
                 # exactly as one that does not exist, so the answer does not say
                 # whether it does.
+                # One tracking-row read per document serves both checks.
+                rows = tracking_rows()
                 visible = mcp_access.document_keys_in_scope(
                     caller,
                     [doc.document_id for doc in documents],
-                    config_version_of=config_version_lookup(),
+                    config_version_of=rows.config_version_of,
                 )
                 if visible and withholds:
                     visible = mcp_access.document_keys_not_withheld(
-                        caller, visible, tracking_table=tracking_table_resource()
+                        caller,
+                        visible,
+                        tracking_table=rows.table,
+                        item_of=rows.row,
                     )
                 allowed = set(visible)
                 documents = [d for d in documents if d.document_id in allowed]

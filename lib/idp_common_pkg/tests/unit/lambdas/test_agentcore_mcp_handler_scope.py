@@ -265,13 +265,16 @@ def lookup(monkeypatch):
     def factory(*_a, **_k):
         return profile_of
 
-    for name in ("batch_status", "batch_results", "batch_reprocess"):
-        module = importlib.import_module(f"tools.{name}")
-        monkeypatch.setattr(module, "config_version_lookup", factory)
+    module = importlib.import_module("tools.batch_reprocess")
+    monkeypatch.setattr(module, "config_version_lookup", factory)
     monkeypatch.setattr(base, "config_version_lookup", factory)
+    # batch_status and batch_results read each row once, through TrackingRows,
+    # for both the profile and the Test Studio markers.
     for name in ("batch_status", "batch_results"):
         module = importlib.import_module(f"tools.{name}")
-        monkeypatch.setattr(module, "tracking_table_resource", lambda: TRACKING)
+        monkeypatch.setattr(
+            module, "tracking_rows", lambda *_a, **_k: base.TrackingRows(TRACKING)
+        )
     TRACKING.run_documents.clear()
     TRACKING.reads.clear()
 
@@ -291,8 +294,13 @@ class FakeTracking:
         pk = Key["PK"]
         if pk.startswith("testrun#"):
             return {}
+        key = pk[len("doc#") :]
+        if key not in PROFILES and key not in self.run_documents:
+            return {}
         item = {"PK": pk}
-        if pk[len("doc#") :] in self.run_documents:
+        if key in PROFILES:
+            item["ConfigVersion"] = PROFILES[key]
+        if key in self.run_documents:
             item["TestSetId"] = "ts-1"
         return {"Item": item}
 
@@ -444,6 +452,43 @@ def test_status_counts_test_run_documents_for_a_role_with_test_studio(sdk, looku
     tool = tool_module("batch_status").BatchStatusTool()
     assert tool.execute(batch_id="x", caller=who)["status"]["total"] == 3
     assert TRACKING.reads == []
+
+
+# --- one tracking-row read per document --------------------------------------------
+#
+# A scoped Viewer needs both checks: the document's profile and whether a Test
+# Studio run submitted it. Both come from one read of the document's row.
+
+SCOPED_VIEWER = caller(roles=("Viewer",), scope=["acme-*", "globex-*"])
+
+
+def _document_reads():
+    reads = [pk for pk in TRACKING.reads if pk.startswith("doc#")]
+    return {pk: reads.count(pk) for pk in reads}
+
+
+def test_status_reads_each_document_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=SCOPED_VIEWER)
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1, "doc#b.pdf": 1}
+
+
+def test_get_results_batch_reads_each_document_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(batch_id="x", caller=SCOPED_VIEWER)
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1, "doc#b.pdf": 1}
+
+
+def test_get_results_for_one_document_reads_its_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="s3://out/b.pdf/", caller=SCOPED_VIEWER)
+    assert out["success"] is False and out["message"].startswith("Unauthorized")
+    assert _document_reads() == {"doc#b.pdf": 1}
 
 
 # --- the reprocess tool ----------------------------------------------------------
