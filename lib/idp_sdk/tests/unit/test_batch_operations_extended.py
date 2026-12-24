@@ -1120,6 +1120,8 @@ class TestGetStatus:
                 "SK": "metadata",
                 "TestSetId": "fake-w2",
                 "Status": status,
+                # A run lists FilesCount before its copier writes Files, so an
+                # empty Files list still carries the count the run asked for.
                 "FilesCount": len(files) or 3,
                 "Files": files,
                 "CreatedAt": "2026-01-01T00:00:00.000000Z",

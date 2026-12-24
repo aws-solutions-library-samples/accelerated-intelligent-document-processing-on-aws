@@ -322,6 +322,20 @@ class TestGetBatchInfo:
         with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
             processor.get_batch_info("run-1")
 
+    def test_the_run_record_is_read_consistently(self, processor):
+        """The monitor reads the record right after the test runner wrote it."""
+        table = Mock()
+        table.get_item.return_value = {
+            "Item": {"Status": "QUEUED", "Files": [], "FilesCount": 1}
+        }
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        assert processor.get_batch_info("run-1")["test_run_status"] == "QUEUED"
+        table.get_item.assert_called_once_with(
+            Key={"PK": "testrun#run-1", "SK": "metadata"}, ConsistentRead=True
+        )
+
     def test_a_connection_failure_is_not_reported_as_no_such_batch(self, processor):
         from botocore.exceptions import EndpointConnectionError
 

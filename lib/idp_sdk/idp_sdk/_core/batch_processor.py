@@ -961,9 +961,12 @@ class BatchProcessor:
         except IDPResourceNotFoundError:
             return None
         try:
+            # Consistent: `process --test-set --monitor` reads the record moments
+            # after the test runner wrote it, and a stale read would answer "no
+            # such batch".
             item = (
                 self.dynamodb.Table(table_name)
-                .get_item(Key=run_record_key(test_run_id))
+                .get_item(Key=run_record_key(test_run_id), ConsistentRead=True)
                 .get("Item")
             )
         except ClientError as e:
