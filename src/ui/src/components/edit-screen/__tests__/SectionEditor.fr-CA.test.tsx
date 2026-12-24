@@ -145,8 +145,8 @@ const openJsonTab = () => act(() => inPanel().findTabs()!.findTabLinkById('json'
 /** A field row of the Visual Editor tab, by the field's path. */
 const row = (path: string) => document.querySelector(`[data-field-path="${path}"]`) as HTMLElement;
 /**
- * An edited field, rendered on the field renderer itself, as its provenance test does: the renderer
- * does not pass `editedFieldPaths` on to nested fields.
+ * An edited field, rendered on the field renderer itself, as its provenance test does, so the
+ * assertion is about the renderer's own wording rather than the editor's path bookkeeping.
  */
 const editedTotal = (
   <FormFieldRenderer
