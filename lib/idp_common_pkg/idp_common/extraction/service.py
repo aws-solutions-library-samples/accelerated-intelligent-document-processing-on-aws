@@ -10076,12 +10076,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             merged=extracted_fields,
             conflicts=conflicts,
         )
-        try:
-            from idp_common.bedrock.model_utils import (
-                get_model_max_input_tokens,
-                get_model_max_output_tokens,
-            )
+        from idp_common.bedrock.model_utils import (
+            get_model_max_input_tokens,
+            get_model_max_output_tokens,
+        )
 
+        try:
             window = get_model_max_input_tokens(model)
             room = (
                 int(window * (1.0 - self.config.extraction.context_buffer))
