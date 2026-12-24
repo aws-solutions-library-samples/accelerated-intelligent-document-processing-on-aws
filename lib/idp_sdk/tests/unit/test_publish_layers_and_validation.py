@@ -654,9 +654,7 @@ def test_govcloud_mode_skips_the_main_template_but_still_lints_the_nested_ones(
     assert "GovCloud transformation runs later" in _text(pub)
 
 
-def test_a_headless_govcloud_publish_lints_every_nested_template(
-    monkeypatch, tmp_path
-):
+def test_a_headless_govcloud_publish_lints_every_nested_template(monkeypatch, tmp_path):
     """No nested directory is skipped by name, in any publish.
 
     The lint step used to skip a nested directory named ``appsync`` for a

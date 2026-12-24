@@ -913,6 +913,7 @@ HTTP_API = HttpApiMapper(
     spec={"Body": ("json", "body")},
 )
 
+
 @dataclass
 class HttpApiStageMapper(SpecMapper):
     """``aws_apigatewayv2_stage``. Its access-log destination, when it is a log
