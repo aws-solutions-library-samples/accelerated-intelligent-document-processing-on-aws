@@ -277,3 +277,64 @@ def test_the_published_control_endpoint_is_read_from_parameter_store(
         )
         assert _published_control_endpoint(ssm, "host-a") == FRONT_DOOR.rstrip("/")
         assert _published_control_endpoint(ssm, "host-b") is None
+
+
+def test_an_unreadable_contract_revision_reads_as_no_control_endpoint() -> None:
+    """A ContractRevision that is not a number is a host-value source error; the
+    seed treats it as no control endpoint rather than failing the deploy."""
+    from idp_feature_sdk.cli import _published_control_endpoint
+
+    class _Ssm:
+        def get_parameter(self, Name):  # noqa: N803 - boto3 keyword
+            return {"Parameter": {"Value": "not-a-number"}}
+
+    assert _published_control_endpoint(_Ssm(), "host-a") is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"not json", json.dumps({"__type": "SomethingElse"}).encode()],
+)
+def test_a_403_that_is_not_the_control_refusal_is_reported_plainly(
+    monkeypatch, body
+) -> None:
+    def refuse(req, timeout=None, context=None):
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "Forbidden", {}, io.BytesIO(body)
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC, manifest=_Manifest(), console=console
+    )
+    text = console.export_text()
+    assert simulator_auth.CONTROL_ENDPOINT_ENV not in text
+    assert "Could not create simulator product" in text
+
+
+def test_a_refused_signed_publish_step_names_the_missing_grant(monkeypatch) -> None:
+    """Create succeeds and publish is refused: the publish step explains and stops."""
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _Session())
+    seen: list = []
+
+    def create_then_refuse(req, timeout=None, context=None):
+        seen.append(req.full_url)
+        if req.full_url.endswith("/publish"):
+            raise urllib.error.HTTPError(
+                req.full_url, 403, "Forbidden", {}, io.BytesIO(b"{}")
+            )
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", create_then_refuse)
+    console = Console(record=True, width=200)
+    _seed_simulator_product(
+        simulator_endpoint=PUBLIC,
+        manifest=_Manifest(),
+        console=console,
+        control_endpoint=FRONT_DOOR,
+    )
+    text = console.export_text()
+    assert len(seen) == 2 and seen[1].endswith("/publish")
+    assert "lambda:InvokeFunctionUrl and lambda:InvokeFunction" in text
+    assert "Could not publish" not in text
