@@ -94,7 +94,9 @@ def version_has_stored_labels(
         )
         versions = json.loads(response["Payload"].read())
     except Exception as exc:  # noqa: BLE001 - advisory read; the run decides
-        logger.debug("getTestSetVersions failed for %s: %s", test_set, exc)
+        logger.debug(
+            "getTestSetVersions failed for %s: %s", test_set, exc, exc_info=True
+        )
         return None
     if not isinstance(versions, list):
         return None

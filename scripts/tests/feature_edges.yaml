@@ -989,6 +989,7 @@ edges:
       - docs/idp-sdk.md#batchget_status
     tests:
       - lib/idp_sdk/tests/unit/test_batch_processor_status.py
+      - lib/idp_sdk/tests/unit/test_run_request.py
       - lib/idp_sdk/tests/unit/test_batch_operations_extended.py
       - lib/idp_sdk/tests/unit/test_process_test_set.py
 

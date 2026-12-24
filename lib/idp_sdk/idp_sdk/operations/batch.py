@@ -52,10 +52,10 @@ TEST_SET_PROGRESS_EVENTS = {
     "resolver_failed": ("error_type", "error_message"),
     "resolver_status": ("status_code",),
     "resolver_error": ("error",),
+    "no_stored_labels": ("test_set", "test_set_version", "message"),
     "run_starting": ("test_set", "number_of_files"),
     "run_started": ("test_run_id",),
     "document_ids_failed": ("error",),
-    "no_stored_labels": ("test_set", "test_set_version", "message"),
 }
 
 
