@@ -15,7 +15,7 @@ import os
 import sys
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import yaml
 
@@ -1042,6 +1042,8 @@ def validate_config(
     config: Dict[str, Any],
     pattern: str = "pattern-2",
     region: Optional[str] = None,
+    *,
+    stored_patterns: Sequence[Any] = (),
 ) -> Dict[str, Any]:
     """
     Validate a configuration against system defaults and Pydantic models.
@@ -1054,6 +1056,13 @@ def validate_config(
             call (an ``eu.`` profile for ``us-east-1``) is an error; see
             ``model_region_findings``. When omitted that check does not run,
             because nothing says where the configuration will be used.
+        stored_patterns: The document name and page-content patterns the
+            profile the configuration is for, and the default profile, already
+            store (``stored_patterns.stored_pattern_values``). A pattern one of
+            them holds on the same entry under the same key is not an error,
+            as it is not refused when the profile is saved. Empty when nothing
+            says which profile the configuration is for, so every pattern is
+            checked.
 
     Returns:
         Dictionary with validation results:
@@ -1203,7 +1212,7 @@ def validate_config(
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
     _validate_multi_doc_analysis_not_hook(merged, result)
-    _validate_stored_patterns(config, result)
+    _validate_stored_patterns(config, result, stored_patterns)
     _validate_pipeline_hook_reachability(merged, result)
     _validate_hook_only(validated, result)
 
@@ -1952,16 +1961,19 @@ def _validate_multi_doc_discovery_forced_tool(
         )
 
 
-def _validate_stored_patterns(config: Any, result: Dict[str, Any]) -> None:
+def _validate_stored_patterns(
+    config: Any, result: Dict[str, Any], stored_patterns: Sequence[Any] = ()
+) -> None:
     """Error for each document name or page-content pattern in ``config`` that is
-    too long or does not compile.
+    too long or does not compile, unless ``stored_patterns`` already holds it on
+    the same entry.
 
     The same rule refuses a profile save (``ConfigurationManager``); see
     ``stored_patterns.pattern_refusals``.
     """
     from idp_common.config.stored_patterns import pattern_refusals
 
-    refusals = pattern_refusals(config)
+    refusals = pattern_refusals(config, stored_patterns)
     if refusals:
         result["valid"] = False
         result["errors"].extend(f"Invalid pattern: {r}" for r in refusals)

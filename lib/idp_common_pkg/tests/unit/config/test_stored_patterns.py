@@ -711,3 +711,29 @@ def test_validate_config_reports_a_bad_pattern(pattern):
 def test_validate_config_accepts_usable_patterns():
     result = validate_config(_policies(r"^broken_\d+"))
     assert not any(e.startswith("Invalid pattern") for e in result["errors"])
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_validate_config_does_not_report_a_pattern_the_profile_already_stores(
+    pattern,
+):
+    # As a save does not refuse it: validation given what the profiles store
+    # answers the same as the save path for the same file.
+    stored = stored_pattern_values(_policies(pattern))
+    result = validate_config(_policies(pattern), stored_patterns=stored)
+    assert not any(e.startswith("Invalid pattern") for e in result["errors"])
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_validate_config_reports_a_stored_pattern_moved_to_another_entry(pattern):
+    stored = stored_pattern_values(
+        {
+            "policy_classes": [
+                _policy("Other", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: pattern})
+            ]
+        }
+    )
+    result = validate_config(_policies(pattern), stored_patterns=stored)
+    assert any(
+        e.startswith("Invalid pattern: ") and "'Broken'" in e for e in result["errors"]
+    )

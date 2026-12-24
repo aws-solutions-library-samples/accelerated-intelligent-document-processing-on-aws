@@ -113,6 +113,54 @@ class ConfigOperation:
 
         return config_table
 
+    def _stored_patterns(
+        self, stack_name: str, config_version: str, user_config: Any
+    ) -> List[Any]:
+        """The patterns the target profile and the default profile already store,
+        when the file carries one validation would otherwise report.
+
+        Saving a profile does not refuse a pattern either of them already holds on
+        the same entry (``ConfigurationManager._reject_invalid_patterns``), which
+        is how a downloaded profile holding a pattern classes discovery wrote, or
+        one stored before the check existed, can be uploaded again. Read only when
+        the file has a pattern to report, so an upload with none makes no extra
+        reads. A read that fails leaves the list empty: every pattern is then
+        checked, which can refuse an upload the save would accept but never
+        accepts one it would refuse.
+        """
+        from idp_common.config.stored_patterns import (
+            pattern_refusals,
+            stored_pattern_values,
+        )
+
+        if not pattern_refusals(user_config):
+            return []
+        try:
+            from idp_common.config.configuration_manager import ConfigurationManager
+            from idp_common.config.constants import (
+                CONFIG_TYPE_CONFIG,
+                DEFAULT_VERSION,
+            )
+
+            self._configure_config_env(stack_name)
+            manager = ConfigurationManager(region=self._client._region)
+            versions = [config_version]
+            if config_version != DEFAULT_VERSION:
+                versions.append(DEFAULT_VERSION)
+            return stored_pattern_values(
+                *(
+                    manager.get_raw_configuration(CONFIG_TYPE_CONFIG, v)
+                    for v in versions
+                )
+            )
+        except Exception:  # noqa: BLE001 - the stricter check still runs
+            logger.warning(
+                "Could not read the stored profiles' patterns; checking every "
+                "pattern in the file",
+                exc_info=True,
+            )
+            return []
+
     def _configure_config_env(self, stack_name: str) -> str:
         """
         Point `idp_common` at this stack's configuration table AND bucket.
@@ -314,6 +362,7 @@ class ConfigOperation:
         show_merged: bool = False,
         strict: bool = False,
         region: Optional[str] = None,
+        stored_patterns: Optional[List[Any]] = None,
         **kwargs,
     ) -> ConfigValidationResult:
         """Validate a configuration file against system defaults.
@@ -334,6 +383,12 @@ class ConfigOperation:
                     is offline and names no stack, so an ambient Region could be
                     another stack's. ``upload`` passes the Region it finds the
                     stack in.
+            stored_patterns: The document name and page-content patterns the
+                    target profile and the default profile already store. A
+                    pattern one of them holds on the same entry is not an error,
+                    as saving the profile does not refuse it. ``upload`` reads
+                    them from the stack; without them every pattern in the file
+                    is checked for length and for compiling.
             **kwargs: Additional parameters
 
         Returns:
@@ -386,7 +441,12 @@ class ConfigOperation:
                 user_config if isinstance(user_config, dict) else {}
             )
         try:
-            result = validate_config(user_config, pattern=pattern, region=region)
+            result = validate_config(
+                user_config,
+                pattern=pattern,
+                region=region,
+                stored_patterns=stored_patterns or (),
+            )
         except ImportError as e:
             return ConfigOperation._validation_unavailable(e, document_loaded=True)
 
@@ -884,6 +944,9 @@ class ConfigOperation:
                 config_file,
                 pattern=pattern,
                 region=resolve_region(self._client._region),
+                stored_patterns=self._stored_patterns(
+                    name, config_version, user_config
+                ),
             )
             validation_warnings = list(result.warnings)
             if not result.valid:
