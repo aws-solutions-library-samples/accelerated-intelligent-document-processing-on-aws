@@ -164,6 +164,37 @@ def test_each_section_is_one_choice_question_over_the_classes():
     assert len(first["images"]) == 1 and first["state"] == ""
 
 
+def test_a_decision_model_description_replaces_the_class_description():
+    """A class's ``x-aws-idp-decision-model-description`` is its criterion; a class
+    without one keeps its description (#2040). The LLM path is not affected: the
+    class description is what ``document_types`` carries for it."""
+    service = _service(max_workers=1)
+    visual = "a typed invoice with a line-item table and a total"
+    service.config.classes[0]["x-aws-idp-decision-model-description"] = visual
+    service.document_types = service._load_document_types()
+    decider = FakeDecider([{"invoice": 0.9, "receipt": 0.1}])
+    bedrock, _ = _split((1, 1))
+    _run(service, _document(1), decider, bedrock)
+
+    criteria = decider.requests[0]["questions"]["doc_class"]["criteria"]
+    assert criteria["invoice"] == visual
+    assert "distinctive layout" in criteria["receipt"]
+    invoice = service.get_doc_type("invoice")
+    assert invoice is not None and visual not in invoice.description
+
+
+def test_a_blank_decision_model_description_falls_back_to_the_description():
+    service = _service(max_workers=1)
+    service.config.classes[0]["x-aws-idp-decision-model-description"] = "   "
+    service.document_types = service._load_document_types()
+    decider = FakeDecider([{"invoice": 0.9, "receipt": 0.1}])
+    bedrock, _ = _split((1, 1))
+    _run(service, _document(1), decider, bedrock)
+
+    criteria = decider.requests[0]["questions"]["doc_class"]["criteria"]
+    assert "distinctive layout" in criteria["invoice"]
+
+
 def test_confidence_is_the_chosen_class_probability():
     service = _service()
     decider = FakeDecider([{"invoice": 0.9, "receipt": 0.1}])

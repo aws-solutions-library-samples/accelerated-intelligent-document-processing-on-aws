@@ -1400,12 +1400,11 @@ authorization model, and the deployment keeps that set narrow:
   handler's reprocess tool, a review queue send-back, deleting or aborting a Test
   Studio run, starting a run from a test set, and two resolvers that re-invoke
   themselves asynchronously.
-- The upgrade neutraliser's tag deny leaves out the logical id of the MCP
-  credential manager, a resolver that also backs a custom resource, and it is
-  denied the current copy by name. This is a temporary exception for stacks
-  deployed from development builds whose old copy of that function carries the
-  resolver tag, which the neutraliser probes during an upgrade with an event its
-  shim answers. No released copy carries the tag.
+- The upgrade neutraliser, which probes the previous release's custom-resource
+  functions during an upgrade with an event its shim answers, is denied every
+  function carrying the resolver tag. The MCP credential manager is one of its
+  targets, and no released copy of it carries the tag, so the probe reaches the
+  old copy while the current one is denied.
 - Every resolver carries the tag `idp:api-resolver=true`, and the roles whose invoke
   grants are patterns — the pipeline's `GENAIIDP-*` decision-model and custom-prompt
   Lambdas, and the pipeline-hook dispatcher's `GENAIIDP-*` and `idp:feature-id` tag

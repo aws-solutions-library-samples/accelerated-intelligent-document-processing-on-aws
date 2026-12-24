@@ -16327,6 +16327,18 @@
     "message": "구성 파일 {file}의 {field} 값은 {expected, select, boolean {true 또는 false} url {절대 http 또는 https URL} other {텍스트}}(이)어야 합니다.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "의사 결정 모델이 섹션의 이름을 정할 때 클래스 설명 대신 사용합니다. 첫 페이지의 모양을 이 클래스를 다른 클래스와 구분하는 짧은 구절로 설명하세요.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "의사 결정 모델 설명(선택 사항)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "예: 인사말과 서명이 있는 타이핑된 공식 서신",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "선택하면 이 클래스로 분류된 섹션은 다운스트림 단계(추출, 신뢰도 평가, 요약, 정책 규칙 검증, 평가)에서 건너뜁니다. 추출할 데이터가 없는 정적 상용구 페이지(안내, 법적 고지, 표지)에 사용하세요.",
     "sourceHash": "c6532dceed50c644"

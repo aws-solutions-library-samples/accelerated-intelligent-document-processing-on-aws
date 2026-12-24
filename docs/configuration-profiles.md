@@ -376,6 +376,14 @@ configuration in the Document Details panel, and the queue processor logs a warn
 naming the document. Sync the profile to BDA and reprocess the document to process it
 in Blueprint mode.
 
+That fallback needs Pipeline-mode classification prompts, and a profile created in
+Blueprint mode (such as a copy of a stack-managed Blueprint profile) has none. Such a
+document **fails** instead, at its first Pipeline step and before any OCR, with
+`BlueprintProjectNotLinkedError` and a message that names the profile, its
+`blueprint_service` and the remedy: sync the profile's blueprints and reprocess the
+document. A profile that does carry Pipeline prompts falls back and completes as
+described above.
+
 A pinned revision that has been deleted, pruned or expired **fails the step**
 rather than falling back to the profile's current configuration: a run that
 silently used the wrong configuration would look successful, and its numbers would
