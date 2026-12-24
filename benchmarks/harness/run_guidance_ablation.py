@@ -224,7 +224,32 @@ def make_profile(
     m = re.search(r"Revision: r(\d+)", out)
     if not m:
         raise SystemExit(f"upload of {name} failed:\n{out[-2000:]}")
+    if (ab.get("sync_blueprints") or [False] * len(ab["values"]))[idx]:
+        sync_blueprints(args, name)
     return name, int(m.group(1))
+
+
+def sync_blueprints(args: argparse.Namespace, profile: str) -> None:
+    """Create the profile's Blueprint mode project, one blueprint per class.
+
+    A Blueprint mode value (`use_aws_blueprints: true`) runs on the project linked to
+    its profile, and a newly uploaded profile has none. The link is a property of the
+    profile, not of a revision, so the revision just uploaded runs on it. Each run's
+    profile gets a project of its own, which deleting the profile deletes.
+    """
+    out = cli(
+        args,
+        "config-sync-blueprints",
+        "--stack-name",
+        args.stack,
+        "--config-profile",
+        profile,
+        "--direction",
+        "idp-to-bda",
+        timeout=1800,
+    )
+    if "Blueprint sync completed successfully" not in out:
+        raise SystemExit(f"blueprint sync of {profile} failed:\n{out[-2000:]}")
 
 
 def one_run(

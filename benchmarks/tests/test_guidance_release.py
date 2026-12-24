@@ -1,0 +1,200 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The release re-measure of the Benchmarks by Problem Set pages (GitHub #2300).
+
+Each Finding carries a pin to the results it was written against (finding_pin.py), the
+renderers print it, and `guidance_release.py compare` reports a Finding whose results
+moved. None of it fails anything on a moved Finding: that decision stays with the
+release validation report. These pin the parts a reader of the page relies on:
+
+* the fingerprint moves when the measured data moves, and not when only text does;
+* a Finding shows its pin, and says so when the data moved after it was written;
+* every results file the pages show carries a pin, so no Finding is unlabelled;
+* the comparison applies the pages' rule, |a - b| > 2 * sqrt(se_a^2 + se_b^2);
+* the latency figures the collector adds for TU-06 are the percentiles they say.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+from harness_import import harness_module
+
+pin = harness_module("finding_pin")
+release = harness_module("guidance_release")
+rg = harness_module("render_guidance")
+cgr = harness_module("collect_guidance_results")
+
+RESULTS = Path(__file__).resolve().parents[1] / "results" / "guidance"
+
+
+def results_file() -> dict:
+    data = {
+        "release": "0.6.15.dev1",
+        "measured": "November 2026",
+        "region": "us-east-1",
+        "verdict": "A is a good place to start: 0.80 against 0.70.",
+        "cells": {
+            "realkie|A|weighted_accuracy": {"mean": 0.80, "se": 0.01},
+            "realkie|B|weighted_accuracy": {"mean": 0.70, "se": 0.01},
+        },
+        "sample": {"realkie|A": {"docs": [20, 20, 20], "failed": [0, 0, 0], "runs": 3}},
+        "usage": {"realkie|A": [{"bedrock/x|inputTokens": 10.0}]},
+    }
+    data["finding"] = pin.pin_for(data)
+    return data
+
+
+def test_the_fingerprint_moves_with_the_data_and_not_with_the_text():
+    data = results_file()
+    before = pin.fingerprint(data)
+    reworded = {**data, "verdict": "Rewritten.", "source": "other runs"}
+    assert pin.fingerprint(reworded) == before
+    moved = copy.deepcopy(data)
+    moved["cells"]["realkie|A|weighted_accuracy"]["mean"] = 0.81
+    assert pin.fingerprint(moved) != before
+    used = copy.deepcopy(data)
+    used["usage"]["realkie|A"][0]["bedrock/x|inputTokens"] = 11.0
+    assert pin.fingerprint(used) != before
+
+
+def test_a_finding_shows_its_pin_and_says_when_its_data_moved():
+    data = results_file()
+    assert pin.heading(data) == (
+        f"**Finding** (0.6.15.dev1, November 2026; data `{data['finding']['data']}`):"
+    )
+    moved = copy.deepcopy(data)
+    moved["cells"]["realkie|A|weighted_accuracy"]["mean"] = 0.75
+    moved["release"], moved["measured"] = "0.7.1.dev1", "December 2026"
+    assert pin.heading(moved) == (
+        "**Finding** (written for 0.6.15.dev1, November 2026; not yet re-confirmed "
+        "on the results measured on 0.7.1.dev1, December 2026):"
+    )
+    assert pin.heading(None) == "**Finding:**"
+    assert pin.heading({k: v for k, v in data.items() if k != "finding"}) == (
+        "**Finding:**"
+    )
+
+
+def test_every_results_file_with_a_finding_is_pinned():
+    unpinned = [
+        p.name
+        for p in sorted(RESULTS.glob("*.json"))
+        if "verdict" in (d := json.loads(p.read_text(encoding="utf-8")))
+        and not d.get("finding")
+    ]
+    assert not unpinned, f"results files with an unpinned Finding: {unpinned}"
+
+
+def test_the_rendered_finding_carries_the_pin():
+    reg = rg.load_registry()
+    ab = next(a for a in reg["ablations"] if a["id"] == "EX-03")
+    data = json.loads((RESULTS / "EX-03.json").read_text(encoding="utf-8"))
+    faq = "\n".join(rg.render_entry(ab, reg, data).faq)
+    assert pin.heading(data) in faq
+    assert data["finding"]["release"] in faq
+
+
+def test_the_comparison_uses_the_pages_rule():
+    a, b = {"mean": 0.80, "se": 0.01}, {"mean": 0.77, "se": 0.01}
+    # 0.03 > 2 * sqrt(2) * 0.01 = 0.0283
+    assert release.relation(a, b) == ">"
+    assert release.relation(b, a) == "<"
+    c = {"mean": 0.78, "se": 0.01}
+    assert release.relation(a, c) == "="
+    old = {"realkie|A": a, "realkie|B": b, "fake_w2|A": a}
+    new = {"realkie|A": a, "realkie|B": c, "fake_w2|A": a}
+    assert release.flips(old, new) == ["realkie|A > B became ="]
+    # Values of different datasets are never compared.
+    assert release.flips({"x|A": a, "y|B": b}, {"x|A": b, "y|B": a}) == []
+
+
+def test_the_report_names_a_moved_finding_and_its_figures():
+    ab = {"id": "EX-99", "page": "extraction", "metrics": ["weighted_accuracy"]}
+    old = results_file()
+    new = copy.deepcopy(old)
+    new["cells"]["realkie|B|weighted_accuracy"] = {"mean": 0.79, "se": 0.01}
+    lines = "\n".join(release.compare_one(ab, new, old))
+    assert "MOVED" in lines
+    assert "0.80, 0.70" in lines
+    assert "realkie|A > B became =" in lines
+    same = "\n".join(release.compare_one(ab, old, None))
+    assert "(current)" in same
+
+
+def test_numbers_in_reads_amounts_shares_and_ratios():
+    text = "It cost $23 per 1,000 invoices, 13% against none, at 2.4× and 0.997."
+    assert release.numbers_in(text) == ["$23", "1,000", "13%", "2.4×", "0.997"]
+
+
+def test_the_latency_figures_are_the_percentiles_they_say():
+    seconds = {f"d{i}": float(i) for i in range(1, 21)}
+    starts = {d: "2026-12-24T10:00:00Z" for d in seconds}
+    out = cgr.run_latency(seconds, starts, n_pages=40)
+    assert out["p50_seconds"] == 10.5
+    assert round(out["p95_seconds"], 2) == 19.05
+    # Every document started at once and the slowest took 20 s: 20 docs, 40 pages.
+    assert out["docs_per_minute"] == 60.0
+    assert out["pages_per_minute"] == 120.0
+    staggered = {**starts, "d20": "2026-12-24T10:00:10Z"}
+    assert cgr.run_latency(seconds, staggered, 40)["docs_per_minute"] == 40.0
+    assert "pages_per_minute" not in cgr.run_latency(seconds, starts, 0)
+
+
+def test_confirm_repins_the_finding_beside_its_verdict(tmp_path, monkeypatch):
+    results_dir = tmp_path / "results"
+    manifests = results_dir / "manifests"
+    manifests.mkdir(parents=True)
+    data = results_file()
+    data["cells"]["realkie|A|weighted_accuracy"]["mean"] = 0.9  # moved since pinned
+    assert not pin.is_current(data)
+    (results_dir / "EX-99.json").write_text(json.dumps(data), encoding="utf-8")
+    (manifests / "EX-99.json").write_text(
+        json.dumps({"ablation": "EX-99", "verdict": "old", "runs": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(release, "RESULTS", results_dir)
+    monkeypatch.setattr(release, "MANIFESTS", manifests)
+    monkeypatch.setattr(release, "render", lambda: 0)
+    args = release.argparse.Namespace(ids=["EX-99"], verdict="New text.")
+    assert release.cmd_confirm(args) == 0
+    after = json.loads((results_dir / "EX-99.json").read_text(encoding="utf-8"))
+    assert pin.is_current(after)
+    assert after["verdict"] == "New text."
+    keys = list(after)
+    assert keys[keys.index("verdict") + 1] == "finding"
+    man = json.loads((manifests / "EX-99.json").read_text(encoding="utf-8"))
+    assert man["verdict"] == "New text." and man["finding"] == after["finding"]
+
+
+def test_textract_insights_pages_are_priced_usage():
+    """A Blueprint mode run on Textract Insights bills its pages under
+    `textract-insights/`, which the collector must keep as usage, or EX-16's Textract
+    Insights cost reads as unmeasured."""
+    result = {
+        "completedFiles": 2,
+        "failedFiles": 0,
+        "weightedOverallScores": {"r/a.pdf": 1.0, "r/b.pdf": 1.0},
+        "costBreakdown": {
+            "TextractInsights": {
+                "textract-insights/documents-custom_pages": {
+                    "unit": "pages",
+                    "value": 8,
+                },
+                "textract-insights/documents-extraction_pages": {
+                    "unit": "pages",
+                    "value": 0,
+                },
+            }
+        },
+    }
+    usage = cgr.run_usage(result)
+    assert usage["textract-insights/documents-custom|pages"] == 4.0
+    costs, unpriced, _ = rg.price_usage(
+        {"realkie|TI": [usage]}, {"realkie|TI": {"mode": "cache-isolated"}}
+    )
+    assert not unpriced
+    assert round(costs["realkie|TI"]["mean"], 6) == 160.0

@@ -16,6 +16,8 @@ A run manifest names the runs:
       "release": "0.6.15.dev1",
       "measured": "November 2026",
       "verdict": "...",
+      "finding": {"release": "0.6.15.dev1", "measured": "November 2026",
+                  "data": "sha256:..."},
       "cache_isolated": ["RealKIE-FCC-Verified-20261113-173220", ...],
       "runs": {
         "realkie": {
@@ -34,6 +36,15 @@ Metrics (cell keys `dataset|value|metric`, each a mean and standard error):
     median_seconds      median workflow time per document, per run; SE across runs.
                         For a SEQ-scored list, up to the start of Test Studio's
                         evaluation step (WorkflowTimes)
+    p50_seconds, p95_seconds
+                        the median and 95th percentile of the run's per-document
+                        times, to the start of Test Studio's evaluation step, per
+                        run; SE across runs. Only for an ablation whose registry
+                        `metrics` name one of LATENCY_METRICS
+    pages_per_minute, docs_per_minute
+                        the run's pages (or documents) over the span from its first
+                        document's start to its last one's end, per run; SE across
+                        runs. The same opt-in
     all_fields_right    share of documents scoring 1.0, per run; SE across runs
     auroc               field-confidence AUROC, per run; SE across runs
     calibration_error   field-confidence ECE, per run; SE across runs
@@ -305,7 +316,13 @@ TRACKING_FIELDS = (
 #: lowest confidence first, as Test Studio keys it under error_capture_at_budget.
 REVIEW_BUDGET = "0.30"
 #: Cost-breakdown services kept as usage, and units that carry no price of their own.
-PRICED_SERVICES = ("bedrock/", "textract/", "bda/", "decision_model/")
+PRICED_SERVICES = (
+    "bedrock/",
+    "textract/",
+    "textract-insights/",
+    "bda/",
+    "decision_model/",
+)
 UNPRICED_UNITS = ("requests", "totalTokens")
 #: Display names by model ID, without a region prefix or a long-context suffix. A
 #: model that is not listed keeps its raw ID: a wrong name is worse than an ugly one.
@@ -385,6 +402,52 @@ TOKEN_UNITS = (*PROMPT_UNITS, "outputTokens")
 #: The classification service's packet window when a configuration leaves it unset.
 WINDOW_PAGES = 20
 OVERLAP_PAGES = 2
+
+
+#: Latency and throughput metrics, computed only for an ablation that lists one of
+#: them in its registry `metrics`, because they read each document's Step Functions
+#: execution history (WorkflowTimes), which the other benchmarks do not need.
+LATENCY_METRICS = ("p50_seconds", "p95_seconds", "pages_per_minute", "docs_per_minute")
+
+
+def percentile(values: list[float], share: float) -> float:
+    """The `share` percentile of `values`, interpolated between the nearest ranks
+    (the "inclusive" method: the 50th of 1..20 is 10.5, the 95th is 19.05)."""
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    at = share * (len(ordered) - 1)
+    low = math.floor(at)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
+
+
+def run_latency(
+    seconds: dict[str, float], starts: dict[str, str], n_pages: int
+) -> dict[str, float]:
+    """One run's latency and throughput, from its documents' processing seconds.
+
+    `seconds` is each document's time from its workflow's start to the start of Test
+    Studio's evaluation step (WorkflowTimes), so the evaluation is not counted.
+    `starts` is each document's WorkflowStartTime. Throughput is the run's pages, and
+    documents, over the span from the first document's start to the last one's end,
+    so it is a figure for the whole run at the concurrency its documents ran at.
+    """
+    docs = [d for d in seconds if d in starts]
+    if not docs:
+        return {}
+    begin = {d: datetime.fromisoformat(starts[d].replace("Z", "+00:00")) for d in docs}
+    first = min(begin.values())
+    span = max((begin[d] - first).total_seconds() + seconds[d] for d in docs)
+    out = {
+        "p50_seconds": percentile([seconds[d] for d in docs], 0.50),
+        "p95_seconds": percentile([seconds[d] for d in docs], 0.95),
+    }
+    if span > 0:
+        out["docs_per_minute"] = 60 * len(docs) / span
+        if n_pages:
+            out["pages_per_minute"] = 60 * n_pages / span
+    return out
 
 
 def mean_se(values: list[float]) -> dict[str, float]:
@@ -1585,6 +1648,7 @@ def main() -> int:
         if ablation.get("cost_metric") in STEP_COSTS
         else ""
     )
+    wants_latency = any(m in LATENCY_METRICS for m in ablation.get("metrics") or [])
     not_sent: dict[str, dict[str, Any]] = {}
     times = WorkflowTimes(
         tracking_table(resources, man["stack"]), man["region"], args.tracking_cache
@@ -1647,6 +1711,7 @@ def main() -> int:
             per_doc: dict[str, list[float]] = {}
             tokens: dict[str, list[float]] = {k: [] for k in [*STEP_METRICS, "total"]}
             medians: list[float] = []
+            latency: dict[str, list[float]] = {}
             per_run: dict[str, list[float]] = {}
             runs_usage: list[dict[str, float]] = []
             coldest: list[tuple[float, str, str, int]] = []
@@ -1874,6 +1939,21 @@ def main() -> int:
                 )
                 if secs:
                     medians.append(statistics.median(secs))
+                if wants_latency:
+                    # Over the documents the run scored (or finished, for a SEQ list),
+                    # with the pages Test Studio counted for the whole run.
+                    lat_docs = list(items)
+                    run_lat = run_latency(
+                        times.seconds(run_id, lat_docs),
+                        {
+                            d: str(items[d]["WorkflowStartTime"])
+                            for d in lat_docs
+                            if items[d].get("WorkflowStartTime")
+                        },
+                        n_pages if len(lat_docs) == len(names) else 0,
+                    )
+                    for metric, v in run_lat.items():
+                        latency.setdefault(metric, []).append(v)
             cell = f"{ds_key}|{value}|"
             if common[ds_key]:
                 per_doc = {k: v for k, v in per_doc.items() if k in common[ds_key]}
@@ -1888,6 +1968,8 @@ def main() -> int:
                 cells[cell + "total_tokens"] = mean_se(tokens["total"])
             if medians:
                 cells[cell + "median_seconds"] = mean_se(medians)
+            for metric, vals in latency.items():
+                cells[cell + metric] = mean_se(vals)
             # Test Studio sometimes leaves a run's packet metrics empty; two runs are
             # enough for a mean and an SE, so a cell needs all its runs but one.
             for metric, vals in per_run.items():
@@ -2055,6 +2137,10 @@ def main() -> int:
             else ""
         ),
         "verdict": man["verdict"],
+        # The Finding's pin (finding_pin.py) travels with the verdict. A re-run keeps
+        # the old pin, so the page says the Finding is not yet re-confirmed on the new
+        # results until guidance_release.py confirm re-pins it.
+        **({"finding": man["finding"]} if man.get("finding") else {}),
         "cells": cells,
         "sample": sample,
         "models": models,

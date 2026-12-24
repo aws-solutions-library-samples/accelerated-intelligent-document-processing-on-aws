@@ -359,6 +359,39 @@ brought to `v<VERSION>`:
 - Figures: `aggregate.py --figures` / `--figures-compare`; copy what you cite to
   `images/benchmark-v<VERSION>-<name>.png`.
 
+**F5 — re-measure Benchmarks by Problem Set.** `docs/benchmark-guidance/` recommends
+configurations too, so it is re-measured on the same release, or it drifts away from
+`config-guidance.md` and then contradicts it. On the reference stack:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<VERSION> MEASURED="<Month YYYY>"
+```
+
+It re-runs every measured benchmark of `benchmarks/matrices/guidance_ablations.yaml`
+(`GUIDANCE_ONLY=<IDs or page slugs>` for a subset), collects each results file, renders
+the pages, and prints a report of each **Finding** against its re-measured results
+(`benchmarks/harness/guidance_release.py`; procedure in `run-benchmarks.md`). Estimate
+its spend first: at 0.7.1 a full pass was about $2,600 at on-demand prices, most of it
+SC-13, SC-14, SC-12 and EX-01, so a budget below that runs the benchmarks whose pins are
+oldest first and the record says which were not re-run.
+
+Each Finding carries a pin (`finding_pin.py`): the release and month it was written for
+and a fingerprint of the results it rests on, shown on the page. A re-run keeps the old
+pin, so the page reads "not yet re-confirmed on the results measured on <VERSION>" until
+someone re-reads the Finding against its new numbers and runs
+`guidance_release.py confirm <ID>` (with `--verdict "<new text>"` when it no longer
+holds). Nothing fails on a moved Finding; the comparison belongs in the report:
+
+- Put the `compare` report's summary in `docs/release-validation/v<VERSION>.md`: per
+  benchmark, re-run or not, whether its Finding moved, the "measurable difference"
+  verdicts that changed (the report lists them), and whether the Finding was confirmed
+  or rewritten. Write each rewritten Finding's old and new sentence out in full.
+- Re-check the decision table under "Choosing a configuration" in
+  `docs/benchmark-guidance/index.md` against the rewritten Findings, since each row
+  repeats one and names its release.
+- Run `python3 benchmarks/harness/guidance_release.py compare` again after the
+  confirmations; no benchmark the release re-ran should still read MOVED.
+
 Skill: `run-benchmarks.md` (procedure, cross-version config compatibility, retention,
 honesty rules). Read `benchmarks/matrices/METHODOLOGY.md` before writing a number.
 

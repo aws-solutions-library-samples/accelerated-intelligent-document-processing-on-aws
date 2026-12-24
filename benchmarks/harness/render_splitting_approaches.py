@@ -67,6 +67,8 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from finding_pin import heading as finding_heading
+from finding_pin import pin_for
 from guidance_plots import STYLE, marker, money, nice_ticks, pct
 from render_guidance import (
     EMPTY,
@@ -2319,7 +2321,10 @@ def section(data: Data) -> tuple[list[str], dict[str, str]]:
         return out + ["**Finding:** Not yet measured.", ""], charts
     ds = data.datasets[0]
     pk = picks(data.points(ds))
-    out += [f"**Finding:** {answer(data)}", ""]
+    # This Finding is written from the data on every render, so its pin is always the
+    # data the page shows (finding_pin.py); a hand-written Finding keeps its own pin.
+    current = {**data.results, "finding": pin_for(data.results)}
+    out += [f"{finding_heading(current)} {answer(data)}", ""]
     econ = render_econ(data.ab, data.reg, data.results, data.cells)
     econ_rest: list[str] = []
     if econ and econ[0].startswith("**The economics:**"):

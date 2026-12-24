@@ -2744,6 +2744,37 @@ seller-entitlement-service-activations: ## Show which buyer accounts activated /
 
 ##@ Benchmarking
 
+.PHONY: guidance-benchmarks
+# Re-measure the Benchmarks by Problem Set pages (docs/benchmark-guidance/) on a
+# deployed stack: every measured benchmark of benchmarks/matrices/guidance_ablations.yaml
+# (or GUIDANCE_ONLY, comma-separated IDs and page slugs) is run again on the release,
+# its results collected, the pages rendered, and a report printed of each Finding
+# against its re-measured results. The report informs the release validation report;
+# it is not a gate. Live Bedrock and Textract spend: estimate it first (see the
+# run-benchmarks skill).
+#
+# Usage:
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027"
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027" GUIDANCE_ONLY=EX-02,digitization
+#   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs).
+guidance-benchmarks: ## Re-measure the Benchmarks by Problem Set pages on a stack (Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY" [GUIDANCE_ONLY=...])
+ifndef STACK
+	$(error STACK is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef REGION
+	$(error REGION is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef RELEASE
+	$(error RELEASE is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef MEASURED
+	$(error MEASURED is not set, for example MEASURED="January 2027")
+endif
+	$(PYTHON) benchmarks/harness/guidance_release.py run --stack "$(STACK)" --region "$(REGION)" \
+		--release "$(RELEASE)" --measured "$(MEASURED)" --checkout "$(CURDIR)" \
+		$(if $(GUIDANCE_ONLY),--only "$(GUIDANCE_ONLY)") \
+		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL))
+
 .PHONY: benchmark-release
 # The release-cycle benchmark is skill-driven (it needs judgment: cross-version config
 # compatibility, corefast scoping, failure honesty). This target is a thin wrapper that
