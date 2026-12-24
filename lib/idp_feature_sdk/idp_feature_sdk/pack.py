@@ -1308,6 +1308,12 @@ def apply_public_artifacts_policy(
         ) from exc
 
 
+#: How often, and how far apart, the host accelerator's anonymous read is tried
+#: after its prefix grant is written, for the policy to take effect.
+_ANONYMOUS_READ_ATTEMPTS = 7
+_ANONYMOUS_READ_PAUSE_SECONDS = 5
+
+
 def publish_host_accelerator(
     *,
     source_dir: Path,
@@ -1318,6 +1324,7 @@ def publish_host_accelerator(
     make_public: bool = False,
     s3_client: Any = None,
     anonymous_s3_client: Any = None,
+    sleep: Any = None,
 ) -> str:
     """Run `idp-cli publish` to (re)publish the IDP accelerator artifacts
     under the given bucket/prefix and return the HTTPS URL of idp-main.yaml.
@@ -1405,13 +1412,27 @@ def publish_host_accelerator(
             anon = boto3.client(
                 "s3", region_name=region, config=Config(signature_version=UNSIGNED)
             )
-        try:
-            anon.head_object(Bucket=artifacts_bucket, Key=main_key)
-        except Exception as exc:
+        # A bucket policy written a moment ago can take a little while to take
+        # effect, and nothing else separates the grant from this read on this
+        # path, so a refusal is read again for a bounded time before it counts.
+        pause = sleep or time.sleep
+        last: Optional[Exception] = None
+        for attempt in range(_ANONYMOUS_READ_ATTEMPTS):
+            try:
+                anon.head_object(Bucket=artifacts_bucket, Key=main_key)
+                last = None
+                break
+            except Exception as exc:  # noqa: BLE001 - read again, then reported
+                last = exc
+                if attempt + 1 < _ANONYMOUS_READ_ATTEMPTS:
+                    pause(_ANONYMOUS_READ_PAUSE_SECONDS)
+        if last is not None:
             raise RuntimeError(
-                f"--public: {url} is not readable without credentials ({exc}). "
-                "The bucket policy grant was written; the usual cause is "
+                f"--public: {url} is not readable without credentials after "
+                f"{_ANONYMOUS_READ_ATTEMPTS} tries over about "
+                f"{(_ANONYMOUS_READ_ATTEMPTS - 1) * _ANONYMOUS_READ_PAUSE_SECONDS} s "
+                f"({last}). The bucket policy grant was written; the usual cause is "
                 "account-level S3 Block Public Access overriding it."
-            ) from exc
+            ) from last
     cons.log(f"[green]✓[/green] Host accelerator published: {url}")
     return url

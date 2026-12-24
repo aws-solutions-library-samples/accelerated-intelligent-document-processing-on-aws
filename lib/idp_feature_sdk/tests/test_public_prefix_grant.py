@@ -322,9 +322,13 @@ def test_a_public_host_publish_that_is_not_readable_fails(
     )
 
     class _Denied:
+        heads = 0
+
         def head_object(self, **_kw):
+            _Denied.heads += 1
             raise RuntimeError("403 Forbidden")
 
+    slept = []
     with mock_aws():
         s3 = boto3.client("s3", region_name=REGION)
         ensure_artifacts_bucket(
@@ -339,7 +343,48 @@ def test_a_public_host_publish_that_is_not_readable_fails(
                 make_public=True,
                 s3_client=s3,
                 anonymous_s3_client=_Denied(),
+                sleep=slept.append,
             )
+    # Read again for the policy to take effect before the refusal counts.
+    assert _Denied.heads > 1 and len(slept) == _Denied.heads - 1
+
+
+def test_a_grant_that_takes_a_moment_to_apply_is_not_a_failure(
+    tmp_path, aws_credentials, monkeypatch
+):
+    from idp_feature_sdk.pack import publish_host_accelerator
+
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run", lambda cmd, cwd=None, check=None: None
+    )
+
+    class _SlowPolicy:
+        heads = 0
+
+        def head_object(self, **_kw):
+            _SlowPolicy.heads += 1
+            if _SlowPolicy.heads < 3:
+                raise RuntimeError("403 Forbidden")
+            return {}
+
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        ensure_artifacts_bucket(
+            region=REGION, bucket=BUCKET, make_public=True, s3_client=s3
+        )
+        url = publish_host_accelerator(
+            source_dir=tmp_path,
+            artifacts_bucket=BUCKET,
+            artifacts_prefix="host",
+            region=REGION,
+            make_public=True,
+            s3_client=s3,
+            anonymous_s3_client=_SlowPolicy(),
+            sleep=lambda _s: None,
+        )
+    assert url.endswith("/host/idp-main.yaml")
+    assert _SlowPolicy.heads == 3
 
 
 def test_a_refused_host_grant_says_the_artifacts_are_already_uploaded(
