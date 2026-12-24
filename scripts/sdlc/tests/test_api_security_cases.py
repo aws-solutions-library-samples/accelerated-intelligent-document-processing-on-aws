@@ -1757,7 +1757,7 @@ REVIEW_ROWS = [
     ("releaseReviewItem", "member-B(acts on A's claim)"),
     ("saveReviewDraft", "member-B(acts on A's claim)"),
     ("completeReviewItem", "member-B(acts on A's claim)"),
-    ("listMyReviewWork", "member-B(My Work)"),
+    ("listMyReviewWork", "member-B(Home > Tasks)"),
     ("getReviewItem", "non-member-C"),
     ("claimReviewItem", "non-member-C"),
 ]
@@ -1850,7 +1850,9 @@ class TestReviewQueueIdorSuite:
 
         rec, _ = _run_review(api)
 
-        assert _review_outcome(rec, "listMyReviewWork", "member-B(My Work)") == "FAIL"
+        assert (
+            _review_outcome(rec, "listMyReviewWork", "member-B(Home > Tasks)") == "FAIL"
+        )
 
     def test_a_non_member_served_the_item_is_a_fail(self):
         api = _FakeReviewApi(status={("getReviewItem", "C"): (200, "{}")})
@@ -1882,7 +1884,10 @@ class TestReviewQueueIdorSuite:
         acts = "member-B(acts on A's claim)"
         assert _review_outcome(rec, "renewReviewLease", acts) == "ERROR"
         assert _review_outcome(rec, "releaseReviewItem", acts) == "PASS"
-        assert _review_outcome(rec, "listMyReviewWork", "member-B(My Work)") == "ERROR"
+        assert (
+            _review_outcome(rec, "listMyReviewWork", "member-B(Home > Tasks)")
+            == "ERROR"
+        )
         assert _review_outcome(rec, "getReviewItem", "member-B(preview)") == "ERROR"
         assert harness.hard_failures(results)
 

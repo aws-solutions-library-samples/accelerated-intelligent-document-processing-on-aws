@@ -265,8 +265,9 @@ class BulkJobStore:
                 {":one": 1},
             )
         except BulkJobGone:
-            # The job was deleted since the row was put: take the row back, so no
-            # result is left under a job that no longer exists.
+            # The job was deleted since this row was put, so take this row back. The
+            # rest of a deleted job's result rows are unreachable without META and
+            # expire with it (``BulkJobStore.delete``).
             self.client.delete_item({"PK": item["PK"], "SK": item["SK"]})
             raise
         return True

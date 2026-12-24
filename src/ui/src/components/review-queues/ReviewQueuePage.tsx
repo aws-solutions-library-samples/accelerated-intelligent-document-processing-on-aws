@@ -764,13 +764,21 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const loadMore = async () => {
     if (!nextToken) return;
     setLoadingMore(true);
+    // Load more takes part in the same guard as the other loads: a poll tick waits for
+    // it, and a Refresh started meanwhile (which already reads the added page, as the
+    // page is counted before the fetch) wins over it.
+    const seq = ++loadSeq.current;
+    loadsInFlight.current += 1;
+    const shown = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
+    pagesShown.current = { queue: queueId, pages: shown + 1 };
     try {
       const page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken });
+      if (seq !== loadSeq.current) return;
       setItems((prev) => [...(prev ?? []), ...page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'))]);
       setNextToken(page.nextToken ?? null);
-      const shown = pagesShown.current.queue === queueId ? pagesShown.current.pages : 1;
-      pagesShown.current = { queue: queueId, pages: shown + 1 };
     } catch (err) {
+      pagesShown.current = { queue: queueId, pages: shown };
+      if (seq !== loadSeq.current) return;
       if (isRefusedPageToken(err)) {
         setTokenRefused(true);
         setNextToken(null);
@@ -778,6 +786,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         setErrorMessage(describeApiError(err, messages.loadMoreItemsAction, intl));
       }
     } finally {
+      loadsInFlight.current -= 1;
       setLoadingMore(false);
     }
   };

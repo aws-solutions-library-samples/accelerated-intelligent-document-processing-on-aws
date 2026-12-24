@@ -506,6 +506,27 @@ describe('Load more', () => {
     expect(pages()).toBe(5);
   });
 
+  it('skips a poll tick while Load more is still reading', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    await act(async () => {
+      await poll.tick();
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      answer(secondPage);
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(2));
+  });
+
   it('skips a poll tick while a read is still running', async () => {
     await loadTwoPages();
     let answer: (value: unknown) => void = () => undefined;
