@@ -34,12 +34,111 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
 import bisect
 import logging
 import re
+import time
 import unicodedata
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from idp_common import s3
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class GroundingOutcome:
+    """What one :func:`ground_assessment_geometry` call did, for a caller that bounds it.
+
+    ``stopped_at_deadline`` is True when the call reached its ``deadline_epoch``
+    before every leaf was visited; ``leaves_left`` then counts the leaves it did
+    not ground, which keep whatever geometry they carried before the call.
+    ``leaves_grounded`` counts the leaves it did try to match. ``seconds`` is the
+    call's duration.
+    """
+
+    leaves_grounded: int = 0
+    leaves_left: int = 0
+    stopped_at_deadline: bool = False
+    seconds: float = 0.0
+
+
+class _GroundingBudget:
+    """The deadline one grounding call works to, checked once per leaf.
+
+    Grounding is pure CPU, so nothing else can interrupt it: a whole-section
+    sweep over thousands of rows and every page of a long section, where most
+    values match no OCR line verbatim and take the per-page fuzzy ladder, was
+    measured at about 170 s for 3,000 rows over 100 pages, which is longer than
+    the time a confidence pass that stopped at its own deadline leaves the
+    invocation. A leaf is the unit because one leaf's match is the longest step
+    that cannot be cut, and it takes milliseconds.
+    """
+
+    def __init__(self, deadline_epoch: Optional[float], outcome: GroundingOutcome):
+        self.deadline_epoch = deadline_epoch
+        self.outcome = outcome
+
+    def allows_another_leaf(self) -> bool:
+        if self.outcome.stopped_at_deadline:
+            self.outcome.leaves_left += 1
+            return False
+        if self.deadline_epoch is not None and time.time() >= self.deadline_epoch:
+            self.outcome.stopped_at_deadline = True
+            self.outcome.leaves_left += 1
+            return False
+        self.outcome.leaves_grounded += 1
+        return True
+
+
+#: Time kept back from the invocation's end when grounding runs after a
+#: confidence pass. What follows grounding in the extraction and assessment
+#: steps (the coverage audit, the processing report, writing the section result
+#: and the document) has to fit in it. 60 s is a judgement, not a measurement:
+#: those steps take a few seconds on the largest measured sections, and the
+#: margin covers a slow S3 write.
+GROUNDING_RESERVE_SECONDS = 60.0
+
+#: Code of the processing issue recorded when grounding stopped at its deadline.
+GEOMETRY_DEADLINE_CODE = "assessment_geometry_deadline_reached"
+
+
+def grounding_deadline(deadline_epoch: Optional[float]) -> Optional[float]:
+    """The epoch grounding stops at: the invocation's deadline less the reserve."""
+    if deadline_epoch is None:
+        return None
+    return deadline_epoch - GROUNDING_RESERVE_SECONDS
+
+
+def geometry_deadline_issue(outcome: "GroundingOutcome", section_id: Any) -> Any:
+    """The processing issue for a grounding call that stopped at its deadline.
+
+    A warning: the extracted values and their confidence scores are complete;
+    only the bounding boxes of the leaves grounding did not reach are missing.
+    """
+    from idp_common.models import ProcessingIssue
+
+    return ProcessingIssue(
+        stage="assessment",
+        severity="warning",
+        code=GEOMETRY_DEADLINE_CODE,
+        message=(
+            f"Bounding boxes were located for {outcome.leaves_grounded} value(s) "
+            f"and not for the other {outcome.leaves_left}: locating them stopped "
+            "to stay within the Lambda time limit. The extracted values and their "
+            "confidence scores are complete."
+        ),
+        root_cause=(
+            "OCR geometry grounding reached the invocation's deadline after "
+            f"{outcome.seconds:.0f} s; a long section processed by one agent leaves "
+            "it little time"
+        ),
+        section_id=section_id,
+        details={
+            "leaves_grounded": outcome.leaves_grounded,
+            "leaves_left": outcome.leaves_left,
+            "seconds": round(outcome.seconds, 1),
+        },
+    )
+
 
 # Minimum Jaccard token-overlap for a fuzzy single-line match.
 _FUZZY_MATCH_THRESHOLD = 0.6
@@ -2530,6 +2629,7 @@ def _ground_node(
     row_values: Optional[List[Any]] = None,
     row_ranks: Optional[_OccurrenceRanks] = None,
     row_path: Tuple[str, ...] = (),
+    budget: Optional[_GroundingBudget] = None,
 ) -> None:
     """
     Recursively walk an assessment subtree, grounding leaf geometries in place.
@@ -2549,11 +2649,15 @@ def _ground_node(
     :func:`ground_assessment_geometry`). ``row_values`` are the scalar values of
     the list item the current node belongs to, which the matcher uses to tell a
     row's occurrence of a repeated value from a column header's (see
-    :func:`_row_needles`); None outside a list item.
+    :func:`_row_needles`); None outside a list item. ``budget`` is the
+    deadline the walk works to (see :class:`_GroundingBudget`): once it is
+    spent, every remaining leaf is counted and left as it is.
     """
     if isinstance(assessment_node, dict):
         if "confidence" in assessment_node:
             if skip_grounded and assessment_node.get("geometry_source"):
+                return
+            if budget is not None and not budget.allows_another_leaf():
                 return
             row_occurrence = None
             if row_ranks is not None and occurrence_index is not None:
@@ -2610,6 +2714,7 @@ def _ground_node(
                 row_values,
                 row_ranks,
                 row_path + (key,),
+                budget,
             )
     elif isinstance(assessment_node, list):
         item_schema = _item_schema_of(schema_node)
@@ -2643,6 +2748,8 @@ def _ground_node(
                 skip_grounded,
                 item_row_values,
                 ranks if ranks is not None and idx < len(ranks) else None,
+                (),
+                budget,
             )
 
 
@@ -2718,6 +2825,8 @@ def ground_assessment_geometry(
     geometry_mode: str = "llm_grounded",
     class_schema: Optional[Dict[str, Any]] = None,
     skip_grounded: bool = False,
+    deadline_epoch: Optional[float] = None,
+    outcome: Optional[GroundingOutcome] = None,
 ) -> Dict[str, Any]:
     """
     Produce field geometry from OCR (and optionally the LLM box), in place.
@@ -2745,10 +2854,19 @@ def ground_assessment_geometry(
             its own rows against its own pages), while still grounding any residual
             leaves (e.g. reconcile-padded placeholder rows, or the non-sharded
             single-agent path that grounds only once at the end).
+        deadline_epoch: Absolute epoch seconds at which to stop. Grounding is
+            checked once per leaf; a leaf not reached keeps the geometry it had.
+            None (the default) grounds every leaf, as before.
+        outcome: Filled in with what the call did (:class:`GroundingOutcome`),
+            so a caller that passes a deadline can tell a finished call from one
+            that stopped.
 
     Returns:
         The same ``enhanced_assessment`` dict, grounded in place.
     """
+    outcome = outcome if outcome is not None else GroundingOutcome()
+    budget = _GroundingBudget(deadline_epoch, outcome)
+    started = time.time()
     try:
         for attr_name, attr_assessment in enhanced_assessment.items():
             extraction_value = (
@@ -2764,8 +2882,18 @@ def ground_assessment_geometry(
                 None,
                 _field_schema_for(class_schema, attr_name),
                 skip_grounded,
+                budget=budget,
             )
     except Exception as e:
         # Grounding is best-effort enrichment; never fail assessment over it.
         logger.warning(f"OCR geometry grounding failed; keeping LLM boxes: {e}")
+    outcome.seconds = time.time() - started
+    if outcome.stopped_at_deadline:
+        logger.warning(
+            "OCR geometry grounding stopped at its deadline after %.1f s: %d "
+            "leaf(s) grounded, %d left without OCR geometry",
+            outcome.seconds,
+            outcome.leaves_grounded,
+            outcome.leaves_left,
+        )
     return enhanced_assessment

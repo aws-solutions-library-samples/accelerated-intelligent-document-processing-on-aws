@@ -331,7 +331,9 @@ _LINE_FOR = {
 }
 
 
-def _fake_ground(assessment, extraction, page_data, mode, schema, skip_grounded=False):
+def _fake_ground(
+    assessment, extraction, page_data, mode, schema, skip_grounded=False, **_bounds
+):
     for i, row in enumerate(assessment.get("codes") or []):
         for key, leaf in row.items():
             line = _LINE_FOR[(i, key)]

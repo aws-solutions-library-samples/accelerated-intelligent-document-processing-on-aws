@@ -6231,6 +6231,10 @@
     "message": "Évaluation : champs sans score",
     "sourceHash": "93922ae2dbdba52d"
   },
+  "documents.processingIssue.code.assessmentGeometryDeadlineReached": {
+    "message": "Évaluation : échéance atteinte (géométrie)",
+    "sourceHash": "c610444c389bbe1f"
+  },
   "documents.processingIssue.code.assessmentGeometryIncomplete": {
     "message": "Évaluation : géométrie incomplète",
     "sourceHash": "6b6cd17b32f0e3c7"

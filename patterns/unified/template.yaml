@@ -2540,10 +2540,123 @@ Resources:
                     order: 2
                   single_agent_token_limit:
                     type: number
-                    description: "Opt-in. A section whose whole OCR text is estimated at no more than this many tokens goes to one agent instead of being sharded, so values that depend on two parts of the section (a total governed by a rule on another page) can be worked out. A longer section is sharded as before. Clamped to what the extraction model's context window leaves for page text. One agent takes longer than a shard; a section the Lambda time limit cuts short keeps what the agent extracted and is reported as extraction_time_limit_reached. 0 = off. 150000 suits a 1M-context model."
+                    description: "A section whose whole OCR text is estimated at no more than this many tokens goes to one agent instead of being sharded, so values that depend on two parts of the section (a total governed by a rule on another page) can be worked out. A longer section is sharded as before. Clamped to what the extraction model's context window leaves for page text. One agent takes longer than a shard; a section the Lambda time limit cuts short keeps what the agent extracted and is reported as extraction_time_limit_reached. 0 = off. Default: 12000. Larger values (150000 on a 1M-context model) let one agent outlast the Lambda time limit on long, dense sections."
                     minimum: 0
-                    default: 0
+                    default: 12000
                     order: 2.2
+                  single_agent_page_limit:
+                    type: number
+                    description: "The most pages a section may have and still go to one agent under Single agent token limit; a section with more pages is sharded whatever its text. Independently, a section in which more pages carry little OCR text (scans, charts) than extraction.agentic.max_images_per_agent (default 20) is sharded, because one agent can open only that many page images. 0 = no page ceiling. Default: 30."
+                    minimum: 0
+                    default: 30
+                    order: 2.21
+                  correction_pass:
+                    type: object
+                    sectionLabel: Correction pass (sharded sections)
+                    description: "Opt-in. After the shards of a sharded section are merged, one more agent reads the whole section's text, the merged result, its empty fields and the conflicts the merge recorded, may open up to six page images, and returns corrections to values inside the existing rows. A correction that would remove a value or rewrite a row, or a corrected result the schema rejects, is not applied; the corrected values are scored for confidence again. Sections that go to one agent are not affected. On the ExtractBench Pro sample with Claude Sonnet 5.5 it raised cell accuracy by 12.6 and 19.1 points in two runs, and added 42 to 53% to the Bedrock cost and a median of 72 to 77 seconds per document."
+                    order: 2.3
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: "Run the correction pass on sharded sections. Default: off."
+                        default: false
+                        order: 1
+                      model:
+                        type: string
+                        description: "Bedrock model for the correction agent. Select blank to use the extraction model."
+                        order: 2
+                        dependsOn: { field: "enabled", value: true }
+                        enum:
+                          - ""
+                          - "us.amazon.nova-lite-v1:0"
+                          - "us.amazon.nova-pro-v1:0"
+                          - "us.amazon.nova-2-lite-v1:0"
+                          - "us.amazon.nova-2-lite-v1:0:priority"
+                          - "us.amazon.nova-2-lite-v1:0:flex"
+                          - "global.amazon.nova-2-lite-v1:0"
+                          - "global.amazon.nova-2-lite-v1:0:priority"
+                          - "global.amazon.nova-2-lite-v1:0:flex"
+                          - "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+                          - "us.anthropic.claude-haiku-5-5"
+                          - "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                          - "us.anthropic.claude-sonnet-4-6"
+                          - "us.anthropic.claude-sonnet-4-6:1m"
+                          - "us.anthropic.claude-sonnet-5"
+                          - "us.anthropic.claude-sonnet-5:1m"
+                          - "us.anthropic.claude-sonnet-5-5"
+                          - "us.anthropic.claude-sonnet-5-6"
+                          - "us.anthropic.claude-opus-4-5-20251101-v1:0"
+                          - "us.anthropic.claude-opus-4-6-v1"
+                          - "us.anthropic.claude-opus-4-6-v1:1m"
+                          - "us.anthropic.claude-opus-4-7"
+                          - "us.anthropic.claude-opus-4-7:1m"
+                          - "us.anthropic.claude-opus-4-8"
+                          - "us.anthropic.claude-opus-4-8:1m"
+                          - "us.anthropic.claude-opus-5"
+                          - "us.anthropic.claude-opus-5:1m"
+                          - "us.anthropic.claude-opus-5-5"
+                          - "us.anthropic.claude-opus-5-5:1m"
+                          - "us.anthropic.claude-opus-5-6"
+                          - "openai.gpt-5.4"
+                          - "openai.gpt-5.5"
+                          - "openai.gpt-5.6-sol"
+                          - "openai.gpt-5.6-terra"
+                          - "openai.gpt-5.6-luna"
+                          - "eu.amazon.nova-lite-v1:0"
+                          - "ca.amazon.nova-lite-v1:0"
+                          - "eu.amazon.nova-pro-v1:0"
+                          - "eu.amazon.nova-2-lite-v1:0"
+                          - "eu.amazon.nova-2-lite-v1:0:priority"
+                          - "eu.amazon.nova-2-lite-v1:0:flex"
+                          - "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+                          - "eu.anthropic.claude-haiku-5-5"
+                          - "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                          - "eu.anthropic.claude-sonnet-4-6"
+                          - "eu.anthropic.claude-sonnet-4-6:1m"
+                          - "eu.anthropic.claude-sonnet-5"
+                          - "eu.anthropic.claude-sonnet-5:1m"
+                          - "eu.anthropic.claude-sonnet-5-5"
+                          - "eu.anthropic.claude-opus-4-5-20251101-v1:0"
+                          - "eu.anthropic.claude-opus-4-6-v1"
+                          - "eu.anthropic.claude-opus-4-6-v1:1m"
+                          - "eu.anthropic.claude-opus-4-7"
+                          - "eu.anthropic.claude-opus-4-7:1m"
+                          - "eu.anthropic.claude-opus-4-8"
+                          - "eu.anthropic.claude-opus-4-8:1m"
+                          - "eu.anthropic.claude-opus-5"
+                          - "eu.anthropic.claude-opus-5:1m"
+                          - "eu.anthropic.claude-opus-5-5"
+                          - "eu.anthropic.claude-opus-5-5:1m"
+                          - "qwen.qwen3-vl-235b-a22b"
+                          - "us.meta.llama4-maverick-17b-instruct-v1:0"
+                          - "us.meta.llama4-scout-17b-instruct-v1:0"
+                          - "us.xai.grok-4.6"
+                          - "us.openai.gpt-6-astra"
+                          - "google.gemma-3-27b-it"
+                          - "nvidia.nemotron-nano-12b-v2"
+                          - "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+                          - "global.anthropic.claude-haiku-5-5"
+                          - "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                          - "global.anthropic.claude-sonnet-4-6"
+                          - "global.anthropic.claude-sonnet-4-6:1m"
+                          - "global.anthropic.claude-sonnet-5"
+                          - "global.anthropic.claude-sonnet-5:1m"
+                          - "global.anthropic.claude-sonnet-5-5"
+                          - "global.anthropic.claude-sonnet-5-6"
+                          - "global.anthropic.claude-opus-4-5-20251101-v1:0"
+                          - "global.anthropic.claude-opus-4-6-v1"
+                          - "global.anthropic.claude-opus-4-6-v1:1m"
+                          - "global.anthropic.claude-opus-4-7"
+                          - "global.anthropic.claude-opus-4-7:1m"
+                          - "global.anthropic.claude-opus-4-8"
+                          - "global.anthropic.claude-opus-4-8:1m"
+                          - "global.anthropic.claude-opus-5"
+                          - "global.anthropic.claude-opus-5:1m"
+                          - "global.anthropic.claude-opus-5-5"
+                          - "global.anthropic.claude-opus-5-5:1m"
+                          - "global.anthropic.claude-opus-5-6"
+                          - "global.xai.grok-4.6"
+                          - "global.openai.gpt-6-astra"
                   restate_schema_in_system_prompt:
                     type: boolean
                     description: "Repeat the document schema in the agent's system prompt. It is already sent as the extraction tool's input schema - the identical JSON - so this is a duplicate worth roughly 2,600 of the ~6,700 schema tokens in every request (38%). Turning it OFF reclaims that; the agent can still fetch the schema on demand. Kept ON by default because restating a schema often improves how closely the model follows it, so the duplication may be doing real work - measure completeness on your own documents before turning it off. Both copies sit inside the prompt cache, so the dollar saving is much smaller than the token count suggests. Since the shard budget subtracts the estimated prompt overhead, turning this OFF frees one schema copy of per-shard budget; whether that changes how a long document splits depends on it sitting near a boundary, and the page ceiling usually binds first"

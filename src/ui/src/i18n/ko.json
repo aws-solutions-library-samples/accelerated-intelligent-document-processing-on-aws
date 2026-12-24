@@ -6231,6 +6231,10 @@
     "message": "점수 없는 필드",
     "sourceHash": "93922ae2dbdba52d"
   },
+  "documents.processingIssue.code.assessmentGeometryDeadlineReached": {
+    "message": "경계 상자 시간 제한 도달",
+    "sourceHash": "c610444c389bbe1f"
+  },
   "documents.processingIssue.code.assessmentGeometryIncomplete": {
     "message": "경계 상자 불완전",
     "sourceHash": "6b6cd17b32f0e3c7"

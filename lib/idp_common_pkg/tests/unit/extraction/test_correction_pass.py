@@ -1,0 +1,412 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""#2876: the opt-in correction pass after a sharded Advanced extraction.
+
+One more agent receives the merged result, its empty fields and the merge's
+conflicts, and returns corrections only. A correction that would remove a value,
+rewrite a row or point nowhere is rejected; a corrected result the schema rejects is
+discarded whole; the pass is bounded by the invocation's deadline; and the values it
+changed are re-scored for confidence.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pydantic import BaseModel
+
+from idp_common import lambda_deadline
+from idp_common.config.models import AgenticConfig, IDPConfig
+from idp_common.extraction import correction_pass as cp
+from idp_common.extraction.correction_pass import (
+    Correction,
+    CorrectionPassResult,
+    apply_corrections,
+    empty_paths,
+    resolve_path,
+)
+from idp_common.extraction.service import ExtractionService, SectionInfo
+from idp_common.models import Document
+
+pytestmark = pytest.mark.unit
+
+
+class Row(BaseModel):
+    ref: str | None = None
+    amount: float | None = None
+
+
+class Report(BaseModel):
+    total: float | None = None
+    well: str | None = None
+    rows: list[Row] = []
+
+
+MERGED: dict[str, Any] = {
+    "total": None,
+    "well": "A-1",
+    "rows": [{"ref": "r1", "amount": 10.0}, {"ref": "r2", "amount": None}],
+}
+
+
+def _c(path: str, value: Any) -> Correction:
+    return Correction(path=path, value=value, reason="page 3")
+
+
+class TestApplyingCorrections:
+    def test_off_by_default(self):
+        assert AgenticConfig().correction_pass.enabled is False
+        assert IDPConfig().extraction.agentic.correction_pass.model is None
+
+    def test_empty_paths_lists_nulls_empty_strings_and_empty_lists(self):
+        assert empty_paths({"a": None, "b": "", "c": [], "d": [{"e": None}]}) == [
+            "a",
+            "b",
+            "c",
+            "d[0].e",
+        ]
+
+    def test_paths_resolve_by_index_and_by_row_key(self):
+        assert resolve_path(MERGED, "rows[1].amount") == ["rows", 1, "amount"]
+        assert resolve_path(MERGED, "rows[ref=r2].amount") == ["rows", 1, "amount"]
+        for bad in ("rows[5].amount", "nope", "rows[ref=zz].amount", "rows.x", ""):
+            with pytest.raises(KeyError):
+                resolve_path(MERGED, bad)
+
+    def test_fills_empty_values_and_changes_wrong_ones(self):
+        corrected, outcome = apply_corrections(
+            MERGED,
+            [_c("total", 30.0), _c("rows[ref=r2].amount", 20.0), _c("well", "A-2")],
+            Report,
+        )
+        assert outcome.status == "applied"
+        assert corrected["total"] == 30.0
+        assert corrected["rows"][1]["amount"] == 20.0
+        assert corrected["well"] == "A-2"
+        assert outcome.locations == [["total"], ["rows", 1, "amount"], ["well"]]
+        assert MERGED["total"] is None  # the input is not changed
+
+    def test_never_removes_a_value_rewrites_a_row_or_guesses_a_path(self):
+        corrected, outcome = apply_corrections(
+            MERGED,
+            [
+                _c("well", None),
+                _c("rows[0]", {"ref": "x", "amount": 1.0}),
+                _c("rows", []),
+                _c("rows[9].amount", 1.0),
+            ],
+            Report,
+        )
+        assert outcome.status == "no_corrections"
+        assert corrected is MERGED
+        assert [r["error"] for r in outcome.rejected] == [
+            "would remove a value",
+            "would replace a non-empty object or list",
+            "would replace a non-empty object or list",
+            "path not in the result",
+        ]
+
+    def test_a_result_the_schema_rejects_is_discarded_whole(self):
+        corrected, outcome = apply_corrections(
+            MERGED, [_c("total", 30.0), _c("rows[1].amount", "not a number")], Report
+        )
+        assert outcome.status == "discarded"
+        assert corrected is MERGED
+        assert outcome.applied == [] and outcome.locations == []
+        assert "validate" in outcome.reason
+
+
+def _service(enabled: bool = True) -> ExtractionService:
+    svc = ExtractionService(
+        region="us-west-2",
+        config=IDPConfig(
+            **{
+                "extraction": {
+                    "mode": "advanced",
+                    "model": "us.anthropic.claude-sonnet-5-5",
+                    "agentic": {
+                        "enabled": True,
+                        "correction_pass": {"enabled": enabled},
+                    },
+                }
+            }
+        ),
+    )
+    svc._reset_context()
+    svc._class_schema = {"$id": "Report", "type": "object"}
+    svc._document_text = "--- PAGE 1 ---\nTotal 30"
+    return svc
+
+
+def _reply(corrections: list[Correction], metering: dict | None = None):
+    return (
+        CorrectionPassResult(corrections=corrections),
+        {
+            "metering": metering
+            or {"ExtractionCorrection/bedrock/m": {"inputTokens": 5}}
+        },
+    )
+
+
+class TestRunningThePass:
+    def test_applies_the_agents_corrections_and_meters_the_call(self):
+        svc = _service()
+        metering: dict[str, Any] = {}
+        with patch(
+            "idp_common.extraction.agentic_idp.structured_output",
+            return_value=_reply([_c("total", 30.0)]),
+        ) as call:
+            fields, model = svc._run_correction_pass(
+                extracted_fields=dict(MERGED),
+                data_model=Report,
+                conflicts=[{"field": "well", "kept": "A-1", "discarded": "A-2"}],
+                metering=metering,
+                model_id="us.anthropic.claude-sonnet-5-5",
+            )
+        assert fields["total"] == 30.0 and isinstance(model, Report)
+        assert metering["ExtractionCorrection/bedrock/m"]["inputTokens"] == 5
+        sent = call.call_args.kwargs
+        assert sent["data_format"] is CorrectionPassResult
+        assert sent["config"].extraction.agentic.max_images_per_agent == 6
+        text = "".join(b["text"] for b in sent["prompt"]["content"])
+        assert "<empty-fields>\ntotal\nrows[1].amount\n</empty-fields>" in text
+        assert '"discarded": "A-2"' in text
+        assert svc._correction_outcome.to_metadata()["corrections_applied"] == 1
+
+    def test_does_not_start_with_too_little_time_left(self):
+        svc = _service()
+        svc._assessment_deadline_epoch = time.time() + cp.RESERVE_SECONDS + 30
+        with patch("idp_common.extraction.agentic_idp.structured_output") as call:
+            fields, model = svc._run_correction_pass(
+                extracted_fields=MERGED,
+                data_model=Report,
+                conflicts=None,
+                metering={},
+                model_id="us.anthropic.claude-sonnet-5-5",
+            )
+        call.assert_not_called()
+        assert fields is MERGED and model is None
+        assert svc._correction_outcome.status == "skipped"
+
+    def test_the_agent_runs_to_an_earlier_deadline_and_the_real_one_is_restored(
+        self,
+    ):
+        svc = _service()
+        deadline = time.time() + 800
+        svc._assessment_deadline_epoch = deadline
+        seen = {}
+
+        def agent(**kwargs):
+            seen["deadline"] = lambda_deadline.get_lambda_deadline_epoch()
+            return _reply([])
+
+        lambda_deadline.set_lambda_deadline_epoch(deadline)
+        try:
+            with patch(
+                "idp_common.extraction.agentic_idp.structured_output", side_effect=agent
+            ):
+                svc._run_correction_pass(
+                    extracted_fields=MERGED,
+                    data_model=Report,
+                    conflicts=None,
+                    metering={},
+                    model_id="us.anthropic.claude-sonnet-5-5",
+                )
+            assert seen["deadline"] == pytest.approx(deadline - cp.RESERVE_SECONDS)
+            assert lambda_deadline.get_lambda_deadline_epoch() == deadline
+        finally:
+            lambda_deadline.set_lambda_deadline_epoch(None)
+
+    def test_a_prompt_the_model_cannot_hold_is_not_sent(self):
+        svc = _service()
+        svc._document_text = "word " * 1_000_000  # ~1.25M tokens
+        with patch("idp_common.extraction.agentic_idp.structured_output") as call:
+            svc._run_correction_pass(
+                extracted_fields=MERGED,
+                data_model=Report,
+                conflicts=None,
+                metering={},
+                model_id="us.anthropic.claude-sonnet-5",
+            )
+        call.assert_not_called()
+        assert "does not fit" in svc._correction_outcome.reason
+
+    def test_a_failed_or_time_limited_agent_changes_nothing(self):
+        svc = _service()
+        with patch(
+            "idp_common.extraction.agentic_idp.structured_output",
+            side_effect=RuntimeError("throttled"),
+        ):
+            fields, model = svc._run_correction_pass(
+                extracted_fields=MERGED,
+                data_model=Report,
+                conflicts=None,
+                metering={},
+                model_id="m",
+            )
+        assert fields is MERGED and model is None
+        assert svc._correction_outcome.status == "failed"
+        with patch(
+            "idp_common.extraction.agentic_idp.structured_output",
+            return_value=_reply([_c("total", 1.0)], {"_time_limit_reached": True}),
+        ):
+            fields, model = svc._run_correction_pass(
+                extracted_fields=MERGED,
+                data_model=Report,
+                conflicts=None,
+                metering={},
+                model_id="m",
+            )
+        assert fields is MERGED and model is None
+        assert svc._correction_outcome.status == "discarded"
+
+
+class TestRescoringWhatChanged:
+    def test_the_changed_values_lose_the_old_scores(self):
+        svc = _service()
+        _, svc._correction_outcome = apply_corrections(
+            MERGED, [_c("total", 30.0), _c("rows[1].amount", 20.0)], Report
+        )
+        leaf = {"confidence": 0.9, "confidence_reason": "r"}
+        assessment = {
+            "total": dict(leaf),
+            "well": dict(leaf),
+            "rows": [
+                {"ref": dict(leaf), "amount": dict(leaf)},
+                {"ref": dict(leaf), "amount": dict(leaf)},
+            ],
+        }
+        assert svc._invalidate_corrected_confidence(assessment) is True
+        assert assessment["total"]["confidence"] is None
+        assert assessment["rows"][1]["amount"]["confidence"] is None
+        assert assessment["well"]["confidence"] == 0.9
+        assert assessment["rows"][0]["amount"]["confidence"] == 0.9
+
+    def test_the_retry_runs_in_separate_mode_when_values_changed(self):
+        svc = _service()
+        _, svc._correction_outcome = apply_corrections(
+            MERGED, [_c("total", 30.0)], Report
+        )
+        svc._integrated_assessment_enabled = lambda: False  # type: ignore[method-assign]
+        section_info = SectionInfo(
+            class_label="Report",
+            sorted_page_ids=["1"],
+            page_indices=[0],
+            output_bucket="out",
+            output_key="k",
+            output_uri="s3://out/k",
+            start_page=1,
+            end_page=1,
+        )
+        leaf = {"confidence": 0.9, "confidence_reason": "r"}
+        with patch.object(
+            svc,
+            "_retry_missing_integrated_rows",
+            side_effect=lambda **kw: (kw["merged_assessment"], [], None),
+        ) as retry:
+            svc._attach_explainability(
+                output_metadata={},
+                merged_assessment={"total": dict(leaf), "well": dict(leaf)},
+                merged_assessment_alerts=[],
+                extracted_fields={"total": 30.0, "well": "A-1"},
+                document=Document(id="d", input_key="d.pdf"),
+                section=type("S", (), {"confidence_threshold_alerts": []})(),
+                section_info=section_info,
+            )
+        retry.assert_called_once()
+        assert (
+            retry.call_args.kwargs["merged_assessment"]["total"]["confidence"] is None
+        )
+
+
+def _payload(start: int, end: int) -> dict:
+    return {
+        "content": [{"text": f"pages {start}-{end}"}],
+        "page_start": start,
+        "page_end": end,
+        "total_pages": 8,
+    }
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_step_functions_merge_runs_it_only_when_enabled(enabled):
+    from idp_common.extraction.runtime import NoopShardPersistence
+
+    svc = _service(enabled=enabled)
+    shards = {
+        (0, 4): {
+            "extracted_fields": {"total": None, "well": "A-1", "rows": []},
+            "page_start": 0,
+            "page_end": 4,
+        },
+        (4, 8): {
+            "extracted_fields": {"total": None, "well": None, "rows": []},
+            "page_start": 4,
+            "page_end": 8,
+        },
+    }
+
+    class _Store(NoopShardPersistence):
+        def load(self, section_id, page_start, page_end):
+            return shards.get((page_start, page_end))
+
+    captured = {}
+
+    def _capture(document, section, result, *args, **kwargs):
+        captured["fields"] = result.extracted_fields
+
+    section_info = SectionInfo(
+        class_label="Report",
+        sorted_page_ids=["1"],
+        page_indices=[0],
+        output_bucket="out",
+        output_key="k",
+        output_uri="s3://out/k",
+        start_page=1,
+        end_page=8,
+    )
+    with (
+        patch.object(svc, "_validate_and_find_section", return_value=object()),
+        patch.object(svc, "_prepare_section_info", return_value=section_info),
+        patch.object(svc, "_prepare_section_context", return_value=True),
+        patch.object(
+            svc,
+            "_build_agentic_shard_plan",
+            return_value=("m", Report, [_payload(0, 4), _payload(4, 8)], None),
+        ),
+        patch.object(svc, "_transport_model", return_value=Report),
+        patch.object(svc, "_persist_section_id", return_value="sec"),
+        patch.object(
+            svc,
+            "_validate_and_maybe_escalate",
+            side_effect=lambda **kw: (
+                kw["extracted_fields"],
+                kw["structured_data"],
+                None,
+                None,
+                True,
+            ),
+        ),
+        patch.object(svc, "_check_extraction_completeness"),
+        patch(
+            "idp_common.extraction.service.required_null_paths",
+            return_value=([], 0),
+        ),
+        patch.object(svc, "_save_results", side_effect=_capture),
+        patch(
+            "idp_common.extraction.agentic_idp.structured_output",
+            return_value=_reply([_c("total", 30.0)]),
+        ) as call,
+    ):
+        svc._class_schema = {"$id": "Report", "type": "object"}
+        svc.merge_section_shards(
+            Document(id="d", input_key="d.pdf", output_bucket="out"),
+            "1",
+            persistence=_Store(),
+        )
+    assert call.called is enabled
+    assert captured["fields"]["total"] == (30.0 if enabled else None)

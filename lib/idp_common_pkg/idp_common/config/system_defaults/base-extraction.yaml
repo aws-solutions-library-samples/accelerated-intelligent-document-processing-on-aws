@@ -36,7 +36,11 @@ extraction:
     max_concurrent_batches: 10            # >1 enables sharding (upper bound on parallelism & shard count)
     shard_token_budget: 0                 # 0 = auto-size from model context window (minus context_buffer)
     max_pages_per_shard: 5                # page ceiling/shard (timeout-critical; fixed, not model-derived)
-    single_agent_token_limit: 0           # >0: a section with at most this many OCR tokens goes to one agent (0 = off)
+    single_agent_token_limit: 12000       # a section with at most this many OCR tokens goes to one agent (0 = off; see #2873)
+    single_agent_page_limit: 30           # ...and at most this many pages (0 = no page ceiling)
+    correction_pass:
+      enabled: false                      # opt-in (#2876): one more agent corrects a sharded section's merged result
+      model: ""                           # empty = the extraction model
     table_parsing:
       enabled: true                         # Enable deterministic table parser tool
       max_empty_line_gap: 3                 # Tolerate page breaks and OCR noise
