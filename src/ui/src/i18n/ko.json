@@ -9099,6 +9099,46 @@
     "message": "문서 편집",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.catalog.availableIn": {
+    "message": "{regions}에서 사용할 수 있습니다. 설치하려면 이 리전 중 하나에 액셀러레이터를 배포하세요.",
+    "sourceHash": "1a664ed4ab93480b"
+  },
+  "featurePage.catalog.availableToInstall": {
+    "message": "설치 가능",
+    "sourceHash": "887cf5fe4b28e3a4"
+  },
+  "featurePage.catalog.description": {
+    "message": "IDP Accelerator를 확장하는 설치형 추가 기능입니다. 설치하거나 업데이트하려면 확장 기능을 여세요.",
+    "sourceHash": "288174e9c13cf79e"
+  },
+  "featurePage.catalog.empty": {
+    "message": "이 배포에서 사용할 수 있는 확장 기능이 없습니다.",
+    "sourceHash": "14aa054f0d18dd37"
+  },
+  "featurePage.catalog.installed": {
+    "message": "설치됨",
+    "sourceHash": "f8b32f4e92bd84ce"
+  },
+  "featurePage.catalog.notInRegion": {
+    "message": "이 리전에서 사용할 수 없음",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.catalog.notPublished": {
+    "message": "이 확장 기능은 이 리전에 설치용으로 게시되지 않았습니다.",
+    "sourceHash": "91fef375dd588e52"
+  },
+  "featurePage.catalog.subscriptionRequired": {
+    "message": "구독 필요",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.catalog.title": {
+    "message": "확장 기능 카탈로그",
+    "sourceHash": "8177bc79567033f0"
+  },
+  "featurePage.catalog.updateAvailable": {
+    "message": "업데이트 사용 가능",
+    "sourceHash": "ff8b555d818f0b25"
+  },
   "featurePage.cloudformation.cliDescription": {
     "message": "idp-feature-cli로 같은 작업을 수행하며, 이 호스트가 알고 있는 모든 값이 채워져 있습니다. 이 계정에서 IAM 역할을 포함하여 확장 기능을 만들 수 있는 AWS 자격 증명으로 실행하세요. 확장 기능 템플릿에 기본값이 없는 파라미터가 있으면 --parameters Name=value로 추가하세요. 그렇지 않으면 CloudFormation이 스택 생성을 거부합니다.",
     "sourceHash": "0cc3bdca088119cb"
@@ -9143,6 +9183,158 @@
     "message": "{action, select, install {{name} 설치} other {{name} 업데이트}}",
     "sourceHash": "b232289b7bd28bc9"
   },
+  "featurePage.entitlement.mismatch": {
+    "message": "이 확장 기능은 {declared} 기준으로 구독을 확인하지만, 이 스택의 카탈로그에는 {inCatalog}(으)로 등록되어 있습니다. 호스트는 확장 기능을 따릅니다. 일치하도록 카탈로그 항목(licenseMode)을 업데이트하세요.",
+    "sourceHash": "fe84015239149fdb"
+  },
+  "featurePage.entitlement.mismatchLiveVsSimulated": {
+    "message": "이 확장 기능에는 실제 AWS Marketplace 구독이 필요하지만, 이 스택의 카탈로그에는 시뮬레이터 개발용으로 등록되어 있습니다. 호스트는 확장 기능에 맞춰 실제 AWS Marketplace를 확인합니다. 일치하도록 카탈로그 항목(licenseMode)을 업데이트하세요.",
+    "sourceHash": "2e33d3b829705b59"
+  },
+  "featurePage.entitlement.reasonAdvisory": {
+    "message": "AWS Marketplace 구독 확인을 완료할 수 없어, 보유하고 있을 수 있는 구독을 차단하는 대신 액세스를 허용했습니다. 호스트에 aws-marketplace:SearchAgreements 권한이 없거나, Agreement API를 제공하지 않는 리전에서 호출하고 있습니다(MarketplaceAgreementRegion은 us-east-1이어야 함). 리졸버의 CloudWatch 로그에서 어느 쪽인지 확인할 수 있습니다.",
+    "sourceHash": "5d20801fb7a6f05d"
+  },
+  "featurePage.entitlement.reasonAuto": {
+    "message": "이 배포에서는 구독 확인이 꺼져 있으므로(FeaturePlatformSubscriptionMode=auto) 모든 확장 기능이 구독된 것으로 처리됩니다.",
+    "sourceHash": "d6084361ce1c211f"
+  },
+  "featurePage.entitlement.reasonOther": {
+    "message": "이 확장 기능의 구독 상태를 확인하지 않았습니다.",
+    "sourceHash": "3fbfdbf062bbda31"
+  },
+  "featurePage.entitlement.reasonSimulated": {
+    "message": "이 배포는 실제 AWS Marketplace가 아니라 마켓플레이스 시뮬레이터 또는 사용자 지정 사용 권한 엔드포인트(FeaturePlatformSimulatorEndpoint)를 가리키므로, 여기에 표시된 구독은 시뮬레이션된 것입니다. 개발 환경에서는 정상이지만 프로덕션 환경에서는 정상이 아닙니다.",
+    "sourceHash": "db977b48097e9ae1"
+  },
+  "featurePage.entitlement.sourceAdvisory": {
+    "message": "확인되지 않음",
+    "sourceHash": "c78a686d7cf52249"
+  },
+  "featurePage.entitlement.sourceAuto": {
+    "message": "확인 꺼짐",
+    "sourceHash": "b2c699852056d1c0"
+  },
+  "featurePage.entitlement.sourceMarketplaceLive": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.entitlement.sourceNone": {
+    "message": "확인 안 함",
+    "sourceHash": "62849b956e0e29ae"
+  },
+  "featurePage.entitlement.sourceOss": {
+    "message": "오픈 소스",
+    "sourceHash": "1ae64990e804a162"
+  },
+  "featurePage.entitlement.sourceSimulated": {
+    "message": "Marketplace 시뮬레이터",
+    "sourceHash": "f2f27fcb127caed1"
+  },
+  "featurePage.entitlement.sourceUnknown": {
+    "message": "알 수 없음",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.entitlement.unknownAuthority": {
+    "message": "알 수 없는 기관",
+    "sourceHash": "8ea24e1dd7337718"
+  },
+  "featurePage.entitlement.unknownMode": {
+    "message": "알 수 없음",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
+  "featurePage.help.awsMarketplace": {
+    "message": "AWS Marketplace",
+    "sourceHash": "57b746b17393d257"
+  },
+  "featurePage.help.docsDeveloperGuide": {
+    "message": "개발자 가이드 — 확장 기능 빌드",
+    "sourceHash": "d492d9d018066fa6"
+  },
+  "featurePage.help.docsFeaturePlatform": {
+    "message": "Feature Platform",
+    "sourceHash": "9460740ace605fda"
+  },
+  "featurePage.help.installedVersion": {
+    "message": "설치된 버전 v{version}",
+    "sourceHash": "7b91d5fb19189fd3"
+  },
+  "featurePage.help.intro": {
+    "message": "확장 기능은 IDP Accelerator를 확장하는 설치형 추가 기능입니다. 각 확장 기능은 이 계정에서 자체 CloudFormation 스택으로 실행되며, 설치되면 여기에 표시됩니다.",
+    "sourceHash": "fcd3b8433a0b3178"
+  },
+  "featurePage.help.kindMarketplace": {
+    "message": "<b>AWS Marketplace</b> — AWS Marketplace 구독으로 제공되는 유료 확장 기능입니다. 목록 페이지에서 구독한 다음 이 스택에 확장 기능을 설치하세요.",
+    "sourceHash": "ddd82720f77b5538"
+  },
+  "featurePage.help.kindOss": {
+    "message": "<b>오픈 소스</b> — 액셀러레이터에 포함되어 바로 설치할 수 있으며, 생성하는 AWS 리소스 외에 추가 비용이 없습니다.",
+    "sourceHash": "619863257bdd4fb0"
+  },
+  "featurePage.help.learnMore": {
+    "message": "자세히 알아보기",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.help.lifecycle": {
+    "message": "수명 주기",
+    "sourceHash": "46459b1fa9194f6a"
+  },
+  "featurePage.help.navigationNote": {
+    "message": "대부분의 확장 기능은 탐색 창에 표시됩니다. 설치 전에는 탐색 항목이 없는 참조 샘플을 포함한 전체 카탈로그를 보려면 <b>카탈로그 찾아보기</b>를 여세요. 관리자는 확장 기능 페이지에서 구독, 설치, 업데이트를 하거나 문서를 열 수 있습니다. Marketplace 확장 기능은 리전별로 게시되며, 이 스택의 리전에서 사용할 수 없는 확장 기능은 설치를 제공하는 대신 페이지에 그렇게 표시합니다.",
+    "sourceHash": "8724b9381f286a4d"
+  },
+  "featurePage.help.notInRegion": {
+    "message": "이 리전에서 사용할 수 없음",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.help.notInstalled": {
+    "message": "설치되지 않음",
+    "sourceHash": "d177cdc09a4ea3f3"
+  },
+  "featurePage.help.openSource": {
+    "message": "오픈 소스",
+    "sourceHash": "67a0d2e0dab41fca"
+  },
+  "featurePage.help.ready": {
+    "message": "준비됨",
+    "sourceHash": "5fa7aac5375c5815"
+  },
+  "featurePage.help.requiresSubscription": {
+    "message": "AWS Marketplace 구독이 필요합니다.",
+    "sourceHash": "5ee699c1f3e41693"
+  },
+  "featurePage.help.selectedExtension": {
+    "message": "선택한 확장 기능",
+    "sourceHash": "810f2ed9cbf53a27"
+  },
+  "featurePage.help.stepInstall": {
+    "message": "<b>설치</b> — 이 계정에서 확장 기능의 CloudFormation 스택을 시작합니다. 배포되면 확장 기능이 이 UI에 스스로 등록됩니다.",
+    "sourceHash": "8bb4da968a675587"
+  },
+  "featurePage.help.stepReady": {
+    "message": "<b>준비됨</b> — 설치되어 최신 상태이며, 확장 기능 자체 페이지를 사용할 수 있습니다.",
+    "sourceHash": "775f7e8f554d5c2f"
+  },
+  "featurePage.help.stepSubscribe": {
+    "message": "<b>구독</b> — Marketplace 확장 기능의 경우 설치하기 전에 AWS Marketplace 구독을 시작하세요. 목록 페이지에서 요금, 판매자 라이선스 조건 및 AWS Customer Agreement에 동의합니다.",
+    "sourceHash": "73fb9817807aa0a0"
+  },
+  "featurePage.help.stepUpdate": {
+    "message": "<b>업데이트</b> — 최신 버전을 사용할 수 있습니다. 업데이트하면 같은 CloudFormation 스택이 다시 시작되므로, 확장 기능이 두 번 설치되지 않고 그 자리에서 업그레이드됩니다.",
+    "sourceHash": "1dbb3ba3503cdbbe"
+  },
+  "featurePage.help.title": {
+    "message": "확장 기능",
+    "sourceHash": "fe3436af86b47d22"
+  },
+  "featurePage.help.twoKinds": {
+    "message": "두 가지 유형",
+    "sourceHash": "57eac63037ad1487"
+  },
+  "featurePage.help.updateAvailable": {
+    "message": "업데이트 사용 가능",
+    "sourceHash": "ff8b555d818f0b25"
+  },
   "featurePage.landing.update": {
     "message": "업데이트",
     "sourceHash": "c1c1009d3f37ec05"
@@ -9154,6 +9346,226 @@
   "featurePage.landing.updateWithTerraform": {
     "message": "Terraform으로 업데이트",
     "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.loader.loadError": {
+    "message": "기능을 로드하지 못함",
+    "sourceHash": "869fd7db29a218fd"
+  },
+  "featurePage.loader.loading": {
+    "message": "기능 로드 중…",
+    "sourceHash": "a23040cf90828426"
+  },
+  "featurePage.state.activeHeader": {
+    "message": "구독 활성({source})",
+    "sourceHash": "52f7f8d1a1410c7c"
+  },
+  "featurePage.state.activeHeaderExpires": {
+    "message": "구독 활성({source}) · {expires} 만료",
+    "sourceHash": "70ffff35e9c0cb58"
+  },
+  "featurePage.state.activeIcon": {
+    "message": "구독 활성",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.afterSubscribing": {
+    "message": "구독이 활성화되면 관리자가 이 IDP 스택에 확장 기능을 설치할 수 있습니다.",
+    "sourceHash": "08916d4621c4ed9a"
+  },
+  "featurePage.state.askAdminToUpdate": {
+    "message": "관리자에게 업데이트 설치를 요청하세요.",
+    "sourceHash": "2eb84598441be8d4"
+  },
+  "featurePage.state.awaitingBodyActive": {
+    "message": "<b>{name}</b>에 대한 AWS Marketplace 구독은 활성 상태이지만, 기능 스택이 아직 이 IDP 스택에 설치되지 않았습니다. IDP 관리자에게 설치를 요청하세요.",
+    "sourceHash": "f2e4cc8e69f3bbeb"
+  },
+  "featurePage.state.awaitingBodyOss": {
+    "message": "<b>{name}</b>을(를) 사용할 수 있지만 아직 이 IDP 스택에 설치되지 않았습니다. IDP 관리자에게 설치를 요청하세요.",
+    "sourceHash": "9fff469260b7363f"
+  },
+  "featurePage.state.awaitingBodyUnverified": {
+    "message": "<b>{name}</b>이(가) 아직 이 IDP 스택에 설치되지 않았으며, 호스트가 이에 대한 AWS Marketplace 구독을 확인할 수 없었습니다. IDP 관리자에게 설치를 요청하세요.",
+    "sourceHash": "d1f72a5c53290e7c"
+  },
+  "featurePage.state.awaitingHeader": {
+    "message": "설치 대기 중",
+    "sourceHash": "a1c381eaca153490"
+  },
+  "featurePage.state.cancelError": {
+    "message": "구독을 취소하지 못함",
+    "sourceHash": "2b41749fceaabee9"
+  },
+  "featurePage.state.cancelSubscription": {
+    "message": "구독 취소",
+    "sourceHash": "882e0c8305ed02a4"
+  },
+  "featurePage.state.checkingSubscription": {
+    "message": "구독 확인 중…",
+    "sourceHash": "dae829dc2e42f25c"
+  },
+  "featurePage.state.expiredBody": {
+    "message": "<b>{name}</b>에 대한 AWS Marketplace 구독이 만료되었습니다. 기능이 읽기 전용 모드로 표시됩니다. 전체 액세스를 복원하려면 AWS Marketplace에서 갱신하세요.",
+    "sourceHash": "92607ef14f4891b0"
+  },
+  "featurePage.state.expiredHeader": {
+    "message": "구독 만료됨",
+    "sourceHash": "cb2e30cd114e6786"
+  },
+  "featurePage.state.infoIcon": {
+    "message": "정보",
+    "sourceHash": "170322a32f3c35b2"
+  },
+  "featurePage.state.installBodyActive": {
+    "message": "<b>{name}</b>에 대한 AWS Marketplace 구독이 활성 상태입니다. 사용을 시작하려면 이 계정에 기능 스택을 설치하세요.",
+    "sourceHash": "6c8fa46cad98488e"
+  },
+  "featurePage.state.installBodyOss": {
+    "message": "<b>{name}</b>을(를) 설치할 수 있습니다. 사용을 시작하려면 이 계정에 기능 스택을 설치하세요.",
+    "sourceHash": "b8d0d2b07924737c"
+  },
+  "featurePage.state.installBodyUnverified": {
+    "message": "호스트가 <b>{name}</b>에 대한 AWS Marketplace 구독을 확인할 수 없었지만 설치는 허용합니다. 확장 기능은 실행 중에 자체적으로 구독을 확인하므로, 구독하기 전까지는 작동하지 않을 수 있습니다.",
+    "sourceHash": "e4bd8e64e051e533"
+  },
+  "featurePage.state.installDescriptionActive": {
+    "message": "구독이 활성 상태입니다. 기능을 사용하려면 기능 스택을 설치하세요.",
+    "sourceHash": "444e63e3409b2265"
+  },
+  "featurePage.state.installDescriptionOss": {
+    "message": "이 확장 기능을 설치하여 IDP 스택에 추가하세요.",
+    "sourceHash": "94059474fa3b6104"
+  },
+  "featurePage.state.installDescriptionUnverified": {
+    "message": "구독을 확인할 수 없습니다. 그래도 기능 스택을 설치할 수 있습니다.",
+    "sourceHash": "2cb4a8f11bfca276"
+  },
+  "featurePage.state.installableIn": {
+    "message": "<b>{regions}</b>에 설치할 수 있습니다. 사용하려면 이 리전 중 하나에 IDP Accelerator를 배포하세요.",
+    "sourceHash": "3238ff91f239281a"
+  },
+  "featurePage.state.launchError": {
+    "message": "시작 URL을 만들지 못함",
+    "sourceHash": "18e391bf502bed25"
+  },
+  "featurePage.state.learnMore": {
+    "message": "자세히 알아보기",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "featurePage.state.listingHint": {
+    "message": "요금, 판매자 EULA 및 AWS Customer Agreement에 동의하려면 <b>AWS Marketplace에서 보기</b>를 클릭하세요. 실제 AWS Marketplace 구독은 그곳에서만 만들 수 있습니다.",
+    "sourceHash": "af2f130aec2960e8"
+  },
+  "featurePage.state.manageSubscription": {
+    "message": "구독 관리",
+    "sourceHash": "9041c6aa2c3d4670"
+  },
+  "featurePage.state.noListingUrl": {
+    "message": "이 스택에는 <b>{name}</b>에 대해 등록된 AWS Marketplace 목록 URL이 없어 여기에서 제공할 링크가 없습니다. <b>config_library/extensions-marketplace.yaml</b>의 해당 항목에 <b>marketplaceListingUrl</b>을 추가하고 다시 게시하세요.",
+    "sourceHash": "daa09d629b67ee38"
+  },
+  "featurePage.state.noRegions": {
+    "message": "현재 이 확장 기능이 게시된 리전이 없습니다.",
+    "sourceHash": "341b5e8d4183b417"
+  },
+  "featurePage.state.noSubscriptionYet": {
+    "message": "아직 <b>{name}</b>에 대한 활성 구독이 없습니다.",
+    "sourceHash": "6902f87ec0d1152c"
+  },
+  "featurePage.state.notInRegionHeader": {
+    "message": "이 리전에서 사용할 수 없음",
+    "sourceHash": "cd72492fa6a85158"
+  },
+  "featurePage.state.notInRegionNamed": {
+    "message": "<b>{name}</b>은(는) {region}에서 사용할 수 없습니다.",
+    "sourceHash": "1ac8ae3f03b2763d"
+  },
+  "featurePage.state.notInRegionUnnamed": {
+    "message": "<b>{name}</b>은(는) 이 리전에서 사용할 수 없습니다.",
+    "sourceHash": "90ccba9b22b1906c"
+  },
+  "featurePage.state.notInstalledDescription": {
+    "message": "이 기능은 아직 설치되지 않았습니다.",
+    "sourceHash": "fae1c92054a2b937"
+  },
+  "featurePage.state.opensInNewTab": {
+    "message": "새 탭에서 열림",
+    "sourceHash": "369d2f944cfd922a"
+  },
+  "featurePage.state.readyToInstall": {
+    "message": "설치 준비 완료",
+    "sourceHash": "bda18b9e55aad1b4"
+  },
+  "featurePage.state.renew": {
+    "message": "갱신",
+    "sourceHash": "90c1689b0b74f032"
+  },
+  "featurePage.state.subscribe": {
+    "message": "구독",
+    "sourceHash": "cc0e38da9c41790b"
+  },
+  "featurePage.state.subscribeError": {
+    "message": "구독하지 못함",
+    "sourceHash": "9308a6ca999cbf95"
+  },
+  "featurePage.state.subscribeHint": {
+    "message": "<b>구독</b>을 클릭하면 새 탭에서 AWS Marketplace 목록 페이지가 열리며, 그곳에서 요금, 판매자 EULA 및 AWS Customer Agreement에 동의합니다.",
+    "sourceHash": "b1f1b7a0d12a22f9"
+  },
+  "featurePage.state.subscriptionActive": {
+    "message": "구독 활성",
+    "sourceHash": "b2069b9d5338ad1f"
+  },
+  "featurePage.state.subscriptionNotVerified": {
+    "message": "구독 확인 안 됨",
+    "sourceHash": "2a66196fea3b9110"
+  },
+  "featurePage.state.subscriptionRequiredDescription": {
+    "message": "이 기능에는 활성 AWS Marketplace 구독이 필요합니다.",
+    "sourceHash": "7b4ef6b7a67b59d5"
+  },
+  "featurePage.state.subscriptionRequiredHeader": {
+    "message": "구독 필요",
+    "sourceHash": "d96d1b237e9b312d"
+  },
+  "featurePage.state.unverifiedBody": {
+    "message": "확인된 AWS Marketplace 구독 없이 <b>{name}</b>에 대한 액세스가 허용되고 있습니다.",
+    "sourceHash": "a775b2a66ce2bf97"
+  },
+  "featurePage.state.unverifiedHeader": {
+    "message": "확인된 구독 없이 액세스 허용됨 · 소스: {source}",
+    "sourceHash": "79ed2f349db8d5ac"
+  },
+  "featurePage.state.upToDate": {
+    "message": "v{version} — 최신 상태",
+    "sourceHash": "dd3fa90087edf230"
+  },
+  "featurePage.state.upToDateIcon": {
+    "message": "활성",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "featurePage.state.updateBody": {
+    "message": "<b>v{installed}</b>을(를) 실행 중입니다. <b>v{latest}</b> 버전을 사용할 수 있습니다.",
+    "sourceHash": "40c1a0a9d685cdce"
+  },
+  "featurePage.state.updateButton": {
+    "message": "업데이트",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.state.updateHeader": {
+    "message": "업데이트 사용 가능: v{version}",
+    "sourceHash": "72a02a8c458a40f4"
+  },
+  "featurePage.state.viewOnMarketplace": {
+    "message": "AWS Marketplace에서 보기",
+    "sourceHash": "57d7060c44608c51"
+  },
+  "featurePage.state.viewSubscriptionOnMarketplace": {
+    "message": "AWS Marketplace에서 구독 보기",
+    "sourceHash": "93ce1db0b468e144"
+  },
+  "featurePage.state.warningIcon": {
+    "message": "경고",
+    "sourceHash": "e981ddae45d8f4ca"
   },
   "featurePage.terraform.actionLabel": {
     "message": "작업",

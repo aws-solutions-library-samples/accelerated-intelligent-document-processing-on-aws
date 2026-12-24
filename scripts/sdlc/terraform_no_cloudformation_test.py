@@ -36,8 +36,10 @@ actually happened.
   ``aws_cloudformation_*`` or ``awscc_*`` resource.
 * **process**: ``samples/lending_package.pdf`` uploaded to the deployment's input
   bucket starts a document-processing state machine execution that SUCCEEDS. The
-  bucket and state machine are read from ``terraform show -json``: without the
-  label, ``idp-cli`` cannot address the deployment by ``--stack-name``.
+  bucket and state machine are read from ``terraform show -json``, so this phase
+  does not depend on how ``idp-cli`` resolves a deployment; without the label,
+  ``idp-cli`` reads them from the host's Parameter Store contract instead
+  (``idp_sdk._core.stack_info``, issue #2880).
 
 The host is deployed with ``EnableFeaturePlatform=true`` and
 ``EnableExtensionTerraformRunner=true`` (:func:`host_parameters`), and the bundled
@@ -144,8 +146,10 @@ WHAT IT DOES NOT COVER
 * That the runner's roles made no CloudFormation call while no run was in
   progress, beyond what the window reads: the window covers the whole run, but
   the delivery of their events is shown for the install only.
-* Anything ``idp-cli`` does by ``--stack-name``, which a deployment without the
-  label cannot have.
+* Anything ``idp-cli`` does by ``--stack-name``. Without the label it resolves the
+  deployment through the host's Parameter Store contract; that read is not driven
+  here, and ``scripts/tests/test_stack_info_contract.py`` and
+  ``lib/idp_sdk/tests/unit/test_stack_info_parameter_store.py`` stand in for it.
 
 SAFETY
 ------
