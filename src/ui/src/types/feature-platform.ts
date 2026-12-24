@@ -65,6 +65,12 @@ export interface CatalogFeature {
    * Null or absent from an older host, which installs with CloudFormation.
    */
   installTool?: FeatureDeploymentTool | null;
+  /**
+   * On a Terraform host: why this release cannot be installed there (it publishes
+   * no Terraform module, because it reads the host's CloudFormation exports). The
+   * page then offers no install. Null elsewhere, and from an older host.
+   */
+  terraformUnavailable?: string | null;
 }
 
 export interface InstalledFeature {
@@ -175,6 +181,13 @@ export interface FeatureLaunchUrl {
   deploymentTool?: FeatureDeploymentTool | null;
   /** True on a Terraform host whose extension Terraform runner is on. */
   terraformRunnerEnabled?: boolean | null;
+  /** On a Terraform host: why this release cannot be installed there, or null. */
+  terraformUnavailable?: string | null;
+  /**
+   * The `idp-feature-cli deploy` command that installs or updates the extension,
+   * with every value given. Null from an older host.
+   */
+  cliCommand?: string | null;
 }
 
 /** What an extension Terraform configuration or run does to the extension. */

@@ -846,8 +846,12 @@ def terraform_deploy_options(command):
             "--terraform-state",
             default=None,
             help="Where the extension's state is kept: local (default, "
-            "terraform.tfstate in --terraform-dir) or s3://<bucket>/<key>, a "
-            "bucket you own. Kept apart from the host's state either way.",
+            "terraform.tfstate in --terraform-dir), s3://<bucket>/<key>, a "
+            "bucket you own, or runner: where the host's extension Terraform "
+            "runner keeps it, so the web UI's Run in this account and this "
+            "command can each update or uninstall what the other installed (a "
+            "state already in --terraform-dir is moved there). Kept apart from "
+            "the host's state in every case.",
         ),
         click.option(
             "--terraform-lock-table",
@@ -1429,6 +1433,7 @@ def _deploy_terraform(
                 terraform_lock_table=terraform_lock_table,
                 terraform_use_lockfile=terraform_use_lockfile,
                 terraform_bin=terraform_bin,
+                host=host_stack_name,
             )
         except IDPError as exc:
             fail(str(exc))

@@ -214,6 +214,8 @@ class Run:
                 previous,
                 feature_id=self.feature_id,
                 feature_bucket=applied.get("featurebucket"),
+                # The emptied state and its lock file are deleted with this client.
+                s3_client=self.s3,
                 **common,
             )
             self.s3.delete_object(

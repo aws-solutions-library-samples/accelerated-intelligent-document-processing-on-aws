@@ -463,6 +463,8 @@ class UpgradePlan:
     pass_delete_logical_ids: List[str] = field(default_factory=list)
     refusals: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    #: the stack is a Terraform deployment's label, which these checks cannot read
+    terraform: bool = False
 
     @property
     def ok(self) -> bool:
@@ -570,6 +572,20 @@ def check(
         plan.refusals.append(f"the stack cannot be read: {error}")
         return plan
     plan.status = str(stack.get("StackStatus"))
+    from .terraform_stack import is_terraform_label
+
+    if is_terraform_label(stack):
+        plan.terraform = True
+        # A Terraform deployment's label stack holds no resource of the
+        # deployment, so none of the checks below would read anything of it.
+        plan.refusals.append(
+            f"{stack_name} is a Terraform deployment (this is its label stack), and "
+            "these checks read a CloudFormation stack and its change set, so they "
+            "would check nothing of it. Run `idp-cli upgrade check --stack-name "
+            f"{stack_name} --terraform-dir <the directory it is deployed from>`, "
+            "which plans the update with Terraform and applies nothing."
+        )
+        return plan
     plan.deployed_version = parse_version(stack.get("Description"))
     facts = facts or TemplateFacts()
     plan.target_version = facts.version

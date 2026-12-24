@@ -750,3 +750,73 @@ def test_a_cloudformation_host_says_so(monkeypatch, mock_stack, load_lambda):
     assert result["deploymentTool"] == "cloudformation"
     assert result["terraformRunnerEnabled"] is False
     assert "quickcreate" in result["launchUrl"]
+
+
+def test_a_cloudformation_host_gives_the_cli_command_with_every_value(
+    monkeypatch, mock_stack, load_lambda
+):
+    """#2889 Step 1: beside the console link, the idp-feature-cli command."""
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    monkeypatch.delenv("HOST_DEPLOYMENT_TOOL", raising=False)
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    command = result["cliCommand"]
+    assert command.startswith("idp-feature-cli deploy \\\n")
+    assert "--terraform" not in command
+    assert f"--template-url {result['templateUrl']}" in command
+    assert f"--host-stack-name {mod._MAIN_STACK_NAME}" in command
+    assert f"--stack-name {result['stackName']}" in command
+    assert "<" not in command and result["terraformUnavailable"] is None
+
+
+@pytest.mark.parametrize(
+    "entry_extra, unavailable",
+    [
+        ({}, True),
+        ({"hostValueSources": ["exports"]}, True),
+        ({"hostValueSources": ["exports", "ssm"]}, False),
+    ],
+)
+def test_a_terraform_host_says_when_a_release_has_no_module(
+    monkeypatch, mock_stack, load_lambda, entry_extra, unavailable
+):
+    """#2886: the page shows 'not yet available for Terraform deployments'
+    instead of an install that fails with AccessDenied."""
+    bucket = mock_stack["bucket"]
+    entry = {**_oss_entry("docs-by-status", "2.0.0", bucket), **entry_extra}
+    if not entry_extra:
+        entry.pop("hostValueSources", None)
+    _put_catalog(bucket, [entry])
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert bool(result["terraformUnavailable"]) is unavailable
+    if unavailable:
+        assert "not yet available for Terraform" in result["terraformUnavailable"]
+
+
+def test_the_unavailable_rule_is_the_sdks(monkeypatch, mock_stack, load_lambda):
+    """The resolver cannot import the SDK; its rule and message are the SDK's."""
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    for entry in (
+        {"featureId": "x"},
+        {"featureId": "x", "hostValueSources": ["exports"]},
+        {"featureId": "x", "hostValueSources": ["ssm"]},
+        {"featureId": "x", "hostValueSources": "ssm"},
+    ):
+        assert mod._terraform_unavailable(
+            "x", entry
+        ) == TerraformOperation.host_extension_terraform_unavailable(entry)
