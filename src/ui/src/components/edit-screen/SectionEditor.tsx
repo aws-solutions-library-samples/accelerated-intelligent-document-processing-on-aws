@@ -696,6 +696,8 @@ const SectionEditor = ({
       latestData.current = next;
       if (created) createdPaths.current = [...createdPaths.current, created];
       setLocalData(next);
+      // A refusal describes the labels before this edit.
+      setStructureError(null);
       // The controls are offered under a filter only on a section with no fields; once
       // an edit gives it some, show them all, or the new value and the controls vanish.
       setFilterMode('none');
@@ -1198,7 +1200,13 @@ const SectionEditor = ({
                     predictionData={protectedValues.shown ? protectedValues.data : localData}
                     baselineData={baselineData}
                     isReadOnly={isReadOnly || protectedValues.shown}
-                    onPredictionChange={(data) => setLocalData(data)}
+                    onPredictionChange={(data) => {
+                      // A whole-result edit can move or replace rows, so what the
+                      // structure controls recorded about them no longer applies.
+                      createdPaths.current = [];
+                      removals.current = [];
+                      setLocalData(data);
+                    }}
                     onBaselineChange={canEditBaseline && evaluation ? (data) => evaluation.setBaseline(data) : undefined}
                     showBaseline={comparing}
                     isBaselineAvailable={!!evaluation?.available}

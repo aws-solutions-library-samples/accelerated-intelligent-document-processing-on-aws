@@ -184,7 +184,7 @@ pin that they do not set it.
   fields that were empty when loaded. The editor keeps the created paths in a ref,
   moved up by `shiftCreated` as items above them are removed, and the removals
   themselves, so a value is compared with where its row was when loaded; it clears both
-  on load, discard and save. A structure edit also sets Show Fields back to all fields:
+  on load, discard, save and any change made in the JSON Editor tab. A structure edit also sets Show Fields back to all fields:
   the controls are offered under a filter only on a section with no fields, and the
   first value added would otherwise hide them.
 - **Notes.** While a Show Fields filter hides the controls, or the section's class

@@ -253,4 +253,12 @@ describe('structure edits', () => {
     // Without the removal, index 0 reads row A's null and the value would be retyped.
     expect(coerceFilledValues(INVOICE, before, after)).toEqual({ LineItems: [{ Description: 'B', Amount: 7 }] });
   });
+
+  it('leaves the confidence entries alone where Add item finds no list', () => {
+    const data = {
+      inference_result: { LineItems: null },
+      explainability_info: [{ LineItems: [{ Description: { confidence: 0.1 } }] }],
+    };
+    expect(addListItem(data, INVOICE, ['LineItems']).explainability_info).toEqual(data.explainability_info);
+  });
 });

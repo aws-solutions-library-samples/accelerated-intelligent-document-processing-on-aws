@@ -19,7 +19,13 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../common/PageImageViewer', () => ({ default: () => null }));
-vi.mock('../../document-viewer/JSONEditorTab', () => ({ default: () => null }));
+const jsonProps = vi.fn();
+vi.mock('../../document-viewer/JSONEditorTab', () => ({
+  default: (props: Record<string, unknown>) => {
+    jsonProps(props);
+    return null;
+  },
+}));
 
 import SectionEditor from '../SectionEditor';
 import type { SectionEditorContext, SectionEditorController } from '../SectionEditor';
@@ -284,5 +290,39 @@ describe('SectionEditor structure edits', () => {
     act(() => amount.setInputValue('4.25'));
     expect(await save()).toBe(true);
     expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: null, Amount: 4.25 });
+  });
+
+  it('clears a refused save once a structure edit changes the labels', async () => {
+    const { save, ctx } = await setup();
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { InvoiceNumber: 'INV-1', LineItems: [] } }));
+    expect(await save()).toBe(false);
+    expect(document.body.textContent).toContain('Not saved:');
+    act(() => button('Add an item to LineItems')!.click());
+    expect(document.body.textContent).not.toContain('Not saved:');
+  });
+
+  it('forgets the removals once the JSON Editor tab replaces the result', async () => {
+    const loaded = {
+      document_class: { type: 'Invoice' },
+      inference_result: {
+        InvoiceNumber: 'INV-1',
+        LineItems: [
+          { Description: 'A', Amount: null },
+          { Description: 'B', Amount: '1' },
+        ],
+      },
+    };
+    const { onSave, save, ctx } = await setup({}, loaded);
+    act(() => button('Remove item 1 of LineItems')!.click());
+    // The JSON Editor tab puts the original rows back.
+    act(() => createWrapper(document.body).findTabs()!.findTabLinkById('json')!.click());
+    const props = jsonProps.mock.calls[jsonProps.mock.calls.length - 1][0] as { onPredictionChange: (d: unknown) => void };
+    act(() => props.onPredictionChange(JSON.parse(JSON.stringify(loaded))));
+    expect(lineItems(ctx().data)).toHaveLength(2);
+    // Change something else so there is a save to make.
+    act(() => ctx().setData({ ...ctx().data!, inference_result: { ...(ctx().data!.inference_result as object), InvoiceNumber: 'INV-2' } }));
+    expect(await save()).toBe(true);
+    // B's '1' is compared with its own loaded value and kept as the labels held it.
+    expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: 'B', Amount: '1' });
   });
 });
