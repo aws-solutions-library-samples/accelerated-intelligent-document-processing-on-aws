@@ -10132,14 +10132,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 strands_throttle_retries=False,
             )
             pass_metering = dict((response or {}).get("metering") or {})
-            if pass_metering.pop("_time_limit_reached", False):
+            time_limited = bool(pass_metering.pop("_time_limit_reached", False))
+            # Only token counters reach the section's metering: a marker of the
+            # pass's own run must not be read as the section's.
+            pass_metering = {
+                k: v for k, v in pass_metering.items() if not k.startswith("_")
+            }
+            if time_limited:
                 _accumulate_metering(metering, pass_metering)
                 outcome.status = "discarded"
                 outcome.reason = "the time limit stopped the agent before it finished"
                 return extracted_fields, None
-            pass_metering = {
-                k: v for k, v in pass_metering.items() if not k.startswith("_")
-            }
             _accumulate_metering(metering, pass_metering)
         except Exception as e:  # noqa: BLE001 - the pass never fails the section
             # The usage of the calls that completed before the failure.

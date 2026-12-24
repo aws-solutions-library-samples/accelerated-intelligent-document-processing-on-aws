@@ -59,6 +59,10 @@
       "hookField": "evaluation.semantic_method.model_lambda_hook_arn",
       "step": "Evaluation (SEMANTIC method)"
     },
+    "extraction.agentic.correction_pass.model_id": {
+      "hookField": "extraction.model_lambda_hook_arn",
+      "step": "Extraction (correction pass)"
+    },
     "extraction.confidence.escalation_model": {
       "hookField": "extraction.confidence.model_lambda_hook_arn",
       "step": "Assessment (escalation)"

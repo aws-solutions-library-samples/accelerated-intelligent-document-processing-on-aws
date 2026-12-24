@@ -2061,7 +2061,7 @@ class AssessmentService:
                     if page_data_by_page:
                         # Bounded by the pass's deadline less a reserve for the
                         # write below, so a long section's sweep cannot spend the
-                        # scores the confidence pass just produced (#2873).
+                        # scores the confidence pass just produced (#2957).
                         from idp_common.assessment.ocr_grounding import (
                             GroundingOutcome,
                             grounding_deadline,
