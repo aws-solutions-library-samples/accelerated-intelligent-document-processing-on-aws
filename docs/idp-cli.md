@@ -755,7 +755,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
-- A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
+- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once the stack is gone. See [The Knowledge Base roles](#the-knowledge-base-roles)
 
 **Force Delete All Behavior:**
 
@@ -1015,18 +1015,33 @@ buckets with its encryption intact. Once you no longer need any of the retained 
    aws kms schedule-key-deletion --key-id <key-id> --pending-window-in-days 7
    ```
 
-#### The retained Knowledge Base roles
+#### The Knowledge Base roles
 
 A stack deployed with a Knowledge Base (`DocumentKnowledgeBase` left at
-`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) keeps two IAM roles when it is
-deleted: `StartIngestionJobFunctionRole`, the role of the function that starts the
-Knowledge Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge
-Scheduler uses to start them on a schedule. Both are `DeletionPolicy: Retain` in
-`nested/bedrockkb/template.yaml`, so that deleting the stack does not need the
-deploying principal to hold `iam:DeleteRole`. Nothing uses either role once the stack
-is gone, and they cost nothing, but each deleted stack leaves one pair, and they count
-against the account's IAM role quota. `delete` does not remove them, with or without
-`--force-delete-all`, and a Terraform delete keeps them too and lists them.
+`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) has two IAM roles with
+`DeletionPolicy: Retain` in `nested/bedrockkb/template.yaml`:
+`StartIngestionJobFunctionRole`, the role of the function that starts the Knowledge
+Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge Scheduler
+uses to start them on a schedule. They are retained so that an update that removes
+the Knowledge Base does not fail for a deploying principal that may not call
+`iam:DeleteRole`, which also makes CloudFormation skip them when the whole stack is
+deleted. Nothing uses either role once the stack is gone.
+
+`delete` removes them after the stack is deleted, with or without
+`--force-delete-all`. It finds them in the deleted stack's own `DOCUMENTKB` nested
+stack, by logical id and the `DELETE_SKIPPED` status CloudFormation records, never by
+name, and deletes their policies and then the roles. The caller needs
+`iam:DeleteRole`, `iam:DeleteRolePolicy` and `iam:DetachRolePolicy` on them; when it
+is refused, the stack is still deleted and the command logs the role it could not
+delete. `delete --terraform` destroys them with the rest of the deployment: the
+Terraform module does not count them as retained.
+
+A stack deleted with an earlier release of `idp-cli`, from the CloudFormation
+console, or by a principal refused the role deletion leaves the pair behind, and each
+pair counts against the account's IAM role quota. A Terraform deployment applied from
+an earlier module keeps them too until the deployment is updated to this release's
+module, because `delete --terraform` reads which resources to keep from the module in
+the directory.
 
 To remove a deleted stack's pair:
 

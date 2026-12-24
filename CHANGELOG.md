@@ -35,6 +35,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **Deleting a deployment removes its two Knowledge Base IAM roles.** `StartIngestionJobFunctionRole` and `DataSourceSchedulerRole` stay `DeletionPolicy: Retain`, so an update that removes the Knowledge Base still needs no `iam:DeleteRole`, but `idp-cli delete` now deletes them once the stack is gone, choosing them from the deleted stack's own resources, and the Terraform module destroys them instead of keeping them on `idp-cli delete --terraform`. See [The Knowledge Base roles](docs/idp-cli.md#the-knowledge-base-roles) ([#2964](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2964)).
+
 - **`idp-cli status --document-id` reports the document instead of `Batch not found`.** The command passed the document id to the SDK's batch lookup, which read it as a batch id, so it failed for every document, `--wait` included. It now calls the new `batch.get_documents_status()`, which reads the named documents and, for a document of a batch `process` submitted, that batch's submission time, so a document whose tracking record is not written yet reads as queued. See [batch.get_documents_status()](docs/idp-sdk.md#batchget_documents_status) ([#2961](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2961)).
 
 - **The extension pages are translated into French (Canada) and Korean.** The install, subscription and update banners on an extension's page, its Learn more link, the Extensions catalog page and the Extensions help panel showed English in every language ([#2946](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2946)).
