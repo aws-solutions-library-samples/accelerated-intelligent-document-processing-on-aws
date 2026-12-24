@@ -140,7 +140,8 @@ def _plan(manager: Any, version: str, service_factory: Callable[[str], Any]) -> 
                 "profile, so none was deleted."
             )
         )
-    if not arn:
+    # The row's attribute is a string; anything else names no project.
+    if not isinstance(arn, str) or not arn:
         return _Plan()
     try:
         owned = manager.bda_project_owned_by(version, arn)

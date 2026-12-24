@@ -3251,7 +3251,7 @@ class BlueprintService:
                     in_use = blueprints_in_use_elsewhere(
                         self.config_manager,
                         self.dataAutomationProjectArn,
-                        region=self.region,
+                        region=getattr(self, "region", None),
                     )
                 except Exception as e:  # noqa: BLE001 - fail closed
                     logger.warning(
