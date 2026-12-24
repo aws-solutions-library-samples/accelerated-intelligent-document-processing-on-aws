@@ -2553,7 +2553,7 @@ Resources:
                   correction_pass:
                     type: object
                     sectionLabel: Correction pass (sharded sections)
-                    description: "Opt-in. After the shards of a sharded section are merged, one more agent reads the whole section's text, the merged result, its empty fields and the conflicts the merge recorded, may open up to six page images, and returns corrections to values inside the existing rows. A correction that would remove a value or rewrite a row, or a corrected result the schema rejects, is not applied; the corrected values are scored for confidence again. Sections that go to one agent are not affected. On the ExtractBench Pro sample with Claude Sonnet 5.5 it raised cell accuracy by 12.6 and 19.1 points in two runs, and added 42 to 53% to the Bedrock cost and a median of 72 to 77 seconds per document."
+                    description: "Opt-in. After the shards of a sharded section are merged, one more agent reads the whole section's text, the merged result, its empty fields and the conflicts the merge recorded, may open up to six page images, and returns corrections to values inside the existing rows, or the rows of a list the merge left empty. A correction that would remove a value or rewrite or add to a list that has rows, or a corrected result the schema rejects, is not applied; the corrected values are scored for confidence again. Sections that go to one agent are not affected. On the ExtractBench Pro sample with Claude Sonnet 5.5 it raised cell accuracy by 12.6 and 19.1 points in two runs, and added 42 to 53% to the Bedrock cost and a median of 72 to 77 seconds per document."
                     order: 2.3
                     properties:
                       enabled:

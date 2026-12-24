@@ -381,7 +381,7 @@ def _names(alerts: list[dict[str, Any]]) -> list[str]:
 
 
 class TestStandaloneAssessmentStep:
-    def _run(self):
+    def _run(self, ground=None, deadline_epoch=None):
         from idp_common.assessment.service import AssessmentService
 
         doc = Document(
@@ -445,11 +445,35 @@ class TestStandaloneAssessmentStep:
             ),
             patch(
                 "idp_common.assessment.ocr_grounding.ground_assessment_geometry",
-                side_effect=_fake_ground,
+                side_effect=ground or _fake_ground,
             ),
         ):
-            result = svc.process_document_section(doc, "1")
+            result = svc.process_document_section(
+                doc, "1", deadline_epoch=deadline_epoch
+            )
         return result.sections[0], write.call_args.args[0]
+
+    def test_grounding_works_to_the_deadline_less_the_reserve_and_says_so(self):
+        """#2957: the standalone step bounds its grounding too, and a stop is
+        reported in place of the generic geometry note."""
+        from idp_common.assessment.ocr_grounding import (
+            GEOMETRY_DEADLINE_CODE,
+            GROUNDING_RESERVE_SECONDS,
+        )
+
+        seen = {}
+
+        def stopping_ground(assessment, *args, deadline_epoch=None, outcome=None, **kw):
+            seen["deadline"] = deadline_epoch
+            outcome.stopped_at_deadline = True
+            outcome.leaves_grounded, outcome.leaves_left = 1, 5
+            return assessment
+
+        section, written = self._run(ground=stopping_ground, deadline_epoch=10_000.0)
+        assert seen["deadline"] == 10_000.0 - GROUNDING_RESERVE_SECONDS
+        codes = [i.code for i in section.processing_issues]
+        assert GEOMETRY_DEADLINE_CODE in codes
+        assert "assessment_geometry_incomplete" not in codes
 
     def test_the_stored_score_and_alerts_use_the_grounded_line(self):
         section, written = self._run()

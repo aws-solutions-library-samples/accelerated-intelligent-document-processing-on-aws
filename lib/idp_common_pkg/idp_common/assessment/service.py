@@ -182,20 +182,21 @@ def _mark_the_cut_row_unscored(
     looks scored, and the missing-row retry never re-scored its other fields. A
     null leaf for each populated field without one makes the row unscored work
     for that retry, which re-scores the whole row when the deadline allows and
-    otherwise leaves the scores the row has. Only the last list field the reply
-    holds can be partly written, and only its last row; nested values are left
-    as they are.
+    otherwise leaves the scores the row has. Only the reply's last field can be
+    partly written, so only when that field is a list, and only its last row;
+    nested values are left as they are.
     """
     if not isinstance(assessment, dict) or not isinstance(extraction_results, dict):
         return
-    list_fields = [
-        k
-        for k, v in assessment.items()
-        if isinstance(v, list) and isinstance(extraction_results.get(k), list)
-    ]
-    if not list_fields:
+    if not assessment:
         return
-    field_name = list_fields[-1]
+    # The reply is cut in its last field; a list followed by another field is
+    # complete. ``assessment`` keeps the reply's key order.
+    field_name = next(reversed(assessment))
+    if not isinstance(assessment[field_name], list) or not isinstance(
+        extraction_results.get(field_name), list
+    ):
+        return
     rows, data = assessment[field_name], extraction_results[field_name]
     if not rows or len(rows) > len(data):
         return

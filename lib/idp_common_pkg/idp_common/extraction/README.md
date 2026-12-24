@@ -2241,11 +2241,13 @@ Key behaviors:
   data format, `view_image` capped at `MAX_PAGE_IMAGES`, table parsing off) over the
   section text, the class schema, the merged result, `empty_paths` of it and the
   merge's conflicts, and gets back a list of `{path, value, reason}`. Both runtimes
-  call it: the in-process branch after `concurrent_structured_output_async` (not
-  after a time-limited shard) and `merge_section_shards`. `apply_corrections` rejects
-  a path that does not resolve (`resolve_path` reads `a[2].b` and `a[k=v].b`), a
-  correction that would replace a non-empty object or list, and one that would empty
-  a populated value; then validates the corrected result with the shard transport
+  call it: the in-process branch after `concurrent_structured_output_async` and the
+  probe read (not after a time-limited shard) and `merge_section_shards`. `apply_corrections` rejects
+  a path that does not resolve (`resolve_path` reads `a[2].b` and `a[k=v].b`; a
+  malformed selector is a miss, not an error), a correction to the multi-instance
+  probe (also left out of the prompt), a correction that would replace a non-empty
+  object or list (an empty one may be filled, as the measured prototype allowed), and
+  one that would empty a populated value; then validates the corrected result with the shard transport
   model and discards every correction if it fails. The pass never raises: it is
   skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
   does not fit the model's window, the published Lambda deadline is moved

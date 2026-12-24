@@ -9,14 +9,17 @@ stated once and needed elsewhere) can be missing or wrong in the merged result, 
 no shard agent could have done better. The correction pass gives one more agent the
 whole section's text, the merged result, the paths the result leaves empty and the
 conflicts the merge recorded, lets it open a few page images, and asks it for
-corrections only: values inside the existing rows, with no row added, removed or
-rewritten.
+corrections only: values inside the existing rows, or the rows of a list the merge
+left empty, with no row of a non-empty list added, removed or rewritten.
 
 What it returns is never trusted as a whole:
 
 - a correction whose path does not resolve in the merged result is rejected;
 - a correction that would replace a non-empty object or list is rejected, which is
-  what keeps rows from being rewritten;
+  what keeps rows from being rewritten; an empty list or object may be filled, as
+  the measured prototype allowed (about 1.5% of its applied corrections did);
+- a correction to the multi-instance detection probe is rejected, and the probe is
+  left out of the prompt;
 - a correction that would empty a populated value is rejected, so the pass can fill
   and change values but never remove one;
 - the corrected result is then validated against the section's transport model, and
@@ -135,13 +138,15 @@ def _is_empty(value: Any) -> bool:
 
 
 def empty_paths(value: Any, limit: int = MAX_EMPTY_PATHS) -> list[str]:
-    """Paths in ``value`` whose value is null, an empty string or an empty list."""
+    """Paths in ``value`` whose value is null, an empty string, list or object."""
     out: list[str] = []
 
     def walk(node: Any, prefix: str) -> None:
         if len(out) >= limit:
             return
         if isinstance(node, dict):
+            if not node and prefix:
+                out.append(prefix)
             for key, child in node.items():
                 walk(child, f"{prefix}.{key}" if prefix else str(key))
         elif isinstance(node, list):
@@ -186,7 +191,11 @@ def resolve_path(root: Any, path: str) -> list[str | int]:
         if not isinstance(node, list):
             raise KeyError(path)
         if "=" in inner:
-            wanted = dict(part.split("=", 1) for part in inner.split(","))
+            parts = [part.split("=", 1) for part in inner.split(",")]
+            if any(len(part) != 2 for part in parts):
+                # A malformed selector, or a key value holding a comma.
+                raise KeyError(path)
+            wanted = dict(parts)
             index = next(
                 (
                     i
@@ -271,6 +280,8 @@ def apply_corrections(
         }
         try:
             tokens = resolve_path(corrected, correction.path)
+            if tokens[0] == _probe_field():
+                raise KeyError(correction.path)
         except KeyError:
             outcome.rejected.append({**record, "error": "path not in the result"})
             continue
@@ -309,6 +320,12 @@ def apply_corrections(
     return corrected, outcome
 
 
+def _probe_field() -> str:
+    from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+
+    return INSTANCE_PROBE_FIELD
+
+
 def build_prompt(
     *,
     document_text: str,
@@ -317,6 +334,7 @@ def build_prompt(
     conflicts: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     """The user message for the correction agent."""
+    merged = {k: v for k, v in merged.items() if k != _probe_field()}
     empties = empty_paths(merged)
     return {
         "role": "user",

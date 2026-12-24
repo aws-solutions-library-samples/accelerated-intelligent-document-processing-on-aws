@@ -7586,8 +7586,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # end, so nothing below may start a model call: escalation is skipped
             # and confidence is left to the Assessment step.
             time_limited = bool(metering.get("_time_limit_reached"))
-            # #2876: the opt-in correction pass, for a sharded section only. Not
-            # after a time-limited shard: this invocation is then nearly spent.
+            # Multi-instance detection probe (#772): read and REMOVE it now, before
+            # validation/escalation rebuild the model and before the integrated
+            # assessment is lifted, so only declared fields flow on. Popped
+            # unconditionally, like the Simple path — an echoed field must never
+            # reach inference_result.
+            agentic_probe = self._read_instance_probe(extracted_fields)
+            if agentic_probe is not None:
+                instance_probe = agentic_probe
+            # #2876: the opt-in correction pass, for a sharded section only, after
+            # the probe is removed. Not after a time-limited shard: this
+            # invocation is then nearly spent.
             if (
                 shard_payloads
                 and not time_limited
@@ -7602,14 +7611,6 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
                 if corrected_model is not None:
                     extracted_fields, structured_data = corrected, corrected_model
-            # Multi-instance detection probe (#772): read and REMOVE it now, before
-            # validation/escalation rebuild the model and before the integrated
-            # assessment is lifted, so only declared fields flow on. Popped
-            # unconditionally, like the Simple path — an echoed field must never
-            # reach inference_result.
-            agentic_probe = self._read_instance_probe(extracted_fields)
-            if agentic_probe is not None:
-                instance_probe = agentic_probe
             inline_assessment = metering.get("_integrated_field_assessment")
             if isinstance(inline_assessment, dict):
                 from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
@@ -10104,8 +10105,6 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         agent_config.extraction.agentic.max_images_per_agent = cp.MAX_PAGE_IMAGES
         agent_config.extraction.agentic.table_parsing.enabled = False
         published = lambda_deadline.get_lambda_deadline_epoch()
-        if deadline is not None:
-            lambda_deadline.set_lambda_deadline_epoch(deadline - cp.RESERVE_SECONDS)
         logger.info(
             "Correction pass: %s over the merged result (~%d prompt tokens, %d "
             "conflict(s))",
@@ -10119,6 +10118,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         )
 
         try:
+            if deadline is not None:
+                lambda_deadline.set_lambda_deadline_epoch(deadline - cp.RESERVE_SECONDS)
             result, response = structured_output(
                 model_id=model,
                 data_format=cp.CorrectionPassResult,
@@ -10155,9 +10156,18 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             lambda_deadline.set_lambda_deadline_epoch(published)
             outcome.seconds = time.time() - started
 
-        corrected, applied = cp.apply_corrections(
-            extracted_fields, list(result.corrections), data_model
-        )
+        try:
+            corrected, applied = cp.apply_corrections(
+                extracted_fields, list(result.corrections), data_model
+            )
+            corrected_model = (
+                data_model(**corrected) if applied.status == "applied" else None
+            )
+        except Exception as e:  # noqa: BLE001 - the pass never fails the section
+            outcome.status = "failed"
+            outcome.reason = f"{type(e).__name__}: {str(e)[:300]}"
+            logger.warning("Correction pass failed (keeping the merge): %s", e)
+            return extracted_fields, None
         applied.model = model
         applied.seconds = time.time() - started
         self._correction_outcome = applied
@@ -10169,9 +10179,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             applied.seconds,
             f" ({applied.reason})" if applied.reason else "",
         )
-        if applied.status != "applied":
+        if corrected_model is None:
             return extracted_fields, None
-        return corrected, data_model(**corrected)
+        return corrected, corrected_model
 
     def _invalidate_corrected_confidence(self, assessment: dict[str, Any]) -> bool:
         """Clear the confidence of the values the correction pass changed.
@@ -10183,10 +10193,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         outcome = getattr(self, "_correction_outcome", None)
         if outcome is None or not getattr(outcome, "locations", None):
             return False
-        cleared = False
         for tokens in outcome.locations:
             node: Any = assessment
             for token in tokens:
+                if isinstance(node, dict) and "confidence" in node:
+                    # A row or group scored as a whole: its one score covered
+                    # the old value too, so it is the score to clear.
+                    break
                 if isinstance(node, dict) and isinstance(token, str):
                     node = node.get(token)
                 elif isinstance(node, list) and isinstance(token, int):
@@ -10200,12 +10213,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 node["confidence_reason"] = (
                     "Value set by the correction pass; not yet re-scored."
                 )
-                cleared = True
-            elif node is None and tokens and isinstance(tokens[0], str):
-                # No leaf for the new value; the retry finds a populated value
-                # without a score by itself.
-                cleared = True
-        return cleared
+        # True whenever anything was applied, cleared or not: a value with no leaf
+        # (a filled empty list's new rows, a field the model never scored) is
+        # found unscored by the retry itself, which this makes run.
+        return True
 
     def _assess_single_agent(
         self,

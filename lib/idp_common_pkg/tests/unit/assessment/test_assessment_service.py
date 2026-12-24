@@ -419,6 +419,37 @@ class TestAssessmentService:
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_list_the_reply_finished_is_not_marked(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """When the reply goes on past the list, the list is complete, and a row
+        the model wrote without a populated key is the model's choice, not a cut."""
+        partial = (
+            '{"transactions": [{"date": {"confidence": 0.97}}], '
+            '"account": {"confidence": 0.9}, "holder": {"confi'
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [{"date": "1/1", "amount": "10"}],
+                "account": "A1",
+                "holder": "Jane",
+            },
+            document_text="text",
+            page_images=[],
+        )
+        assert "amount" not in core.enhanced_assessment["transactions"][0]
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
     def test_ref_wrapped_array_gets_per_row_leaves_and_subfield_thresholds(
         self, mock_invoke_model, mock_extract_text
     ):

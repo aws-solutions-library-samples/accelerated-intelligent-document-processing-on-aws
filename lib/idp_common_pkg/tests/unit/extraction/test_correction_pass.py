@@ -110,6 +110,33 @@ class TestApplyingCorrections:
             "path not in the result",
         ]
 
+    def test_a_malformed_selector_is_rejected_not_raised(self):
+        # A row-key value holding a comma, as the merge's own labels can.
+        for bad in ("rows[ref=r1, x].amount", "rows[ref=r1,amount].ref"):
+            with pytest.raises(KeyError):
+                resolve_path(MERGED, bad)
+        _, outcome = apply_corrections(MERGED, [_c("rows[a=1,b].amount", 1.0)], Report)
+        assert outcome.rejected[0]["error"] == "path not in the result"
+
+    def test_an_empty_list_may_be_filled_but_a_full_one_never_replaced(self):
+        merged = {"total": None, "well": None, "rows": []}
+        corrected, outcome = apply_corrections(
+            merged, [_c("rows", [{"ref": "r1", "amount": 1.0}])], Report
+        )
+        assert outcome.status == "applied" and corrected["rows"][0]["ref"] == "r1"
+        assert empty_paths({"a": {}, "b": [None]}) == ["a", "b[0]"]
+
+    def test_the_multi_instance_probe_is_neither_shown_nor_corrected(self):
+        from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+
+        merged = {**MERGED, INSTANCE_PROBE_FIELD: None}
+        prompt = cp.build_prompt(
+            document_text="t", class_schema={}, merged=merged, conflicts=None
+        )
+        assert INSTANCE_PROBE_FIELD not in "".join(b["text"] for b in prompt["content"])
+        _, outcome = apply_corrections(merged, [_c(INSTANCE_PROBE_FIELD, 3)], None)
+        assert outcome.status == "no_corrections"
+
     def test_a_result_the_schema_rejects_is_discarded_whole(self):
         corrected, outcome = apply_corrections(
             MERGED, [_c("total", 30.0), _c("rows[1].amount", "not a number")], Report
@@ -285,6 +312,35 @@ class TestRescoringWhatChanged:
         assert assessment["rows"][1]["amount"]["confidence"] is None
         assert assessment["well"]["confidence"] == 0.9
         assert assessment["rows"][0]["amount"]["confidence"] == 0.9
+
+    def test_a_row_scored_as_a_whole_loses_its_score(self):
+        svc = _service()
+        _, svc._correction_outcome = apply_corrections(
+            MERGED, [_c("rows[1].amount", 20.0)], Report
+        )
+        assessment = {"rows": [{"confidence": 0.9}, {"confidence": 0.95}]}
+        assert svc._invalidate_corrected_confidence(assessment) is True
+        assert assessment["rows"][1]["confidence"] is None
+        assert assessment["rows"][0]["confidence"] == 0.9
+
+    def test_an_agent_reply_that_breaks_the_checks_does_not_fail_the_section(self):
+        svc = _service()
+        with (
+            patch(
+                "idp_common.extraction.agentic_idp.structured_output",
+                return_value=_reply([_c("total", 30.0)]),
+            ),
+            patch.object(cp, "apply_corrections", side_effect=ValueError("bad")),
+        ):
+            fields, model = svc._run_correction_pass(
+                extracted_fields=MERGED,
+                data_model=Report,
+                conflicts=None,
+                metering={},
+                model_id="m",
+            )
+        assert fields is MERGED and model is None
+        assert svc._correction_outcome.status == "failed"
 
     def test_the_retry_runs_in_separate_mode_when_values_changed(self):
         svc = _service()
