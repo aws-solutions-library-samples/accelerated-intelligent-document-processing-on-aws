@@ -358,9 +358,68 @@ class TestAssessmentService:
         assert core.truncated is True  # the batcher retries the remainder
         tx = core.enhanced_assessment.get("transactions")
         assert isinstance(tx, list)
-        # The 300 complete rows keep their real scores, not the 0.5 default.
-        assert [r["date"]["confidence"] for r in tx[:300]] == [0.97] * 300
-        assert tx[299]["amount"]["confidence"] == 0.95
+        # The complete rows keep their real scores, not the 0.5 default. The last
+        # row the salvage kept is dropped, because the cut may have left it partial.
+        assert [r["date"]["confidence"] for r in tx[:299]] == [0.97] * 299
+        assert tx[298]["amount"]["confidence"] == 0.95
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_row_the_cut_fell_in_is_left_unscored_for_the_retry(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """#2921: the row a truncated reply was cut in keeps no partial score.
+
+        Kept with only its date scored, the row would read as scored to the
+        missing-row retry, and its amount would never get a confidence. Dropped, it
+        is padded with a null placeholder that the retry re-scores.
+        """
+        partial = (
+            '{"transactions": ['
+            '{"date": {"confidence": 0.97}, "amount": {"confidence": 0.95}}, '
+            '{"date": {"confidence": 0.92}, "amount": {"confidence": 0.9}}, '
+            '{"date": {"confidence": 0.8}, "amount": {"confid'  # cut off here
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [
+                    {"date": "1/1", "amount": "10"},
+                    {"date": "1/2", "amount": "20"},
+                    {"date": "1/3", "amount": "30"},
+                ]
+            },
+            document_text="text",
+            page_images=[],
+        )
+
+        from idp_common.assessment.batching import (
+            _missing_row_indices,
+            reconcile_assessment_to_data,
+        )
+
+        rows = [
+            {"date": "1/1", "amount": "10"},
+            {"date": "1/2", "amount": "20"},
+            {"date": "1/3", "amount": "30"},
+        ]
+        tx = core.enhanced_assessment.get("transactions")
+        assert len(tx) == 2  # the third row's partial score is not kept
+        assert tx[0]["date"]["confidence"] == 0.97
+        assert tx[1]["amount"]["confidence"] == 0.9
+        padded = reconcile_assessment_to_data(
+            {"transactions": tx}, {"transactions": rows}
+        )
+        assert _missing_row_indices(padded["transactions"], rows) == [2]
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")

@@ -335,17 +335,26 @@ step and is fully covered.
 
 Before a truncated slice is halved, the rows that did come back are kept:
 `repair_truncated_json` (`idp_common.utils`) cuts the reply after its last
-complete element and closes the structures open there, in nesting order. One pass
-over the reply records every place it can be cut, and a binary search finds the
-latest cut that parses, so a reply of any length costs a few dozen parse attempts. The row the cut falls in keeps the fields that were complete; its other
-fields are left unscored, and because the row has some score the missing-row retry
-does not pick it up: `_row_confidence_missing` in `batching.py` judges the fields a row carries, and the missing ones carry nothing.
-That bound matters because the repair is not a model call: the `deadline_epoch`
-checks bound every dispatch, but nothing can interrupt a parse, and a search over
-every shorter prefix kept a shard's Lambda function busy until its 900-second
-timeout on a Nova Lite reply cut off at its 10,000-token limit
+complete element and closes the structures open there, in nesting order. One
+pass over the reply records every place it can be cut, and a binary search finds
+the latest cut that parses, so a reply of any length costs a few dozen parse
+attempts. The reply was being written in its last top-level entry when it was
+cut, so that entry can hold a row or group with only some fields scored, or a
+leaf the cut landed inside. `_drop_the_entry_the_cut_fell_in` drops it (the last
+row of a list, or the whole field otherwise): reconciliation then pads that row
+with a null placeholder, which the missing-row retry and escalation re-score.
+Kept, the row would read as scored, because `_row_confidence_missing` judges
+only the fields a row carries, and its missing fields would never get a
+confidence. The cost is re-asking for at most one row or field per truncated
+call.
+
+That bound matters because the repair is not a model call: the
+`deadline_epoch` checks bound every dispatch, but nothing can interrupt a parse,
+and a search over every shorter prefix kept a shard's Lambda function busy until
+its 900-second timeout on a Nova Lite reply cut off at its 10,000-token limit
 ([#2921](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2921)).
-Simple extraction's truncated-reply recovery uses the same function.
+Simple extraction's truncated-reply recovery uses the same function; see the
+[extraction README](../extraction/README.md) for what it keeps.
 
 The activity is surfaced for visibility (only when a run actually had to shrink):
 

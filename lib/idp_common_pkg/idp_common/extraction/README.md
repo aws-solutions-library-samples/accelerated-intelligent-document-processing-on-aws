@@ -3214,6 +3214,13 @@ signals make both loud without changing what is extracted:
   UI, so a section whose output was demonstrably cut off completed carrying nothing
   (GitHub issue #1361).
 
+  What the repair keeps on this path: every element that was complete at each level,
+  so a list's last record can come back with only the fields written before the cut,
+  and that partial record is kept as extracted. The section still carries
+  `extraction_output_truncated`, which is the signal to re-run it with a larger output
+  budget or Advanced extraction. The confidence pass, which shares the function, drops
+  that last entry instead and re-scores it (see the [assessment README](../assessment/README.md#truncation-aware-adaptive-batch-splitting)).
+
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the
   measurement to keep in mind.** On `benchmarks/corpus` `large_narrow` (800 rows, 17 pages)
   at v0.6.11, the Simple-mode runs that returned 43 rows spent 2,289–2,477 extraction

@@ -219,6 +219,27 @@ class AssessmentCoreResult:
     truncated: bool = False
 
 
+def _drop_the_entry_the_cut_fell_in(salvaged: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop the part of a salvaged reply that the cut may have left partial (#2921).
+
+    A reply cut off at the output limit was being written in its LAST top-level
+    entry, so that entry can hold a row or group with only some of its fields
+    scored. Kept, such a row reads as scored (``batching._row_confidence_missing``
+    judges only the fields a row carries) and its missing fields are never retried.
+    Dropping it instead leaves a row that reconciliation pads with a null
+    placeholder, which the missing-row retry and escalation re-score: the last row
+    of a list, or the whole last field when it is not a list. The cost is re-asking
+    for at most one row or field that may already have been complete.
+    """
+    out = dict(salvaged)
+    last = next(reversed(out))
+    if isinstance(out[last], list) and out[last]:
+        out[last] = out[last][:-1]
+    else:
+        del out[last]
+    return out
+
+
 class AssessmentService:
     """Service for assessing extraction result confidence using LLMs."""
 
@@ -1341,13 +1362,14 @@ class AssessmentService:
                 try:
                     repaired, repair_info = repair_truncated_json(assessment_text)
                     if isinstance(repaired, dict) and repaired:
-                        salvaged = repaired
+                        salvaged = _drop_the_entry_the_cut_fell_in(repaired)
+                    if salvaged:
                         logger.warning(
                             "Assessment output TRUNCATED at max output tokens; "
                             "salvaged %d top-level field(s) from the valid prefix "
                             "(method=%s). Unrecovered rows will be retried over a "
                             "smaller batch.",
-                            repair_info.get("fields_recovered", len(repaired)),
+                            len(salvaged),
                             repair_info.get("repair_method"),
                         )
                 except Exception as re:  # noqa: BLE001 - salvage is best-effort
