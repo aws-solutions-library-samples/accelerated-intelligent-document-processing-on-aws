@@ -16,8 +16,10 @@ name: Rerun Registry-Limited Jobs
 # What scripts/sdlc/rerun_registry_limited_jobs.py decides, and its bounds: it
 # reruns the failed jobs only when every failed job is one that pulls from ECR
 # Public (today only "Image Build Smoke") and its log carries one of those
-# messages, so a run with a real failure is never rerun, and never from the third
-# attempt of a run, so one push gets at most two reruns. It fires only when the
+# messages, and never from the third attempt of a run, so one push gets at most
+# two reruns. A run with any other failed job is never rerun. A smoke job that
+# survived a rate refusal (BuildKit retries a 429) and then failed for a real
+# reason is rerun, within that bound, before it shows red. It fires only when the
 # whole "Developer Tests" run completes, because a run still in progress cannot
 # be rerun, so the rerun starts some time after the smoke job failed. GitLab
 # needs no counterpart: its runners run in AWS, and ECR Public transfers to AWS

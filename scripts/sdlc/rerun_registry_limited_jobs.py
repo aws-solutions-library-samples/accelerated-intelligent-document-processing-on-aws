@@ -17,10 +17,14 @@ new address, passes.
 "Developer Tests" run fails. It reads the logs of the attempt's failed jobs and
 asks GitHub to rerun the failed jobs only when **every** failed job is one that
 pulls from ECR Public (``JOBS_THAT_PULL_FROM_ECR_PUBLIC``) and its log carries
-one of those messages (``REGISTRY_LIMIT_MARKERS``). A run with any other failure is left alone, so a real failure is
-never rerun until it happens to pass. Runs already on their ``MAX_ATTEMPT``-th
-attempt are left alone too, which bounds the reruns of a run that keeps landing on
-exhausted addresses.
+one of those messages (``REGISTRY_LIMIT_MARKERS``). A run with any other failed job
+is left alone. The data-limit refusal is terminal, so a log carrying it is the log
+of a job that failed at the pull. A rate refusal can be survived, because BuildKit
+retries a 429, so a smoke job that failed later for a real reason is rerun if its
+log also carries one; that costs at most the bounded reruns before it shows red.
+Runs already on their ``MAX_ATTEMPT``-th attempt are left alone, which bounds the
+reruns of a run that keeps landing on exhausted addresses, or that has such a
+failure.
 
 It never executes code from the pull request: the workflow checks out the default
 branch, and the job logs, which a pull request can write into, are only searched
