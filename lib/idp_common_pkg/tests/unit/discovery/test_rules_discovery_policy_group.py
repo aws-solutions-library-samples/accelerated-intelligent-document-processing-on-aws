@@ -38,6 +38,7 @@ from typing import Any, Dict, Iterator, List, Optional
 import boto3
 import pytest
 from moto import mock_aws
+from moto.dynamodb.models import DynamoDBBackend
 
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.constants import CONFIG_TYPE_CONFIG
@@ -340,10 +341,58 @@ class TestGroupIdentity:
         assert called == []
 
 
+def _serialize_moto_writes(monkeypatch) -> None:
+    """Make moto's DynamoDB writes atomic, as DynamoDB's are.
+
+    moto evaluates a write's condition and then applies it with no lock, so two
+    threads can both pass ``attribute_not_exists`` and both take the lease. One lock
+    over every mutating backend call models the per-item serialization the lease
+    relies on; without it a concurrency test measures moto's thread safety.
+    """
+    lock = threading.Lock()
+    for name in (
+        "put_item",
+        "update_item",
+        "delete_item",
+        "transact_write_items",
+        "batch_write_item",
+    ):
+        real = getattr(DynamoDBBackend, name)
+
+        def locked(self, *a, _real=real, **k):
+            with lock:
+                return _real(self, *a, **k)
+
+        monkeypatch.setattr(DynamoDBBackend, name, locked)
+
+
+def _wait_for_the_lease_in_real_time(monkeypatch) -> None:
+    """The save waiting for the lease polls with real waits the sleep budget skips.
+
+    It backs off 0.05, 0.1, 0.2, 0.4 and 0.8 s, so a holder that keeps the lease for
+    more than about 0.75 s, which the first save does on a loaded runner (its 0.3 s
+    pause plus moto's reads and writes), took the waiting save past the suite's 1 s
+    budget on ``time.sleep``, and the budget failed it from inside its thread. The
+    wait is the subject here, so it is served in full, on ``Event.wait``, for
+    ``save_lease`` only; its 60 s deadline still applies.
+    """
+    monkeypatch.setattr(
+        save_lease,
+        "time",
+        types.SimpleNamespace(
+            time=time.time,
+            monotonic=time.monotonic,
+            sleep=lambda seconds: threading.Event().wait(seconds),
+        ),
+    )
+
+
 @pytest.mark.unit
 class TestConcurrentSavesIntoOneProfile:
     def test_two_chapters_saved_at_once_both_land(self, aws, monkeypatch):
         """Each save reads, then pauses before writing, so unguarded saves interleave."""
+        _serialize_moto_writes(monkeypatch)
+        _wait_for_the_lease_in_real_time(monkeypatch)
         real_get = ConfigurationManager.get_configuration
 
         def slow_get(self, *a, **k):
