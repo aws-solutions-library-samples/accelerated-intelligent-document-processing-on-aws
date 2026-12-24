@@ -3,7 +3,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { entitlementKnownFromCatalog, notInstalledViewOf, pageOffersInstall, type InstallOfferInput } from './install-offer';
+import {
+  entitlementKnownFromCatalog,
+  installedHasUpdate,
+  notInstalledViewOf,
+  pageOffersInstall,
+  pageOffersUpdate,
+  type InstallOfferInput,
+  type UpdateOfferInput,
+} from './install-offer';
 
 const base: InstallOfferInput = {
   installed: false,
@@ -46,5 +54,42 @@ describe('entitlementKnownFromCatalog', () => {
     expect(entitlementKnownFromCatalog({ source: 'marketplace' })).toBeNull();
     expect(entitlementKnownFromCatalog({ source: null })).toBeNull();
     expect(entitlementKnownFromCatalog(null)).toBeNull();
+  });
+});
+
+describe('installedHasUpdate', () => {
+  it('needs both the server verdict and a version to name', () => {
+    expect(installedHasUpdate({ updateAvailable: true, latestVersion: '0.6.0' })).toBe(true);
+    expect(installedHasUpdate({ updateAvailable: true, latestVersion: null })).toBe(false);
+    expect(installedHasUpdate({ updateAvailable: false, latestVersion: '0.6.0' })).toBe(false);
+    expect(installedHasUpdate(null)).toBe(false);
+  });
+});
+
+describe('pageOffersUpdate', () => {
+  const update: UpdateOfferInput = {
+    installed: { updateAvailable: true, latestVersion: '0.6.0' },
+    entitlementState: 'ACTIVE',
+    isAdmin: true,
+    terraformUnavailable: null,
+  };
+
+  it('is true for an Admin with an active subscription on a host that can install the release', () => {
+    expect(pageOffersUpdate(update)).toBe(true);
+  });
+
+  it.each(['NONE', 'EXPIRED', null, undefined] as const)('is false when the verdict is %s', (state) => {
+    // The page shows the expired view or asks for a subscription; unknown is not entitled.
+    expect(pageOffersUpdate({ ...update, entitlementState: state })).toBe(false);
+  });
+
+  it('is false where the Terraform host cannot install the release', () => {
+    expect(pageOffersUpdate({ ...update, terraformUnavailable: 'No Terraform module.' })).toBe(false);
+  });
+
+  it('is false for someone who is not an Admin, and when there is nothing to update', () => {
+    expect(pageOffersUpdate({ ...update, isAdmin: false })).toBe(false);
+    expect(pageOffersUpdate({ ...update, installed: { updateAvailable: false, latestVersion: '0.6.0' } })).toBe(false);
+    expect(pageOffersUpdate({ ...update, installed: null })).toBe(false);
   });
 });
