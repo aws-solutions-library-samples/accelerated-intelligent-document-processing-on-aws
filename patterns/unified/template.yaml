@@ -2584,6 +2584,7 @@ Resources:
                         dependsOn: { field: "enabled", value: true }
                         enum:
                           - ""
+                          - "LambdaHook"
                           - "us.amazon.nova-lite-v1:0"
                           - "us.amazon.nova-pro-v1:0"
                           - "us.amazon.nova-2-lite-v1:0"

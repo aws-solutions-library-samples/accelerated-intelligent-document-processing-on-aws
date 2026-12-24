@@ -1907,7 +1907,9 @@ or standalone pass stops, the section gets `geometry_deadline_issue`
 (`assessment_geometry_deadline_reached`, warning) in place of the audit's
 `assessment_geometry_incomplete` note, which would otherwise blame the OCR match for
 boxes nothing tried to find. A shard's pass that stops records nothing, because the
-merge's `skip_grounded` pass grounds what it left. The repeated-text reconciliation
+merge's `skip_grounded` pass grounds what it left: in an invocation of its own on the
+Step Functions runtime, and in the same, nearly spent invocation on the in-process
+runtime, where that pass's own stop is what records the warning. The repeated-text reconciliation
 that follows (`reconcile_repeated_text_confidence`) builds its text-to-lines index
 once per call rather than scanning every line for each leaf, so it is no longer the
 same quadratic shape. Tests: `tests/unit/assessment/test_grounding_deadline.py`.

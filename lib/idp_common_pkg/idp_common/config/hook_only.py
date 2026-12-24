@@ -286,6 +286,9 @@ USED_ONLY_WHEN: dict[str, tuple[Condition, ...]] = {
     "extraction.validation.escalation_model": (
         Condition("extraction.validation.fail_action", ("escalate",)),
     ),
+    "extraction.agentic.correction_pass.model_id": (
+        Condition("extraction.agentic.correction_pass.enabled", (True,)),
+    ),
     "extraction.confidence.model": (
         Condition("extraction.confidence.mode", ("off",), negate=True),
     ),
@@ -316,6 +319,9 @@ EMPTY_IS_NOT_A_BEDROCK_CALL: dict[str, str] = {
         "escalates on extraction.model, which is checked on its own"
     ),
     "extraction.confidence.escalation_model": "turns escalation off",
+    "extraction.agentic.correction_pass.model_id": (
+        "runs the correction pass on extraction.model, which is checked on its own"
+    ),
 }
 
 #: ``evaluation.semantic_method.model_id`` is used only by a SEMANTIC field that

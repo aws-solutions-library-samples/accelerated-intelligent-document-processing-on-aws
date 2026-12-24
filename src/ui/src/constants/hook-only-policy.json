@@ -1,5 +1,6 @@
 {
   "emptyAllowed": [
+    "extraction.agentic.correction_pass.model_id",
     "extraction.confidence.escalation_model",
     "extraction.validation.escalation_model"
   ],
