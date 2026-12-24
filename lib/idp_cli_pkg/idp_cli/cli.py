@@ -2475,6 +2475,14 @@ def delete_documents_cmd(
 
             review_store = ReviewStore(hitl_table, region=region)
 
+        # The section vector index (#2176). None means the host was resolved
+        # through its Parameter Store contract, which does not carry it, so the
+        # stack's outputs are asked; "" means the stack has none.
+        section_vector_index = getattr(resources, "section_vector_index", None)
+        if section_vector_index is None:
+            section_vector_index = client.stack.section_vector_index()
+        section_vector_index = section_vector_index or None
+
         # Get document list
         if document_ids:
             doc_list = _comma_separated_values(document_ids)
@@ -2565,10 +2573,7 @@ def delete_documents_cmd(
                 dry_run=dry_run,
                 continue_on_error=True,
                 review_store=review_store,
-                section_vector_index_arn=getattr(
-                    resources, "section_vector_index", None
-                )
-                or None,
+                section_vector_index_arn=section_vector_index,
             )
 
         # Show results

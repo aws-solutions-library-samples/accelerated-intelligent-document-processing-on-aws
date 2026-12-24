@@ -1021,7 +1021,7 @@ class BatchOperation:
         dynamodb = boto3.resource("dynamodb", region_name=self._client._region)
         tracking_table = dynamodb.Table(documents_table_name)
         s3_client = boto3.client("s3", region_name=self._client._region)
-        from idp_sdk.operations.document import _review_store
+        from idp_sdk.operations.document import _review_store, _section_vector_index
 
         review_store = _review_store(resources, self._client._region)
 
@@ -1058,7 +1058,9 @@ class BatchOperation:
                 dry_run=dry_run,
                 continue_on_error=continue_on_error,
                 review_store=review_store,
-                section_vector_index_arn=resources.get("SectionVectorIndex") or None,
+                section_vector_index_arn=_section_vector_index(
+                    resources, name, self._client._region
+                ),
             )
 
             single_results = [

@@ -111,7 +111,9 @@ See [Role-based access control](rbac.md) for the scope rules themselves.
 ## Deletion and expiry
 
 Deleting a document in the web UI, with `idp-cli delete-documents`, or with the SDK
-deletes its vectors. The deletion result reports how many were removed
+deletes its vectors. (A Terraform deployment with no CloudFormation label stack
+does not publish the index to `idp-cli`, so a delete from the CLI or SDK there
+leaves the vectors until they expire; the web UI's delete removes them.) The deletion result reports how many were removed
 (`section_vectors`), and a failure there is reported with the other steps' failures.
 
 A document that expires under `DataRetentionInDays` is removed by the S3 lifecycle

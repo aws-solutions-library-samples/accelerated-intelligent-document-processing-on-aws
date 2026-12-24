@@ -285,6 +285,8 @@ class StackInfo:
         contract = self._contract_resources()
         if contract is not None:
             resources = dict(contract)
+            # SectionVectorIndex is not in the contract and is left out here, so a
+            # delete knows to ask section_vector_index() for it (#2176).
             resources["SettingsParameter"] = f"{self.stack_name}-Settings"
             self.source = SOURCE_PARAMETER_STORE
             self._resources_cache = resources
@@ -331,6 +333,25 @@ class StackInfo:
         )
 
         return resources
+
+    def section_vector_index(self) -> str:
+        """The section vector index ARN (#2176), or "" when there is none or it
+        cannot be read.
+
+        ``get_resources()`` carries it from a CloudFormation host's outputs. A host
+        resolved through its Parameter Store contract does not publish it, so a
+        delete asks for it here, from the stack's outputs, when the resources hold
+        none. A host with no CloudFormation stack (Terraform) answers "", and its
+        deleted documents' vectors then leave the index only when they expire.
+        """
+        known = (self._resources_cache or {}).get("SectionVectorIndex")
+        if known:
+            return known
+        try:
+            return self._get_stack_outputs().get("SectionVectorIndexArn", "")
+        except Exception as e:  # a missing stack or a denied DescribeStacks
+            logger.info("No section vector index for %s: %s", self.stack_name, e)
+            return ""
 
     def _get_stack_outputs(self) -> Dict[str, str]:
         """Get stack outputs"""
