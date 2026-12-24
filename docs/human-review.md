@@ -259,7 +259,8 @@ are never held in a Production queue.
 5. **Or give it back.** If you can't finish it, choose **Release** and pick a reason
    from the queue's release reasons, with an optional review note. The item goes back
    to its queue, unassigned and unfinished, and its draft is kept for whoever claims
-   it next.
+   it next. For about fifteen minutes an item you released is offered to you last, so
+   **Next item** moves you on to other work rather than handing it straight back.
 
 #### What changed for Reviewers in v0.6.13
 
@@ -455,7 +456,7 @@ object key under it. The actions are in one bar at the top:
 | Reports | **Processing Report** | How the open section was extracted |
 | More Actions | **Use As Evaluation Baseline** | Copies the finished document's results into the evaluation baseline (Admin, Author) |
 | Document Editor panel | **Edit Page Grouping** | Opens the page-grouping board, where each section's pages are changed (the item's holder) |
-| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note |
+| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note; for about fifteen minutes **Next item** offers it to you after every other item |
 | Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject reasons, with an optional review note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run |
 | Button | **Cancel** | Leaves the item without finishing it; asks before discarding unsaved edits, and keeps the saved draft |
 | Button | **Save** | Saves the draft now (it is also saved as you type) |

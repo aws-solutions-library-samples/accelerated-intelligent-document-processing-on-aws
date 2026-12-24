@@ -13496,8 +13496,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "Un nombre entier. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "Un nombre entier de 0 à 100. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "Les nombres les plus élevés sont traités en premier.",
@@ -13508,8 +13508,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "Entrez un nombre entier.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "Entrez un nombre entier de 0 à 100.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "Le questionnaire n’a pas été enregistré : {reason}",
@@ -16638,6 +16638,14 @@
   "userManagement.scope.choosePlaceholder": {
     "message": "Choisir d’autres profils",
     "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "Modifier la portée",
+    "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.testSets.createDescription": {
     "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",

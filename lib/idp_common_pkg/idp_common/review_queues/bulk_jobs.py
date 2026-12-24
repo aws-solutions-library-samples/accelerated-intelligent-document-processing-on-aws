@@ -257,12 +257,18 @@ class BulkJobStore:
             if _condition_failed(e):
                 return False
             raise
-        self._add(
-            job_id,
-            "ADD #p :one, #c.#o :one",
-            {"#p": "Processed", "#c": "Counts", "#o": result.outcome.value},
-            {":one": 1},
-        )
+        try:
+            self._add(
+                job_id,
+                "ADD #p :one, #c.#o :one",
+                {"#p": "Processed", "#c": "Counts", "#o": result.outcome.value},
+                {":one": 1},
+            )
+        except BulkJobGone:
+            # The job was deleted since the row was put: take the row back, so no
+            # result is left under a job that no longer exists.
+            self.client.delete_item({"PK": item["PK"], "SK": item["SK"]})
+            raise
         return True
 
     def add_total(self, job_id: str, n: int) -> None:

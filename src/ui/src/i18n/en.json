@@ -13496,7 +13496,7 @@
     "description": "Error under the Name field of the Queue Settings dialog when it is empty."
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "defaultMessage": "A whole number. For information: orders the queues and Next item.",
+    "defaultMessage": "A whole number from 0 to 100. For information: orders the queues and Next item.",
     "description": "Text under the Priority field. Next item is the label of a button."
   },
   "reviewQueues.queueSettings.priority.description": {
@@ -13508,8 +13508,8 @@
     "description": "Label of the Queue Settings dialog's field for the queue's priority, a whole number."
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "defaultMessage": "Enter a whole number.",
-    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
+    "defaultMessage": "Enter a whole number from 0 to 100.",
+    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100."
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "defaultMessage": "The questionnaire was not saved: {reason}",
@@ -16638,6 +16638,14 @@
   "userManagement.scope.choosePlaceholder": {
     "defaultMessage": "Choose more profiles",
     "description": "Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field."
+  },
+  "userManagement.table.actionsColumn": {
+    "defaultMessage": "Actions",
+    "description": "Header of the users table column that holds the Edit scope and Delete buttons of each user."
+  },
+  "userManagement.table.editScope": {
+    "defaultMessage": "Edit scope",
+    "description": "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets."
   },
   "userManagement.testSets.createDescription": {
     "defaultMessage": "The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.",

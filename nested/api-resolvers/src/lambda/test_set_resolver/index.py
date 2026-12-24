@@ -350,7 +350,7 @@ ANNOTATOR_ALLOWED_FIELDS = (
     # them — and it is the operation that preserves the labels being edited away from.
     # Per-set scope asserted in the dispatch below.
     "openTestSetAnnotationDraft",
-    # The documents assigned to the caller, across sets (My Work › Tasks). An
+    # The documents assigned to the caller, across sets (Home › Tasks). An
     # assignment can outlive the caller's scope, so the handler drops every set
     # assert_can_access_test_set refuses.
     "listMyTestSetTasks",
@@ -392,7 +392,7 @@ GROUND_TRUTH_WRITE_FIELDS = (
 
 
 # Admin and Annotator, not Author: the Test Studio queues (Admins see every set, an
-# Annotator only the sets whose queue lists them: My Work › Queues).
+# Annotator only the sets whose queue lists them: Home › Queues).
 ADMIN_AND_ANNOTATOR_FIELDS = ("listTestSetQueues",)
 
 # Annotator only: an Annotator listed on a set's queue claims one of its documents,
@@ -6231,7 +6231,7 @@ def claim_test_set_document(args, event=None):
 
     The document must be unassigned and not yet reviewed. It is assigned to the
     caller exactly as an Admin assignment would (no expiry; the set's time limit
-    schedules a reminder), so it appears in their My Work › Tasks.
+    schedules a reminder), so it appears in their Home › Tasks.
     """
     test_set_id = args.get("testSetId") or ""
     object_key = args.get("objectKey") or ""
@@ -6313,7 +6313,7 @@ def update_test_set_queue(args):
     Description, priority (0-100), the reminder time limit, the Annotators who work
     the queue (empty: none, only Admins) and an advisory checklist. Each newly listed
     Annotator is given access to the set (``allowedTestSets``), as an assignment does,
-    so they can open it from My Work › Queues.
+    so they can open it from Home › Queues.
     """
     data = args.get("input") or {}
     test_set_id = data.get("testSetId") or ""

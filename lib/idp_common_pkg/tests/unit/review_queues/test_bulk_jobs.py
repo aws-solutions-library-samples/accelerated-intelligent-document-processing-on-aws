@@ -407,6 +407,11 @@ class TestDelete:
         # after the document it was on.
         assert env.jobs.get(job_id) is None
         assert sum(env.status(k) == "Review Skipped" for k in keys) == 1
+        # Nor is the result row of the document it was on left under the deleted job.
+        rows = env.jobs.client.query(
+            "PK = :pk", None, {":pk": rkeys.bulk_job_pk(job_id)}, 100, None
+        )["Items"]
+        assert rkeys.bulk_result_sk("d0.pdf") not in {r["SK"] for r in rows}
         assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
 
 

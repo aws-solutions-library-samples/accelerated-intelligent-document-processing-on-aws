@@ -345,7 +345,7 @@ describe('the queue dialog', () => {
   it('does not say that priority waits for a second queue', () => {
     open({ queue: queue() });
     expect(field('Priority').findConstraint()!.getElement().textContent).toBe(
-      'A whole number. For information: orders the queues and Next item.',
+      'A whole number from 0 to 100. For information: orders the queues and Next item.',
     );
   });
 
@@ -483,6 +483,15 @@ describe('what a screen reader is told', () => {
     open({ queue: queue() });
     expect([nativeInput('Priority').min, nativeInput('Priority').max]).toEqual(['0', '100']);
     expect([nativeInput('Time limit (minutes)').min, nativeInput('Time limit (minutes)').max]).toEqual(['1', '10080']);
+  });
+
+  it('refuses a priority outside 0 to 100, as the server would', async () => {
+    open({ queue: queue() });
+    setInput('Priority', '150');
+    clickSave();
+    expect(field('Priority').findError()?.getElement().textContent).toBe('Enter a whole number from 0 to 100.');
+    await act(async () => undefined);
+    expect(updateReviewQueue).not.toHaveBeenCalled();
   });
 
   it('names the Enabled switch once, by its field label', () => {

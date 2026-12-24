@@ -11875,7 +11875,7 @@ def _caller(email, *groups):
 
 @pytest.mark.unit
 class TestTestSetQueueClaims:
-    """My Work › Queues for Test Studio: listing, claiming and skipping."""
+    """Home › Queues for Test Studio: listing, claiming and skipping."""
 
     def test_an_annotator_lists_only_the_sets_that_list_them(self, queue_claim_env):
         ids = [

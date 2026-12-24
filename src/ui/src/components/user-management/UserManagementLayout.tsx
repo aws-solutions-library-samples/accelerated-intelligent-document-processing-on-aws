@@ -57,6 +57,8 @@ const messages = defineMessages<{
   deleteRow: NoMessageValues;
   deleteAriaLabel: { readonly email: string };
   removeToken: { readonly name: string };
+  actionsColumn: NoMessageValues;
+  editScope: NoMessageValues;
 }>({
   testSetsLabel: {
     id: 'userManagement.testSets.label',
@@ -145,6 +147,17 @@ const messages = defineMessages<{
     defaultMessage: 'Remove {name}',
     description:
       'Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name.',
+  },
+  actionsColumn: {
+    id: 'userManagement.table.actionsColumn',
+    defaultMessage: 'Actions',
+    description: 'Header of the users table column that holds the Edit scope and Delete buttons of each user.',
+  },
+  editScope: {
+    id: 'userManagement.table.editScope',
+    defaultMessage: 'Edit scope',
+    description:
+      "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets.",
   },
 });
 
@@ -639,15 +652,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'actions',
-      header: 'Actions',
+      header: intl.formatMessage(messages.actionsColumn),
       // Wide enough for both buttons on one line; narrower, the column wrapped its
       // header and buttons one letter per line.
-      minWidth: 180,
+      minWidth: 240,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
           {item.persona !== 'Admin' && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
-              Edit scope
+              {intl.formatMessage(messages.editScope)}
             </Button>
           )}
           <Button

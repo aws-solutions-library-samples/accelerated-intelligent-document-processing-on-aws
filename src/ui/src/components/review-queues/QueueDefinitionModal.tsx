@@ -209,8 +209,8 @@ const messages = defineMessages<{
   },
   priorityWhole: {
     id: 'reviewQueues.queueSettings.priorityWhole',
-    defaultMessage: 'Enter a whole number.',
-    description: 'Error under the Priority field of the Queue Settings dialog when it is not a whole number.',
+    defaultMessage: 'Enter a whole number from 0 to 100.',
+    description: 'Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100.',
   },
   timeLimitRange: {
     id: 'reviewQueues.queueSettings.timeLimitRange',
@@ -319,7 +319,7 @@ const messages = defineMessages<{
   },
   priorityConstraint: {
     id: 'reviewQueues.queueSettings.priority.constraint',
-    defaultMessage: 'A whole number. For information: orders the queues and Next item.',
+    defaultMessage: 'A whole number from 0 to 100. For information: orders the queues and Next item.',
     description: 'Text under the Priority field. Next item is the label of a button.',
   },
   timeLimitLabel: {
@@ -687,7 +687,10 @@ const QueueDefinitionModal = ({
         : undefined;
   const nameError = name.trim() ? undefined : intl.formatMessage(messages.nameRequired);
   const priorityNumber = Number(priority);
-  const priorityError = Number.isInteger(priorityNumber) ? undefined : intl.formatMessage(messages.priorityWhole);
+  const priorityError =
+    Number.isInteger(priorityNumber) && priorityNumber >= MIN_PRIORITY && priorityNumber <= MAX_PRIORITY
+      ? undefined
+      : intl.formatMessage(messages.priorityWhole);
   const timeLimitNumber = Number(timeLimit);
   const timeLimitError =
     Number.isInteger(timeLimitNumber) && timeLimitNumber >= 1 && timeLimitNumber <= MAX_TIME_LIMIT_MINUTES
