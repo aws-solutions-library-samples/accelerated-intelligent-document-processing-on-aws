@@ -11411,6 +11411,10 @@
     "message": "Lignes partiellement manquantes",
     "sourceHash": "a1aafaef6cce0e09"
   },
+  "documents.processingIssue.code.extractionRepeatedRowsRemoved": {
+    "message": "Lignes répétées supprimées",
+    "sourceHash": "92d24bc1ae29dbb9"
+  },
   "documents.processingIssue.code.extractionRowCountUnverified": {
     "message": "Nombre de lignes non vérifié",
     "sourceHash": "08520f7ea1bee3a7"
