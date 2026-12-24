@@ -1346,6 +1346,15 @@ addrs=(); while IFS= read -r a; do addrs+=("$a"); done < remove.txt
 terraform state rm "${addrs[@]}"
 ```
 
+Keep the logging bucket in that `terraform state rm` even when you mean to delete
+everything, and delete it yourself after the destroy. Most of the deployment's other
+buckets send their S3 server access logs to it, and S3 delivers those logs some time
+after the requests, so the requests `terraform destroy` itself makes refill the
+logging bucket while the destroy runs: emptying it first and letting `terraform
+destroy` delete it fails with `BucketNotEmpty` (seen in two live teardowns on
+2026-12-23). `idp-cli delete --terraform` retains the logging bucket in the same way,
+so its destroy does not meet this.
+
 Before `terraform destroy`, empty every bucket it will delete that holds objects, or
 its deletion fails. The module's own custom-resource bridge buckets (`cfn_bridge`)
 are created with `force_destroy` and need nothing. Run after the `terraform state rm`
@@ -1372,23 +1381,16 @@ Buckets of your own in the same root configuration need the same treatment. Then
 `terraform destroy`. Retained resources keep running up costs (storage, mostly) until
 you delete them yourself.
 
-Keep the logging bucket in the `terraform state rm` above even when you mean to delete
-everything. Most of the deployment's other buckets send their S3 server access logs to
-it, and S3 delivers those logs some time after the requests, so the requests
-`terraform destroy` itself makes refill the logging bucket while the destroy runs:
-emptying it first and letting `terraform destroy` delete it fails with
-`BucketNotEmpty` (seen in two live teardowns on 2026-12-23). Delete it yourself once
-the destroy has finished and nothing writes to it any more. It is versioned, so empty
-it of every object version (the S3 console's **Empty** action does that), then delete
-it:
+To delete the logging bucket once the destroy has finished and nothing writes to it
+any more: it is versioned, so empty it of every object version (the S3 console's
+**Empty** action does that), then delete it:
 
 ```bash
 aws s3api delete-bucket --region us-west-2 --bucket <logging bucket name>
 ```
 
 If that also fails with `BucketNotEmpty`, logs for the last requests were still being
-delivered; empty it again and repeat. `idp-cli delete --terraform` retains the logging
-bucket in the same way, so its destroy does not meet this.
+delivered; empty it again and repeat.
 
 ## Upgrading
 

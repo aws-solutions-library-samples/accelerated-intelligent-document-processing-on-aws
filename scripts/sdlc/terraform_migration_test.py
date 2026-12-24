@@ -681,8 +681,12 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
     anyway, one of the dataset or gateway stacks, or the MCP integration's own
     resource server. An empty plan is a problem too: the procedure would then have
     destroyed nothing."""
-    # The command's own list, so this check cannot drift from what `plan` recreates.
-    from idp_sdk._core.terraform_migrate import RECREATE_SAFE_TYPES  # noqa: TID251
+    # The command's own lists, so this check cannot drift from what `plan`
+    # recreates or from what `remove-mcp` refuses (mcp_destroy_problems).
+    from idp_sdk._core.terraform_migrate import (  # noqa: TID251
+        MCP_IN_FLIGHT_TYPES,
+        RECREATE_SAFE_TYPES,
+    )
 
     mcp_module = FEATURE_DESTROY_TARGETS[0] + "."
     problems: List[str] = []
@@ -696,6 +700,12 @@ def feature_destroy_problems(plan: Dict[str, Any]) -> List[str]:
             problems.append(f"{address}: {'/'.join(actions)}, not a delete")
             continue
         deleted += 1
+        if tf_type in MCP_IN_FLIGHT_TYPES and not address.startswith(mcp_module):
+            problems.append(
+                f"{address}: deletes a {tf_type} outside the MCP module while the "
+                "old deployment is still processing documents"
+            )
+            continue
         if tf_type in RECREATE_SAFE_TYPES:
             continue
         if tf_type == "aws_cloudformation_stack" and (
