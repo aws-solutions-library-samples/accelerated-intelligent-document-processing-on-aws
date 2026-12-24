@@ -940,6 +940,20 @@ class ConfigOperation:
                         f"'{config_version}': could not read it: {e}",
                         exc_info=True,
                     )
+                    from idp_common.config.constants import DEFAULT_VERSION
+
+                    # Every new profile is built from `default`, so a new name
+                    # is a way round an unreadable profile only when that
+                    # profile is not `default` itself.
+                    remedy = (
+                        "the default profile has to be repaired, because every "
+                        "new profile is built from it."
+                        if config_version == DEFAULT_VERSION
+                        else "upload the file under a different profile name, "
+                        "which creates it from the default profile with the "
+                        "file applied over it, not from the profile that would "
+                        "not load."
+                    )
                     return ConfigUploadResult(
                         success=False,
                         error=(
@@ -947,10 +961,7 @@ class ConfigOperation:
                             f"'{config_version}' to tell whether it already "
                             f"exists, so nothing was uploaded: {e}. Retry the "
                             "upload. If the error persists, the stored profile "
-                            "itself may not load: upload the file under a "
-                            "different profile name, which creates it from the "
-                            "default profile with the file applied over it, not "
-                            "from the profile that would not load."
+                            f"itself may not load: {remedy}"
                         ),
                         warnings=validation_warnings,
                     )

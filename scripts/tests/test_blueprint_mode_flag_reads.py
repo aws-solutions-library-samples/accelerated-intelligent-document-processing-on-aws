@@ -106,6 +106,7 @@ def truthiness_reads(source: str) -> list[int]:
     return sorted(lines)
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "snippet",
     [
@@ -122,6 +123,7 @@ def test_the_scanner_finds_each_shape(snippet):
     assert truthiness_reads(snippet) == [1]
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "snippet",
     [
@@ -136,6 +138,7 @@ def test_the_scanner_passes_the_tolerant_reads(snippet):
     assert truthiness_reads(snippet) == []
 
 
+@pytest.mark.unit
 def test_no_shipped_code_reads_the_mode_flag_by_truthiness():
     files = _shipped_python_files()
     assert files, "found no shipped Python files"

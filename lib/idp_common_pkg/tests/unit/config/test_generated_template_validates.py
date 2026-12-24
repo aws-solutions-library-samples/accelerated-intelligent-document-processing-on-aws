@@ -14,6 +14,8 @@ The matrix is derived from the generator's own registries rather than listed, so
 new pattern or feature set is covered without editing this file.
 """
 
+import re
+
 import pytest
 import yaml
 
@@ -352,10 +354,6 @@ def test_template_sections_docstring_names_every_scalar_key(pattern):
 
     The code derives the sections by type, so only the documented set can drift.
     """
-    import re
-
-    from idp_common.config.merge_utils import load_system_defaults
-
     scalars = {
         key
         for key, value in load_system_defaults(pattern).items()

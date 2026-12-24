@@ -1216,6 +1216,36 @@ class TestUploadWritesRealItems:
         assert [c["$id"] for c in dumped["classes"]] == ["W2"]
         assert dumped["notes"] == "v1"
 
+    @pytest.mark.parametrize(
+        ("profile", "remedy"),
+        [
+            ("default", "the default profile has to be repaired"),
+            ("tuning", "upload the file under a different profile name"),
+        ],
+    )
+    @mock_aws
+    def test_the_refusal_names_a_remedy_that_works_for_the_profile(
+        self, aws_credentials, config_env, tmp_path, profile, remedy
+    ):
+        """A new profile is built from `default`, so a new name is no way round an
+        unreadable `default` (#2930)."""
+        from idp_common.config.configuration_manager import ConfigurationManager
+
+        _create_stack(aws_credentials)
+
+        def failing_get(self, config_type, version=None):
+            raise RuntimeError("throttled")
+
+        with patch.object(ConfigurationManager, "get_configuration", failing_get):
+            result = _client(aws_credentials).config.upload(
+                config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+                config_profile=profile,
+                validate=False,
+            )
+
+        assert result.success is False
+        assert remedy in (result.error or "")
+
     @mock_aws
     def test_revision_notes_and_author_are_recorded_on_the_revision(
         self, aws_credentials, config_env, tmp_path
