@@ -388,14 +388,36 @@ class _MultiPatch:
         return False
 
 
+# The resolver's time budgets as a test on the moto fixture sees them: far more than
+# any runner needs, and finite. They keep the real budgets' order (the queue's
+# harvest share under half the sampling budget, and under a progress poll's
+# harvest), so a test that tells one budget from another still can.
+_FIXTURE_TIME_BUDGETS = {
+    "QUEUE_HARVEST_TIME_BUDGET_SECONDS": 300,
+    "SAMPLING_TIME_BUDGET_SECONDS": 600,
+    "HARVEST_TIME_BUDGET_SECONDS": 1200,
+}
+
+
 @pytest.fixture
-def labeling_env():
+def labeling_env(monkeypatch):
     """Real (moto) DynamoDB + S3 for the draft-labeling primitive.
 
     The harvester's whole job is moving JSON between real S3 keys and deciding
     what to overwrite, so mocked S3 clients would assert on call shapes instead
     of the actual outcome. Yields (table, s3_client).
+
+    The resolver's time budgets are held out of the way. Each is checked against the
+    real clock before every read it bounds, so on a starved runner the moto reads
+    alone outlasted the real values: the estimate sampled one document where the
+    test seeded four, and a progress poll's harvest labeled nothing and left the job
+    RUNNING (#2976). How much a budget lets through is the deadline tests' subject,
+    and each of those sets the budget or drives the clock itself. Set through the
+    test's own ``monkeypatch``, so a test that sets one again is undone in order and
+    the real values are restored afterwards whichever fixture tears down first.
     """
+    for name, seconds in _FIXTURE_TIME_BUDGETS.items():
+        monkeypatch.setattr(test_set_index, name, seconds)
     region_env = {
         "AWS_DEFAULT_REGION": "us-east-1",
         "AWS_REGION": "us-east-1",
