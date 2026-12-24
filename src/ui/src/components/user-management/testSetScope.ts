@@ -17,7 +17,9 @@ export interface TestSetScopeUser {
  * reads as a Reviewer while the server scopes their test-set access by
  * `allowedTestSets` (#2896). Admin and Author are never test-set scoped, so the axis
  * does not apply to them. When Annotator membership is unknown, a scope already
- * granted is shown rather than hidden.
+ * granted is shown rather than hidden. A grant left on a user known not to hold the
+ * role stays hidden: it confers nothing, because the server refuses test-set access to
+ * anyone outside the Annotator, Admin and Author groups.
  */
 export const testSetScopeApplies = (user: TestSetScopeUser): boolean => {
   if (user.persona === 'Admin' || user.persona === 'Author') return false;

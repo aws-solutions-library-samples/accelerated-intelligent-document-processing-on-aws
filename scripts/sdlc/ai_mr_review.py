@@ -1046,7 +1046,11 @@ def _target_branch_copy(
     for _ in range(MAX_PINNED_SYMLINK_HOPS):
         entry = _run(["git", "ls-tree", ref, "--", current], cwd=REPO_ROOT)
         fields = entry.stdout.split(None, 3) if entry.returncode == 0 else []
-        if len(fields) < 4 or fields[0] != "120000":
+        if len(fields) < 4:
+            break  # no such path on the target branch
+        if fields[0] != "120000":
+            if fields[1] != "blob":
+                break  # a directory: `git show` would print its listing
             return _run(["git", "show", f"{ref}:{current}"], cwd=REPO_ROOT)
         link = _run(["git", "cat-file", "blob", fields[2]], cwd=REPO_ROOT)
         if link.returncode != 0 or link.stdout.startswith("/"):
@@ -1095,7 +1099,7 @@ def _head_entry(worktree: Path, relative: str) -> tuple[str, str | None] | None:
 
 
 def pin_instructions_to_target_branch(
-    worktree: Path, target_branch: str
+    worktree: Path, target_branch: str, unlinked: list[str] | None = None
 ) -> tuple[list[str], list[str]]:
     """Replace every instruction-carrying file with the target branch's copy.
 
@@ -1113,6 +1117,10 @@ def pin_instructions_to_target_branch(
       is in force. This is reported, and reported as the weaker state it is: the
       case where the control cannot work must not also be the case where nobody is
       told, or a review silently applies criteria the MR itself supplied.
+
+    A head-only file the pin step removed by unlinking its symlink is appended to
+    ``unlinked`` when the caller passes a list, so it is reported as removed rather
+    than vanishing from both lists.
     """
     modified: list[str] = []
     unpinnable: list[str] = []
@@ -1129,6 +1137,8 @@ def pin_instructions_to_target_branch(
                     f"{relative} (added by this MR; no copy on {target_branch} to "
                     f"pin to, so the MR's own version is in force)"
                 )
+            elif head is not None and unlinked is not None:
+                unlinked.append(relative)
             continue
         target_link = _target_branch_link(target_branch, relative)
         target = ("link", target_link) if target_link else ("file", pinned.stdout)
@@ -1278,14 +1288,17 @@ def prepare_review_worktree(
     removed when it did not, and a head-only file that was removed is dropped from
     ``unpinnable``, because it is gone rather than in force.
     """
-    modified, unpinnable = pin_instructions_to_target_branch(worktree, target_branch)
+    unlinked: list[str] = []
+    modified, unpinnable = pin_instructions_to_target_branch(
+        worktree, target_branch, unlinked
+    )
     keep = frozenset(
         relative
         for relative in instruction_files(worktree, target_branch)
         if (worktree / relative).is_file()
         and not any(entry.startswith(f"{relative} (") for entry in unpinnable)
     )
-    removed = neutralise_agent_config(worktree, keep)
+    removed = sorted(set(neutralise_agent_config(worktree, keep)) | set(unlinked))
     unpinnable = [
         entry for entry in unpinnable if (worktree / entry.split(" (", 1)[0]).exists()
     ]

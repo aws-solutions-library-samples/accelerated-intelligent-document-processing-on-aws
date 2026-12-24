@@ -237,6 +237,6 @@ name.
 
 > **Portability caveat:** `.agents/skills` and `AGENTS.md` are symlinks (git mode
 > 120000). On a clone with `core.symlinks=false` (some Windows setups) each
-> materialises as a text file containing the target path. Claude Code and Cline are unaffected because
-> they read `.claude/skills/` itself; for another assistant, run
-> `git config core.symlinks true` and re-checkout.
+> materialises as a text file containing the target path. Claude Code and Cline are
+> unaffected, because they read `.claude/skills/` and `CLAUDE.md` themselves; for
+> another assistant, run `git config core.symlinks true` and re-checkout.

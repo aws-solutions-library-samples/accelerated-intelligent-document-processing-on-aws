@@ -54,7 +54,7 @@ const messages = defineMessages<{
   testSetsLabel: {
     id: 'userManagement.testSets.label',
     defaultMessage: 'Assigned test sets',
-    description: 'Label of the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+    description: 'Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
   },
   testSetsLabelOptional: {
     id: 'userManagement.testSets.labelOptional',
@@ -72,7 +72,7 @@ const messages = defineMessages<{
     id: 'userManagement.testSets.editDescription',
     defaultMessage:
       'Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.',
-    description: 'Help text under the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+    description: 'Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
   },
   testSetsNoneNote: {
     id: 'userManagement.testSets.noneNote',
