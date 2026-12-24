@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from typing import Any, Dict, Iterator, List
 from unittest.mock import MagicMock, patch
 
@@ -126,6 +127,32 @@ class TestRepetitionStreamWatch:
         STOP_MIN_PERIOD distinct rows."""
         rows = [_row(i) for i in range(20)] + [_row(999)] * 200
         assert _feed(RepetitionStreamWatch(), _answer(rows)) is None
+
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            # About Nova 2 Lite's 64,000-token ceiling of indented ~100-char rows.
+            [{"Description": "MONTHLY SERVICE FEE " * 3, "Rate": 1.0}] * 2000,
+            # The same ceiling of short scalar rows.
+            ["abc"] * 9500,
+        ],
+        ids=["objects", "scalars"],
+    )
+    def test_a_ceiling_of_identical_rows_is_read_in_linear_time(self, rows):
+        """A run of identical rows can never qualify, so it must not pay for a
+        periodicity search on every row: that was quadratic, minutes of CPU at
+        these sizes inside the call the watch exists to shorten."""
+        text = json.dumps({"L": rows}, indent=2)
+        watch = RepetitionStreamWatch()
+        started = time.monotonic()
+        assert _feed(watch, text, size=3) is None
+        assert time.monotonic() - started < 5
+
+    def test_the_buffer_keeps_only_what_an_open_row_needs(self):
+        text = _answer([_row(i) for i in range(3000)])
+        watch = RepetitionStreamWatch()
+        assert _feed(watch, text, size=3) is None
+        assert len(watch._buf) < 70_000 < len(text)
 
     def test_one_copy_short_of_the_evidence_is_read_to_its_end(self):
         block = [_row(900 + i) for i in range(STOP_MIN_LOOP_ROWS)]

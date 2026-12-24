@@ -210,7 +210,9 @@ class ExtractionConfig(BaseModel):
 #: Bedrock reports no usage for. Measured on Amazon Nova 2 Lite's JSON extraction
 #: replies on 2026-12-24: 190,573 characters for 64,000 tokens, 46,866 for
 #: 15,739 and 93,566 for 31,381, all 2.98. The chars/4 heuristic used for prompts
-#: would understate them by a quarter.
+#: would understate them by a quarter. The watch runs for every model on the
+#: Simple path, so a stopped reply from another model is metered at this ratio
+#: too; it was measured on Nova 2 Lite only.
 STOPPED_OUTPUT_CHARS_PER_TOKEN = 3.0
 
 

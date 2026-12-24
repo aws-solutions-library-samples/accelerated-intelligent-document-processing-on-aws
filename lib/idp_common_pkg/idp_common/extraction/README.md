@@ -3435,7 +3435,8 @@ signals make both loud without changing what is extracted:
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
   characters) for each of four runs without the stop; the seventh re-emitted its list
   out of order (219 rows, 82 distinct) and ended on its own, a shape neither the watch
-  nor the trim detects. A 400-row and an 800-row statement were read to their end. The watch applies to every model on the Simple path, and is a no-op for a Lambda
+  nor the trim detects. A 400-row and an 800-row statement were read to their end.
+  The watch applies to every model on the Simple path, and is a no-op for a Lambda
   hook or an OpenAI Responses model, which do not stream.
 
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the

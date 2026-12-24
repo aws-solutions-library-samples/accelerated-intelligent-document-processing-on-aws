@@ -60,14 +60,26 @@ def _periodic_tail(
     min_period: int = 1,
     min_loop_rows: int = MIN_LOOP_ROWS,
     min_periods: int = MIN_PERIODS,
+    walk_only_to_evidence: bool = False,
 ) -> Optional[Tuple[int, int]]:
     """``(start, period)`` of the shortest block of at least ``min_period``
     distinct rows that ``keys`` ends in at least ``min_periods`` times, over at
-    least ``min_loop_rows`` rows, or None."""
+    least ``min_loop_rows`` rows, or None.
+
+    ``walk_only_to_evidence`` stops each period's backward walk once the
+    repeated region is long enough to qualify, so a long repeated region costs
+    no more than the evidence asked for. ``start`` is then where the walk
+    stopped, not where the region begins, which is all a caller that only asks
+    whether there is a loop needs."""
     n = len(keys)
     for period in range(min_period, min(MAX_PERIOD, n // min_periods) + 1):
+        floor = (
+            n - max(min_periods * period, min_loop_rows) + period
+            if walk_only_to_evidence
+            else 0
+        )
         i = n - 1
-        while i - period >= 0 and keys[i] == keys[i - period]:
+        while i - period >= 0 and i >= floor and keys[i] == keys[i - period]:
             i -= 1
         start = i + 1 - period
         if (
@@ -156,6 +168,11 @@ STOP_MIN_PERIODS = 4
 STOP_MIN_LOOP_ROWS = 40
 
 
+#: How much already-read text :class:`RepetitionStreamWatch` keeps before it
+#: drops what no open row needs any more.
+_DROP_AFTER_CHARS = 1 << 16
+
+
 class RepetitionStreamWatch:
     """Reads a JSON answer as it streams in and says when it has fallen into a
     repetition loop, so the caller can stop the stream instead of paying for the
@@ -173,11 +190,16 @@ class RepetitionStreamWatch:
 
     ``fired`` holds ``{"rows": ..., "period": ..., "loop_rows": ..., "chars": ...}``
     for the list that fired: the rows of that list received, the block length,
-    the rows of the repeated region, and the characters of the answer read.
+    the rows of the repeated region the check walked (it stops walking once the
+    evidence is met, so this is at least the evidence asked for, not the whole
+    region), and the characters of the answer read.
     """
 
     def __init__(self) -> None:
         self._buf = ""
+        # Characters already dropped from the front of ``_buf``; offsets in the
+        # frames are into ``_buf``.
+        self._dropped = 0
         self._pos = 0
         self._started = False
         self._in_string = False
@@ -237,7 +259,22 @@ class RepetitionStreamWatch:
             elif c in "{[":
                 self._stack.append([c, None, []])
         self._pos = len(buf)
+        self._drop_read_prefix()
         return False
+
+    def _drop_read_prefix(self) -> None:
+        """Drop the text before the earliest element still open, so the buffer
+        holds only what a row key may still need rather than the whole reply."""
+        starts = [frame[1] for frame in self._stack if frame[1] is not None]
+        keep = min(starts) if starts else self._pos
+        if keep < _DROP_AFTER_CHARS:
+            return
+        self._buf = self._buf[keep:]
+        self._dropped += keep
+        self._pos -= keep
+        for frame in self._stack:
+            if frame[1] is not None:
+                frame[1] -= keep
 
     def _end_element(self, frame: List[Any], buf: str, end: int) -> bool:
         start = frame[1]
@@ -253,8 +290,21 @@ class RepetitionStreamWatch:
         keys.append(key)
         if len(keys) < STOP_MIN_LOOP_ROWS:
             return False
+        # A qualifying region covers at least the last STOP_MIN_LOOP_ROWS rows,
+        # and its block holds STOP_MIN_PERIOD distinct rows. A block no longer
+        # than that window lies inside it, so the window holds them too; a
+        # longer block brings them into the window within one more period, so
+        # skipping here delays a stop by at most one block. This check is what
+        # keeps a long run of identical rows, which can never qualify, from
+        # paying for a periodicity search on every row.
+        if len(set(keys[-STOP_MIN_LOOP_ROWS:])) < STOP_MIN_PERIOD:
+            return False
         found = _periodic_tail(
-            keys, STOP_MIN_PERIOD, STOP_MIN_LOOP_ROWS, STOP_MIN_PERIODS
+            keys,
+            STOP_MIN_PERIOD,
+            STOP_MIN_LOOP_ROWS,
+            STOP_MIN_PERIODS,
+            walk_only_to_evidence=True,
         )
         if found is None:
             return False
@@ -263,6 +313,6 @@ class RepetitionStreamWatch:
             "rows": len(keys),
             "period": period,
             "loop_rows": len(keys) - loop_start,
-            "chars": end + 1,
+            "chars": self._dropped + end + 1,
         }
         return True

@@ -3328,7 +3328,9 @@ run, 188 rows, 83 distinct) is not detected.
 Simple extraction also **stops a looping response while it streams**, so the call does
 not spend its whole output budget on the loop. The reply is read as it arrives, and
 once one list ends in a block of at least three distinct rows repeated four times over
-at least 40 rows, the stream is closed and the rows that arrived are trimmed as above.
+at least 40 rows, the stream is closed and the rows that arrived are trimmed with the
+cut-off thresholds above, so a run of identical rows at the end of such a reply is
+collapsed too.
 That evidence is stronger than the trim's, because a stop cannot see what the model
 would have written next. On the same invoice, measured on 2026-12-24, six of seven runs
 with the stop were stopped after 29,000 to 37,000 characters, about 10,000 to 12,000
