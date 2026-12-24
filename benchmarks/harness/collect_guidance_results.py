@@ -2012,7 +2012,10 @@ def main() -> int:
                     # faster than the run was, and its page count covers them all, so
                     # a run with any document failed, unscored or untimed adds none.
                     run_size = (
-                        len(run_docs) if seq_run else int(result.get("filesCount") or 0)
+                        len(run_docs)
+                        if seq_run
+                        else int(result.get("filesCount") or 0)
+                        or scored_docs(result) + failed
                     )
                     if len(timed) == len(names) == run_size:
                         run_lat = run_latency(lat_secs, lat_starts, n_pages)
