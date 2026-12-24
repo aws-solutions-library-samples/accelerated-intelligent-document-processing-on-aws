@@ -38,6 +38,13 @@ MANIFEST = {
             "required": True,
             "sensitive": False,
         },
+        # Every bundled extension takes one.
+        "PermissionsBoundaryArn": {
+            "variable": "permissions_boundary_arn",
+            "type": "String",
+            "required": False,
+            "sensitive": False,
+        },
     },
     "retainedAddresses": [],
     "outputs": [],
@@ -862,6 +869,24 @@ def test_the_configuration_uses_the_runners_state_location(env):
     assert "--terraform-state runner" in out["cliCommand"]
     assert "--destroy" in out["cliCommand"]
     assert "<" not in out["cliCommand"]
+
+
+def test_the_configuration_and_its_command_carry_the_runners_boundary(
+    env, monkeypatch
+):
+    """The runner puts its boundary on every role; the configuration and its
+    command must apply the same one, or a plan from either strips it."""
+    boundary = "arn:aws:iam::123456789012:policy/h-extension-role-boundary"
+    monkeypatch.setattr(env["mod"], "_PERMISSIONS_BOUNDARY_ARN", boundary)
+    out = _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="update",
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    assert boundary in files["terraform.tfvars"]
+    assert f"--permissions-boundary-arn {boundary}" in out["cliCommand"]
 
 
 def test_with_the_runner_off_the_configuration_names_no_state_bucket(env, monkeypatch):

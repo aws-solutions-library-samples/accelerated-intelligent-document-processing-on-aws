@@ -287,6 +287,11 @@ def test_the_runner_parameter_name_is_the_contract_name():
 
     assert host.RUNNER_STATE_BUCKET_PARAMETER == host_values.RUNNER_STATE_BUCKET_NAME
     assert host.RUNNER_STATE_BUCKET_PARAMETER in host_values.CONTRACT_NAMES
+    assert (
+        host.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER
+        == host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME
+    )
+    assert host.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER in host_values.CONTRACT_NAMES
     from idp_sdk.operations.terraform import RUNNER_TAG
 
     assert host.RUNNER_TAG == RUNNER_TAG
@@ -478,6 +483,26 @@ def test_a_backend_naming_another_key_is_a_state_elsewhere(tmp_path):
         directory=directory, region=REGION, stack_name=stack_name, state=location
     )
     assert deployment.state_kept_elsewhere() is True
+
+
+def test_the_command_names_the_boundary_the_configuration_applies():
+    """The generated configuration and its command apply the same boundary (the
+    runner's, which the host Lambda passes), so neither plans its removal."""
+    boundary = "arn:aws:iam::1:policy/h-extension-role-boundary"
+    out = host.generate_configuration(
+        _module(),
+        action="update",
+        host="xc-host",
+        runner=RUNNER,
+        permissions_boundary_arn=boundary,
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    assert boundary in files["terraform.tfvars"]
+    assert f"--permissions-boundary-arn {boundary}" in out["cliCommand"]
+    without = host.generate_configuration(
+        _module(), action="update", host="xc-host", runner=RUNNER
+    )
+    assert "--permissions-boundary-arn" not in without["cliCommand"]
 
 
 def test_with_the_runner_every_path_shares_the_runners_state():

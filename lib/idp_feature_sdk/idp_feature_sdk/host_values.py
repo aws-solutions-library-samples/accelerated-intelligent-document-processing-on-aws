@@ -100,8 +100,18 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: Terraform host with the runner on; ``idp-feature-cli deploy --terraform
 #: --terraform-state runner`` keeps an extension's state there too.
 RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``: the permissions
+#: boundary the runner puts on every role an extension creates, published beside
+#: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
+#: runner's state never removes it from those roles.
+RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
 #: Every name under ``/idp/<host>/`` that is not a host value.
-CONTRACT_NAMES = (CONTRACT_VERSION_NAME, DEPLOYMENT_TOOL_NAME, RUNNER_STATE_BUCKET_NAME)
+CONTRACT_NAMES = (
+    CONTRACT_VERSION_NAME,
+    DEPLOYMENT_TOOL_NAME,
+    RUNNER_STATE_BUCKET_NAME,
+    RUNNER_PERMISSIONS_BOUNDARY_NAME,
+)
 
 #: The extension template parameter that selects the source, and its values.
 SOURCE_PARAMETER = "HostValueSource"

@@ -1037,6 +1037,17 @@ release protects and its uninstall destroys with it. See
 [Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform) for
 what the command does with a state already in its directory.
 
+All three also apply the same values, so none of them plans a change to what another
+applied. The runner puts a permissions boundary on every role an extension creates:
+the host's `PermissionsBoundaryArn`, or, without one, the boundary policy the host
+creates for the runner. The host publishes that boundary as
+`/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn` beside the state bucket.
+The generated configuration and its command carry it (the command as
+`--permissions-boundary-arn`), and `--terraform-state runner` reads it from the host,
+so the command applies it with or without the option. The tag the runner's role
+requires, `idp:extension-runner=<StackName>`, is on every resource from the first
+apply, an extension's HTTP API included.
+
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or
 a marketplace extension's seller bucket in the host's Region), and checked against

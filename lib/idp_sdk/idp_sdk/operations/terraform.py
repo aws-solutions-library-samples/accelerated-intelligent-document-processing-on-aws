@@ -245,6 +245,7 @@ class TerraformOperation:
                 terraform_bin,
             )
             deployment = runner_state.deployment
+            runner_state.apply_boundary(values, declared)
             runner_state.before_deploy()
         else:
             deployment = ext.ExtensionDeployment(
@@ -321,10 +322,13 @@ class TerraformOperation:
     def host_extension_runner_state(self, host: str) -> Any:
         """The host's extension Terraform runner state location, as a
         ``RunnerState`` (``bucket``, ``kms_key_id``), read from Parameter Store
-        (``/idp/<host>/ExtensionTerraformStateBucketName`` and the host's
-        ``CustomerManagedEncryptionKeyArn``). Raises ``IDPConfigurationError``
-        when the host publishes no runner bucket (its runner is off, or it is not
-        a Terraform host)."""
+        (``/idp/<host>/ExtensionTerraformStateBucketName``, the host's
+        ``CustomerManagedEncryptionKeyArn`` and
+        ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``). Raises
+        ``IDPConfigurationError`` when the host publishes no runner bucket (its
+        runner is off, or it is not a Terraform host), and when it publishes no
+        boundary beside it: the runner puts one on every role, so a deploy that
+        shares its state without it would remove it from them."""
         import boto3
 
         from idp_sdk._core import extension_terraform_host as eth
@@ -355,8 +359,20 @@ class TerraformOperation:
                 "so there is no runner state to use. Pass --terraform-state local "
                 "or s3://<bucket>/<key> instead"
             )
+        boundary = value(eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER)
+        if not boundary:
+            name = f"/idp/{host}/{eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER}"
+            raise IDPConfigurationError(
+                f"host {host!r} publishes its runner's state bucket but no {name}, "
+                "the permissions boundary its runner puts on every role an "
+                "extension creates, so a deploy sharing the runner's state could "
+                "remove it from those roles; nothing was changed. Update the host "
+                "to a release that publishes it"
+            )
         return eth.RunnerState(
-            bucket=bucket, kms_key_id=value("CustomerManagedEncryptionKeyArn") or None
+            bucket=bucket,
+            kms_key_id=value("CustomerManagedEncryptionKeyArn") or None,
+            permissions_boundary_arn=boundary,
         )
 
     def _runner_mode(
@@ -897,6 +913,29 @@ class _RunnerStateMode:
                 "runner's state bucket"
             ) from None
 
+    def apply_boundary(self, values: Dict[str, str], declared: Any) -> None:
+        """Give the module the permissions boundary the runner puts on every role
+        it creates, so sharing the runner's state never plans its removal. A
+        different value given explicitly is refused: it would replace the boundary
+        on roles the runner made, and the runner's next run would put its own
+        back."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        name = eth.PERMISSIONS_BOUNDARY_PARAMETER
+        if name not in declared:
+            return
+        boundary = self.runner.permissions_boundary_arn
+        given = values.get(name)
+        if given and given != boundary:
+            raise IDPConfigurationError(
+                f"--permissions-boundary-arn {given} differs from {boundary}, the "
+                f"boundary host {self.host}'s extension Terraform runner puts on "
+                "every role an extension creates; with --terraform-state runner "
+                "the extension takes the runner's. Leave the option out, or pass "
+                "that ARN"
+            )
+        values[name] = boundary
+
     @property
     def _where(self) -> str:
         return f"s3://{self.location.bucket}/{self.location.key}"
@@ -1052,6 +1091,9 @@ class _RunnerStateMode:
             values = {"MainStackName": self.host}
             if meta.get("featurebucket"):
                 values["FeatureBucket"] = meta["featurebucket"]
+            self.apply_boundary(
+                values, (tf.manifest_from_zip(data).get("parameters") or {}).keys()
+            )
             self.deployment.write(data, "the recorded module", values)
         else:
             backend = self.location.backend_tf()

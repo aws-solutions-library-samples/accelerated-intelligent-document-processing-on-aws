@@ -615,6 +615,11 @@ edges:
       - kind: host-parameter
         detail: /idp/<host>/ExtensionTerraformStateBucketName, which the host
           publishes when the runner is on and the CLI reads
+      - kind: host-parameter
+        detail: /idp/<host>/ExtensionTerraformPermissionsBoundaryArn, the boundary the
+          runner puts on every extension role (its task's PERMISSIONS_BOUNDARY_ARN),
+          which the CLI applies under runner state and the configuration Lambda
+          passes to the generated configuration and its command
       - kind: shared-rule
         detail: a catalog entry with no ssm in hostValueSources has no Terraform
           module (terraform_unavailable_reason, and _terraform_unavailable in the

@@ -46,6 +46,14 @@ STATE_PREFIX = "extensions"
 #: ``/idp/<host>/<this>``: the runner's state bucket, published by a Terraform host
 #: whose runner is on (``idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME``).
 RUNNER_STATE_BUCKET_PARAMETER = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/<this>``: the permissions boundary the runner puts on every role an
+#: extension creates (the host's ``PermissionsBoundaryArn``, else the boundary policy
+#: the host creates for the runner), published beside the state bucket
+#: (``idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME``). Whatever
+#: shares the runner's state applies it too, or its plan strips it from the roles.
+RUNNER_PERMISSIONS_BOUNDARY_PARAMETER = "ExtensionTerraformPermissionsBoundaryArn"
+#: The extension parameter that takes it.
+PERMISSIONS_BOUNDARY_PARAMETER = "PermissionsBoundaryArn"
 #: The tag every resource the runner creates carries (value: the host's name);
 #: its role writes only what carries it, so anything that shares the runner's
 #: state puts it on every resource too.
@@ -338,6 +346,9 @@ class RunnerState:
 
     bucket: str
     kms_key_id: Optional[str] = None
+    #: The boundary the runner puts on every role an extension creates
+    #: (:data:`RUNNER_PERMISSIONS_BOUNDARY_PARAMETER`).
+    permissions_boundary_arn: Optional[str] = None
 
     def location(self, stack_name: str, region: str) -> ext.StateLocation:
         return ext.StateLocation(
@@ -355,8 +366,11 @@ def _cli_command(
     stack_name: str,
     action: str,
     use_runner: bool,
+    permissions_boundary_arn: Optional[str] = None,
 ) -> List[str]:
-    """``idp-feature-cli deploy --terraform`` for ``action``, every value given."""
+    """``idp-feature-cli deploy --terraform`` for ``action``, every value given:
+    the permissions boundary too, when the module takes one, so the command
+    applies the values the runner and the configuration apply."""
     cli = [
         "idp-feature-cli deploy --terraform",
         f"--template-url {location.template_url}",
@@ -364,6 +378,8 @@ def _cli_command(
         f"--region {location.region}",
         f"--terraform-dir {CLI_DIRECTORY}/{stack_name}",
     ]
+    if permissions_boundary_arn:
+        cli.append(f"--permissions-boundary-arn {permissions_boundary_arn}")
     if use_runner:
         cli.append(f"--terraform-state {RUNNER_STATE}")
     if action == "uninstall":
@@ -501,7 +517,16 @@ def generate_configuration(
             "terraform plan -out=extension.tfplan",
             "terraform apply extension.tfplan",
         ]
-    cli = _cli_command(location, host, stack_name, action, runner is not None)
+    cli = _cli_command(
+        location,
+        host,
+        stack_name,
+        action,
+        runner is not None,
+        module_parameters(module, host, permissions_boundary_arn).get(
+            PERMISSIONS_BOUNDARY_PARAMETER
+        ),
+    )
     return {
         "stackName": stack_name,
         "files": files,

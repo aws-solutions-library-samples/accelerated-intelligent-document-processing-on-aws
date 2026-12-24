@@ -2210,6 +2210,14 @@ and this command can each update or uninstall what another installed:
   stays where it is until you move it.
 - A deploy is refused when both the directory and the runner's location hold a state,
   so neither is copied over the other.
+- The extension's roles get the permissions boundary the runner puts on every role it
+  creates, which the host publishes as `/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`
+  (the host's `PermissionsBoundaryArn`, or the boundary policy the host creates for the
+  runner when it has none). The deploy needs no `--permissions-boundary-arn` for that;
+  one that names a different ARN is refused, because it would replace the boundary on
+  roles the runner made and the runner's next run would put its own back. A host that
+  publishes the state bucket but not the boundary is refused too, rather than letting
+  the plan remove the boundary from those roles.
 - A deploy from a new directory against a runner state updates it, with the recorded
   module installed first so the plan guards what it protects.
 - A deploy that finds no state in either place, for an extension the host's
@@ -2226,8 +2234,9 @@ and this command can each update or uninstall what another installed:
   that one there.
 
 The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
-`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`
-and `.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (both inside the
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`,
+`.../parameter/idp/<host>/ExtensionTerraformPermissionsBoundaryArn` and
+`.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (all inside the
 `parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
 `s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
 `extensions/<host>-feature-<id>/` (the state, its lock file and the module record);

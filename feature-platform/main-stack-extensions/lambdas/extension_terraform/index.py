@@ -59,6 +59,9 @@ _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 _ARTIFACT_BUCKET = os.environ.get("ARTIFACT_BUCKET", "")
 _ARTIFACT_PREFIX = os.environ.get("ARTIFACT_PREFIX", "")
+# With the runner on, the boundary the runner's task puts on every role (the host's
+# PermissionsBoundaryArn, else its ExtensionRoleBoundaryPolicy), so the generated
+# configuration and its command apply what the runner applies.
 _PERMISSIONS_BOUNDARY_ARN = os.environ.get("PERMISSIONS_BOUNDARY_ARN", "")
 _RUNNER_ENABLED = os.environ.get("RUNNER_ENABLED", "false") == "true"
 _RUNS_TABLE = os.environ.get("RUNS_TABLE", "")

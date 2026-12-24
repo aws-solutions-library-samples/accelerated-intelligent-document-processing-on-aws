@@ -550,6 +550,21 @@ STACK = "h-feature-x"
 RUNNER_BUCKET = "h-runner-state"
 STATE_KEY = f"extensions/{STACK}/terraform.tfstate"
 MODULE_KEY = f"extensions/{STACK}/installed-module.zip"
+#: The boundary the host's runner puts on every role (the host's boundary policy).
+RUNNER_BOUNDARY = "arn:aws:iam::111122223333:policy/h-extension-role-boundary"
+#: A module that takes a permissions boundary, as every bundled extension does.
+BOUNDED_MANIFEST = {
+    **MANIFEST,
+    "parameters": {
+        **MANIFEST["parameters"],
+        "PermissionsBoundaryArn": {
+            "variable": "permissions_boundary_arn",
+            "type": "String",
+            "required": False,
+            "sensitive": False,
+        },
+    },
+}
 
 
 @pytest.fixture
@@ -576,6 +591,11 @@ def runner_host(monkeypatch):
             Type="String",
         )
         ssm.put_parameter(
+            Name=f"/idp/{HOST}/ExtensionTerraformPermissionsBoundaryArn",
+            Value=RUNNER_BOUNDARY,
+            Type="String",
+        )
+        ssm.put_parameter(
             Name=f"/idp/{HOST}/CustomerManagedEncryptionKeyArn",
             Value="arn:aws:kms:us-west-2:111122223333:key/k",
             Type="String",
@@ -598,15 +618,66 @@ def _all_calls(runner):
     return [c for r in runner.instances for c in r.calls]
 
 
-def _deploy_runner(directory, monkeypatch):
-    monkeypatch.setattr(tf, "load_module_zip", lambda url, sha: _zip(MANIFEST))
+def _deploy_runner(directory, monkeypatch, manifest=MANIFEST, optional=None):
+    monkeypatch.setattr(tf, "load_module_zip", lambda url, sha: _zip(manifest))
     return IDPClient(region="us-west-2").terraform.deploy_extension(
         stack_name=STACK,
         parameters={"MainStackName": HOST, "FeatureBucket": "b"},
+        optional_parameters=optional,
         terraform_dir=str(directory),
         module_url="https://s3.us-west-2.amazonaws.com/b/m.zip",
         terraform_state="runner",
     )
+
+
+def test_runner_state_applies_the_runners_permissions_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """The runner puts the host's boundary on every role it creates; a deploy
+    sharing its state without --permissions-boundary-arn would plan its removal
+    from those roles. The host publishes the runner's value, and it is applied."""
+    _deploy_runner(tmp_path / "d", monkeypatch, manifest=BOUNDED_MANIFEST)
+    tfvars = (tmp_path / "d" / "terraform.tfvars").read_text()
+    assert f'permissions_boundary_arn = "{RUNNER_BOUNDARY}"' in tfvars
+
+
+def test_runner_state_takes_the_runners_boundary_when_given_the_same(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    _deploy_runner(
+        tmp_path / "d",
+        monkeypatch,
+        manifest=BOUNDED_MANIFEST,
+        optional={"PermissionsBoundaryArn": RUNNER_BOUNDARY},
+    )
+    assert RUNNER_BOUNDARY in (tmp_path / "d" / "terraform.tfvars").read_text()
+
+
+def test_runner_state_refuses_another_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    with pytest.raises(IDPConfigurationError, match="differs from"):
+        _deploy_runner(
+            tmp_path / "d",
+            monkeypatch,
+            manifest=BOUNDED_MANIFEST,
+            optional={"PermissionsBoundaryArn": "arn:aws:iam::111122223333:policy/x"},
+        )
+    assert runner.instances == []
+
+
+def test_runner_state_refuses_a_host_that_publishes_no_boundary(
+    tmp_path, runner, runner_host, monkeypatch
+):
+    """Fail closed: without the runner's boundary the plan could strip it."""
+    import boto3
+
+    boto3.client("ssm", region_name="us-west-2").delete_parameter(
+        Name=f"/idp/{HOST}/ExtensionTerraformPermissionsBoundaryArn"
+    )
+    with pytest.raises(IDPConfigurationError, match="no /idp/h/ExtensionTerraform"):
+        _deploy_runner(tmp_path / "d", monkeypatch, manifest=BOUNDED_MANIFEST)
+    assert runner.instances == []
 
 
 def _local_state(directory):
@@ -770,7 +841,7 @@ def test_runner_state_destroys_from_a_new_directory_with_the_recorded_module(
 ):
     """What Run in this account installed, uninstalled from the command line."""
     runner_host.put_object(Bucket=RUNNER_BUCKET, Key=STATE_KEY, Body=b"{}")
-    data = _zip(MANIFEST)
+    data = _zip(BOUNDED_MANIFEST)
     runner_host.put_object(
         Bucket=RUNNER_BUCKET,
         Key=MODULE_KEY,
@@ -786,9 +857,10 @@ def test_runner_state_destroys_from_a_new_directory_with_the_recorded_module(
     )
     assert kept == ["module.idp.aws_s3_bucket.kept"]
     assert ("destroy",) in _all_calls(runner)
-    assert (
-        'feature_bucket  = "b"' in (tmp_path / "new" / "terraform.tfvars").read_text()
-    )
+    tfvars = (tmp_path / "new" / "terraform.tfvars").read_text()
+    assert 'feature_bucket' in tfvars and '"b"' in tfvars
+    # The runner's boundary, as the runner's own destroy would write it.
+    assert RUNNER_BOUNDARY in tfvars
     assert f'key     = "{STATE_KEY}"' in (tmp_path / "new" / "backend.tf").read_text()
     with pytest.raises(Exception):
         runner_host.head_object(Bucket=RUNNER_BUCKET, Key=MODULE_KEY)
