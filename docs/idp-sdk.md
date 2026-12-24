@@ -96,6 +96,7 @@ client.stack.get_bucket_info()
 # Batch operations (multiple documents)
 client.batch.process(...)
 client.batch.process_test_set(...)
+client.batch.detect_test_sets(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
 client.batch.get_document_ids(...)
@@ -758,6 +759,21 @@ run = client.batch.process_test_set(
 )
 status = client.batch.get_status(run.batch_id)
 ```
+
+### batch.detect_test_sets()
+
+Have the stack register test set folders uploaded since its last listing, the step
+`process_test_set` runs first. It invokes the stack's test-set resolver and raises
+nothing: a resolver that is missing or fails is reported through `progress` and
+logged as a warning. `idp-cli generate-manifest --test-set` calls it after
+uploading a test set.
+
+**Parameters:**
+- `test_set` (str, optional): The test set this is for, named in the
+  `resolver_started` event; the resolver registers every new folder
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`; the
+  `resolver_*` events of `idp_sdk.TEST_SET_PROGRESS_EVENTS`
 
 ### batch.get_status()
 

@@ -7,8 +7,10 @@ Tests for the Test Studio test-set helpers in `idp_cli.cli`.
 These module-level private functions sit between `idp-cli process --test-set` and the
 deployed stack:
 
-* `_invoke_test_set_resolver` finds the API-resolver Lambda in the stack's own
-  resources and invokes it to make the backend notice a newly-uploaded test set folder.
+* `_invoke_test_set_resolver` has the stack notice a newly uploaded test set folder,
+  through the SDK's `batch.detect_test_sets`, which finds the API-resolver Lambda in
+  the stack's own resources and invokes it; these tests run that SDK code under the
+  fakes below and read what the CLI prints.
 * `_manifest_has_baselines` is a predicate over a manifest file.
 * `_create_test_set_from_manifest` builds a test set folder from a manifest, with
   `_clear_s3_prefix` emptying the prefix first and `_copy_s3_baseline` bringing over a
@@ -240,7 +242,7 @@ def test_resolver_sends_the_get_test_sets_resolver_event(capsys):
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({"testSets": []})])
 
     with patched_boto3(fake_lambda=fake):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     assert fake.invocations[0]["FunctionName"] == RESOLVER_FUNCTION
     assert fake.sent_payload == {"info": {"fieldName": "getTestSets"}, "arguments": {}}
@@ -253,7 +255,7 @@ def test_resolver_reports_success_and_names_the_test_set(capsys):
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({"testSets": []})])
 
     with patched_boto3(fake_lambda=fake):
-        _invoke_test_set_resolver("IDP", "fcc example", None, resources())
+        _invoke_test_set_resolver("IDP", "fcc example", None)
 
     output = capsys.readouterr().out
     assert "Auto-detecting test set: fcc example" in output
@@ -274,7 +276,7 @@ def test_resolver_reads_the_function_from_the_stacks_nested_stack(capsys):
     cfn = FakeCloudFormation([RESOLVER_FUNCTION])
 
     with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
-        _invoke_test_set_resolver("IDP", "set1", None, resources())
+        _invoke_test_set_resolver("IDP", "set1", None)
 
     assert cfn.calls == [
         ("IDP", "APIRESOLVERSTACK"),
@@ -292,7 +294,7 @@ def test_resolver_skips_a_stack_without_the_api_resolver_stack(capsys):
     cfn = FakeCloudFormation([RESOLVER_FUNCTION], has_nested_stack=False)
 
     with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     assert fake.invocations == []
     assert "TestSetResolverFunction not found" in capsys.readouterr().out
@@ -317,7 +319,7 @@ def test_resolver_turns_a_failed_lookup_into_a_warning(capsys):
     cfn = FakeCloudFormation([RESOLVER_FUNCTION], error=throttled)
 
     with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     assert fake.invocations == []
     output = capsys.readouterr().out
@@ -333,7 +335,7 @@ def test_resolver_missing_function_warns_and_returns_without_invoking(capsys):
     fake = FakeLambdaClient([[]], [lambda_response({})])
 
     with patched_boto3(fake_lambda=fake):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     assert fake.invocations == []
     output = capsys.readouterr().out
@@ -368,7 +370,7 @@ def test_resolver_reports_a_function_error_payload_as_a_warning(capsys):
     )
 
     with patched_boto3(fake_lambda=fake):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     output = capsys.readouterr().out
     assert "Warning: Test set resolver failed (AccessDeniedException)" in output
@@ -385,7 +387,7 @@ def test_resolver_names_the_error_type_as_unknown_when_absent(capsys):
     )
 
     with patched_boto3(fake_lambda=fake):
-        _invoke_test_set_resolver("IDP", "set1", None, resources())
+        _invoke_test_set_resolver("IDP", "set1", None)
 
     assert "Test set resolver failed (Unknown): boom" in capsys.readouterr().out
 
@@ -400,7 +402,7 @@ def test_resolver_reports_a_non_200_status_as_a_warning(capsys):
     )
 
     with patched_boto3(fake_lambda=fake):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     output = capsys.readouterr().out
     assert "Warning: Test set resolver invocation failed with status 502" in output
@@ -423,7 +425,7 @@ def test_resolver_survives_a_payload_that_is_not_json(capsys):
     )
 
     with patched_boto3(fake_lambda=fake):
-        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
+        assert _invoke_test_set_resolver("IDP", "set1", None) is None
 
     assert "Warning: Could not auto-detect test set:" in capsys.readouterr().out
 
@@ -443,7 +445,7 @@ def test_resolver_treats_an_empty_result_as_success(capsys):
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
 
     with patched_boto3(fake_lambda=fake):
-        _invoke_test_set_resolver("IDP", "set1", None, resources())
+        _invoke_test_set_resolver("IDP", "set1", None)
 
     assert "✓ Test set auto-detection completed" in capsys.readouterr().out
 
@@ -461,7 +463,7 @@ def test_resolver_builds_its_client_in_the_requested_region():
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
 
     with patched_boto3(fake_lambda=fake) as patched:
-        _invoke_test_set_resolver("IDP", "set1", "eu-west-2", resources())
+        _invoke_test_set_resolver("IDP", "set1", "eu-west-2")
 
     built = {c.args[0]: c.kwargs for c in patched.call_args_list}
     assert set(built) == {"lambda", "cloudformation"}

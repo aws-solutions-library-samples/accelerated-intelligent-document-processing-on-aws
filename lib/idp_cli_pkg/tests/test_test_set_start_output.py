@@ -231,3 +231,31 @@ def test_every_event_the_sdk_reports_is_printed(event, capsys):
     details = {key: "x" for key in TEST_SET_PROGRESS_EVENTS[event]}
     _print_test_set_progress(event, details)
     assert capsys.readouterr().out.strip()
+
+
+@pytest.mark.unit
+def test_a_limit_of_zero_files_is_sent_without_a_limiting_line():
+    """`--number-of-files 0` reaches the runner, which refuses it; the command does not
+    claim a limit was applied."""
+    result, fake = run_command(["--number-of-files", "0"])
+    assert fake.payloads[1][1]["arguments"]["input"]["numberOfFiles"] == 0
+    assert "Limiting to" not in result.output
+
+
+@pytest.mark.unit
+def test_an_empty_test_set_folder_prints_no_warning():
+    result, _ = run_command([], files=0, runner={"testRunId": "run-1", "filesCount": 0})
+    assert result.exit_code == 0, result.output
+    assert "Warning" not in result.output
+    assert "Documents queued: 0" in result.output
+
+
+@pytest.mark.unit
+def test_reported_text_is_printed_literally_not_as_markup():
+    """A resolver error naming `[bold]` must reach the terminal as those characters."""
+    result, _ = run_command(
+        [], resolver={"errorMessage": "bad [bold]key[/bold]", "errorType": "KeyError"}
+    )
+    assert "Warning: Test set resolver failed (KeyError): bad [bold]key[/bold]" in (
+        result.output
+    )

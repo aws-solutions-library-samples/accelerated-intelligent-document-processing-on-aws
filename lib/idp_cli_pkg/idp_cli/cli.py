@@ -4747,9 +4747,7 @@ def generate_manifest(
 
         if test_set:
             # Auto-register test set in tracking table
-            _client2 = IDPClient(stack_name=stack_name, region=region)
-            resources = _client2._get_stack_resources(stack_name)
-            _invoke_test_set_resolver(stack_name, test_set, region, resources)
+            _invoke_test_set_resolver(stack_name, test_set, region)
 
             console.print(
                 f"[green]✓ Test set '{test_set}' created successfully[/green]"
@@ -5240,7 +5238,7 @@ def _print_test_set_progress(event: str, details: dict) -> None:
     if event == "resolver_lookup_failed":
         console.print(
             f"[yellow]Warning: Could not look up TestSetResolverFunction "
-            f"({details['error']}), skipping auto-detection[/yellow]"
+            f"({escape(str(details['error']))}), skipping auto-detection[/yellow]"
         )
     elif event == "resolver_not_found":
         console.print(
@@ -5248,102 +5246,56 @@ def _print_test_set_progress(event: str, details: dict) -> None:
         )
     elif event == "resolver_started":
         console.print(
-            f"[bold blue]Auto-detecting test set: {details['test_set']}[/bold blue]"
+            f"[bold blue]Auto-detecting test set: {escape(str(details['test_set']))}[/bold blue]"
         )
     elif event == "resolver_completed":
         console.print("[green]✓ Test set auto-detection completed[/green]")
     elif event == "resolver_failed":
         console.print(
-            f"[yellow]Warning: Test set resolver failed ({details['error_type']}): "
-            f"{details['error_message']}[/yellow]"
+            f"[yellow]Warning: Test set resolver failed ({escape(str(details['error_type']))}): "
+            f"{escape(str(details['error_message']))}[/yellow]"
         )
     elif event == "resolver_status":
         console.print(
             f"[yellow]Warning: Test set resolver invocation failed with status "
-            f"{details['status_code']}[/yellow]"
+            f"{escape(str(details['status_code']))}[/yellow]"
         )
     elif event == "resolver_error":
         console.print(
-            f"[yellow]Warning: Could not auto-detect test set: {details['error']}[/yellow]"
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(details['error']))}[/yellow]"
         )
     elif event == "run_starting":
         console.print(
-            f"[bold blue]Starting test run for test set: {details['test_set']}[/bold blue]"
+            f"[bold blue]Starting test run for test set: {escape(str(details['test_set']))}[/bold blue]"
         )
         if details.get("number_of_files"):
             console.print(
-                f"[blue]Limiting to {details['number_of_files']} files[/blue]"
+                f"[blue]Limiting to {escape(str(details['number_of_files']))} files[/blue]"
             )
     elif event == "run_started":
-        console.print(f"[green]✓ Test run started: {details['test_run_id']}[/green]")
+        console.print(
+            f"[green]✓ Test run started: {escape(str(details['test_run_id']))}[/green]"
+        )
     elif event == "document_ids_failed":
         console.print(
             f"[yellow]Warning: Could not get document IDs from test set: "
-            f"{details['error']}[/yellow]"
+            f"{escape(str(details['error']))}[/yellow]"
         )
 
 
 def _invoke_test_set_resolver(
-    stack_name: str, test_set_name: str, region: Optional[str], resources: dict
-):
-    """Invoke test set resolver lambda for auto-detection"""
-    import json
+    stack_name: str, test_set_name: str, region: Optional[str]
+) -> None:
+    """Have the stack register a newly uploaded test set (SDK `batch.detect_test_sets`).
 
-    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
+    Best-effort: every failure is printed as a warning and nothing is raised, because
+    it runs after `generate-manifest --test-set` has already uploaded the files.
+    """
+    from idp_sdk import IDPClient
 
-    lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
-    cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
-
-    # Read from the stack's own resources, never by scanning every function in the
-    # account, which throttles in a busy one (#2894).
-    try:
-        test_set_resolver_function = api_resolver_function(
-            cfn, stack_name, "TestSetResolverFunction"
-        )
-    except Exception as e:
-        console.print(
-            f"[yellow]Warning: Could not look up TestSetResolverFunction ({e}), "
-            "skipping auto-detection[/yellow]"
-        )
-        return
-
-    if not test_set_resolver_function:
-        console.print(
-            "[yellow]Warning: TestSetResolverFunction not found, skipping auto-detection[/yellow]"
-        )
-        return
-
-    # Call getTestSets to trigger auto-detection and registration
-    payload = {"info": {"fieldName": "getTestSets"}, "arguments": {}}
-
-    console.print(f"[bold blue]Auto-detecting test set: {test_set_name}[/bold blue]")
-
-    try:
-        response = lambda_client.invoke(
-            FunctionName=test_set_resolver_function, Payload=json.dumps(payload)
-        )
-
-        result = json.loads(response["Payload"].read())
-
-        # Check for Lambda function errors (AWS returns StatusCode=200 for invocation success,
-        # but function errors are indicated by errorMessage in the payload)
-        if "errorMessage" in result:
-            error_type = result.get("errorType", "Unknown")
-            error_msg = result["errorMessage"]
-            console.print(
-                f"[yellow]Warning: Test set resolver failed ({error_type}): {error_msg}[/yellow]"
-            )
-            return
-
-        if response["StatusCode"] == 200:
-            console.print("[green]✓ Test set auto-detection completed[/green]")
-        else:
-            console.print(
-                f"[yellow]Warning: Test set resolver invocation failed with status {response['StatusCode']}[/yellow]"
-            )
-
-    except Exception as e:
-        console.print(f"[yellow]Warning: Could not auto-detect test set: {e}[/yellow]")
+    IDPClient(stack_name=stack_name, region=region).batch.detect_test_sets(
+        test_set_name, progress=_print_test_set_progress
+    )
 
 
 #: The most keys one `DeleteObjects` request may carry. A request over this limit is

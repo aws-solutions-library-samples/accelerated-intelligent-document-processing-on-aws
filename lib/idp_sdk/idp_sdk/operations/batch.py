@@ -58,6 +58,86 @@ TEST_SET_PROGRESS_EVENTS = {
 }
 
 
+def _detect_test_sets(
+    lambda_client: Any,
+    cfn: Any,
+    stack_name: str,
+    test_set: Optional[str],
+    report: Callable[..., None],
+) -> None:
+    """Invoke the stack's TestSetResolverFunction so new test set folders register.
+
+    Optional, so nothing here raises: a resolver that cannot be looked up, is
+    missing, answers an error or a status other than 200, or cannot be read is
+    reported (``report(event, **details)``, see ``TEST_SET_PROGRESS_EVENTS``) and
+    logged as a warning.
+    """
+    import json
+
+    from idp_sdk._core.stack_info import api_resolver_function
+
+    try:
+        test_set_resolver_function = api_resolver_function(
+            cfn, stack_name, "TestSetResolverFunction"
+        )
+    except Exception as exc:
+        logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
+        report("resolver_lookup_failed", error=str(exc))
+        test_set_resolver_function = None
+    else:
+        if not test_set_resolver_function:
+            logger.warning(
+                "TestSetResolverFunction not found for stack %s — skipping resolver step",
+                stack_name,
+            )
+            report("resolver_not_found")
+
+    if test_set_resolver_function:
+        report("resolver_started", test_set=test_set)
+        try:
+            resolver_payload = {
+                "info": {"fieldName": "getTestSets"},
+                "arguments": {},
+            }
+            response = lambda_client.invoke(
+                FunctionName=test_set_resolver_function,
+                Payload=json.dumps(resolver_payload),
+            )
+            resolved = json.loads(response["Payload"].read())
+            # AWS answers StatusCode 200 for a handler that raised; the error is
+            # in the payload.
+            if isinstance(resolved, dict) and "errorMessage" in resolved:
+                error_type = resolved.get("errorType", "Unknown")
+                logger.warning(
+                    "TestSetResolverFunction failed (non-fatal): %s: %s",
+                    error_type,
+                    resolved["errorMessage"],
+                )
+                report(
+                    "resolver_failed",
+                    error_type=error_type,
+                    error_message=resolved["errorMessage"],
+                )
+            elif response.get("StatusCode", 200) == 200:
+                logger.debug(
+                    "TestSetResolverFunction invoked successfully: %s",
+                    test_set_resolver_function,
+                )
+                report("resolver_completed")
+            else:
+                logger.warning(
+                    "TestSetResolverFunction invocation failed (non-fatal) "
+                    "with status %s",
+                    response["StatusCode"],
+                )
+                report("resolver_status", status_code=response["StatusCode"])
+        except Exception as exc:
+            logger.warning(
+                "TestSetResolverFunction invocation failed (non-fatal): %s", exc
+            )
+            report("resolver_error", error=str(exc))
+
+
 def _test_run_has_ended(batch_info: Dict) -> bool:
     """Whether a test run's status is terminal, by the one shared set of them.
 
@@ -445,6 +525,43 @@ class BatchOperation:
             timestamp=datetime.fromisoformat(result["timestamp"]),
         )
 
+    def detect_test_sets(
+        self,
+        test_set: Optional[str] = None,
+        *,
+        stack_name: Optional[str] = None,
+        progress: Optional[TestSetProgress] = None,
+    ) -> None:
+        """Have the stack register test set folders uploaded since its last listing.
+
+        Invokes the stack's test-set resolver, the step ``process_test_set`` runs
+        first. It is optional: a resolver that is missing or fails is reported
+        through ``progress`` and logged as a warning, and nothing is raised.
+
+        Args:
+            test_set: The test set this is for, named in the ``resolver_started``
+                event; the resolver registers every new folder
+            stack_name: Optional stack name override
+            progress: Optional ``callable(event, details)``; the resolver events of
+                ``TEST_SET_PROGRESS_EVENTS``
+        """
+        import boto3
+
+        from idp_sdk._core.stack_info import ADAPTIVE_RETRIES
+
+        def report(event: str, **details: Any) -> None:
+            if progress is not None:
+                progress(event, details)
+
+        region = self._client._region
+        _detect_test_sets(
+            boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES),
+            boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES),
+            self._client._require_stack(stack_name),
+            test_set,
+            report,
+        )
+
     def _process_test_set(
         self,
         processor,
@@ -490,68 +607,8 @@ class BatchOperation:
 
         # Both functions are read from the stack's own resources, never by scanning
         # every function in the account (#2894).
-        # Step 1: invoke TestSetResolverFunction for auto-detection. This is
-        # non-fatal: a missing or failing resolver is reported and execution continues.
-        try:
-            test_set_resolver_function = api_resolver_function(
-                cfn, stack_name, "TestSetResolverFunction"
-            )
-        except Exception as exc:
-            logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
-            report("resolver_lookup_failed", error=str(exc))
-            test_set_resolver_function = None
-        else:
-            if not test_set_resolver_function:
-                logger.warning(
-                    "TestSetResolverFunction not found for stack %s — skipping resolver step",
-                    stack_name,
-                )
-                report("resolver_not_found")
-
-        if test_set_resolver_function:
-            report("resolver_started", test_set=test_set)
-            try:
-                resolver_payload = {
-                    "info": {"fieldName": "getTestSets"},
-                    "arguments": {},
-                }
-                response = lambda_client.invoke(
-                    FunctionName=test_set_resolver_function,
-                    Payload=json.dumps(resolver_payload),
-                )
-                resolved = json.loads(response["Payload"].read())
-                # AWS answers StatusCode 200 for a handler that raised; the error is
-                # in the payload.
-                if isinstance(resolved, dict) and "errorMessage" in resolved:
-                    error_type = resolved.get("errorType", "Unknown")
-                    logger.warning(
-                        "TestSetResolverFunction failed (non-fatal): %s: %s",
-                        error_type,
-                        resolved["errorMessage"],
-                    )
-                    report(
-                        "resolver_failed",
-                        error_type=error_type,
-                        error_message=resolved["errorMessage"],
-                    )
-                elif response.get("StatusCode", 200) == 200:
-                    logger.debug(
-                        "TestSetResolverFunction invoked successfully: %s",
-                        test_set_resolver_function,
-                    )
-                    report("resolver_completed")
-                else:
-                    logger.warning(
-                        "TestSetResolverFunction invocation failed (non-fatal) "
-                        "with status %s",
-                        response["StatusCode"],
-                    )
-                    report("resolver_status", status_code=response["StatusCode"])
-            except Exception as exc:
-                logger.warning(
-                    "TestSetResolverFunction invocation failed (non-fatal): %s", exc
-                )
-                report("resolver_error", error=str(exc))
+        # Step 1: the resolver, which is optional (see _detect_test_sets).
+        _detect_test_sets(lambda_client, cfn, stack_name, test_set, report)
 
         # Locate TestRunnerFunction (required)
         test_runner_function = api_resolver_function(

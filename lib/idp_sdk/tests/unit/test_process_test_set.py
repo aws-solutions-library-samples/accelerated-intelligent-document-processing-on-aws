@@ -539,3 +539,26 @@ def test_process_with_a_test_set_starts_the_same_run(aws):
         with pytest.raises(IDPProcessingError, match="^Batch processing failed: "):
             client.batch.process(test_set="set1")
     assert [name for name, _ in fake.invocations] == [RESOLVER]
+
+
+@pytest.mark.unit
+def test_detect_test_sets_invokes_only_the_resolver_and_reports_it(aws):
+    fake = aws["install"]()
+    events = []
+    IDPClient(stack_name=STACK, region="us-east-1").batch.detect_test_sets(
+        "set1", progress=lambda e, d: events.append(e)
+    )
+    assert [name for name, _ in fake.invocations] == [RESOLVER]
+    assert events == ["resolver_started", "resolver_completed"]
+
+
+@pytest.mark.unit
+def test_detect_test_sets_never_raises(aws):
+    """It runs after an upload has succeeded, so a failure is a report only."""
+    aws["install"](resolver=RuntimeError("throttled"))
+    events = []
+    IDPClient(stack_name=STACK, region="us-east-1").batch.detect_test_sets(
+        progress=lambda e, d: events.append((e, d))
+    )
+    assert events[0] == ("resolver_started", {"test_set": None})
+    assert events[1][0] == "resolver_error"

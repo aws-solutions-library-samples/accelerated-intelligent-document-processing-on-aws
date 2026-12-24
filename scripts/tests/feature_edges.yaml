@@ -955,6 +955,11 @@ edges:
           FilesCount, Status, CreatedAt and Error attributes
       - kind: shared-rule
         detail: which run statuses are terminal (RUN_STATUS_TERMINAL in testrun_status)
+      - kind: http-api
+        detail: the test runner API resolver, invoked directly, which the SDK's
+          process_test_set alone calls for every client (idp-cli included) - the input keys
+          testSetId, context, numberOfFiles, configVersion and configRevision, and a
+          testRunId and filesCount, or an errorMessage, in the answer
     sides:
       sdk-batch-status:
         - lib/idp_sdk/idp_sdk/_core/batch_processor.py
