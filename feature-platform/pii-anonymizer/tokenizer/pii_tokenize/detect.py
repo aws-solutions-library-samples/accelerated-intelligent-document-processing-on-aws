@@ -233,18 +233,43 @@ _CITY_STATE = regex.compile(
 )
 
 
-def _city_state_zip(start: int, body: str) -> List[tuple]:
-    """``(start, end, type)`` for the city, state and any ZIP of a part, or ``[]``."""
+#: The codes a state in a "<city> <ST>" part can be: the US states, DC, the US
+#: territories and military mail codes, and the Canadian provinces and territories.
+_STATE_CODES = frozenset(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT "
+    "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC "
+    "AS GU MP PR VI UM AA AE AP "
+    "AB BC MB NB NL NS NT NU ON PE QC SK YT".split()
+)
+#: Words that end a street name, so a "<words> <XX>" part ending in one is a street
+#: with a direction ("Main Street NE"), not a city and state.
+_STREET_TYPES = frozenset(
+    "street st road rd avenue ave av drive dr lane ln way court ct place pl "
+    "boulevard blvd terrace ter circle cir parkway pkwy highway hwy trail trl "
+    "square sq crescent cres close row walk alley aly loop pike".split()
+)
+
+
+def _city_state_zip(start: int, body: str) -> tuple:
+    """``(typed, has_zip)`` for a part that is a city, state and optional ZIP.
+
+    ``typed`` is ``(start, end, type)`` for the city, the state and any ZIP, and is
+    empty when the part is not one: the state is not a state code, or the words
+    before it end in a street type.
+    """
     match = _CITY_STATE.match(body)
-    if not match:
-        return []
+    if not match or match.group("state") not in _STATE_CODES:
+        return [], False
+    last_word = match.group("city").split()[-1].rstrip(".").lower()
+    if last_word in _STREET_TYPES:
+        return [], False
     typed = [
         (start + match.start("city"), start + match.end("city"), "CITY"),
         (start + match.start("state"), start + match.end("state"), "STATE"),
     ]
     if match.group("zip"):
         typed.append((start + match.start("zip"), start + match.end("zip"), "ZIP"))
-    return typed
+    return typed, bool(match.group("zip"))
 
 
 #: An address that already ends in a ZIP or postal code is complete.
@@ -372,8 +397,8 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
                 parts.append((start, start + len(body), body))
         if len(parts) == 1:
             # One part of its own can still be a city, state and ZIP.
-            typed = _city_state_zip(parts[0][0], parts[0][2])
-            if not typed or not _CITY_STATE.match(parts[0][2]).group("zip"):
+            typed, has_zip = _city_state_zip(parts[0][0], parts[0][2])
+            if not has_zip:
                 out.append(span)
                 continue
             out.extend(
@@ -388,8 +413,8 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
         last_start, last_end, last_body = parts[-1]
         tail = _STATE_ZIP.match(last_body)
         middle = parts[1:-1]
-        city_state_zip = _city_state_zip(last_start, last_body)
-        if city_state_zip and _CITY_STATE.match(last_body).group("zip"):
+        city_state_zip, last_has_zip = _city_state_zip(last_start, last_body)
+        if last_has_zip:
             # "<city> <ST> <ZIP>": the city is in this part, so every part between
             # it and the street is a unit or a district.
             typed.extend(city_state_zip)
@@ -414,16 +439,16 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if middle and _STATE_ONLY.match(middle[-1][2]):
                 state_start, state_end, _state = middle.pop()
                 typed.append((state_start, state_end, "STATE"))
-            elif middle and _city_state_zip(middle[-1][0], middle[-1][2]):
+            elif middle and _city_state_zip(middle[-1][0], middle[-1][2])[0]:
                 # "<city> <ST>" before the ZIP: its own CITY and STATE.
                 city_start, _end, city_body = middle.pop()
-                typed.extend(_city_state_zip(city_start, city_body))
+                typed.extend(_city_state_zip(city_start, city_body)[0])
                 for start, end, _body in middle:
                     typed.append((start, end, "ADDRESS"))
                 middle = []
-            elif not middle and _city_state_zip(parts[0][0], parts[0][2]):
+            elif not middle and _city_state_zip(parts[0][0], parts[0][2])[0]:
                 # Only "<city> <ST>" and a ZIP: no street.
-                typed.extend(_city_state_zip(parts[0][0], parts[0][2]))
+                typed.extend(_city_state_zip(parts[0][0], parts[0][2])[0])
                 parts = []
         elif _STATE_ONLY.match(last_body):
             # The address ends in a state code with no ZIP after it.

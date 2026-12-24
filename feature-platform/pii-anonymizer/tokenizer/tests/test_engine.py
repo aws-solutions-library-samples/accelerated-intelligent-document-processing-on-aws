@@ -900,6 +900,17 @@ def test_a_zip_on_a_line_of_its_own_continues_the_address(lines, expected):
         # Without a ZIP a lone "<words> <XX>" may be a street ending in a direction,
         # so it stays one address.
         (["Main Street NE"], [("ADDRESS", "Main Street NE")]),
+        # With a ZIP after it, a street ending in a direction is still a street:
+        # its last word is a street type.
+        (
+            ["Main Street NE", "89123"],
+            [("ADDRESS", "Main Street NE"), ("ZIP", "89123")],
+        ),
+        # "SE" is no state code, so this "<words> <XX>" is not a city and state.
+        (
+            ["Apt 4, Lake View SE, 30066"],
+            [("ADDRESS", "Apt 4"), ("CITY", "Lake View SE"), ("ZIP", "30066")],
+        ),
     ],
 )
 def test_a_city_state_and_zip_part_is_typed_as_one(lines, expected):
