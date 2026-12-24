@@ -266,11 +266,13 @@ A Test Studio document always reads as legacy (`review_mode(config, store,
 document)`). `is_test_studio_document` recognises one by the rule every reader of a
 document applies, `document_scope.is_test_run_document_key`: a `test_set_id`, a
 `submission_source` of `test-studio`, or a first folder of its key that names a test
-run with a `testrun#<id>` record. The markers come from the document itself, so a
-marker or a key with no folder decides with no read; otherwise the run record is
-read once per folder per process (a "no" is read again after
-`RUN_RECORD_NEGATIVE_TTL_SECONDS`), from `TRACKING_TABLE`, and a failed read raises
-rather than being taken for either answer. Test runs are
+run with a `testrun#<id>` record. The markers come from the document itself
+(`has_test_studio_marker`, no read) and are checked first; the folder is checked
+only when the answer would otherwise be `"queues"`, so a document whose review is
+off, or a key with no folder, costs no read. The run record is read once per folder
+per process (a "no" is read again after `RUN_RECORD_NEGATIVE_TTL_SECONDS`), from
+`TRACKING_TABLE`, and a failed read raises rather than being taken for either
+answer. Test runs are
 scored on the machine's output and their documents are reviewed as test-set
 annotation work, which the UI lists beside production queues. Otherwise
 `review_mode` is `"queues"` only when all three hold: `config.hitl.enabled` is true,
@@ -401,7 +403,8 @@ the inputs the table's enabled routing rules use, and only those. The catalogue 
 `decide` works in this order. A step that lets the run continue names itself in the
 log line (`reason=`):
 
-1. A Test Studio document continues (`test_studio`).
+1. A document a Test Studio marker names (`TestSetId`, `SubmissionSource`)
+   continues (`test_studio`).
 2. A stack with no review table continues (`no_review_store`).
 3. The finalize run of a review that was removed or skipped continues
    (`review_skipped`). One that was rejected ends as `rejected`
@@ -416,10 +419,13 @@ log line (`reason=`):
    (throttling, a timeout) raises `TransientError`, so the state retries. A queue
    that could not be read for a moment is not a queue that is off. Any other read
    failure is logged and reads as no queue.
-6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
+6. A document under a Test Studio run's folder continues (`test_studio`). It is
+   checked here rather than first so that a document whose review is off costs no
+   run-record read.
+7. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
    (`superseded_no_review`).
-7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
+8. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why
    (`fallback_reason`: `queue_missing` or `queue_disabled`). Only now is anything
@@ -882,8 +888,12 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   name a document refuse one; the listings (`list_queue_items`, the items of
   `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
   whose document key's first folder names a test run, for a caller holding none of
-  Admin, Author and Annotator (`ReviewQueueService._without_test_run_items`, over
-  `document_scope.hides_test_run_document`). That costs one projected run-record
+  Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
+  `document_scope.hides_test_run_document`). `claim_next` and the one-queue
+  `list_queue_items` read past such items, as past items outside the scope; the
+  all-queues listing, `get_my_queues` and `list_my_work` leave them out of the page
+  they read, which can then be short (the token still pages on). That costs one
+  projected run-record
   read per distinct folder per request, none for a key with no folder and none for
   a caller with Test Studio; the tracking row's markers are not read, since no route
   places an item for a document carrying one. The counts are not adjusted. The

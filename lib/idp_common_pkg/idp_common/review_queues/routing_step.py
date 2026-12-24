@@ -68,6 +68,7 @@ from .routing import (
     _iso,
     _withdraw,
     default_queue,
+    has_test_studio_marker,
     is_test_studio_document,
     place_for_review,
     queue_definitions,
@@ -627,8 +628,8 @@ def decide(
 
     In this order:
 
-    1. A Test Studio document continues (``test_studio``): it is never placed
-       in a queue.
+    1. A document a Test Studio marker names (``TestSetId``, ``SubmissionSource``)
+       continues (``test_studio``): it is never placed in a queue.
     2. A stack with no review table continues (``no_review_store``).
     3. The finalize run of a review that was removed or skipped continues, one
        that was rejected ends as rejected, and one that was completed continues
@@ -640,9 +641,12 @@ def decide(
        (``default_queue_off``). A queue definition that could not be read for
        a transient cause raises ``TransientError`` instead, so the state
        retries.
-    6. The routing table is evaluated. ``no_review`` continues, withdrawing a
+    6. A document under a Test Studio run's folder continues (``test_studio``),
+       read here rather than first so a document whose review is off costs no
+       run-record read.
+    7. The routing table is evaluated. ``no_review`` continues, withdrawing a
        live review a run of the same document left behind.
-    7. A queue outcome places the document: in the named queue, or in the Default
+    8. A queue outcome places the document: in the named queue, or in the Default
        queue when that one is missing or disabled. A document whose review was
        just completed can be placed again, up to
        ``routing.max_consecutive_placements`` placements in a row; above it the
@@ -654,7 +658,7 @@ def decide(
     in the Default queue, and lets a document whose review was just completed
     continue.
     """
-    if is_test_studio_document(document):
+    if has_test_studio_marker(document):
         return _done(CONTINUE, REASON_TEST_STUDIO)
     if store is None:
         return _done(CONTINUE, REASON_NO_REVIEW_STORE)
@@ -686,6 +690,10 @@ def decide(
     fallback_queue = default_queue(store, strict=True)
     if fallback_queue is None or not fallback_queue.enabled:
         return _done(CONTINUE, REASON_DEFAULT_QUEUE_OFF)
+    # The run's folder last, so a document whose review is off never pays for the
+    # run-record read.
+    if is_test_studio_document(document):
+        return _done(CONTINUE, REASON_TEST_STUDIO)
 
     table = routing_table(config)
     # One reader for the whole decision: what the table reads also serves the

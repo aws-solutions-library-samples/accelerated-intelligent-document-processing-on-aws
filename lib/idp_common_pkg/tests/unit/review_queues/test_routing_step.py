@@ -585,6 +585,21 @@ class TestWhenNothingIsRouted:
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item(key) is None
 
+    def test_a_runs_folder_is_not_read_when_review_routing_is_off(
+        self, store, s3, monkeypatch
+    ):
+        runs = use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)),
+            store,
+            s3,
+            _config(hitl=False),
+        )
+
+        assert decision.reason == "hitl_off"
+        assert runs.reads == []
+
     def test_a_document_under_a_customer_folder_is_still_held(
         self, store, s3, monkeypatch
     ):

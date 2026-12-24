@@ -215,7 +215,7 @@ def _refuse_hidden_test_run_document(caller: CallerContext, object_key: Any) -> 
     document does: with its refusal, before the item is looked up. A caller holding
     Admin, Author or Annotator is answered with no read. The listing operations,
     and Claim next, name no document; the service leaves such items out of them
-    item by item (``ReviewQueueService._without_test_run_items``).
+    item by item (``ReviewQueueService._test_run_item_filter``).
     """
     if not isinstance(object_key, str) or not object_key:
         return

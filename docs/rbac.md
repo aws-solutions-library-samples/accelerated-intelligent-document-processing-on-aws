@@ -339,7 +339,8 @@ For a caller without Test Studio:
   Test Studio, with the refusal an out-of-scope document gets, and so do
   `revealProtectedValues` and `protectReviewEdits`. Bulk Skip All Reviews and
   `sendToReview` leave one out for every role, and review routing never places one
-  in a queue: it applies the same three markers. The review-queue listings
+  in a queue: it recognises one by `TestSetId`, by `SubmissionSource` or by its
+  run's folder, as above. The review-queue listings
   (`listReviewQueueItems`, `getMyReviewQueues` and `listMyReviewWork`) and
   `claimNextReviewItem` leave out, item by item, an item of a run's document for a
   caller without Test Studio; the queue counts are not adjusted.

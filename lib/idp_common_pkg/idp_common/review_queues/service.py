@@ -479,7 +479,7 @@ class ReviewQueueService:
         ``allowedConfigVersions`` (``None`` when unrestricted) and raises when it
         cannot be read; ``reassign`` holds the assignee to it. ``tracking_table`` (a
         table or a zero-argument callable returning one) is where the listings look
-        up a Test Studio run's record (:meth:`_without_test_run_items`); without it
+        up a Test Studio run's record (:meth:`_test_run_item_filter`); without it
         they leave nothing out on that account.
         """
         if s3 is None:
@@ -635,57 +635,66 @@ class ReviewQueueService:
             logger.warning("event=review_queue_defs_unavailable", exc_info=True)
             return {}
 
-    def _without_test_run_items(
-        self,
-        caller: CallerContext,
-        records: Sequence[ReviewItemRecord],
-        run_exists: Optional[Callable[[str], bool]] = None,
-    ) -> list[ReviewItemRecord]:
-        """``records`` less the items of a Test Studio run's documents the caller is
-        not shown, item by item, by ``document_scope.hides_test_run_document``.
+    def _test_run_item_filter(
+        self, caller: CallerContext
+    ) -> Optional[Callable[[ReviewItemRecord], bool]]:
+        """For one request: whether an item belongs to a Test Studio run's document
+        the caller is not shown (``document_scope.hides_test_run_document``), or
+        ``None`` when no item can be (nothing to read, or a caller holding Admin,
+        Author or Annotator, who keeps every item with no read).
 
-        A caller holding Admin, Author or Annotator keeps every item, with no read.
-        For anyone else an item is judged on its document key: one projected read of
-        the ``testrun#<id>`` record per distinct first folder in the request
-        (``run_exists`` is that request's ``RunRecordLookup``), none for a key with
-        no folder. The tracking row's own markers are not read, because every route
+        An item is judged on its document key: one projected read of the
+        ``testrun#<id>`` record per distinct first folder in the request (the
+        predicate holds that request's ``RunRecordLookup``), none for a key with no
+        folder. The tracking row's own markers are not read, because every route
         that places an item refuses a document carrying one; the folder is what an
         item placed before routing read it can still be told apart by. A case item
-        has no document and is kept.
+        has no document and is never withheld.
         """
-        if (
-            self.tracking_table is None
-            or not records
-            or may_read_test_run_documents(caller.groups)
-        ):
-            return list(records)
+        if self.tracking_table is None or may_read_test_run_documents(caller.groups):
+            return None
         from idp_common.document_scope import hides_test_run_document
 
-        lookup = run_exists or RunRecordLookup(self.tracking_table)
-        return [
-            r
-            for r in records
-            if r.subject == "case"
-            or not hides_test_run_document(
+        table = self.tracking_table
+        lookup = RunRecordLookup(table)
+
+        def withheld(record: ReviewItemRecord) -> bool:
+            return record.subject != "case" and hides_test_run_document(
                 caller.groups,
-                r.doc_key,
-                tracking_table=self.tracking_table,
+                record.doc_key,
+                tracking_table=table,
                 item=None,
                 run_exists=lookup,
             )
-        ]
+
+        return withheld
+
+    def _without_test_run_items(
+        self, caller: CallerContext, records: Sequence[ReviewItemRecord]
+    ) -> list[ReviewItemRecord]:
+        """``records`` less the items :meth:`_test_run_item_filter` withholds."""
+        withheld = self._test_run_item_filter(caller) if records else None
+        if withheld is None:
+            return list(records)
+        return [r for r in records if not withheld(r)]
 
     def _views(
-        self, records: Sequence[ReviewItemRecord], caller: CallerContext
+        self,
+        records: Sequence[ReviewItemRecord],
+        caller: CallerContext,
+        *,
+        filtered: bool = False,
     ) -> list[ReviewItemView]:
         """The items as views, each with its queue's name.
 
         Every listing returns its items through here, so each leaves out the items
         of a Test Studio run's documents the caller is not shown
-        (:meth:`_without_test_run_items`). A page can then be short, as it can be
-        for the profile scope; its token still resumes after the items it read.
+        (:meth:`_without_test_run_items`), unless ``filtered`` says the read already
+        did. A page filtered here can be short; its token still resumes after the
+        items it read.
         """
-        records = self._without_test_run_items(caller, records)
+        if not filtered:
+            records = self._without_test_run_items(caller, records)
         if not records:
             return []
         names = self._queue_names()
@@ -905,6 +914,7 @@ class ReviewQueueService:
         limit: int,
         after: Optional[str],
         max_pages: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[str]]:
         """Up to ``limit`` of a queue's items the caller's scope admits, oldest first,
         strictly after the ``QueueSK`` ``after``; and the ``QueueSK`` every item up to
@@ -914,14 +924,20 @@ class ReviewQueueService:
         admitted profile, merged by ``QueueSK``: it starts at the caller's own items
         however many items of other profiles are ahead of them. Otherwise the queue is
         read in order, and items outside the scope (only while the index is not yet
-        usable) are read and left out, at most ``max_pages`` reads.
+        usable) are read and left out, at most ``max_pages`` reads. Items
+        ``withheld`` (a Test Studio run's items the caller is not shown) are left out
+        the same way; through the index they are left out of the page read, which
+        can then be short.
         """
         profiles = self._scoped_profiles(caller, ref)
         if profiles is not None:
             try:
-                return self._profile_index_page(
+                taken, resume = self._profile_index_page(
                     ref, profiles, open_only=open_only, limit=limit, after=after
                 )
+                if withheld is not None:
+                    taken = [i for i in taken if not withheld(i)]
+                return taken, resume
             except DynamoDBError:
                 # The index cannot be read (DynamoDB is still building it): the
                 # bounded read below answers instead.
@@ -940,7 +956,11 @@ class ReviewQueueService:
                 start_key=lek,
             )
             after = None
-            items.extend(i for i in read if self._sees(caller, i))
+            items.extend(
+                i
+                for i in read
+                if self._sees(caller, i) and not (withheld is not None and withheld(i))
+            )
             if len(items) >= limit or not lek:
                 break
         return items, (str(lek["QueueSK"]) if lek else None)
@@ -1118,6 +1138,7 @@ class ReviewQueueService:
                 limit=limit,
                 after=after,
                 max_pages=LIST_MAX_PAGES,
+                withheld=self._test_run_item_filter(caller),
             )
             token = None
             if resume and with_token:
@@ -1127,7 +1148,9 @@ class ReviewQueueService:
                     principal=caller.reviewer_key,
                     listing=listing,
                 )
-            return ReviewItemPage(items=self._views(items, caller), next_token=token)
+            return ReviewItemPage(
+                items=self._views(items, caller, filtered=True), next_token=token
+            )
         frontier = None
         if cursor:
             position = keys.decode_cursor(
@@ -1490,19 +1513,15 @@ class ReviewQueueService:
         attempts = 0
         saw_open = False
         cap_hits = 0
-        # One run-record lookup for the whole request, shared by every tier.
-        run_exists = (
-            RunRecordLookup(self.tracking_table)
-            if self.tracking_table is not None
-            else None
-        )
+        # An item of a Test Studio run's document the caller is not shown is never
+        # claimed for them, as no listing returns it. The peeks read past such
+        # items as they read past items outside the scope; one run-record lookup
+        # serves every tier of the request.
+        withheld = self._test_run_item_filter(caller)
         for priority in sorted(tiers, reverse=True):
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
-                candidates.extend(self._claimable_peek(caller, r, now_ms))
-            # An item of a Test Studio run's document the caller is not shown is
-            # never claimed for them, as no listing returns it.
-            candidates = self._without_test_run_items(caller, candidates, run_exists)
+                candidates.extend(self._claimable_peek(caller, r, now_ms, withheld))
             # Oldest first, except that an item the caller just released goes behind
             # the others: Release keeps its enqueue time, so it would be next again.
             candidates.sort(
@@ -1536,6 +1555,7 @@ class ReviewQueueService:
         ref: QueueRef,
         profiles: Sequence[str],
         now_ms: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
     ) -> list[ReviewItemRecord]:
         """``_claimable_peek`` through ``QueueProfileIndex``."""
         found: list[ReviewItemRecord] = []
@@ -1557,6 +1577,8 @@ class ReviewQueueService:
                     after=after,
                 )
                 for item in items:
+                    if withheld is not None and withheld(item):
+                        continue
                     if self._recently_released_by(caller, item, now_ms):
                         released.append(item)
                     else:
@@ -1570,19 +1592,25 @@ class ReviewQueueService:
         return (found[:CLAIM_NEXT_TIER_PEEK] + released)[:CLAIM_NEXT_TIER_PEEK]
 
     def _claimable_peek(
-        self, caller: CallerContext, ref: QueueRef, now_ms: int
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        now_ms: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
     ) -> list[ReviewItemRecord]:
         """A queue's oldest open items within the caller's scope, for Claim next.
 
         Only these are tried, so the attempts are spent on items the caller may
-        claim; the queue is read past the items left out, a bounded number of pages.
+        claim; the queue is read past the items left out (outside the scope, or
+        ``withheld``: a Test Studio run's item the caller is not shown), a bounded
+        number of pages.
         """
         found: list[ReviewItemRecord] = []
         released: list[ReviewItemRecord] = []
         profiles = self._scoped_profiles(caller, ref)
         if profiles is not None:
             try:
-                return self._profile_index_peek(caller, ref, profiles, now_ms)
+                return self._profile_index_peek(caller, ref, profiles, now_ms, withheld)
             except DynamoDBError:
                 # Still being built: the bounded read below answers instead.
                 logger.warning("event=review_profile_index_unreadable", exc_info=True)
@@ -1597,6 +1625,8 @@ class ReviewQueueService:
             )
             for item in items:
                 if not self._sees(caller, item):
+                    continue
+                if withheld is not None and withheld(item):
                     continue
                 # An item the caller just released is not counted towards the peek,
                 # so the queue is read on past a run of them to an item they did not.

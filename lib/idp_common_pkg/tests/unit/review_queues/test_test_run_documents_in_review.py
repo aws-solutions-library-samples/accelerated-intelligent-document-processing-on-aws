@@ -29,7 +29,10 @@ from idp_common.review_queues import routing
 from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.models import CallerContext, QueueRef, ReviewItemRecord
 from idp_common.review_queues.queue_defs import QueueDefinition
-from idp_common.review_queues.service import ReviewQueueService
+from idp_common.review_queues.service import (
+    CLAIM_NEXT_TIER_PEEK,
+    ReviewQueueService,
+)
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
 
 from ._run_records import RunTable, use_tracking_table
@@ -47,6 +50,19 @@ def _document(key, **markers):
     )
 
 
+CONFIG = SimpleNamespace(hitl=SimpleNamespace(enabled=True))
+
+
+def _queues_on(monkeypatch, *, hitl=True, default_enabled=True):
+    """Review Routing and the Default queue as given, without a queue table."""
+    monkeypatch.setattr(routing, "review_routing_enabled", lambda config: hitl)
+    monkeypatch.setattr(
+        routing,
+        "default_queue",
+        lambda store, strict=False: SimpleNamespace(enabled=default_enabled),
+    )
+
+
 class TestRoutingRecognisesARunsFolder:
     def test_a_document_under_a_runs_folder_with_no_marker_is_a_runs(self, monkeypatch):
         runs = use_tracking_table(monkeypatch, RunTable({RUN}))
@@ -55,17 +71,36 @@ class TestRoutingRecognisesARunsFolder:
 
     def test_it_is_never_queue_routed(self, monkeypatch):
         use_tracking_table(monkeypatch, RunTable({RUN}))
+        _queues_on(monkeypatch)
         store = MagicMock()
         document = _document(f"{RUN}/w2.pdf")
-        config = SimpleNamespace(hitl=SimpleNamespace(enabled=True))
 
-        assert routing.review_mode(config, store, document) == "legacy"
+        assert routing.review_mode(CONFIG, store, document) == "legacy"
         decision = routing.route_for_review(
-            document, config, mode="pipeline", execution_arn="arn", store=store
+            document, CONFIG, mode="pipeline", execution_arn="arn", store=store
         )
 
         assert decision.mode == "legacy" and not decision.hold
-        assert store.mock_calls == []
+        assert store.get_item.call_count == 0
+
+    def test_a_production_document_still_reads_queues(self, monkeypatch):
+        runs = use_tracking_table(monkeypatch, RunTable({RUN}))
+        _queues_on(monkeypatch)
+        assert routing.review_mode(CONFIG, MagicMock(), _document("a/b.pdf")) == (
+            "queues"
+        )
+        assert runs.reads == ["testrun#a"]
+
+    @pytest.mark.parametrize("hitl, default_enabled", [(False, True), (True, False)])
+    def test_no_read_when_review_is_off(self, monkeypatch, hitl, default_enabled):
+        """The folder is read only for a document that would otherwise be queued."""
+        runs = use_tracking_table(monkeypatch, RunTable({RUN}))
+        _queues_on(monkeypatch, hitl=hitl, default_enabled=default_enabled)
+        monkeypatch.setattr(routing, "_finalizing", lambda store, document: False)
+        document = _document(f"{RUN}/w2.pdf")
+        assert routing.review_mode(CONFIG, MagicMock(), document) == "legacy"
+        assert routing.review_mode(CONFIG, None, document) == "legacy"
+        assert runs.reads == []
 
     def test_a_customer_folder_is_not_a_runs(self, monkeypatch):
         runs = use_tracking_table(monkeypatch, RunTable({RUN}))
@@ -244,6 +279,25 @@ class TestListingsLeaveOutARunsItems:
         result = service.claim_next(REVIEWER, QueueRef(queue="first"))
         assert result.item is not None and result.item.object_key == "plain.pdf"
         assert service.store.get_item(RUN_KEY).state == "OPEN"
+
+    def test_claim_next_reads_past_a_run_of_them(self, service):
+        """More of a run's items than one peek holds still leave the item behind
+        them claimable, as items outside the scope do."""
+        for n in range(CLAIM_NEXT_TIER_PEEK + 2):
+            _seed(service, f"{RUN}/doc-{n}.pdf")
+        _seed(service, "plain.pdf")
+        result = service.claim_next(REVIEWER, QueueRef(queue="first"))
+        assert result.item is not None and result.item.object_key == "plain.pdf"
+
+    def test_one_queue_reads_past_a_run_of_them(self, service):
+        for n in range(4):
+            _seed(service, f"{RUN}/doc-{n}.pdf")
+        _seed(service, "plain.pdf")
+        _seed(service, "other.pdf")
+        page = service.list_queue_items(
+            REVIEWER, QueueRef(queue="first"), claimable=False, limit=2, cursor=None
+        )
+        assert _keys(page) == ["other.pdf", "plain.pdf"]
 
     @pytest.mark.parametrize("caller", [ADMIN, ANNOTATOR], ids=["admin", "annotator"])
     def test_a_caller_with_test_studio_keeps_them_with_no_read(

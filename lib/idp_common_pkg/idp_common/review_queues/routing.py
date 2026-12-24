@@ -28,7 +28,7 @@ from idp_common.config.feature_flags import review_routing_enabled
 from idp_common.document_scope import is_test_run_document_key
 from idp_common.run_plan.restart import layout_of
 from idp_common.run_plan.steps import EXTRACTION
-from idp_common.testrun_documents import RunRecordLookup
+from idp_common.testrun_documents import RunRecordLookup, has_test_run_marker
 from idp_common.utils import parse_blueprint_confidence
 from idp_common.utils.transient_errors import reraise_if_transient
 
@@ -102,6 +102,15 @@ RUN_RECORD_MEMO_LIMIT = 4096
 _RUN_RECORDS: dict[str, tuple[bool, float]] = {}
 #: The tracking table by name, built once per process.
 _TRACKING_TABLES: dict[str, Any] = {}
+#: Holds one entry once the missing ``TRACKING_TABLE`` has been logged.
+_WARNED_NO_TABLE: list[bool] = []
+
+
+def clear_run_record_caches() -> None:
+    """Forget every memoised run-record answer and table (for tests)."""
+    _RUN_RECORDS.clear()
+    _TRACKING_TABLES.clear()
+    _WARNED_NO_TABLE.clear()
 
 
 def _tracking_table() -> Any:
@@ -129,13 +138,32 @@ def _test_run_exists(run_id: str) -> bool:
     ):
         return cached[0]
     if not os.environ.get("TRACKING_TABLE"):
-        logger.warning("event=review_routing_no_tracking_table")
+        if not _WARNED_NO_TABLE:
+            _WARNED_NO_TABLE.append(True)
+            logger.warning("event=review_routing_no_tracking_table")
         return False
     exists = RunRecordLookup(_tracking_table)(run_id)
     if len(_RUN_RECORDS) >= RUN_RECORD_MEMO_LIMIT:
         _RUN_RECORDS.clear()
     _RUN_RECORDS[run_id] = (exists, now)
     return exists
+
+
+def _markers(document: Any) -> dict[str, Any]:
+    return {
+        "TestSetId": getattr(document, "test_set_id", None),
+        "SubmissionSource": getattr(document, "submission_source", None),
+    }
+
+
+def has_test_studio_marker(document: Any) -> bool:
+    """Whether the document's own markers say a Test Studio run submitted it.
+
+    The half of :func:`is_test_studio_document` that needs no read. Routing asks it
+    first, and asks the whole rule only of a document it would otherwise place, so
+    a document whose review is off never pays for the run-record read.
+    """
+    return has_test_run_marker(_markers(document))
 
 
 def is_test_studio_document(document: Any) -> bool:
@@ -150,14 +178,10 @@ def is_test_studio_document(document: Any) -> bool:
     (:func:`_test_run_exists`); a key with no folder, or a marker, decides with no
     read.
     """
-    markers = {
-        "TestSetId": getattr(document, "test_set_id", None),
-        "SubmissionSource": getattr(document, "submission_source", None),
-    }
     return is_test_run_document_key(
         getattr(document, "input_key", None) or "",
         tracking_table=_tracking_table,
-        item=markers,
+        item=_markers(document),
         run_exists=_test_run_exists,
     )
 
@@ -223,17 +247,21 @@ def review_mode(
     marking and is reviewed as test-set annotation work, never queue-routed. With
     HITL off or Default disabled, a document whose item is FINALIZING still reads
     ``"queues"`` so its finalize run completes after the switch was turned off.
+    The document's markers are read first; its run's folder
+    (:func:`is_test_studio_document`) only when the answer would be ``"queues"``.
     """
-    if document is not None and is_test_studio_document(document):
+    if document is not None and has_test_studio_marker(document):
         return "legacy"
     if store is None:
         logger.debug("event=review_mode_legacy reason=no_store")
         return "legacy"
     default = default_queue(store)
     hitl = review_routing_enabled(config)
-    if hitl and default is not None and default.enabled:
-        return "queues"
-    if document is not None and _finalizing(store, document):
+    if (hitl and default is not None and default.enabled) or (
+        document is not None and _finalizing(store, document)
+    ):
+        if document is not None and is_test_studio_document(document):
+            return "legacy"
         return "queues"
     logger.debug(
         "event=review_mode_legacy reason=%s",
@@ -599,8 +627,8 @@ def route_for_review(
     """
     # Test Studio runs are scored on the machine's output, and their documents are
     # reviewed as test-set annotation work, so they are never held in a queue.
-    if is_test_studio_document(document):
-        return ReviewDecision(mode="legacy")
+    # ``review_mode`` applies the whole rule, reading the run's folder only when
+    # the document would otherwise be held.
     if review_mode(config, store, document) == "legacy":
         return ReviewDecision(mode="legacy")
     if s3 is None:
