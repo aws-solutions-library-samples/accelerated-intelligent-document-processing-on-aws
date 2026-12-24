@@ -542,10 +542,44 @@ data are bounded in code rather than by the prompt:
   double-underscore name or a refused format field, `DataFrame.query` with anything
   but a plain literal expression, matplotlib setting keys that are computed or in
   `REFUSED_SETTINGS`, and pandas options other than full `display.`, `mode.` and
-  `future.` keys. Refused code is returned to the agent as
-  `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
+  `future.` keys. An annotation must be a type written as names, attribute chains,
+  subscripts of those, `X | Y`, `None` or `...`, and the functions that evaluate
+  annotations (`get_type_hints`, `functools.singledispatch`) are refused, because an
+  annotation can hold text built at run time. Refused code is returned to the agent
+  as `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
   not a boundary; it is checked after the optional description is prepended, so the
-  text checked is the text that runs.
+  text checked is the text that runs after the run-time guard below.
+
+  The session is stopped when the agent invocation that started it ends:
+  `create_analytics_agent` adds `StopSandboxSessionAfterInvocation`, a Strands hook on
+  `AfterInvocationEvent`, which Strands raises in a `finally` whether the invocation
+  succeeded or raised, so this holds on every route the agent runs through (the
+  agent processor, Agent Chat, the MCP search tool). A failed stop is logged and
+  does not fail the answer. `cleanup_code_interpreter()` still stops the last
+  registered session for a caller that wants to stop it itself.
+
+  Every `executeCode` call starts with the run-time guard in
+  `analytics/sandbox_runtime_guard.py` (`guarded_code`). In the session's Python
+  process it imports the data and charting libraries and then adds a
+  `sys.addaudithook` hook that raises `PermissionError` on starting or signalling a
+  process (including `_posixsubprocess.fork_exec`, which raises no audit event and is
+  replaced), creating a socket or resolving a name, any `ctypes` operation, importing
+  the modules in `REFUSED_IMPORTS`, walking the garbage collector's object lists,
+  replacing a function's code, reading or listing `/proc`, `/sys` and `/dev`, writing
+  outside the working and temporary directories or writing a file Python would import
+  (`CODE_SUFFIXES`), and changing directory. It installs the hook once per process,
+  and because it is part of every call it is in place again before any analytics
+  code runs if the session's process restarts; if the hook cannot be added, the call
+  fails before the code runs. It works whatever the code's text says, so it covers
+  what the text check cannot see, but it is a guard inside the process, not an
+  isolation boundary: the boundary is the Code Interpreter's own. Measured in a
+  `us-west-2` session: a pandas, matplotlib, seaborn and SciPy chart runs, and
+  `os.system`, `os.popen`, sockets (including to the instance metadata address and a
+  raw socket), name resolution and reads of `/proc` are refused.
+  `tests/unit/agents/analytics/test_sandbox_runtime_guard.py` runs every refused
+  case, each in its own namespace, in one interpreter started with the guard (as a
+  session that keeps its context runs successive calls), and the same cases in one
+  started without it, so each refusal is shown to be the guard's.
   `test_sandbox_code_checks.py::test_no_route_from_an_importable_module_is_accepted`
   walks the module attributes and submodules reachable from each importable module
   and fails on any module the check accepts as a value and on any route it accepts to
@@ -561,8 +595,8 @@ data are bounded in code rather than by the prompt:
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
 refused statement corpus), `test_query_scope.py` (each query form run in SQLite
-against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py` and
-`test_sandbox_code_checks.py`. The repository gate
+against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py`,
+`test_sandbox_code_checks.py` and `test_sandbox_runtime_guard.py`. The repository gate
 `scripts/tests/test_tool_resource_arguments.py` requires a Strands tool parameter that
 names a resource (`query`, `*_uri`, `*_key`, `path`, ...) to be passed to a registered
 validator before any other use.

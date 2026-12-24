@@ -3664,26 +3664,28 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 - Cannot delete the 'default' configuration profile
 - Cannot delete the currently active profile (activate another profile first)
 - Includes confirmation prompt unless `--force` is used
+- Unlike the Web UI, it can delete a stack-managed profile, after a warning
 
 **What Happens:**
-1. Loads and parses your YAML or JSON config file
-2. Validates against system defaults (unless `--no-validate`)
-3. If the profile exists: Updates it with the uploaded configuration (saved as a complete snapshot)
-4. If the profile doesn't exist: Creates a new profile with the uploaded configuration
-5. Uploads to the stack's ConfigurationTable in DynamoDB
-6. Configuration is immediately available for document processing
+1. Deletes the profile and its revision history
+2. If the profile links a Bedrock Data Automation or Textract Insights project that this
+   deployment created for it, and no other profile links that project, deletes the
+   project, and then each of its blueprints whose name starts with the stack name and that
+   no other project uses. A project that is only linked is left in place
+3. Prints what happened to the project and its blueprints, worded as the Web UI reports
+   it; anything that could not be read or deleted is left in place and printed as a warning
 
-**Configuration Profiles:**
-- **Existing profile**: Saves the uploaded configuration as the full profile snapshot
-- **New profile**: Creates a new independent profile with the uploaded configuration
-- **Profile descriptions**: Can be added to new profiles for better organization
-
-`--config-revision <n>` pins an exact revision of `--config-profile` on `process`
-and `run-inference`; omit it to process under the profile's current configuration.
-
-For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
-
-This uses the same mechanism as the Web UI configuration management system.
+The project and blueprint handling is the Web UI's (`idp_common.blueprints.profile_delete`),
+run with your AWS credentials, which therefore need what the Web UI's resolver role has
+for it: `bedrock:GetDataAutomationProject`, `bedrock:DeleteDataAutomationProject`,
+`bedrock:ListBlueprints` and `bedrock:DeleteBlueprint` for a Bedrock Data Automation
+project, or `textract:GetProject`, `textract:DeleteProject`, `textract:ListBlueprints`
+and `textract:DeleteBlueprint` for a Textract Insights project. Without them the profile
+is still deleted, and the project or its blueprints are left in place with a warning. Two of the Web UI's refusals are not applied here: a
+stack-managed profile is deleted after a warning, and a profile that a configuration
+prefix mapping or attribute mapping still names is not refused, so delete or repoint
+such a mapping first. For full details on configuration profiles, see
+[configuration-profiles.md](configuration-profiles.md).
 
 ---
 
@@ -4342,10 +4344,16 @@ idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** Blueprints
-belonging to a *different* profile of the same stack are orphans as far as this command
-is concerned, so naming the wrong profile — or letting it fall back to the active one
-when you meant another — deletes live blueprints. There is no dry run.
+⚠️ **The profile decides what survives, and the scope is the whole account.** A
+blueprint that another project uses is kept: one a profile links (`BdaProjectArn`) or
+one this deployment created and still records. When which blueprints those projects use
+cannot be read, nothing is deleted and the command fails. A blueprint carrying the
+stack's prefix that no such project uses, and the named profile's classes do not account
+for, is deleted, so naming the wrong profile, or letting it fall back to the active one
+when you meant another, can still delete blueprints you wanted. There is no dry run.
+
+Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
+parameter the service rejects, and reported none.
 
 It prompts for confirmation and will not proceed on an empty answer; `--force` skips the
 prompt, which is what a script wants. `--mode` is not read. The command reports how many

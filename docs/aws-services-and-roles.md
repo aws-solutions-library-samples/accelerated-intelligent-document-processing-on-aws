@@ -318,8 +318,8 @@ Key role scopes include:
   * `s3:GetObject` (configuration bucket)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey*`
   * `bedrock:InvokeModel` (foundation models + inference profiles, for Z3 RuleJSON translation via `generateRuleJson` mutation)
-  * `bedrock:DeleteDataAutomationProject`, `bedrock:GetDataAutomationProject`, `bedrock:DeleteBlueprint`, `bedrock:ListBlueprints`
-  * `textract:DeleteProject`, `textract:GetProject`, `textract:DeleteBlueprint` on the account and Region's Textract `project/*` and `blueprint/*` (deleting a profile's linked Textract Insights project)
+  * `bedrock:DeleteDataAutomationProject`, `bedrock:GetDataAutomationProject`, `bedrock:DeleteBlueprint`, `bedrock:ListBlueprints` (deleting a profile's linked BDA project and the blueprints this stack created for it)
+  * `textract:DeleteProject`, `textract:GetProject`, `textract:DeleteBlueprint`, `textract:ListBlueprints` on the account and Region's Textract `project/*` and `blueprint/*` (deleting a profile's linked Textract Insights project and its blueprints)
   * `dynamodb:GetItem`, `dynamodb:Query` on `HITLTable` (the table only, and only on a stack that has one), to check that each review queue a [routing rule](./review-routing.md) names is a production queue when a profile's routing rules are saved. No write: this role never creates, changes or seeds a queue
 
 * **Notifications Resolver Role** (API resolver Lambda that serves each user's own [Inbox](./web-ui.md#inbox)):

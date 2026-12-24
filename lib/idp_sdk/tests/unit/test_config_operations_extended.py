@@ -2537,6 +2537,76 @@ class TestDelete:
         assert _item(aws_credentials, "Config#live") is not None
 
     @mock_aws
+    def test_the_profiles_own_project_and_blueprints_are_deleted_with_it(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        """#3030: the web UI's delete, shared, not the bare profile delete.
+
+        The profile links a project this deployment created for it, so the project
+        and the blueprint this stack named go with the profile, through the same
+        `idp_common.blueprints.profile_delete` the configuration resolver runs.
+        """
+        from idp_common.blueprints import profile_delete
+
+        project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+        blueprint = "arn:aws:bedrock:us-east-1:123456789012:blueprint/b1"
+        calls: list = []
+
+        class _Creator:
+            def list_blueprints(self, project_arn, stage="LIVE"):
+                return {"blueprints": [{"blueprintArn": blueprint}]}
+
+            def list_all_blueprints_with_prefix(self, prefix, strict=False):
+                calls.append(("prefix", prefix))
+                return [{"blueprintArn": blueprint, "blueprintName": f"{STACK}-W2-1"}]
+
+            def delete_blueprint(self, arn, version=None):
+                calls.append(("delete_blueprint", arn))
+                return True
+
+        class _Service:
+            def __init__(self, arn, region):
+                calls.append(("service", arn, region))
+                self.blueprint_creator = _Creator()
+                self.blueprint_name_prefix = os.environ.get("STACK_NAME", "")
+
+            def delete_project(self, arn):
+                calls.append(("delete_project", arn))
+                return True
+
+        monkeypatch.setattr(profile_delete, "_service_for", _Service)
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="blueprints",
+            validate=False,
+        )
+        _table(aws_credentials).put_item(
+            Item={"Configuration": "BdaProject#blueprints", "ProjectArn": project}
+        )
+        _table(aws_credentials).update_item(
+            Key={"Configuration": "Config#blueprints"},
+            UpdateExpression="SET BdaProjectArn = :a",
+            ExpressionAttributeValues={":a": project},
+        )
+
+        result = operation.delete(config_profile="blueprints")
+
+        assert result.success is True, result.error
+        assert _item(aws_credentials, "Config#blueprints") is None
+        assert result.project_arn == project
+        assert result.project_deleted is True
+        assert result.blueprints_deleted == [blueprint]
+        assert ("delete_project", project) in calls
+        assert ("delete_blueprint", blueprint) in calls
+        assert ("prefix", f"{STACK}-") in calls
+        assert ("service", project, aws_credentials) in calls
+        assert result.message == (
+            f"Linked BDA project deleted: {project} Deleted 1 of its blueprints."
+        )
+
+    @mock_aws
     def test_a_resource_not_found_propagates(
         self, aws_credentials, config_env, monkeypatch
     ):

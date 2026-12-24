@@ -148,3 +148,87 @@ class TestAgentWiresTheQueryResultToTheSandboxTool:
         assert refused["success"] is False
         assert code_tools._last_query_result_uri is None
         assert code_tools._last_query is None
+
+
+@pytest.mark.unit
+class TestTheSessionStopsWhenTheInvocationEnds:
+    """The Code Interpreter session ends with the agent invocation that used it,
+    whether the invocation succeeded or raised, instead of at its timeout."""
+
+    def _agent(self, model_reply):
+        """A real Strands agent built by create_analytics_agent, with the sandbox
+        client and the model replaced."""
+        import strands
+        from strands.models import Model
+
+        from idp_common.agents.analytics import agent as agent_module
+
+        class _Model(Model):
+            def update_config(self, **model_config):
+                pass
+
+            def get_config(self):
+                return {}
+
+            async def structured_output(self, *args, **kwargs):  # pragma: no cover
+                raise NotImplementedError
+                yield
+
+            async def stream(self, *args, **kwargs):
+                if isinstance(model_reply, Exception):
+                    raise model_reply
+                yield {"messageStart": {"role": "assistant"}}
+                yield {"contentBlockDelta": {"delta": {"text": model_reply}}}
+                yield {"contentBlockStop": {}}
+                yield {"messageStop": {"stopReason": "end_turn"}}
+
+        session = MagicMock()
+        session.region_name = "us-east-1"
+        config = {
+            "aws_region": "us-east-1",
+            "athena_database": "db",
+            "athena_output_location": "s3://results-bucket/athena-results/",
+        }
+        with (
+            patch.object(agent_module, "_get_database_overview", return_value=""),
+            patch.object(
+                agent_module, "create_strands_bedrock_model", return_value=_Model()
+            ),
+            patch.object(agent_module, "register_code_interpreter_tools"),
+            patch.object(agent_module, "with_cost_hook", return_value=[]),
+        ):
+            agent = agent_module.create_analytics_agent(config, session)
+        assert isinstance(agent, strands.Agent)
+        tools = {
+            getattr(t, "tool_name", ""): t
+            for t in agent.tool_registry.registry.values()
+        }
+        code_tools = tools["execute_python"]._tool_func.__self__
+        client = MagicMock()
+        code_tools._code_client = client  # a session the invocation started
+        return agent, code_tools, client
+
+    def test_a_successful_invocation_stops_the_session(self):
+        agent, code_tools, client = self._agent("done")
+
+        agent("how many documents?")
+
+        client.stop.assert_called_once_with()
+        assert code_tools._code_client is None
+
+    def test_a_failed_invocation_stops_the_session(self):
+        agent, code_tools, client = self._agent(RuntimeError("model failed"))
+
+        with pytest.raises(RuntimeError):
+            agent("how many documents?")
+
+        client.stop.assert_called_once_with()
+        assert code_tools._code_client is None
+
+    def test_a_failed_stop_does_not_fail_the_answer(self):
+        agent, code_tools, client = self._agent("done")
+        client.stop.side_effect = RuntimeError("stop failed")
+
+        agent("how many documents?")
+
+        assert code_tools._code_client is None
