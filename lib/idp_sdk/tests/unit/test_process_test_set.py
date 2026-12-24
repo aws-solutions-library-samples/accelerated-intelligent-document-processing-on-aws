@@ -500,12 +500,14 @@ def test_without_a_file_limit_every_listed_id_is_kept(aws):
 
 
 @pytest.mark.unit
-def test_a_missing_test_set_bucket_is_raised(aws):
-    aws["install"]()
+def test_a_missing_test_set_bucket_is_raised_before_the_run_starts(aws):
+    """Raised after the invoke, it would leave a run going whose id is lost."""
+    fake = aws["install"]()
     with pytest.raises(
         IDPResourceNotFoundError, match="TestSetBucket not found in stack resources"
     ):
         start(resources={})
+    assert RUNNER not in [name for name, _ in fake.invocations]
 
 
 @pytest.mark.unit

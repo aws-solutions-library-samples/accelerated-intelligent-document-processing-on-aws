@@ -636,6 +636,14 @@ class BatchOperation:
         if config_revision is not None:
             payload["arguments"]["input"]["configRevision"] = int(config_revision)
 
+        # The bucket the run's files are listed from, checked before the run starts:
+        # failing after it would leave a run going whose id the caller never gets.
+        if resources is None:
+            resources = processor.resources
+        test_set_bucket = resources.get("TestSetBucket")
+        if not test_set_bucket:
+            raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
+
         report("run_starting", test_set=test_set, number_of_files=number_of_files)
         response = lambda_client.invoke(
             FunctionName=test_runner_function, Payload=json.dumps(payload)
@@ -657,12 +665,6 @@ class BatchOperation:
 
         batch_id = result["testRunId"]
         report("run_started", test_run_id=batch_id)
-
-        if resources is None:
-            resources = processor.resources
-        test_set_bucket = resources.get("TestSetBucket")
-        if not test_set_bucket:
-            raise IDPResourceNotFoundError("TestSetBucket not found in stack resources")
 
         # Step 3: the run's document ids, `<test run id>/<file>`. Paginated: a single
         # listing stops at 1000 keys, and these ids are what a monitor waits for. The

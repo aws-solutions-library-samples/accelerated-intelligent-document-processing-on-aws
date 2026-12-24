@@ -21,24 +21,15 @@ the SDK's `client.batch.process_test_set`, tested in
 `lib/idp_sdk/tests/unit/test_process_test_set.py`; what `process --test-set` prints
 while it runs is pinned in `test_test_set_start_output.py`.
 
-Two things shaped these tests. The first is that **the Lambda payload is the contract
-with the deployed backend**: a renamed key, a string where an integer belongs or an
-omitted field is not a crash, it is a run that quietly ignores the parameter it was
-given — a `--config-revision` that is not pinned, or a `--number-of-files` that is
-ignored so the whole test set is processed. So the payloads are asserted as parsed
-JSON, field by field, including which optional fields are *absent*.
+The resolver's work is optional, so every way its Lambda can fail (a lookup that
+fails, a missing function, a non-200 `StatusCode`, an `errorMessage` in an
+otherwise-successful response, a payload that is not JSON) degrades to a warning, and
+each has its own test here: the resolver runs at the end of
+`generate-manifest --test-set`, after the files are uploaded, so raising would report
+a failure for an upload that succeeded. The resolver payload is asserted as parsed
+JSON, because the deployed Lambda dispatches on `info.fieldName`.
 
-The second is that all four Lambda failure modes are handled differently by the two
-invoking helpers, and none of them was exercised before. A non-200 `StatusCode`, an
-`errorMessage` in an otherwise-successful response, a payload that is not JSON at all,
-and a successful-but-empty result each get their own test against each helper. The
-resolver degrades to a warning for all of them because its work is optional; the
-runner raises, because a test run that did not start must not be monitored as though
-it had. Where the handling is missing — `FunctionError` is never read, and an empty
-result reaches a bare subscript — that is pinned as the current behaviour with a
-docstring saying what the user sees.
-
-Both functions are found through CloudFormation (`DescribeStackResource` on the root
+The function is found through CloudFormation (`DescribeStackResource` on the root
 stack, then on its API-resolver nested stack), never by listing every function in the
 account (#2894): the fake Lambda client refuses `get_paginator`, so any test that
 reaches a `ListFunctions` scan fails. The fake CloudFormation client stands for a
@@ -48,7 +39,7 @@ gives it.
 The Lambda client is a hand-written fake rather than `moto`, because the interesting
 thing is the request this code sends and the shape of the response it is handed, and
 `moto` cannot produce a response from function code without running a container.
-Everything S3 (`_get_test_set_document_ids`, `_create_test_set_from_manifest`) runs
+Everything S3 (`_create_test_set_from_manifest`, `_clear_s3_prefix`) runs
 against a real `moto` bucket and the objects are read back off it. That includes the
 paginated cases: `moto` truncates a listing at 1000 keys and issues a continuation token
 exactly as S3 does, so a fixture of 1001 real objects is what the over-one-page tests use
@@ -68,7 +59,6 @@ from moto import mock_aws
 
 TEST_SET_BUCKET = "idp-test-set-bucket"
 RESOLVER_FUNCTION = "IDP-APIRESOLVERSTACK-1A2B-TestSetResolverFunction-xyz"
-RUNNER_FUNCTION = "IDP-APIRESOLVERSTACK-1A2B-TestRunnerFunction-xyz"
 
 
 ROOT_STACK = "IDP"

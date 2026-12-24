@@ -725,7 +725,8 @@ it is doing through `progress`.
 - `test_set` (str, required): The test set's id, its folder in the test set bucket
 - `context` (str, optional, keyword-only): A description stored with the run
 - `number_of_files` (int, optional, keyword-only): Process only this many of the
-  test set's files. `0` is sent to the test runner as given
+  test set's files. `0` is sent to the test runner as given, which refuses it, so the
+  call raises `IDPProcessingError`
 - `config_profile` (alias: `config_version`) (str, optional, keyword-only):
   Configuration profile to run under
 - `config_revision` (int, optional, keyword-only): Revision of that profile to pin
@@ -742,8 +743,8 @@ it is doing through `progress`.
 The stack's test-set resolver is invoked first, so a test set folder uploaded since
 the last listing is registered. It is optional: a resolver that is missing, cannot be
 looked up, or fails is reported through `progress` (and logged as a warning) and the
-run still starts. The test runner is required. A stack without one raises
-`IDPResourceNotFoundError`; a runner that answers an error, or a status other than
+run still starts. The test runner is required. A stack without one, or without a test set bucket,
+raises `IDPResourceNotFoundError` before any run starts; a runner that answers an error, or a status other than
 200, raises `IDPProcessingError`. Once the run has started, a test set listing that
 fails is reported as `document_ids_failed` and the run is still returned, with no
 document ids; `get_status` reads its documents from the run's record.
