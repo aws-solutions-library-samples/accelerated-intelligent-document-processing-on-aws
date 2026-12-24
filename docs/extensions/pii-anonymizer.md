@@ -341,7 +341,7 @@ is more than three lines away became a `NAME` token too.
 **Phone numbers Comprehend reports in amounts.** Comprehend also reports pieces of a
 form's amounts as phone numbers (the `48` of `109979.48`, the `8178` of `8178.06`).
 A `PHONE` from Comprehend is dropped when it has fewer than seven digits, or when it
-is part of a longer number that is an amount (digits with cents or thousands commas).
+is an amount or part of one (a number written with cents or thousands commas).
 Every other phone number is tokenized as before, including one with dashes, dots,
 brackets, a country code or an extension, and a slice of a longer number that is not
 an amount, such as an unspaced phone number.

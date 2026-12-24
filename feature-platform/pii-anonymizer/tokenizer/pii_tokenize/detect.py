@@ -215,8 +215,8 @@ def is_implausible_phone(text: str, start: int, end: int) -> bool:
     "109979.48" ("48"), the dollars of "8178.06" ("8178"). Tokenized, the amount
     the model has to read is gone, and the residual check can then fail the
     document over a two-digit value. A span is dropped when it has fewer than
-    seven digits, which no phone number has, or when it is part of a longer
-    number token that is an amount (digits with cents or thousands commas). Anything else stays tokenized: a seven-digit or longer span on its own,
+    seven digits, which no phone number has, or when it is an amount or part of
+    one (a number token of digits with cents or thousands commas). Anything else stays tokenized: a seven-digit or longer span on its own,
     with dashes, dots, brackets, a country code or an extension, and any slice of a
     number token that is not an amount (an unspaced phone number).
     """
@@ -227,8 +227,6 @@ def is_implausible_phone(text: str, start: int, end: int) -> bool:
     body_start = start + len(value) - len(value.lstrip())
     body_end = body_start + len(body)
     token_start, token_end = _number_token(text, body_start, body_end)
-    if (token_start, token_end) == (body_start, body_end):
-        return False
     return bool(_AMOUNT.fullmatch(text[token_start:token_end]))
 
 

@@ -358,9 +358,11 @@ def test_only_comprehend_addresses_are_retyped():
         ("Call 2065550100 now", "5550100", False),
         ("Call 206.555.0100 now", "555.0100", False),
         ("Call 206-555-0100 now", "555-0100", False),
-        # A seven-digit slice of an amount is still a piece of the amount.
+        # An amount of seven digits or more, whole or a slice, is not a phone.
         ("Total 12345678.90", "12345678", True),
-        ("Total 1,234,567.89", "234,567", True),
+        ("Total 1,234,567.89", "1,234,567", True),
+        ("Total 1,234,567", "1,234,567", True),
+        ("Total 109979.48", "109979.48", True),
     ],
 )
 def test_a_comprehend_phone_that_cannot_be_one_is_dropped(text, value, dropped):
