@@ -1289,6 +1289,17 @@ the recorded sub; a by-profile job whose profile leaves the scope fails
 at its next step (`resubmit_required`), because its scope cannot be re-checked
 reliably; submitting it again records a job that can.
 
+The requester's role is read again before every page (`BulkSkipService._role_refusal`,
+the worker's `_role_resolver`: `annotators.cognito_groups_lookup`, by the recorded
+`RequesterUsername`, else the issued address). The job stops at that page as `FAILED`
+with `role_revoked` when the account is gone or disabled, when it holds neither role
+the bulk API admits (`BULK_JOB_GROUPS`, Admin and Reviewer), or when the job was
+submitted as an Admin and the requester no longer is one, so a job never runs with
+more authority than its requester has now. A read that fails defers the step
+(`RoleCheckFailures`); `MAX_ROLE_CHECK_FAILURES` failures in a row stop the job with
+`role_check_failed` rather than let it run unverified. The worker's role holds
+`cognito-idp:ListUsers` and `AdminListGroupsForUser` on the stack's user pool only.
+
 `cancel_job` (the requester or an Admin; another user's job reads as not found) sets a
 `QUEUED` or `RUNNING` job to `CANCELLED` with a conditional write, records
 `CancelledBy` and notifies the requester; a finished job is refused (`JOB_FINISHED`).

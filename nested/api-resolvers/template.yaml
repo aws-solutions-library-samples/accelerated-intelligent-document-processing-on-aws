@@ -1821,7 +1821,9 @@ Resources:
               Action:
                 - s3:PutObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
-            # Claim-released notices fan out by group.
+            # Claim-released notices fan out by group, and every job page first re-reads
+            # the requester's groups (ListUsers, AdminListGroupsForUser) to stop a
+            # job whose requester lost the role. Scoped to the stack's user pool.
             - Effect: Allow
               Action:
                 - cognito-idp:ListUsersInGroup

@@ -94,6 +94,17 @@ OP_GET_JOB = "getBulkReviewJob"
 OP_LIST_JOBS = "listBulkReviewJobs"
 #: A non-Admin job recorded before ``RequesterIssuedEmail`` existed: submit it again.
 JOB_ERROR_RESUBMIT_REQUIRED = "resubmit_required"
+#: The requester no longer holds a role that may run the job (``BULK_JOB_GROUPS``), or
+#: no longer holds Admin when the job was submitted as one, or their account is gone
+#: or disabled. Recorded as the job's error when it stops at its next page.
+JOB_ERROR_ROLE_REVOKED = "role_revoked"
+#: The requester's current role could not be read ``MAX_ROLE_CHECK_FAILURES`` steps
+#: in a row: the job stops rather than run unverified.
+JOB_ERROR_ROLE_CHECK_FAILED = "role_check_failed"
+MAX_ROLE_CHECK_FAILURES = 3
+#: The roles that may run a bulk review job: those the bulk review API admits
+#: (``bulk_review_resolver._FIELD_GROUPS``).
+BULK_JOB_GROUPS = frozenset({"Admin", "Reviewer"})
 _RESULT_SK_RE = re.compile(r"^R#[0-9a-f]{32}$")
 #: A job list entry's SK: ``bulk_index_sk(<CreatedAt as utc_iso>, <job id>)``.
 _JOB_LIST_SK_RE = re.compile(
@@ -491,6 +502,7 @@ class BulkSkipService:
         sync_limit: Optional[Callable[[], int]] = None,
         retention_days: int = 365,
         scope_resolver: Optional[Callable[[dict], Optional[list[str]]]] = None,
+        role_resolver: Optional[Callable[[dict], Optional[frozenset[str]]]] = None,
         queue_depth: Optional[Callable[[], int]] = None,
         max_concurrent_workflows: int = 100,
         notifier: Optional[Callable[[BulkJobView], None]] = None,
@@ -510,6 +522,9 @@ class BulkSkipService:
         self.sync_limit = sync_limit
         self.retention_days = retention_days
         self.scope_resolver = scope_resolver
+        #: The requester's current Cognito groups (``None`` when the account is gone
+        #: or disabled), read before every page; ``None`` checks nothing.
+        self.role_resolver = role_resolver
         self.queue_depth = queue_depth
         self.max_concurrent_workflows = max(1, int(max_concurrent_workflows))
         self.notifier = notifier
@@ -1036,6 +1051,47 @@ class BulkSkipService:
                 return None
         return caller
 
+    def _role_refusal(self, job_id: str, meta: dict[str, Any]) -> Optional[str]:
+        """Why the job may not run its next page as its requester is now, or ``None``.
+
+        Returns ``"defer"`` when the role could not be read and the job should try
+        again later, until ``MAX_ROLE_CHECK_FAILURES`` reads in a row have failed.
+        """
+        if self.role_resolver is None:
+            return None
+        try:
+            groups = self.role_resolver(meta)
+        except Exception as exc:  # noqa: BLE001 — never run a page unverified
+            failures = _int(meta.get("RoleCheckFailures")) + 1
+            logger.warning(
+                "Deferring bulk review job step job_id=%s: requester role "
+                "unreadable (%s), attempt %d",
+                job_id,
+                type(exc).__name__,
+                failures,
+            )
+            if failures >= MAX_ROLE_CHECK_FAILURES:
+                return JOB_ERROR_ROLE_CHECK_FAILED
+            self.jobs.update(job_id, {"RoleCheckFailures": failures})
+            return "defer"
+        if meta.get("RoleCheckFailures"):
+            self.jobs.update(job_id, {}, removes=("RoleCheckFailures",))
+        recorded = frozenset(meta.get("RequesterGroups") or [])
+        current = frozenset(groups or ())
+        if (
+            groups is None
+            or not (current & BULK_JOB_GROUPS)
+            or ("Admin" in recorded and "Admin" not in current)
+        ):
+            logger.warning(
+                "Stopping bulk review job job_id=%s code=%s: the requester no "
+                "longer holds the role the job runs with",
+                job_id,
+                JOB_ERROR_ROLE_REVOKED,
+            )
+            return JOB_ERROR_ROLE_REVOKED
+        return None
+
     def run_job_step(
         self, job_id: str, wake_token: str, remaining_seconds: Callable[[], float]
     ) -> Optional[int]:
@@ -1120,6 +1176,15 @@ class BulkSkipService:
             if meta.get("Status") == JobStatus.CANCELLED.value:
                 logger.info("event=bulk_job_stopped_cancelled")
                 self.jobs.release_lock(job_id)
+                return None
+            # Before every page: a requester removed from the role the job runs
+            # with stops it here, at most one page after the change.
+            refusal = self._role_refusal(job_id, meta)
+            if refusal == "defer":
+                self._heartbeat(job_id)
+                return DEFER_SECONDS
+            if refusal is not None:
+                self.fail_job(job_id, refusal)
                 return None
             page = _int(meta.get("NextPage"))
             done = False
