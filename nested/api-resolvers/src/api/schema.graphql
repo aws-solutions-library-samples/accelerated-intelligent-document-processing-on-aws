@@ -2403,14 +2403,14 @@ type MyReviewQueues @aws_cognito_user_pools {
   reviewRoutingEnabled: Boolean
 }
 
-# Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
-# or PROFILE (profile + submittedFrom/submittedTo, UTC ISO-8601, at most 365 days).
 # One review queue item at its current review cycle.
 input ReviewItemRefInput {
   objectKey: String!
   cycleId: String!
 }
 
+# Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
+# or PROFILE (profile + submittedFrom/submittedTo, UTC ISO-8601, at most 365 days).
 input BulkSkipAllReviewsInput {
   mode: String!
   objectKeys: [String!]
