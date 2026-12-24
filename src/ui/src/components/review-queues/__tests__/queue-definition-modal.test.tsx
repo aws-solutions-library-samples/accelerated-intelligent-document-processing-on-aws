@@ -345,7 +345,7 @@ describe('the queue dialog', () => {
   it('does not say that priority waits for a second queue', () => {
     open({ queue: queue() });
     expect(field('Priority').findConstraint()!.getElement().textContent).toBe(
-      'A whole number. For information: orders the queues and Next item.',
+      'A whole number from 0 to 100. For information: orders the queues and Next item.',
     );
   });
 
@@ -473,6 +473,56 @@ describe('the queue dialog', () => {
     clickSave();
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect((createReviewQueue.mock.calls[0][0] as Record<string, unknown>).rejectReasons).toBeUndefined();
+  });
+});
+
+describe('what a screen reader is told', () => {
+  const nativeInput = (label: string) => field(label).findControl()!.findInput()!.findNativeInput().getElement();
+
+  it('gives Priority and Time limit the range the server accepts', () => {
+    open({ queue: queue() });
+    expect([nativeInput('Priority').min, nativeInput('Priority').max]).toEqual(['0', '100']);
+    expect([nativeInput('Time limit (minutes)').min, nativeInput('Time limit (minutes)').max]).toEqual(['1', '10080']);
+  });
+
+  it('refuses a priority outside 0 to 100, as the server would', async () => {
+    open({ queue: queue() });
+    setInput('Priority', '150');
+    clickSave();
+    expect(field('Priority').findError()?.getElement().textContent).toBe('Enter a whole number from 0 to 100.');
+    await act(async () => undefined);
+    expect(updateReviewQueue).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty priority rather than saving 0', async () => {
+    open({ queue: queue() });
+    setInput('Priority', '');
+    clickSave();
+    expect(field('Priority').findError()?.getElement().textContent).toBe('Enter a whole number from 0 to 100.');
+    await act(async () => undefined);
+    expect(updateReviewQueue).not.toHaveBeenCalled();
+  });
+
+  it('names the Enabled switch once, by its field label', () => {
+    open({ queue: queue() });
+    const input = field('Enabled').findControl()!.findToggle()!.findNativeInput().getElement();
+    // The text beside the switch says its state; it is not part of the name.
+    const labelledBy = (input.getAttribute('aria-labelledby') ?? '').split(' ').filter(Boolean);
+    const name = labelledBy.map((id) => document.getElementById(id)?.textContent).join(' ');
+    expect(name).toBe('Enabled');
+  });
+
+  it('names the button that takes an Annotator off the list, and drops the "None" placeholder once one is chosen', () => {
+    open({ queue: queue({ eligibleAnnotators: ['a@example.com'] }), annotators: ['a@example.com', 'b@example.com'] });
+    const multiselect = field('Eligible Annotators').findControl()!.findMultiselect()!;
+    expect(multiselect.findToken(1)!.findDismiss().getElement().getAttribute('aria-label')).toBe('Remove a@example.com');
+    expect(multiselect.findTrigger().getElement().textContent).toBe('Add Annotators');
+  });
+
+  it('says "None" while no Annotator is chosen', () => {
+    open({ queue: queue() });
+    const multiselect = field('Eligible Annotators').findControl()!.findMultiselect()!;
+    expect(multiselect.findTrigger().getElement().textContent).toBe('None (Admins and Reviewers only)');
   });
 });
 

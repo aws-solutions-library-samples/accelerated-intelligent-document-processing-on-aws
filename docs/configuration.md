@@ -1229,12 +1229,14 @@ Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document 
 `EXTRACTING` while its shards run, as it does on the single-request path: the plan
 step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
 
-**Known limitation:** the merge concatenates each shard's list rows with no notion of
-row identity, so a record that several shards each extract, for example on detail
-pages and on a summary page of the same records, appears once per shard
+**Rows several shards each extract.** A record that several shards each extract,
+for example on detail pages and again on a summary page of the same records, is one
+row per shard after the merge unless the list declares which field identifies a row.
+Set `x-aws-idp-row-key` on the list (**Row key** in the schema editor) and the merge
+combines the rows that share a key, field by field; without it the rows are kept and,
+when rows from different shards look like the same record, the section carries an
+`extraction_suspected_duplicate_rows` warning
 ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`, avoids
-it, at the cost of sharding's benefits.
 
 Three things about how that Map handles failure, because they interact:
 
@@ -2545,6 +2547,7 @@ limit binds on the images in one *request*, not on the section:
 | Advanced, `max_concurrent_batches: 5` | about 51 or more pages |
 | Advanced, `max_concurrent_batches: 2` | about 21 or more pages |
 | Advanced, `max_concurrent_batches: 1` (sharding off) | 11 or more pages |
+| Advanced, `single_agent_token_limit` set and the section's text within it | 11 or more pages, as with sharding off, because that section is not sharded |
 | Advanced, `max_images_per_agent: 10` or lower | never — the request cannot reach 11 attached images |
 
 Advanced mode halves whatever the per-request figure is, because the agent re-sends
@@ -2585,7 +2588,9 @@ there. **We have not measured extraction accuracy with and without it.** If you
 process dense small print on a high-resolution-tier model, prefer keeping requests
 under the threshold rather than relying on the clamp. `agentic.max_images_per_agent`
 is the only hard ceiling on images per agent request, so it is the lever that always
-works; raising `max_concurrent_batches` splits a section across more, smaller
+works (it bounds the pages attached up front and, separately, how many different
+pages the agent's `view_image` tool may open; that tool can reach any page of the
+section); raising `max_concurrent_batches` splits a section across more, smaller
 requests; lowering `max_pages_per_shard` also closes shards earlier, which on the
 shipped defaults is what bounds any section up to 50 pages; and splitting the
 documents themselves works in any mode.

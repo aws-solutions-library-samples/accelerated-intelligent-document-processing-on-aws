@@ -167,6 +167,8 @@ class TestClaimNextTakesOnlyItemsInScope:
     ):
         from idp_common.review_queues import service as service_module
 
+        # A small read page, so the bound is reached without seeding hundreds.
+        monkeypatch.setattr(service_module, "CLAIM_NEXT_SCAN_PAGE", 5)
         for n in range(80):
             _seed(service, f"b{n:02}.pdf", "profile-b")
         reads = []
@@ -485,7 +487,33 @@ class TestPageTokensRevealNothing:
     """A page token names nothing the caller was not returned, and is refused on
     any other listing or for any other caller."""
 
-    def test_one_queue_token_names_no_item_left_out(self, service):
+    def test_one_queue_page_reads_on_past_items_outside_scope(self, service):
+        # Three items of another profile ahead of two in scope: the first read of two
+        # items finds none in scope, so the listing reads on, asking only for what the
+        # page still lacks, and the page is never longer than asked for.
+        for n in range(3):
+            _seed(service, f"first-b{n}.pdf", "profile-b")
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-a1.pdf", "profile-a")
+        _seed(service, "first-a2.pdf", "profile-a")
+        page = service.list_queue_items(
+            SCOPED, QueueRef(queue="first"), claimable=True, limit=2, cursor=None
+        )
+        assert _keys(page) == ["first-a0.pdf", "first-a1.pdf"]
+        rest = service.list_queue_items(
+            SCOPED,
+            QueueRef(queue="first"),
+            claimable=True,
+            limit=2,
+            cursor=page.next_token,
+        )
+        assert _keys(rest) == ["first-a2.pdf"]
+
+    def test_one_queue_token_names_no_item_left_out(self, service, monkeypatch):
+        from idp_common.review_queues import service as service_module
+
+        # One read per page, so the page ends on the item left out.
+        monkeypatch.setattr(service_module, "LIST_MAX_PAGES", 1)
         _seed(service, "first-a0.pdf", "profile-a")
         _seed(service, "first-out.pdf", "profile-b")  # read last, left out
         _seed(service, "first-a1.pdf", "profile-a")
