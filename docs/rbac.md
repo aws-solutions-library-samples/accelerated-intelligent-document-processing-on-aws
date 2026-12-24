@@ -330,7 +330,8 @@ For a caller without Test Studio:
   key under a run's folder too, so the answer does not say which test-run documents
   exist. The MCP `status` tool and `get_results` for a batch leave them out of
   their counts and pages, and a batch holding nothing else reads as one that does
-  not exist.
+  not exist; `status` for documents named by id, like `get_results` for one
+  document, refuses the request when one of them is a run's document.
 - **Review operations refuse them.** A Reviewer who holds none of Admin, Author
   and Annotator is refused one by the legacy review operations, `processChanges`,
   `getProcessChangesPlan` and `updateDocumentSections` (see
@@ -338,7 +339,14 @@ For a caller without Test Studio:
   names a document refuses one, before the item is looked up, to a caller without
   Test Studio, with the refusal an out-of-scope document gets, and so do
   `revealProtectedValues` and `protectReviewEdits`. Bulk Skip All Reviews and
-  `sendToReview` leave one out for every role.
+  `sendToReview` leave one out for every role, and review routing never places one
+  in a queue: it recognises one by `TestSetId`, by `SubmissionSource` or by its
+  run's folder, as above. The review-queue listings
+  (`listReviewQueueItems`, `getMyReviewQueues` and `listMyReviewWork`) and
+  `claimNextReviewItem` leave out, item by item, an item of a run's document for a
+  caller without Test Studio; the queue counts are not adjusted. An item of a run's
+  document that an earlier release placed is withdrawn when the document runs again,
+  or when a caller without Test Studio who holds it lists or claims their items.
 - **Chat answers as for a document that does not exist.** A chat turn on one
   (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
   transcript and the model check a key that tracks nothing gets, so the chat does
@@ -1861,7 +1869,7 @@ the same roles and configuration scope as UI users.
 | Tool | Admin | Author | Reviewer | Viewer | Corresponds to |
 |---|---|---|---|---|---|
 | `search` | ✅ | ✅ | ❌ | ✅ | Agent Chat (`sendAgentChatMessage`); refused to any caller with a configuration scope |
-| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; counts only documents in scope, and for a Viewer or Reviewer leaves out a Test Studio run's documents |
+| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents (a batch omits them, named `document_ids` are refused) |
 | `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents |
 | `process` | ✅ | ✅ | ❌ | ❌ | `uploadDocument`; refuses a destination profile outside scope |
 | `reprocess` | ✅ | ✅ | ❌ | ❌ | `reprocessDocument`; refuses if any named document is outside scope |

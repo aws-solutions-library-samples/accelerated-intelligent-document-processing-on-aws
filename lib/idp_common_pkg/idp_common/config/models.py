@@ -6539,6 +6539,12 @@ class IDPConfig(BaseModel):
         shard merge can combine them. A name the rows do not declare would never
         match, leaving the rows duplicated with nothing to say why, so it is
         rejected here, as ``x-aws-idp-instance-array`` is.
+
+        The schema editor's save check (``rowKeyErrors`` in
+        ``src/ui/src/utils/idpSchemaExtensions.ts``) applies the same rule, and both
+        are tested against one case table,
+        ``tests/unit/config/fixtures/row_key_rule_cases.json``; add a case there
+        when the rule changes.
         """
         from idp_common.config.schema_constants import (
             SCHEMA_ITEMS,

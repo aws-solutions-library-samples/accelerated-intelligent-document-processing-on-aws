@@ -537,6 +537,62 @@ def test_each_teardown_role_may_read_and_stop_its_crawlers(
     )
 
 
+#: Each teardown role, and the schedule scope it gets for the knowledge base
+#: quiesce `idp-cli delete` runs before the delete (idp_sdk._core.kb_ingestion).
+QUIESCE_ROLES = [
+    ("codepipeline-s3.yml", "CodeBuildRole", ":schedule/default/idp-*"),
+    (
+        "govcloud-runner.yml",
+        "RunnerRole",
+        ":schedule/default/idp-????-??????-govcloud*",
+    ),
+]
+
+
+@pytest.mark.parametrize(("template_name", "role", "scope"), QUIESCE_ROLES)
+def test_each_teardown_role_may_quiesce_knowledge_base_ingestion(
+    template_name, role, scope
+):
+    """The delete disables the ingestion schedules (GetSchedule, UpdateSchedule,
+    which passes the schedule's role again) and stops the running jobs; without the
+    grants each step is refused, logged, and the delete races the schedule again."""
+    statements = [
+        s
+        for s in _statements_for_role(load_template(CFN_DIR / template_name), role)
+        if s.get("Effect") == "Allow"
+    ]
+
+    def _resources(statement):
+        return [
+            r if isinstance(r, str) else str(r.get("Fn::Sub"))
+            for r in _as_list(statement.get("Resource"))
+        ]
+
+    def _granting(action):
+        return [
+            s
+            for s in statements
+            if action.lower() in {a.lower() for a in _as_list(s.get("Action"))}
+        ]
+
+    for action in ("scheduler:GetSchedule", "scheduler:UpdateSchedule"):
+        granted = _granting(action)
+        assert granted, f"{role} does not grant {action}"
+        assert all(r.endswith(scope) for s in granted for r in _resources(s)), (
+            f"{action} is granted beyond {scope}"
+        )
+    for action in ("bedrock:ListIngestionJobs", "bedrock:StopIngestionJob"):
+        assert _granting(action), f"{role} does not grant {action}"
+    passed_to = set()
+    for s in _granting("iam:PassRole"):
+        cond = (s.get("Condition") or {}).get("StringEquals") or {}
+        for v in _as_list(cond.get("iam:PassedToService")):
+            passed_to.add(v if isinstance(v, str) else str(v.get("Fn::Sub")))
+    assert "scheduler.${AWS::URLSuffix}" in passed_to, (
+        f"{role} cannot pass a role to EventBridge Scheduler"
+    )
+
+
 def test_the_ci_codebuild_role_runs_the_harness():
     assert _runs_as_role(
         load_template(CFN_DIR / "codepipeline-s3.yml"), "CodeBuildRole"

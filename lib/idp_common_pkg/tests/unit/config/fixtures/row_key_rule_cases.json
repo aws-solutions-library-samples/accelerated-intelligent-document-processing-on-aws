@@ -1,0 +1,288 @@
+{
+  "description": "The x-aws-idp-row-key rule, as cases both validators read: IDPConfig.validate_row_keys (tests/unit/config/test_row_key_rule_cases.py) and the schema editor's save check (src/ui/src/utils/__tests__/rowKeyRuleCases.test.ts). Each case is one configuration's classes; both sides validate every class in it, and 'refused' says whether both must refuse it with a row-key error.",
+  "cases": [
+    {
+      "name": "a key on a top-level list of a document class",
+      "refused": false,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": "award_number",
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}, "amount": {"type": "number"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a composite key",
+      "refused": false,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": ["award_number", "amount"],
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}, "amount": {"type": "number"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a $defs list a top-level property references",
+      "refused": false,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {"history": {"$ref": "#/$defs/History"}},
+          "$defs": {
+            "History": {
+              "type": "array",
+              "x-aws-idp-row-key": "award_number",
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key whose rows are a $defs object",
+      "refused": false,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {"type": "array", "x-aws-idp-row-key": "award_number", "items": {"$ref": "#/$defs/Notice"}}
+          },
+          "$defs": {"Notice": {"type": "object", "properties": {"award_number": {"type": "string"}}}}
+        }
+      ]
+    },
+    {
+      "name": "a key on a class with no document type",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Notice",
+          "type": "object",
+          "properties": {
+            "budget": {
+              "type": "array",
+              "x-aws-idp-row-key": "line",
+              "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a class whose document type is empty",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Notice",
+          "x-aws-idp-document-type": "",
+          "type": "object",
+          "properties": {
+            "budget": {
+              "type": "array",
+              "x-aws-idp-row-key": "line",
+              "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a class whose document type is false",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Notice",
+          "x-aws-idp-document-type": false,
+          "type": "object",
+          "properties": {
+            "budget": {
+              "type": "array",
+              "x-aws-idp-row-key": "line",
+              "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key through a $defs list on a class with no document type",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Notice",
+          "type": "object",
+          "properties": {"budget": {"$ref": "#/$defs/Budget"}},
+          "$defs": {
+            "Budget": {
+              "type": "array",
+              "x-aws-idp-row-key": "line",
+              "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key naming a field the rows do not declare",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": "award_no",
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a field that is not a list",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {"title": {"type": "string", "x-aws-idp-row-key": "x"}}
+        }
+      ]
+    },
+    {
+      "name": "a key on a list of strings",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {"tags": {"type": "array", "x-aws-idp-row-key": "x", "items": {"type": "string"}}}
+        }
+      ]
+    },
+    {
+      "name": "a key that is not a field name",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": 7,
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an empty composite key",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": [],
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a list nested inside a row",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "budget": {
+                    "type": "array",
+                    "x-aws-idp-row-key": "line",
+                    "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a $defs list no top-level property references",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "type": "object",
+          "properties": {"title": {"type": "string"}},
+          "$defs": {
+            "Budget": {
+              "type": "array",
+              "x-aws-idp-row-key": "line",
+              "items": {"type": "object", "properties": {"line": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key on a multi-instance class",
+      "refused": true,
+      "classes": [
+        {
+          "$id": "Grant",
+          "x-aws-idp-document-type": "Grant",
+          "x-aws-idp-multi-instance": true,
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "x-aws-idp-row-key": "award_number",
+              "items": {"type": "object", "properties": {"award_number": {"type": "string"}}}
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -242,10 +242,12 @@ def create_recent_completions_table(status_data: Dict, limit: int = 5) -> Table:
         if len(doc_id) > 58:
             doc_id = doc_id[:55] + "..."
 
+        # A table cell is read as markup: escaped, so an id or queue name holding
+        # brackets is printed rather than taken for a style tag.
         table.add_row(
-            doc_id,
+            escape(doc_id),
             "✓ Success",
-            review_cell(doc),
+            escape(review_cell(doc)),
             f"{duration:.1f}s",
             style="green",
         )
@@ -284,7 +286,7 @@ def create_failures_table(status_data: Dict) -> Table:
         if len(error) > 58:
             error = error[:55] + "..."
 
-        table.add_row(doc_id, error, style="red")
+        table.add_row(escape(doc_id), escape(error), style="red")
 
     if not failed:
         table.add_row("No failures", "", style="dim")
@@ -385,7 +387,9 @@ def show_final_summary(status_data: Dict, stats: Dict, elapsed_time: float):
         for doc in status_data["failed"]:
             doc_id = doc.get("document_id", "unknown")
             error = doc.get("error", "Unknown error")
-            console.print(f"  • {doc_id}: {error}", style="red")
+            console.print(
+                f"  • {escape(str(doc_id))}: {escape(str(error))}", style="red"
+            )
         console.print()
 
     if awaiting:
@@ -431,7 +435,9 @@ def _print_awaiting_review(awaiting: list) -> None:
         f"{REVIEW_LOCATION_HINT}"
     )
     for doc in awaiting:
-        console.print(f"  • {doc.get('document_id', 'unknown')}", style="magenta")
+        console.print(
+            f"  • {escape(str(doc.get('document_id', 'unknown')))}", style="magenta"
+        )
     console.print()
 
 
@@ -458,7 +464,9 @@ def show_batch_submission_summary(results: Dict):
         console.print(f"✗ Failed to process {results['failed']} documents", style="red")
 
     console.print()
-    console.print(f"Batch ID: [bold cyan]{results['batch_id']}[/bold cyan]")
+    console.print(
+        f"Batch ID: [bold cyan]{escape(str(results['batch_id']))}[/bold cyan]"
+    )
     console.print()
 
 
@@ -470,14 +478,17 @@ def show_monitoring_instructions(stack_name: str, batch_id: str):
         stack_name: CloudFormation stack name
         batch_id: Batch identifier
     """
+    # Escaped: an id or stack name holding brackets would otherwise be read as a
+    # style tag and dropped from the command the user copies.
+    stack, batch = escape(str(stack_name)), escape(str(batch_id))
     console.print("To monitor progress:")
     console.print(
-        f"  [cyan]idp-cli status --stack-name {stack_name} --batch-id {batch_id}[/cyan]"
+        f"  [cyan]idp-cli status --stack-name {stack} --batch-id {batch}[/cyan]"
     )
     console.print()
     console.print("Or to wait for completion:")
     console.print(
-        f"  [cyan]idp-cli status --stack-name {stack_name} --batch-id {batch_id} --wait[/cyan]"
+        f"  [cyan]idp-cli status --stack-name {stack} --batch-id {batch} --wait[/cyan]"
     )
     console.print()
 
@@ -501,7 +512,7 @@ def show_document_monitoring_instructions(stack_name: str, document_ids: List[st
         # soft_wrap: a document id is long enough that a wrapped line would paste
         # as two commands.
         console.print(
-            f"  [cyan]idp-cli status --stack-name {stack_name} "
+            f"  [cyan]idp-cli status --stack-name {escape(str(stack_name))} "
             f"--document-id {escape(document_id)}[/cyan]",
             soft_wrap=True,
         )
@@ -818,9 +829,9 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
         duration = doc.get("duration", 0) if doc else 0
         console.print()
         if doc and doc.get("review_queue"):
-            console.print(f"Review queue: {doc['review_queue']}")
+            console.print(f"Review queue: {doc['review_queue']}", markup=False)
         if doc and doc.get("routed_by"):
-            console.print(f"Routed by: {doc['routed_by']}")
+            console.print(f"Routed by: {doc['routed_by']}", markup=False)
         # The reason is a routing rule's text with the document's values in it:
         # printed as text, never read as markup.
         if doc and doc.get("routing_reason"):

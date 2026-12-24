@@ -2820,6 +2820,12 @@ class ExtractionService:
     #: so counts and sums over the list may be inflated.
     SUSPECTED_DUPLICATE_ROWS_CODE = "extraction_suspected_duplicate_rows"
 
+    #: The ``ProcessingIssue.code`` for a list whose suspected-duplicate check
+    #: (``SUSPECTED_DUPLICATE_ROWS_CODE``) was stopped by the invocation's deadline
+    #: before it had compared every row (#3034). ``info``: the rows are unchanged,
+    #: and only the report on them is incomplete.
+    DUPLICATE_CHECK_INCOMPLETE_CODE = "extraction_duplicate_check_incomplete"
+
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
     #: more than their reprinted headings can explain, but not under half. It is
@@ -4958,8 +4964,46 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # with no declared row key (#2857). Reported, never changed: merging
         # them would guess at an identity the schema does not state.
         suspected = metadata.get("shard_suspected_duplicate_rows")
-        if isinstance(suspected, list) and suspected:
-            entries = [s for s in suspected if isinstance(s, dict)]
+        suspected = suspected if isinstance(suspected, list) else []
+        stopped = [
+            s for s in suspected if isinstance(s, dict) and s.get("stopped_at_deadline")
+        ]
+        if stopped:
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="info",
+                    code=self.DUPLICATE_CHECK_INCOMPLETE_CODE,
+                    message=(
+                        "This section was extracted in shards, and the check for "
+                        "rows that different shards both extracted stopped before "
+                        "the Lambda time limit in "
+                        + ", ".join(
+                            f"'{s.get('field')}' ({s.get('rows_checked')} of "
+                            f"{s.get('rows_to_check')} comparable row(s) checked)"
+                            for s in stopped
+                        )
+                        + ". The rows are unchanged, but duplicates among the rows "
+                        "not checked are not reported. Declaring a row key "
+                        "(x-aws-idp-row-key) on the list makes the merge combine "
+                        "such rows instead."
+                    ),
+                    root_cause=(
+                        "sharded agentic extraction; the suspected-duplicate check "
+                        "reached the invocation's deadline"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [s.get("field") for s in stopped],
+                        "rows_checked": {
+                            str(s.get("field")): s.get("rows_checked") for s in stopped
+                        },
+                    },
+                )
+            )
+        suspected = [s for s in suspected if isinstance(s, dict) and s.get("pairs")]
+        if suspected:
+            entries = suspected
             described = ", ".join(
                 f"'{s.get('field')}' ({s.get('pairs')} pair(s))" for s in entries
             )
@@ -7398,18 +7442,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # pool the view_image tool reads from — never a second attachment,
             # hence attach_page_images=False at every call below.
             #
-            # ``0 = unlimited`` per the config schema's documented "legacy
-            # behavior" (see ``max_images_per_agent`` in
-            # ``idp_common/config/models.py``). ``x or None`` collapses
-            # the operator-authored 0 to ``None`` here so downstream
-            # ``_limit_content_images`` treats it as "no cap". A recent
-            # code review flagged that ``image_limit == 0`` downstream
-            # is now ambiguous — it could mean either "operator wrote 0"
-            # (unlimited) or "lazy_images suppressed" (drop-all). Making
-            # ``0`` an actual cap of zero would fix the ambiguity but
-            # break the documented contract; a config-schema evolution
-            # to a nullable ``Optional[int]`` cap is the right fix, out
-            # of scope here.
+            # The two zeros mean different things, so they are kept apart here.
+            # ``max_images_per_agent: 0`` means no limit (see that field in
+            # ``idp_common/config/models.py``), so ``or None`` turns it into
+            # ``None``, which ``_limit_content_images`` reads as "no cap". An
+            # ``image_limit`` of ``0`` reaching ``_limit_content_images`` comes
+            # only from ``send_images`` being False (the prompt wants no images,
+            # or lazy images suppressed them), and drops them all.
             cap = self.config.extraction.agentic.max_images_per_agent or None
             image_limit = 0 if not send_images else cap
             if isinstance(message_prompt, dict):

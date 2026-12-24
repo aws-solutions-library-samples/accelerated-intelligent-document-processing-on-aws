@@ -263,8 +263,19 @@ or `rejected`.
 
 ### Review mode
 
-A Test Studio document (`submission_source == "test-studio"` or a `test_set_id`)
-always reads as legacy (`review_mode(config, store, document)`): test runs are
+A Test Studio document always reads as legacy (`review_mode(config, store,
+document)`). `is_test_studio_document` recognises one by the rule every reader of a
+document applies, `document_scope.is_test_run_document_key`: a `test_set_id`, a
+`submission_source` of `test-studio`, or a first folder of its key that names a test
+run with a `testrun#<id>` record. The markers come from the document itself
+(`has_test_studio_marker`, no read) and are checked first; the folder is checked
+only when the answer would otherwise be `"queues"`, so a document whose review is
+off, or a key with no folder, costs no read. A run's document whose item is
+`FINALIZING` (placed before routing read the folder) stays `"queues"`, so its
+finalize run completes. The run record is read once per folder
+per process (a "no" is read again after `RUN_RECORD_NEGATIVE_TTL_SECONDS`), from
+`TRACKING_TABLE`, and a failed read raises rather than being taken for either
+answer. Test runs are
 scored on the machine's output and their documents are reviewed as test-set
 annotation work, which the UI lists beside production queues. Otherwise
 `review_mode` is `"queues"` only when all three hold: `config.hitl.enabled` is true,
@@ -395,7 +406,8 @@ the inputs the table's enabled routing rules use, and only those. The catalogue 
 `decide` works in this order. A step that lets the run continue names itself in the
 log line (`reason=`):
 
-1. A Test Studio document continues (`test_studio`).
+1. A document a Test Studio marker names (`TestSetId`, `SubmissionSource`)
+   continues (`test_studio`).
 2. A stack with no review table continues (`no_review_store`).
 3. The finalize run of a review that was removed or skipped continues
    (`review_skipped`). One that was rejected ends as `rejected`
@@ -410,10 +422,13 @@ log line (`reason=`):
    (throttling, a timeout) raises `TransientError`, so the state retries. A queue
    that could not be read for a moment is not a queue that is off. Any other read
    failure is logged and reads as no queue.
-6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
+6. A document under a Test Studio run's folder continues (`test_studio`). It is
+   checked here rather than first so that a document whose review is off costs no
+   run-record read.
+7. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
    (`superseded_no_review`).
-7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
+8. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why
    (`fallback_reason`: `queue_missing` or `queue_disabled`). Only now is anything
@@ -885,6 +900,34 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   callers see the whole queue through the cheap counts. The claim cap
   (`max_claims_per_reviewer`) still counts all of the caller's claims, in scope or
   not.
+- **A Test Studio run's items are left out for a caller without Test Studio.**
+  Routing and Send to review never place a run's document, and the operations that
+  name a document refuse one; the listings (`list_queue_items`, the items of
+  `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
+  whose document key's first folder names a test run, for a caller holding none of
+  Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
+  `document_scope.hides_test_run_document`). `claim_next`, the one-queue
+  `list_queue_items` and the all-queues listing (and so the items of
+  `get_my_queues`) read past such items, as past items outside the scope, within
+  their bounded reads; read through `QueueProfileIndex` (a scoped caller's one-queue
+  listing) they are left out of the page read, which can then be short, with a token
+  that pages on. That costs one projected run-record read per distinct folder per
+  request, none for a key with no folder and none for a caller with Test Studio; the
+  tracking row's markers are not read, since no route places an item for a document
+  carrying one. The queue counts are not adjusted.
+- **A run's leftover items are withdrawn** (`withdrawn_reason` `test_run_document`,
+  `WITHDRAWN_TEST_RUN_DOCUMENT`). Such an item was placed before routing read the
+  run's folder. The routing step withdraws it when the document runs again
+  (`routing.withdraw_test_run_item`, from `decide` step 6); a run without a routing
+  step (`route_for_review`) leaves it to the holder's listings below.
+  An item its holder is not shown is withdrawn by that holder's own `get_my_queues`
+  and `list_my_work`, and by a claim of theirs that meets the claim cap, before the
+  counter is repaired (`_withdraw_held_test_run_items`, `_release_hidden_claims`).
+  `withdraw` decrements the holder's counter in the same conditional write, so a
+  claim that nobody without Test Studio can see does not hold a slot of their cap.
+  An item being finalized is left to finish. The
+  service reads the run record from the `tracking_table` it is given
+  (`create_review_queue_service` passes `TRACKING_TABLE`).
 - **Page tokens are sealed.** Every `nextToken` these listings return
   (`list_queue_items` for one queue or all queues, `list_my_work`, `list_queues`,
   and the bulk job list and job results) is sealed by `idp_common.page_tokens`: KMS

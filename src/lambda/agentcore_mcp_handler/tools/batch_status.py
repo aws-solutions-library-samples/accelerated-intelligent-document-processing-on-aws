@@ -1,11 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Batch status tool for checking processing status"""
+"""Status tool: the processing status of a batch, or of documents named by id.
+
+A batch is read with the SDK's ``batch.get_status``. Documents named by id, such
+as the ones a ``reprocess`` by document id queued, which belong to no batch, are
+read with ``batch.get_documents_status``, the path ``idp-cli status
+--document-id`` and the CLI's reprocess monitor use. A document id is never read
+as a batch id.
+"""
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from idp_common import mcp_access
 
@@ -20,8 +27,19 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 # Version marker
-TOOL_VERSION = "SDK-v2"
-TOOL_UPDATED = "2025-01-09T19:30:00Z"
+TOOL_VERSION = "SDK-v3"
+TOOL_UPDATED = "2026-12-24T00:00:00Z"
+
+#: The answer to a call naming neither a batch nor documents, or both.
+ONE_IDENTIFIER = {
+    "success": False,
+    "error": "missing_identifier",
+    "message": (
+        "Pass exactly one of batch_id or document_ids. Documents a reprocess by "
+        "document id queued belong to no batch: pass the document_ids its answer "
+        "returned."
+    ),
+}
 
 
 def _review_result_fields(review) -> dict:
@@ -38,8 +56,78 @@ def _review_result_fields(review) -> dict:
     }
 
 
+def _named_documents(document_ids: Any) -> List[str]:
+    """``document_ids`` as a list: a comma-separated string, or an array."""
+    if document_ids is None:
+        return []
+    values = document_ids.split(",") if isinstance(document_ids, str) else document_ids
+    return [str(value).strip() for value in values if str(value).strip()]
+
+
+def _counts(status: Any) -> Dict[str, int]:
+    return {
+        "total": status.total,
+        "completed": status.completed,
+        "in_progress": status.in_progress,
+        "failed": status.failed,
+        "queued": status.queued,
+        "awaiting_review": status.awaiting_review,
+    }
+
+
+def _response(
+    identity: Dict[str, Any],
+    counts: Dict[str, int],
+    all_complete: bool,
+    documents: List[Any],
+    options: Dict[str, Any],
+) -> Dict[str, Any]:
+    """The tool's answer, the same shape for a batch and for named documents."""
+    response = {
+        "success": True,
+        **identity,
+        "status": counts,
+        "progress": {
+            "percentage": round(
+                (counts["completed"] / counts["total"] * 100)
+                if counts["total"] > 0
+                else 0,
+                2,
+            )
+        },
+        "all_complete": all_complete,
+    }
+    if counts["awaiting_review"]:
+        # Say in words that a person is the blocker: `all_complete` is true and
+        # `percentage` stays below 100, which an agent reading only those two
+        # fields cannot reconcile (#2022).
+        response["message"] = (
+            f"Processing finished; {counts['awaiting_review']} document(s) "
+            "awaiting human review in the web UI's review queues. They have "
+            "no final result until a reviewer completes or rejects them."
+        )
+
+    # Add detailed info if requested
+    if options.get("detailed"):
+        response["documents"] = [
+            {
+                "document_id": doc.document_id,
+                "status": doc.status.value,
+                "duration_seconds": doc.duration_seconds,
+                # in_review / complete / rejected (review queues), or None
+                "review_status": getattr(doc.review_status, "value", doc.review_status),
+                # The latest review result. A listing carries no review note:
+                # notes may hold personal data and are read per document
+                # (status.json, document status).
+                **_review_result_fields(getattr(doc, "review", None)),
+            }
+            for doc in documents
+        ]
+    return response
+
+
 class BatchStatusTool(IDPTool):
-    """Get processing status for a batch"""
+    """Get processing status for a batch, or for documents named by id"""
 
     def __init__(self):
         """Initialize with stack name from environment"""
@@ -56,39 +144,44 @@ class BatchStatusTool(IDPTool):
 
     def execute(
         self,
-        batch_id: str,
+        batch_id: Optional[str] = None,
         caller: Any = None,
         options: Optional[Dict[str, Any]] = None,
         region: Optional[str] = None,
+        document_ids: Any = None,
         **kwargs
     ) -> Dict[str, Any]:
-        """Get batch status using IDP SDK"""
+        """Get the status of a batch, or of the named documents, using the IDP SDK"""
         logger.info(f"=== Batch Status Tool ===")
         logger.info(f"Version: {TOOL_VERSION}")
         logger.info(f"Updated: {TOOL_UPDATED}")
         if caller is None:
             return dict(NO_CALLER)
-        logger.info(f"Parameters: batch_id={batch_id}, region={region}")
-        
-        from idp_sdk.client import IDPClient
+        logger.info(
+            f"Parameters: batch_id={batch_id}, document_ids={document_ids}, "
+            f"region={region}"
+        )
 
         options = options or {}
+        named = _named_documents(document_ids)
+        if bool(batch_id) == bool(named):
+            return dict(ONE_IDENTIFIER)
+
+        if named:
+            return self._documents_status(
+                self.stack_name, region, caller, named, options
+            )
 
         try:
+            from idp_sdk.client import IDPClient
+
             # Initialize SDK client
             client = IDPClient(stack_name=self.stack_name, region=region)
 
             # Call SDK batch.get_status() method
             status = client.batch.get_status(batch_id=batch_id)
             documents = list(getattr(status, "documents", None) or [])
-            counts = {
-                "total": status.total,
-                "completed": status.completed,
-                "in_progress": status.in_progress,
-                "failed": status.failed,
-                "queued": status.queued,
-                "awaiting_review": status.awaiting_review,
-            }
+            counts = _counts(status)
             all_complete = status.all_complete
 
             withholds = mcp_access.withholds_test_run_documents(caller)
@@ -136,49 +229,9 @@ class BatchStatusTool(IDPTool):
                     == counts["total"]
                 )
 
-            # Format response
-            response = {
-                "success": True,
-                "batch_id": batch_id,
-                "status": counts,
-                "progress": {
-                    "percentage": round(
-                        (counts["completed"] / counts["total"] * 100)
-                        if counts["total"] > 0
-                        else 0,
-                        2,
-                    )
-                },
-                "all_complete": all_complete,
-            }
-            if counts["awaiting_review"]:
-                # Say in words that a person is the blocker: `all_complete` is
-                # true and `percentage` stays below 100, which an agent reading
-                # only those two fields cannot reconcile (#2022).
-                response["message"] = (
-                    f"Processing finished; {counts['awaiting_review']} document(s) "
-                    "awaiting human review in the web UI's review queues. They have "
-                    "no final result until a reviewer completes or rejects them."
-                )
-
-            # Add detailed info if requested
-            if options.get("detailed"):
-                response["documents"] = [
-                    {
-                        "document_id": doc.document_id,
-                        "status": doc.status.value,
-                        "duration_seconds": doc.duration_seconds,
-                        # in_review / complete / rejected (review queues), or None
-                        "review_status": getattr(doc.review_status, "value", doc.review_status),
-                        # The latest review result. A listing carries no review
-                        # note: notes may hold personal data and are read per
-                        # document (status.json, document status).
-                        **_review_result_fields(getattr(doc, "review", None)),
-                    }
-                    for doc in documents
-                ]
-
-            return response
+            return _response(
+                {"batch_id": batch_id}, counts, all_complete, documents, options
+            )
 
         except ValueError as e:
             # Handle NOT_FOUND validation error
@@ -215,4 +268,57 @@ class BatchStatusTool(IDPTool):
                     caller_facing=[BATCH_NOT_FOUND.format(batch_id=batch_id)],
                 ),
                 "batch_id": batch_id
+            }
+
+    @staticmethod
+    def _documents_status(
+        stack_name: Optional[str],
+        region: Optional[str],
+        caller: Any,
+        named: List[str],
+        options: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """The status of the documents named by id, read with
+        ``batch.get_documents_status``.
+
+        For a scoped caller, and for one a Test Studio run's documents are withheld
+        from, one named document that is not theirs refuses the whole request, as
+        ``get_results`` and ``reprocess`` refuse a named document, with the one
+        message an out-of-scope document and a missing one share. Leaving it out
+        instead would answer for a set the caller did not name.
+        """
+        try:
+            withholds = mcp_access.withholds_test_run_documents(caller)
+            if caller.scope is not None or withholds:
+                # One tracking-row read per document serves both checks.
+                rows = tracking_rows()
+                if caller.scope is not None:
+                    mcp_access.require_document_keys_in_scope(
+                        caller, named, config_version_of=rows.config_version_of
+                    )
+                if withholds:
+                    mcp_access.require_document_keys_not_withheld(
+                        caller, named, tracking_table=rows.table, item_of=rows.row
+                    )
+            from idp_sdk.client import IDPClient
+
+            client = IDPClient(stack_name=stack_name, region=region)
+            status = client.batch.get_documents_status(document_ids=named)
+            return _response(
+                # The ids are the caller's own arguments, echoed so an agent
+                # polling the answer can pass them again.
+                {"batch_id": None, "document_ids": named},
+                _counts(status),
+                status.all_complete,
+                list(getattr(status, "documents", None) or []),
+                options,
+            )
+        except PermissionError as e:
+            logger.warning(f"Document status refused: {e}")
+            return {"success": False, "error": str(e), "document_ids": named}
+        except Exception as e:
+            return {
+                "success": False,
+                "error": tool_error_text(e, operation="MCP status"),
+                "document_ids": named,
             }
