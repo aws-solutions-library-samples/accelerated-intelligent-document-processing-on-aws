@@ -1,2 +1,10 @@
 /* Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
    SPDX-License-Identifier: Apache-2.0 */
+
+/* Under <html lang="ko"> (set by LocaleProvider from the resolved locale), Korean text wraps at
+   spaces and punctuation only. The browser default breaks Korean between any two syllables, so a
+   word in a narrow button, badge or table cell is split across lines; keep-all is what the Korean
+   AWS console does. Latin text and other languages wrap as before: the rule is scoped by :lang. */
+:lang(ko) {
+  word-break: keep-all;
+}
