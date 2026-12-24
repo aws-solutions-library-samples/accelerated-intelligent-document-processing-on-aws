@@ -43,8 +43,14 @@ interface ConfigurationVersionsTableProps {
   onActivateVersion?: (versionName: string) => void;
   onDeleteVersions?: (versionNames: string[]) => void;
   onImportAsNewVersion?: () => void;
-  /** Open the "create a profile as a copy of an existing one" modal. */
+  /**
+   * Open the "create a profile as a copy of an existing one" modal. Offered when
+   * set: an Admin, an Author with no scope and an Author scoped by pattern may
+   * create a profile (see `useProfileCreateAbility`).
+   */
   onCreateProfile?: () => void;
+  /** Why Create profile is offered but disabled (an Author scoped to exact names). */
+  createProfileDisabledReason?: string;
   /** Open the revision history for one profile. */
   onShowHistory?: (versionName: string) => void;
   isAdmin?: boolean;
@@ -101,6 +107,7 @@ const ConfigurationVersionsTable = ({
   onCreateProfile,
   onShowHistory,
   isAdmin = false,
+  createProfileDisabledReason,
   canActivate = false,
   canDelete = false,
 }: ConfigurationVersionsTableProps): React.JSX.Element => {
@@ -360,8 +367,14 @@ const ConfigurationVersionsTable = ({
                   source profile in the editor and finding "Save as Profile" in the
                   Actions menu. It is the most common way a profile gets made, so it
                   belongs here, on the profile-management surface. */}
-              {isAdmin && (
-                <Button variant="primary" onClick={() => onCreateProfile?.()} iconName="add-plus">
+              {onCreateProfile && (
+                <Button
+                  variant="primary"
+                  onClick={() => onCreateProfile()}
+                  iconName="add-plus"
+                  disabled={!!createProfileDisabledReason}
+                  disabledReason={createProfileDisabledReason}
+                >
                   Create profile
                 </Button>
               )}

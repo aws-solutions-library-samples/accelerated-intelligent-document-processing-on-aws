@@ -727,15 +727,32 @@ failing the job with the conflict. `save_raw_configuration()` accepts `expected_
 callers. A writer that passes no token keeps last-writer-wins on the body, though
 not on the copied attributes.
 
-`profile_write_refusal(profile)` answers why a caller who is not an Admin may not
-write a profile (`default`, a stack-managed profile, or one with no head, since
-writing it would create it), or `None`. The UI API resolvers call it on every route
-that writes a profile; the manager itself does not, because IAM callers (the CLI,
-the SDK, the stack's custom resource) are not role-checked. The rule itself is
-`admin_only_write_reason(profile, exists=..., managed=...)`, and
+`profile_write_refusal(profile, creator_scope=NO_CREATE)` answers why a caller who
+is not an Admin may not write a profile, or `None`, and `profile_write_check()`
+returns the same decision with whether the profile existed (a `ProfileWriteCheck`).
+`default` and a stack-managed profile are Admin-only. A profile with no head is
+created by the write, and `creator_scope` is the caller's resolved
+`allowedConfigVersions` on a route that may create one: `None` or empty
+(unrestricted) may create any new name, a list only a name one of its **pattern**
+entries matches, and the default `NO_CREATE` nothing. `default` and
+`STACK_MANAGED_PROFILE_NAMES` (`config.constants`, one name per directory of
+`config_library/managed_config`, pinned to it by a test) are Admin-only to create
+whatever the scope. `profile_create_refusal(profile, creator_scope)` is that half on
+its own. The UI API resolvers call these on every route that writes a profile; the
+manager itself does not, because IAM callers (the CLI, the SDK, the stack's custom
+resource) are not role-checked. The rule itself is
+`admin_only_write_reason(profile, exists=..., managed=..., creator_scope=...)`, and
 `list_config_versions()` reports it for each listed profile as `adminOnlyWrite`,
 which the web UI's Discovery profile pickers read to offer a non-Admin only the
 profiles they may write.
+
+`handle_update_custom_configuration()` holds a write to the state the check found:
+`must_exist=True` refuses a save to a profile with no head, and `must_be_new=True` a
+save to one that has a head, so a profile created or deleted between the check and
+the write is not overwritten or recreated. For a Save as with `copyOf`, the write
+guard compares the copy with the source profile rather than with `default`, so a
+copy keeps the source's routing rules; the caller must have checked that the source
+is within the caller's scope, since the manager reads it unchecked.
 
 ### Whether a profile is stack-managed
 

@@ -15,7 +15,8 @@
 
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import userEvent from '@testing-library/user-event';
 
 import CreateConfigProfileModal from '../CreateConfigProfileModal';
@@ -37,7 +38,19 @@ vi.mock('../../../hooks/use-configuration-versions', () => ({
   }),
 }));
 
+// The signed-in caller: an Admin unless a test scopes an Author (#2366).
+let role: { isAdmin: boolean; isAuthor: boolean; allowedConfigVersions: string[] | null; loading: boolean };
+vi.mock('../../../hooks/use-user-role', () => ({ default: () => role }));
+
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" messages={{}}>
+      {ui}
+    </IntlProvider>,
+  );
+
 beforeEach(() => {
+  role = { isAdmin: true, isAuthor: false, allowedConfigVersions: null, loading: false };
   fetchVersion.mockReset();
   saveAsNewVersion.mockReset();
   fetchVersion.mockResolvedValue({
@@ -127,5 +140,39 @@ describe('CreateConfigProfileModal', () => {
 
     expect(await screen.findByText('Configuration validation failed')).toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  describe('an Author scoped by pattern (#2366)', () => {
+    beforeEach(() => {
+      role = { isAdmin: false, isAuthor: true, allowedConfigVersions: ['claims-*', 'lending'], loading: false };
+    });
+
+    it('names the patterns the new name may match', () => {
+      render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />);
+
+      expect(screen.getByText('You can create profiles named claims-*.')).toBeInTheDocument();
+    });
+
+    it('checks the name as it is typed and does not submit one outside the scope', async () => {
+      const user = userEvent.setup();
+      render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />);
+
+      await user.type(screen.getByPlaceholderText('e.g., my-custom-config'), 'lending-auto');
+
+      expect(
+        screen.getByText('"lending-auto" is outside your scope (claims-*). Ask an Admin to add a scope entry that covers it.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create profile' })).toBeDisabled();
+      expect(saveAsNewVersion).not.toHaveBeenCalled();
+    });
+
+    it('creates a name a pattern matches', async () => {
+      render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />);
+
+      await typeName('claims-auto');
+
+      await waitFor(() => expect(saveAsNewVersion).toHaveBeenCalled());
+      expect(saveAsNewVersion.mock.calls[0][1]).toBe('claims-auto');
+    });
   });
 });

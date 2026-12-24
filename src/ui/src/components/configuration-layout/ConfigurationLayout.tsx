@@ -27,6 +27,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import useAppContext from '../../contexts/app';
 import ConfigBuilder from './ConfigBuilder';
@@ -404,6 +405,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
   // Get user role for permissions
   const { isAdmin, canWrite } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
 
   // App-wide success toast (sticky Flashbar region) so save confirmation is
   // visible even when the user is scrolled deep into a long config form (C1).
@@ -1421,8 +1424,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
     if (versions.some((v) => v.versionName === name)) {
       return `A configuration profile named "${name}" already exists — choose a different name`;
     }
-    return '';
-  }, [saveAsVersionName, versions]);
+    return createAbility.nameError(name);
+  }, [saveAsVersionName, versions, createAbility]);
 
   const handleSaveAsVersion = async () => {
     // Validate content before saving
@@ -1815,7 +1818,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
           </Alert>
           <FormField
             label="Profile Name"
-            description="Enter a unique name for this configuration profile"
+            description={createAbility.hint ?? 'Enter a unique name for this configuration profile'}
             errorText={saveAsVersionNameError}
           >
             <Input
@@ -1948,16 +1951,17 @@ const ConfigurationLayout = (): React.JSX.Element => {
                           },
                         ]
                       : []),
-                    ...(isAdmin
+                    ...(createAbility.offered
                       ? [
                           {
                             id: 'save-as-version',
                             // Distinguished from the table's "Create profile", which
                             // copies a profile's last SAVED state; this one snapshots
-                            // whatever is in the editor right now.
+                            // whatever is in the editor right now. Offered to an
+                            // Admin and to an Author within their scope (#2366).
                             text: 'Save current edits as new profile…',
-                            disabled: validationErrors.length > 0,
-                            disabledReason: 'Resolve validation errors first',
+                            disabled: !createAbility.enabled || validationErrors.length > 0,
+                            disabledReason: createAbility.enabled ? 'Resolve validation errors first' : createAbility.disabledReason,
                           },
                         ]
                       : []),
@@ -2076,9 +2080,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
               type="warning"
               header="Read-only — Stack-managed configuration"
               action={
-                isAdmin ? (
+                createAbility.offered ? (
                   <Button
                     variant="normal"
+                    disabled={!createAbility.enabled}
+                    disabledReason={createAbility.disabledReason}
                     onClick={() => {
                       setSaveAsVersionName(`${currentVersionName}-copy`);
                       setSaveAsVersionDescription(currentVersion?.description ? `${currentVersion.description} - copy` : '');

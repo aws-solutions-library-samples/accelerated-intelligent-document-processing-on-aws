@@ -7,6 +7,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **Authors can create configuration profiles within their scope.** An Author with no configuration scope may create a profile under any new name, and an Author scoped by a pattern (`claims-*`) only under a name one of their patterns matches, with **Create profile**, **Save current edits as new profile**, **Save as Profile**, discovery's **Create profile** or the API; an Author scoped to exact names creates none, and is shown the actions disabled with the reason. The dialogs name the allowed patterns and check the name as it is typed. `default` and the stack-managed profile names, prefix mappings, deleting a profile and Quick Start stay Admin-only, a new profile is neither active nor mapped, and a copy's source profile must also be within the caller's scope. To let a scoped Author create profiles, give them a pattern entry. See [Who can create a profile](docs/configuration-profiles.md#who-can-create-a-profile). ([#2366](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2366))
+
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
 ### Fixed
