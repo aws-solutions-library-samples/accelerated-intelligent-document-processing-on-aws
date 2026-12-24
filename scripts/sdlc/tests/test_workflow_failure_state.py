@@ -10,7 +10,11 @@ The rule is now shared with the error analyzer, which had the identical defect f
 separately as #1139 — so the tests that pin the *rule* live beside it, in
 `lib/idp_common_pkg/tests/unit/test_stepfunctions_history.py`. What is asserted here is
 this module's own half: that it calls the shared rule, that it pages far enough back to
-reach the state, and that it says "unknown" rather than guessing when it cannot.
+reach the state, and that it says "unknown" rather than guessing when it cannot. And,
+for a document whose section failed in a DISTRIBUTED Map's child execution (#2498),
+that the snapshot names that child's state and error beside the document's own, reads
+the children only when the execution ended on a Map Run's failure, and runs as a role
+allowed to make both reads.
 
 Event shapes are validated against the **botocore service model** rather than written
 from memory; `TestTheHistoryDoubleIsCheckedAgainstTheServiceModel` asserts that the
@@ -19,8 +23,12 @@ made the original reading look correct.
 """
 
 import json
+from fnmatch import fnmatchcase
+from pathlib import Path
 
 import pytest
+from test_iam_trust_policy_partitions import load_template
+from test_stale_bucket_reaper import _as_list, _statements_for_role
 
 # --------------------------------------------------------------------------- #
 # history doubles, checked against the bundled Step Functions model
@@ -317,3 +325,337 @@ class TestGetWorkflowFailureDetails:
         sfn = _FakeSfn(_caught_failure_history())
         details = _details(cbd, monkeypatch, sfn, cfn=_FakeCfn(state_machine_arn=""))
         assert details == []
+
+
+# --------------------------------------------------------------------------- #
+# a failure inside a DISTRIBUTED Map's child execution (#2498)
+# --------------------------------------------------------------------------- #
+
+_SECTION_MAP_RUN = (
+    "arn:aws:states:us-east-1:123456789012:mapRun:idp-sm/ProcessSectionsDistributed:r1"
+)
+_SECTION_CHILD = "arn:aws:states:us-east-1:123456789012:execution:idp-sm/ProcessSectionsDistributed:c1"
+_SHARD_MAP_RUN = (
+    "arn:aws:states:us-east-1:123456789012:mapRun:idp-sm/ChildExtractionShardMap:r2"
+)
+_SHARD_CHILD = (
+    "arn:aws:states:us-east-1:123456789012:execution:idp-sm/ChildExtractionShardMap:s1"
+)
+_LAMBDA_CAUSE = '{"errorType": "ValueError", "errorMessage": "Bedrock refused"}'
+
+
+def _map_run(first_id, map_state, map_run_arn, *, handler, handler_error):
+    """A DISTRIBUTED Map whose Map Run failed, caught into a Fail state."""
+    return [
+        _entered(first_id, map_state, kind="Map"),
+        _event(
+            first_id + 1,
+            "MapRunStarted",
+            detail_key="mapRunStartedEventDetails",
+            mapRunArn=map_run_arn,
+        ),
+        _event(
+            first_id + 2,
+            "MapRunFailed",
+            detail_key="mapRunFailedEventDetails",
+            error="States.ExceedToleratedFailureThreshold",
+            cause="The specified tolerated failure threshold was exceeded",
+        ),
+        _entered(first_id + 3, handler, kind="Fail"),
+        _event(
+            first_id + 4,
+            "ExecutionFailed",
+            detail_key="executionFailedEventDetails",
+            error=handler_error,
+            cause="At least one of the 101 sections did not complete",
+        ),
+    ]
+
+
+def _distributed_failure_history():
+    """The document's history when a section failed in its child execution."""
+    return [
+        _event(1, "ExecutionStarted"),
+        _entered(2, "CheckSectionCount", kind="Choice"),
+        *_map_run(
+            3,
+            "ProcessSectionsDistributed",
+            _SECTION_MAP_RUN,
+            handler="ProcessSectionsFailed",
+            handler_error="ProcessSectionsFailed",
+        ),
+    ]
+
+
+def _lambda_failure_history(state, error="ValueError", cause=_LAMBDA_CAUSE):
+    """A child execution whose task failed uncaught, so the execution failed with it."""
+    return [
+        _event(1, "ExecutionStarted"),
+        _entered(2, state),
+        _event(3, "TaskScheduled"),
+        _event(
+            4,
+            "TaskFailed",
+            detail_key="taskFailedEventDetails",
+            error=error,
+            cause=cause,
+        ),
+        _event(
+            5,
+            "ExecutionFailed",
+            detail_key="executionFailedEventDetails",
+            error=error,
+            cause=cause,
+        ),
+    ]
+
+
+class _FakeSfnWithChildren(_FakeSfn):
+    """``_FakeSfn`` that also lists Map Run children and serves their histories.
+
+    ``children`` maps a Map Run ARN to ``[(execution ARN, status, events)]``. A
+    child's history is served oldest-first in one page, which is how
+    ``idp_common.stepfunctions_history`` reads it; the request members are checked
+    against the service model, as the events are.
+    """
+
+    def __init__(self, events, children, **kwargs):
+        super().__init__(events, **kwargs)
+        self._children = children
+        self.child_list_calls = []
+        self.child_history_calls = []
+
+    def list_executions(self, **kwargs):
+        if "mapRunArn" not in kwargs:
+            return super().list_executions(**kwargs)
+        members = _model().shape_for("ListExecutionsInput").members
+        assert set(kwargs) <= set(members), sorted(set(kwargs) - set(members))
+        self.child_list_calls.append(kwargs)
+        wanted = kwargs.get("statusFilter")
+        return {
+            "executions": [
+                {"executionArn": arn, "name": arn.rsplit(":", 1)[-1], "status": status}
+                for arn, status, _ in self._children.get(kwargs["mapRunArn"], [])
+                if wanted in (None, status)
+            ]
+        }
+
+    def get_execution_history(self, **kwargs):
+        for runs in self._children.values():
+            for arn, _, events in runs:
+                if arn == kwargs["executionArn"]:
+                    self.child_history_calls.append(kwargs)
+                    return {"events": list(events)}
+        return super().get_execution_history(**kwargs)
+
+
+@pytest.mark.unit
+class TestAFailureInADistributedMapsChild:
+    def test_the_failed_childs_state_and_error_are_reported(self, cbd, monkeypatch):
+        """The document's own history ends on its Fail state, which names neither."""
+        sfn = _FakeSfnWithChildren(
+            _distributed_failure_history(),
+            {
+                _SECTION_MAP_RUN: [
+                    (
+                        _SECTION_CHILD,
+                        "FAILED",
+                        _lambda_failure_history("ChildExtractionStep"),
+                    )
+                ]
+            },
+        )
+        (detail,) = _details(cbd, monkeypatch, sfn)
+
+        assert detail["failed_state"] == "ProcessSectionsDistributed"
+        assert detail["error"] == "ProcessSectionsFailed"
+        assert detail["failed_child"] == {
+            "execution_arn": _SECTION_CHILD,
+            "name": "c1",
+            "depth": 1,
+            "error": "ValueError",
+            "cause": _LAMBDA_CAUSE,
+            "failed_state": "ChildExtractionStep",
+        }
+
+    def test_a_shard_that_failed_inside_a_section_child_is_the_one_named(
+        self, cbd, monkeypatch
+    ):
+        """The section child only says its shard Map failed; the shard holds the error."""
+        section = [
+            _event(1, "ExecutionStarted"),
+            *_map_run(
+                2,
+                "ChildExtractionShardMap",
+                _SHARD_MAP_RUN,
+                handler="ChildExtractionShardMapFailed",
+                handler_error="ChildExtractionShardMapFailed",
+            ),
+        ]
+        sfn = _FakeSfnWithChildren(
+            _distributed_failure_history(),
+            {
+                _SECTION_MAP_RUN: [(_SECTION_CHILD, "FAILED", section)],
+                _SHARD_MAP_RUN: [
+                    (
+                        _SHARD_CHILD,
+                        "FAILED",
+                        _lambda_failure_history(
+                            "ChildShardExtractionStep", error="ThrottlingException"
+                        ),
+                    )
+                ],
+            },
+        )
+        (detail,) = _details(cbd, monkeypatch, sfn)
+
+        child = detail["failed_child"]
+        assert (child["execution_arn"], child["depth"]) == (_SHARD_CHILD, 2)
+        assert child["failed_state"] == "ChildShardExtractionStep"
+        assert child["error"] == "ThrottlingException"
+
+    def test_only_failed_children_are_listed(self, cbd, monkeypatch):
+        """A Map Run aborts its other children once one fails; they are casualties."""
+        sfn = _FakeSfnWithChildren(
+            _distributed_failure_history(),
+            {
+                _SECTION_MAP_RUN: [
+                    (
+                        _SECTION_CHILD,
+                        "FAILED",
+                        _lambda_failure_history("ChildExtractionStep"),
+                    )
+                ]
+            },
+        )
+        _details(cbd, monkeypatch, sfn)
+
+        assert sfn.child_list_calls
+        assert {call.get("statusFilter") for call in sfn.child_list_calls} <= {
+            "FAILED",
+            "TIMED_OUT",
+        }
+
+    def test_an_inline_failure_lists_no_child(self, cbd, monkeypatch):
+        sfn = _FakeSfnWithChildren(_caught_failure_history(), {})
+        (detail,) = _details(cbd, monkeypatch, sfn)
+
+        assert "failed_child" not in detail
+        assert sfn.child_list_calls == []
+
+    def test_a_map_run_that_succeeded_before_the_failure_is_not_searched(
+        self, cbd, monkeypatch
+    ):
+        """The execution ended on a later state's failure, so no child holds it."""
+        events = [
+            _event(1, "ExecutionStarted"),
+            _entered(2, "ProcessSectionsDistributed", kind="Map"),
+            _event(
+                3,
+                "MapRunStarted",
+                detail_key="mapRunStartedEventDetails",
+                mapRunArn=_SECTION_MAP_RUN,
+            ),
+            _event(4, "MapRunSucceeded"),
+            _event(
+                5,
+                "MapStateExited",
+                detail_key="stateExitedEventDetails",
+                name="ProcessSectionsDistributed",
+            ),
+            *[
+                {**event, "id": event["id"] + 5}
+                for event in _caught_failure_history()[1:]
+            ],
+        ]
+        sfn = _FakeSfnWithChildren(
+            events,
+            {
+                _SECTION_MAP_RUN: [
+                    (_SECTION_CHILD, "FAILED", _lambda_failure_history("X"))
+                ]
+            },
+        )
+        (detail,) = _details(cbd, monkeypatch, sfn)
+
+        assert detail["failed_state"] == "Extraction"
+        assert "failed_child" not in detail
+        assert sfn.child_list_calls == []
+
+    def test_an_unreadable_child_still_leaves_the_document_entry(
+        self, cbd, monkeypatch
+    ):
+        class _Denied(_FakeSfnWithChildren):
+            def list_executions(self, **kwargs):
+                if "mapRunArn" in kwargs:
+                    raise RuntimeError("AccessDeniedException")
+                return super().list_executions(**kwargs)
+
+        (detail,) = _details(
+            cbd, monkeypatch, _Denied(_distributed_failure_history(), {})
+        )
+
+        assert detail["execution_arn"] == _EXEC_ARN
+        assert detail["failed_state"] == "ProcessSectionsDistributed"
+        assert "AccessDeniedException" in detail["failed_child"]["error"]
+
+    def test_a_map_run_with_no_failed_child_says_so(self, cbd, monkeypatch):
+        sfn = _FakeSfnWithChildren(_distributed_failure_history(), {})
+        (detail,) = _details(cbd, monkeypatch, sfn)
+
+        assert detail["failed_child"] == {
+            "error": "(no failed child execution found for the Map Run)"
+        }
+
+
+#: A CI stack's pattern state machine, a Map Run of its section Map and one of that
+#: Map Run's child executions, in the shapes the service names them.
+_CI_STATE_MACHINE = "idp-ci-PATTERNSTACK-1AB-DocumentProcessingWorkflow"
+_CI_MAP_RUN = (
+    "arn:aws:states:us-east-1:123456789012:mapRun:"
+    f"{_CI_STATE_MACHINE}/ProcessSectionsDistributed:r1"
+)
+_CI_CHILD = (
+    "arn:aws:states:us-east-1:123456789012:execution:"
+    f"{_CI_STATE_MACHINE}/ProcessSectionsDistributed:c1"
+)
+
+
+def _rendered(resource) -> str:
+    """A ``!Sub`` resource of the CodeBuild role, rendered for the account above."""
+    text = resource if isinstance(resource, str) else str(resource.get("Fn::Sub"))
+    for name, value in (
+        ("${AWS::Partition}", "aws"),
+        ("${AWS::Region}", "us-east-1"),
+        ("${AWS::AccountId}", "123456789012"),
+    ):
+        text = text.replace(name, value)
+    return text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "action, arn",
+    [("states:ListExecutions", _CI_MAP_RUN), ("states:GetExecutionHistory", _CI_CHILD)],
+)
+def test_the_codebuild_role_may_read_a_map_runs_children(action, arn):
+    """The snapshot's two child reads, against the role the deploy harness runs as.
+
+    IAM's ``*`` spans ``/`` and ``:`` as ``fnmatch``'s does, so a pattern that
+    matches here matches the ARN the service authorizes.
+    """
+    template = load_template(
+        Path(__file__).resolve().parents[1] / "cfn" / "codepipeline-s3.yml"
+    )
+    service = action.split(":", 1)[0]
+    granting = [
+        statement
+        for statement in _statements_for_role(template, "CodeBuildRole")
+        if statement.get("Effect") == "Allow"
+        and {a.lower() for a in _as_list(statement.get("Action"))}
+        & {action.lower(), f"{service}:*", "*"}
+        and any(
+            fnmatchcase(arn, _rendered(r)) for r in _as_list(statement.get("Resource"))
+        )
+    ]
+    assert granting, f"CodeBuildRole cannot call {action} on {arn}"

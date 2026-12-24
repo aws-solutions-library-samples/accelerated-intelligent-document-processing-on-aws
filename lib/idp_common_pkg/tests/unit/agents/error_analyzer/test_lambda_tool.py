@@ -2095,3 +2095,282 @@ class TestTheStateFallbackIsBoundedByWhatTheChainNames:
         assert result["primary_failed_state"] == "OCRStep"
         assert result["failed_functions"] == []
         assert result["primary_failed_function"] is None
+
+
+from datetime import datetime  # noqa: E402
+
+from idp_common.agents.error_analyzer.tools.lambda_tool import (  # noqa: E402
+    last_failed_attempt,
+)
+from tests.unit import _stepfunctions_children as children  # noqa: E402
+
+LAMBDA_TOOL = "idp_common.agents.error_analyzer.tools.lambda_tool"
+
+
+def _lookup_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Events as the lookup function returns them: top-level datetimes as strings."""
+    return [
+        {k: str(v) if isinstance(v, datetime) else v for k, v in event.items()}
+        for event in events
+    ]
+
+
+def _retrieve_with(
+    sfn: children.FakeStepFunctions,
+    lookup_events: list[dict[str, Any]],
+    *,
+    execution_status: str | None = "FAILED",
+    pages: int = 10,
+):
+    """`retrieve_document_context` with the lookup and Step Functions both faked.
+
+    The lookup reads the document's history with one un-paginated, oldest-first
+    `GetExecutionHistory` of 100 events, so that is what `lookup_events` stands for.
+    """
+    detail: dict[str, Any] = {
+        "executionArn": children.DOCUMENT_ARN,
+        "events": _lookup_events(lookup_events),
+    }
+    if execution_status is not None:
+        detail["execution"] = {"status": execution_status}
+    lambda_client = MagicMock()
+    lambda_client.invoke.return_value = _payload(
+        {"status": "FAILED", "processingDetail": detail, "timing": {}}
+    )
+    services: list[str] = []
+
+    def client(service, *args, **kwargs):
+        services.append(service)
+        return lambda_client if service == "lambda" else sfn
+
+    with (
+        patch(f"{LAMBDA_TOOL}.boto3.client", side_effect=client),
+        patch(
+            f"{LAMBDA_TOOL}.get_ea_param",
+            side_effect=lambda field, default: (
+                pages if field == "max_stepfunction_history_pages" else default
+            ),
+        ),
+        patch.dict("os.environ", {"LOOKUP_FUNCTION_NAME": "stack-DocumentLookup"}),
+    ):
+        return retrieve_document_context("large.pdf"), services
+
+
+@pytest.mark.unit
+class TestAFailedChildIsWhereTheLogSearchGoes:
+    """#2498: the attempt that failed ran in a child execution of a Distributed Map.
+
+    The lookup returns the document's history, which for that failure holds the Map
+    state's `MapRunFailed` and a `Fail` state and no event of the failed attempt, so
+    `primary_failed_function` was `None` and the agent had no log group to search.
+    """
+
+    def test_the_childs_function_and_request_id_become_the_primary_failure(self):
+        result, _ = _retrieve_with(
+            children.section_failure_client(),
+            children.document_failed_in_section_map(),
+        )
+        assert result["document_found"] is True
+        assert result["primary_failed_function"] == "IDP-ExtractionFunction"
+        assert result["failed_functions"][0] == "IDP-ExtractionFunction"
+        assert result["function_request_map"]["IDP-ExtractionFunction"] == (
+            children.SECTION_REQUEST_ID
+        )
+        assert result["lambda_request_ids"][0] == children.SECTION_REQUEST_ID
+
+    def test_the_child_is_named_with_its_failure(self):
+        result, _ = _retrieve_with(
+            children.section_failure_client(),
+            children.document_failed_in_section_map(),
+        )
+        child = result["failed_child_execution"]
+        assert child["execution_arn"] == children.SECTION_ARN
+        assert child["map_run_arn"] == children.SECTION_RUN
+        assert child["state"] == "ChildExtractionStep"
+        assert child["error"] == "ValueError"
+        assert child["cause"] == "refused"
+        assert child["function"] == "IDP-ExtractionFunction"
+        assert child["request_id"] == children.SECTION_REQUEST_ID
+        assert "request_context" not in child
+
+    def test_the_documents_own_request_ids_are_kept(self):
+        result, _ = _retrieve_with(
+            children.section_failure_client(),
+            children.document_failed_in_section_map(),
+        )
+        assert result["function_request_map"]["IDP-OCRFunction"] == (
+            children.OCR_REQUEST_ID
+        )
+        assert children.OCR_REQUEST_ID in result["lambda_request_ids"]
+
+    def test_a_shard_failure_names_the_shard_function(self):
+        result, _ = _retrieve_with(
+            children.shard_failure_client(),
+            children.document_failed_in_section_map(),
+        )
+        assert result["primary_failed_function"] == "IDP-ShardExtractionFunction"
+        assert result["failed_child_execution"]["execution_arn"] == children.SHARD_ARN
+        assert result["failed_child_execution"]["depth"] == 2
+        assert result["failed_child_execution"]["request_id"] == (
+            children.SHARD_REQUEST_ID
+        )
+
+    def test_a_lookup_page_short_of_the_end_is_completed_from_the_newest_events(self):
+        """The lookup's 100 events are the OLDEST; the Map Run is near the end."""
+        sfn = children.section_failure_client(history_page=100)
+        result, _ = _retrieve_with(sfn, children.document_failed_in_section_map()[:6])
+        assert result["primary_failed_function"] == "IDP-ExtractionFunction"
+        newest = [
+            call
+            for call in sfn.calls
+            if call[0] == "history" and call[1] == children.DOCUMENT_ARN
+        ]
+        assert newest == [("history", children.DOCUMENT_ARN, True, None)]
+
+    def test_each_child_history_read_takes_the_page_cap(self):
+        sfn = children.section_failure_client()
+        _retrieve_with(sfn, children.document_failed_in_section_map(), pages=2)
+        assert sfn.history_reads(children.SECTION_ARN) == 2
+
+    def test_a_child_that_names_no_function_names_its_state(self):
+        """An invoke-time denial in the child: the same identity rule as the
+        document's own history, so the state is primary and no function is."""
+        sfn = children.FakeStepFunctions(
+            {children.SECTION_ARN: children.section_could_not_invoke_extraction()},
+            {children.SECTION_RUN: [children.child(children.SECTION_ARN)]},
+        )
+        result, _ = _retrieve_with(sfn, children.document_failed_in_section_map())
+        assert result["primary_failed_state"] == "ChildExtractionStep"
+        assert result["failed_states"][0] == "ChildExtractionStep"
+        assert result["primary_failed_function"] is None
+        assert result["failed_child_execution"]["function"] is None
+        assert result["failed_child_execution"]["error"] == (
+            "Lambda.AccessDeniedException"
+        )
+
+    def test_a_map_run_with_no_failed_child_is_reported_as_such(self):
+        sfn = children.FakeStepFunctions(
+            {},
+            {children.SECTION_RUN: [children.child(children.SECTION_ARN, "ABORTED")]},
+        )
+        result, _ = _retrieve_with(sfn, children.document_failed_in_section_map())
+        assert result["failed_child_execution"]["map_run_arn"] == children.SECTION_RUN
+        assert result["failed_child_execution"]["read_error"]
+        assert result["primary_failed_function"] is None
+
+    def test_an_unreadable_child_is_reported_and_changes_nothing_else(self):
+        sfn = children.section_failure_client()
+
+        def denied(**_):
+            raise RuntimeError("AccessDeniedException")
+
+        sfn.list_executions = denied
+        events = children.document_failed_in_section_map()
+        result, _ = _retrieve_with(sfn, events)
+        assert result["failed_child_execution"] == {
+            "map_run_arn": children.SECTION_RUN,
+            "read_error": "AccessDeniedException",
+        }
+        own = extract_lambda_request_ids(_lookup_events(events))
+        assert result["primary_failed_function"] == own["primary_failed_function"]
+        assert result["lambda_request_ids"] == own["all_request_ids"]
+
+
+@pytest.mark.unit
+class TestAFailureOfItsOwnIsAttributedAsBefore:
+    """The INLINE route, and every execution that did not fail in a Map Run."""
+
+    def test_an_inline_failure_lists_no_children_and_keeps_its_answer(self):
+        events = children.document_failed_inline_after_recovered_shard_map()
+        sfn = children.FakeStepFunctions(
+            {children.INLINE_SHARD_ARN: children.shard_failed_in_task()},
+            {children.INLINE_SHARD_RUN: [children.child(children.INLINE_SHARD_ARN)]},
+        )
+        result, services = _retrieve_with(sfn, events)
+        own = extract_lambda_request_ids(_lookup_events(events))
+        assert "failed_child_execution" not in result
+        assert sfn.calls == []
+        assert services == ["lambda"]
+        assert result["primary_failed_function"] == own["primary_failed_function"]
+        assert result["primary_failed_function"] == "IDP-ExtractionFunction"
+        assert result["function_request_map"] == own["function_request_map"]
+
+    @pytest.mark.parametrize("status", ["SUCCEEDED", "RUNNING", "ABORTED", None])
+    def test_an_execution_that_did_not_fail_is_not_followed(self, status):
+        sfn = children.section_failure_client()
+        result, services = _retrieve_with(
+            sfn, children.document_failed_in_section_map(), execution_status=status
+        )
+        assert "failed_child_execution" not in result
+        assert services == ["lambda"]
+
+    def test_an_unreadable_end_of_history_leaves_the_lookups_answer(self):
+        sfn = children.section_failure_client()
+
+        def throttled(**_):
+            raise RuntimeError("ThrottlingException")
+
+        sfn.get_execution_history = throttled
+        result, _ = _retrieve_with(sfn, children.document_failed_in_section_map()[:6])
+        assert "failed_child_execution" not in result
+        assert result["document_found"] is True
+
+
+@pytest.mark.unit
+class TestTheLastFailedAttemptIsTheOneAChildEndedOn:
+    """`last_failed_attempt`: the attempt the history ended on, not the first one."""
+
+    def test_a_recovered_earlier_failure_is_not_named(self):
+        events = children.history(
+            *children.lambda_task(
+                "ChildExtractionStep",
+                children.EXTRACTION_FUNCTION,
+                children.lambda_failure("ThrottlingException", UUID_A),
+            ),
+            ("LambdaFunctionScheduled", {"resource": children.EXTRACTION_FUNCTION}),
+            ("LambdaFunctionStarted",),
+            ("LambdaFunctionSucceeded", {"output": "{}"}),
+            ("TaskStateExited", {"name": "ChildExtractionStep"}),
+            *children.lambda_task(
+                "ChildAssessmentStep",
+                children.ASSESSMENT_FUNCTION,
+                children.lambda_failure("AssessmentError", UUID_B),
+            ),
+        )
+        assert extract_lambda_request_ids(events)["primary_failed_function"] == (
+            "IDP-ExtractionFunction"
+        )
+        assert last_failed_attempt(events) == {
+            "function": "IDP-AssessmentFunction",
+            "request_id": UUID_B,
+        }
+
+    def test_either_direction_gives_the_same_attempt(self):
+        events = children.section_failed_in_extraction()
+        assert last_failed_attempt(list(reversed(events))) == last_failed_attempt(
+            events
+        )
+
+    def test_a_request_id_is_never_borrowed_from_another_invocation(self):
+        """The failure carries no request id. The function's succeeded invocation
+        does, and it is a different request: naming it sends the log search to a run
+        that did not fail."""
+        events = children.history(
+            ("TaskStateEntered", {"name": "ChildExtractionStep"}),
+            ("LambdaFunctionScheduled", {"resource": children.EXTRACTION_FUNCTION}),
+            ("LambdaFunctionStarted",),
+            ("LambdaFunctionSucceeded", {"output": '{"requestId": "' + UUID_A + '"}'}),
+            ("TaskStateExited", {"name": "ChildExtractionStep"}),
+            ("TaskStateEntered", {"name": "ChildExtractionStep"}),
+            ("LambdaFunctionScheduled", {"resource": children.EXTRACTION_FUNCTION}),
+            ("LambdaFunctionStarted",),
+            ("LambdaFunctionFailed", {"error": "Boom", "cause": "no id here"}),
+        )
+        assert last_failed_attempt(events) == {
+            "function": "IDP-ExtractionFunction",
+            "request_id": None,
+        }
+
+    def test_a_history_with_no_failed_attempt_names_nothing(self):
+        events = children.document_failed_in_section_map()
+        assert last_failed_attempt(events) == {"function": None, "request_id": None}

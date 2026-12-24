@@ -95,6 +95,17 @@ def test_agents_skills_is_a_symlink_to_the_claude_skills() -> None:
 
 
 @pytest.mark.unit
+def test_agents_md_is_a_symlink_to_claude_md() -> None:
+    """``CLAUDE.md`` is the one copy of the project instructions (#2841). A clone
+    with ``core.symlinks=false`` turns the link into a text file holding its target,
+    and committing that would leave every page that calls it a link wrong."""
+    agents_md = REPO_ROOT / "AGENTS.md"
+    assert agents_md.is_symlink(), f"{agents_md} must be a symlink, not a copy"
+    assert agents_md.readlink().as_posix() == "CLAUDE.md"
+    assert agents_md.resolve() == (REPO_ROOT / "CLAUDE.md").resolve()
+
+
+@pytest.mark.unit
 def test_there_is_no_per_assistant_copy_of_the_skills() -> None:
     """A second tree is how two assistants come to read different instructions."""
     assert not (REPO_ROOT / ".cline" / "skills").exists(), (
