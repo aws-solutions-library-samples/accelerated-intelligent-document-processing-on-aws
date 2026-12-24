@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Remove the repetition loop a truncated extraction response ends in.
+"""Remove the repetition loop an extraction response ends in.
 
 At temperature 0 a model can fall into a loop near the end of a long list: it
 emits the same block of rows again and again until the output token ceiling stops

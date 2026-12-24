@@ -88,7 +88,11 @@ def _other_project_arns(manager: Any, project_arn: str) -> Set[str]:
     """Every other project a profile links or this deployment records. Raises
     when the table cannot be read."""
     others: Set[str] = set()
-    scan_kwargs: Dict[str, Any] = {"ConsistentRead": True}
+    scan_kwargs: Dict[str, Any] = {
+        "ConsistentRead": True,
+        "ProjectionExpression": "#c, BdaProjectArn, ProjectArn",
+        "ExpressionAttributeNames": {"#c": "Configuration"},
+    }
     while True:
         response = manager.table.scan(**scan_kwargs)
         for item in response.get("Items", []):
@@ -170,21 +174,27 @@ def _delete_blueprints(service: Any, plan: _Plan, result: ProfileDeleteResult) -
     prefix = getattr(service, "blueprint_name_prefix", "") or ""
     # The names of this stack's blueprints, read once. An empty prefix would
     # match every blueprint in the account, so without one nothing is deleted.
-    ours: Set[str] = set()
-    if prefix:
-        try:
-            listed = service.blueprint_creator.list_all_blueprints_with_prefix(
-                f"{prefix}-", strict=True
-            )
-            ours = {bp.get("blueprintArn") for bp in listed or [] if bp}
-        except Exception as e:  # noqa: BLE001 - fail closed: keep the blueprints
-            logger.warning(f"Could not list this stack's blueprints: {e}")
-            result.blueprints_kept = sorted(candidates)
-            result.message += (
-                " Warning: could not list this stack's blueprints, so the "
-                "project's blueprints were left in place."
-            )
-            return
+    if not prefix:
+        result.blueprints_kept = sorted(candidates)
+        result.message += (
+            " Warning: the stack name is not known here, so whether this stack "
+            "created the project's blueprints could not be read and they were "
+            "left in place."
+        )
+        return
+    try:
+        listed = service.blueprint_creator.list_all_blueprints_with_prefix(
+            f"{prefix}-", strict=True
+        )
+        ours = {bp.get("blueprintArn") for bp in listed or [] if bp}
+    except Exception as e:  # noqa: BLE001 - fail closed: keep the blueprints
+        logger.warning(f"Could not list this stack's blueprints: {e}")
+        result.blueprints_kept = sorted(candidates)
+        result.message += (
+            " Warning: could not list this stack's blueprints, so the "
+            "project's blueprints were left in place."
+        )
+        return
     failed: List[str] = []
     for arn, bp_version in sorted(candidates.items()):
         if arn not in ours or arn in plan.in_use_elsewhere:

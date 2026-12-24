@@ -206,6 +206,8 @@ def test_without_a_stack_prefix_no_blueprint_is_deleted(stack):
     assert result.project_deleted is True
     assert result.blueprints_deleted == []
     assert world.deleted_blueprints == []
+    assert "stack name is not known" in result.message
+    assert "did not create them" not in result.message
 
 
 def test_unreadable_blueprint_use_keeps_every_blueprint(stack):

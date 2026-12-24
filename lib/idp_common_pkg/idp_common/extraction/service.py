@@ -213,8 +213,9 @@ class ExtractionResult(BaseModel):
     output_repaired: bool = False
     repair_method: str | None = None
     repeated_rows_removed: dict[str, int] | None = None
-    """Rows removed, per list path, from the repetition loop a cut-off response
-    ended in (``idp_common.extraction.repetition``). None when none were."""
+    """Rows removed, per list path, from the repetition loop the response ended
+    in, cut off or finished (``idp_common.extraction.repetition``). None when
+    none were."""
     schema_analysis: dict[str, Any] | None = None
     ocr_analysis: dict[str, Any] | None = None
     instance_count: int = 0
@@ -4779,39 +4780,6 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # OCR nor a list. Where they overlap they say different things — this names
         # the cause, that one counts the rows — and suppressing either would remove
         # evidence from a report that has room for both.
-        repeated = metadata.get("repeated_rows_removed") or {}
-        if repeated:
-            counts = ", ".join(f"{name}: {count}" for name, count in repeated.items())
-            issues.append(
-                ProcessingIssue(
-                    stage="extraction",
-                    severity="warning",
-                    code=self.REPEATED_ROWS_CODE,
-                    message=(
-                        "The model's extraction response ended by repeating the same "
-                        "block of rows "
-                        + (
-                            "until it was cut off"
-                            if metadata.get("output_truncated")
-                            else "several times before it stopped"
-                        )
-                        + f", so the repeated rows were removed ({counts}). Every "
-                        "row the response held is kept once; rows that were "
-                        "genuinely identical inside that block are kept once too."
-                    ),
-                    root_cause=(
-                        "repetition loop in the model "
-                        f"{self._pending_extraction_model or self.config.extraction.model}"
-                        "'s extraction response"
-                    ),
-                    section_id=section_id,
-                    details={
-                        "repeated_rows_removed": dict(repeated),
-                        "output_truncated": bool(metadata.get("output_truncated")),
-                    },
-                )
-            )
-
         if metadata.get("output_truncated"):
             # Top-level declared arrays that came back holding rows. NOT "the lists
             # that were truncated", and the name says so: a response is cut at ONE
@@ -4927,6 +4895,43 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "repair_method": metadata.get("repair_method"),
                         "agentic": is_agentic,
                         "advanced_mode_available": can_use_agentic,
+                    },
+                )
+            )
+
+        # 1b2) The response ended in a repetition loop, and the repeated rows
+        # were removed (idp_common.extraction.repetition, #3031). Reported on its
+        # own, cut off or not, because a finished response can loop too, and the
+        # rows kept are a judgement a reviewer should be able to see.
+        repeated = metadata.get("repeated_rows_removed") or {}
+        if repeated:
+            counts = ", ".join(f"{name}: {count}" for name, count in repeated.items())
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.REPEATED_ROWS_CODE,
+                    message=(
+                        "The model's extraction response ended by repeating the same "
+                        "block of rows "
+                        + (
+                            "until it was cut off"
+                            if metadata.get("output_truncated")
+                            else "several times before it stopped"
+                        )
+                        + f", so the repeated rows were removed ({counts}). Every "
+                        "row the response held is kept once; rows that were "
+                        "genuinely identical inside that block are kept once too."
+                    ),
+                    root_cause=(
+                        "repetition loop in the model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}"
+                        "'s extraction response"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "repeated_rows_removed": dict(repeated),
+                        "output_truncated": bool(metadata.get("output_truncated")),
                     },
                 )
             )

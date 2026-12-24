@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""A cut-off extraction response that ends in a repetition loop is collapsed (#3031).
+"""An extraction response that ends in a repetition loop is collapsed (#3031).
 
 Measured on 2026-12-24 with Amazon Nova 2 Lite extracting a RealKIE invoice of 80
 line items: the response ran to the 64,000-token ceiling, and its 1,021 rows held 83
