@@ -212,6 +212,70 @@ def classification_fields(lib_root: str) -> frozenset:
     return frozenset(answer["fields"])
 
 
+_TOP_FIELDS_CHILD = r"""
+import json, os, sys
+lib_root = sys.argv[1]
+sys.path.insert(0, lib_root)
+import idp_common
+where = os.path.realpath(idp_common.__file__)
+if not where.startswith(os.path.realpath(lib_root) + os.sep):
+    print(json.dumps({"fatal": f"idp_common resolved to {where}, not {lib_root}"}))
+    sys.exit(0)
+from idp_common.config.models import IDPConfig
+names = set(IDPConfig.model_fields)
+names.update(f.alias for f in IDPConfig.model_fields.values() if f.alias)
+print(json.dumps({"fields": sorted(names)}))
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def top_level_fields(lib_root: str) -> frozenset:
+    """The top-level keys the release at ``lib_root`` declares on ``IDPConfig``."""
+    child = subprocess.run(  # nosec B603 - fixed argv
+        [sys.executable, "-I", "-c", _TOP_FIELDS_CHILD, lib_root],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = [ln for ln in child.stdout.splitlines() if ln.startswith("{")]
+    if child.returncode != 0 or not lines:
+        raise RuntimeError(
+            f"cannot read the configuration model at {lib_root}: "
+            f"{child.stderr.strip()[-800:]}"
+        )
+    answer = json.loads(lines[-1])
+    if answer.get("fatal"):
+        raise RuntimeError(answer["fatal"])
+    return frozenset(answer["fields"])
+
+
+#: The Blueprint mode flag (0.7.0 onward) and its name before the rename. A release
+#: that predates the rename reads only the old name, so a file carrying only the new
+#: one runs a Blueprint mode cell in Pipeline mode there, with no error.
+BLUEPRINT_MODE_KEY = "use_aws_blueprints"
+LEGACY_BLUEPRINT_MODE_KEY = "use_bda"
+
+
+def with_legacy_blueprint_mode_key(cfg: dict, lib_root: str) -> Tuple[dict, List[str]]:
+    """``cfg`` with ``use_bda`` added when the release at ``lib_root`` predates
+    ``use_aws_blueprints``, plus a note saying so; ``cfg`` itself is not modified.
+
+    The current reader prefers ``use_aws_blueprints`` when both are present, and the
+    two carry the same value, so one file still serves both sides of an A/B. A file
+    that already carries ``use_bda``, or no Blueprint mode flag, is returned as is.
+    """
+    if BLUEPRINT_MODE_KEY not in cfg or LEGACY_BLUEPRINT_MODE_KEY in cfg:
+        return cfg, []
+    if BLUEPRINT_MODE_KEY in top_level_fields(lib_root):
+        return cfg, []
+    out = dict(cfg)
+    out[LEGACY_BLUEPRINT_MODE_KEY] = cfg[BLUEPRINT_MODE_KEY]
+    return out, [
+        f"{LEGACY_BLUEPRINT_MODE_KEY}: {cfg[BLUEPRINT_MODE_KEY]!r} added beside "
+        f"{BLUEPRINT_MODE_KEY}, which this release does not read"
+    ]
+
+
 def reads_nested_classification(lib_root: str) -> bool:
     """True when the release at ``lib_root`` declares every v0.9 classification block.
 
