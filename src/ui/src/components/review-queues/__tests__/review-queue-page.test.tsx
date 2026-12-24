@@ -588,6 +588,24 @@ describe('Load more', () => {
     expect(itemsTable().findRows()).toHaveLength(2);
   });
 
+  it('offers Load more again after a Refresh found fewer pages and the queue grew back', async () => {
+    await loadTwoPages();
+    // The queue shrinks to one page, and the user refreshes.
+    fetchQueueItems.mockImplementation(() => Promise.resolve(firstPage(null)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    await waitFor(() => expect(itemsTable().findRows()).toHaveLength(1));
+
+    // Documents arrive: the first page has a next page again.
+    fetchQueueItems.mockImplementation(pageFor);
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(true);
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

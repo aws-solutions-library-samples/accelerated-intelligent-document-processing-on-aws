@@ -557,6 +557,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // queue, so it is dropped. The comparison is at-or-after on purpose: on an equal
           // enqueue time the server orders by a hash of the key, which the client cannot
           // compute, so keeping the item until the next Refresh is the recoverable choice.
+          // That retention is unconditional: once kept, the item is no longer on the first
+          // page read, so later polls keep it too, and only a Refresh re-reads it.
           // The server's token, not the page's length, says whether there is a page 2:
           // a scoped caller's page can be short, or empty, and still have one.
           // (This branch runs only when there is one.) An empty first page with a token
@@ -572,6 +574,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         let page = first;
         const read = [...firstItems];
         let refused = false;
+        let readPages = 1;
         for (let shown = 1; shown < pages && page.nextToken; shown += 1) {
           try {
             page = await fetchQueueItems({ queueName: queueId, claimable: false, limit: PAGE, nextToken: page.nextToken });
@@ -583,7 +586,11 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           }
           if (seq !== loadSeq.current) return;
           read.push(...page.items.map(toWork));
+          readPages += 1;
         }
+        // The pages actually read: fewer than were shown when the queue has shrunk, so
+        // a later poll judges page 2 by what is on screen now.
+        pagesShown.current = { queue: queueId, pages: readPages };
         setItems(read);
         setSelected((prev) => prev.filter((sel) => read.some((i) => i.id === sel.id)));
         setNextToken(refused ? null : (page.nextToken ?? null));

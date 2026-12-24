@@ -826,7 +826,10 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   short only behind a longer run of items the caller cannot see. `claim_next` reads
   past the items it leaves out: its first read is the `CLAIM_NEXT_TIER_PEEK` peek,
   then up to `CLAIM_NEXT_MAX_PAGES` reads in all, each of `CLAIM_NEXT_SCAN_PAGE`
-  items after the first. `QueueDirectory.in_scope` is for a
+  items after the first, so at most 455 full records per queue, and that per queue
+  and priority tier the caller works. A queue whose oldest items are in scope costs
+  the one peek read; the latency of the worst case (many queues, each behind a long
+  out-of-scope backlog) has not been measured. `QueueDirectory.in_scope` is for a
   queue reference, which has no profile, never for an item. `get_my_queues` applies
   the same decision to every count: for a scoped caller, a queue's depth, unclaimed
   and claimed counts, its oldest enqueue time, and the caller's own `claimedByMe` and
@@ -1266,7 +1269,9 @@ holds the lock or while the DocumentQueue holds at least half of
 low on time. A legacy resubmit carries `ResubmitIdempotencyToken = rsb-sha256(jobId|key)`,
 which `queue_processor` uses only to name the execution, so a retried step starts no
 second run. A dead-lettered job message, or a step that fails on its last receive,
-marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`.
+marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`. A
+step that defers because another job holds the lock records a heartbeat, so a job
+waiting its turn does not read as stalled.
 The requester's scope is snapshotted at submission and intersected with their current
 scope once per step, looked up with the address as issued (`RequesterIssuedEmail`) and
 the recorded sub; a by-profile job whose profile leaves the scope fails
@@ -1283,7 +1288,13 @@ conditional on the job still being active, so a cancel is never overwritten.
 `delete_job` deletes a finished job's `META` (conditional on a final status) and its two
 list entries; an active job is refused (`JOB_ACTIVE`). The chunk and result rows are
 unreachable without `META` and expire with it (`ExpiresAfter`), so a job of any size is
-deleted in a bounded number of writes.
+deleted in a bounded number of writes. It then releases the one-running-job lock,
+conditional on this job id, so it frees the lock only if this job still holds it (a
+cancelled job holds it until its worker next runs). A worker whose job is deleted under
+it finds `META` gone at its next result write, which is conditional on `META` existing:
+it takes back the result row it just wrote, raises `BulkJobGone`, releases the lock and
+stops, so at most one more document is skipped after the delete. A worker woken for a
+deleted job releases the lock too.
 
 ## Send to review
 
