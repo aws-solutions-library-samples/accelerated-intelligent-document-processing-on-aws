@@ -550,6 +550,14 @@ multi_instance_cells:
   # warning at all.
   - {id: detect-off, ocr: textract_tables, extraction_mode: simple, assessment: separate, multi_instance_detection: 'off'}
   - {id: detect-on,  ocr: textract_tables, extraction_mode: simple, assessment: separate, multi_instance_detection: 'on'}
+  # #772: the same detection A/B on the SHARDED Advanced path, where each shard is
+  # asked about its own pages and the section reports the largest answer as a
+  # lower bound. `adv-detect-off` is the control: since #772 no Advanced cell with
+  # detection on is one. Section splitting is off so a multi-statement document
+  # stays one section, which is the shape the detector exists for; run it on
+  # documents long enough to shard (see the `midetectadv` suite).
+  - {id: adv-detect-off, ocr: textract_tables, extraction_mode: advanced, assessment: separate, section_splitting: disabled, multi_instance: 'off', multi_instance_detection: 'off'}
+  - {id: adv-detect-on,  ocr: textract_tables, extraction_mode: advanced, assessment: separate, section_splitting: disabled, multi_instance: 'off', multi_instance_detection: 'on'}
   # The pre-#753 world, reproduced on the SAME build: one section over two
   # statements, no wrapper, no detection. Expect ~half the rows missing and NO
   # warning — this is the arm that shows the loss was silent.
@@ -832,8 +840,10 @@ suites:
   # can reach at all. Simple-mode cells carry the detection probe in the prompt;
   # `force-on` carries it in the toolSpec. The advanced cell WAS the control while
   # the probe was not on the agentic path; since #772 the probe rides on the
-  # unsharded agentic call too, so `core-tt-adv-sep` is now an ARM (these docs are
-  # short enough not to shard) and its delta measures the agentic detection cost.
+  # single-agent call and on every shard of a sharded section, so `core-tt-adv-sep`
+  # is an ARM (these docs are short enough not to shard) and its delta measures the
+  # single-agent detection cost. The sharded path's control is `adv-detect-off`,
+  # in the `midetectadv` suite.
   # Measured via Test Studio on 2026-09-11 (40 paired docs/corpus): -1.5 pts RealKIE
   # (p=0.48), -0.9 OCR benchmark (p=0.15), extraction input +25% on the OCR
   # benchmark. Run the same suite before and after the code change on ONE stack.
@@ -847,6 +857,16 @@ suites:
   midetect:
     cells: [detect-off, detect-on]
     docs:  [tiny_form, small_narrow, longdesc_100]
+    repeats: 3
+  # #772: the detection A/B on SHARDED Advanced sections. `scale_1200` is one
+  # statement (truth: 1 record), `twodocs_2x600` two and `threedocs_3x400` three,
+  # each long enough to shard at the default single_agent_token_limit. Read the
+  # probe from each section's metadata (`instance_probe`,
+  # `instance_probe_lower_bound`, `instance_probe_shards`) against the truth's
+  # `documents`, and accuracy/completeness against adv-detect-off.
+  midetectadv:
+    cells: [adv-detect-off, adv-detect-on]
+    docs:  [scale_1200, twodocs_2x600, threedocs_3x400]
     repeats: 3
   # Follow-up to `midetect`: at repeats 3 AND 5 exactly ONE run deviated on
   # scalar_accuracy, always on `longdesc_100`. scalar_accuracy has a TWO-field
