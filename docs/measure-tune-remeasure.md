@@ -109,7 +109,12 @@ profile, which cuts a new revision, and run the same test set version under that
 revision, as many times as you ran the baseline. Changing two things at once tells you
 what the pair did, not which of them did it. To try changes without doing it by hand,
 the [Auto Optimizer](extensions/auto-optimizer.md) runs this loop within a cost budget
-you set; check what it keeps the same way.
+you set. It maximises its own score on the documents you give it: in the paper behind
+it, field-level extraction accuracy with strict exact match
+([what it optimizes](extensions/auto-optimizer.md#what-it-optimizes-and-checking-the-result)).
+That is not Test Studio's Weighted Overall Score, and a configuration chosen on a set
+can score better on that set than on new documents, so check what it recommends on a
+held-out test set version it did not tune on, the same way as any other change.
 
 ## 6. Decide whether a difference is real
 

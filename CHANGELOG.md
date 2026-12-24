@@ -23,6 +23,8 @@ SPDX-License-Identifier: MIT-0
 
 - **`idp-cli process --test-set` and the SDK's `batch.process(test_set=...)` can pin a test set version.** `--test-set-version <n>` (`test_set_version=` in the SDK) scores the run against published version *n* of the set's labels, as **Test set version** does on the Test Studio run form, so a CLI run can be compared with a later one after the labels change. Left out, a run scores the current labels as before ([Run pinning](docs/test-studio.md#run-pinning), [#2951](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2951)).
 
+- **The Auto Optimizer page says what it optimizes and how to check its result.** It names the score the paper behind it maximises, field-level extraction accuracy with strict exact match under the cost-per-page ceiling, notes that the extension's scorer is not part of this repository, and recommends confirming the recommended configuration on a held-out test set version in Test Studio before promoting it ([What it optimizes](docs/extensions/auto-optimizer.md#what-it-optimizes-and-checking-the-result), [#2953](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2953)).
+
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
