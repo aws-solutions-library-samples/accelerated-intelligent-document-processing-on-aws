@@ -2315,7 +2315,8 @@ def detect_unscoped_denial(stack, region, read_parameter=None):
     judged as on an unrestricted stack: a refusal the harness cannot attribute is
     then reported as a failure, never skipped.
     """
-    if read_parameter is None:
+    read = read_parameter
+    if read is None:
         try:
             from idp_sdk import IDPClient
 
@@ -2330,13 +2331,15 @@ def detect_unscoped_denial(stack, region, read_parameter=None):
             "TenantGrantSource": tenancy.grant_source,
         }
 
-        def read_parameter(key):
+        def _read_through_sdk(key):
             return readers[key]()
+
+        read = _read_through_sdk
 
     values = {}
     for key in ("TenantIsolationMode", "TenantGrantSource"):
         try:
-            values[key] = read_parameter(key)
+            values[key] = read(key)
         except Exception as exc:  # noqa: BLE001 - reported, judged as the default
             print(f"WARN: could not read {key} ({exc}); judging cells as unrestricted")
             values[key] = None
