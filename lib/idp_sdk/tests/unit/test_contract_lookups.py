@@ -416,3 +416,18 @@ def test_the_config_and_tenancy_operations_need_no_cloudformation(ssm, monkeypat
         "OutputBucket": "ssm-output",
     }
     assert denied.calls == []
+
+
+def test_no_parameter_store_client_reads_the_nested_stack(monkeypatch):
+    """Building the SSM client is part of the contract read: a failure there (no
+    Region, say) reads the stack, as any other contract failure does."""
+
+    def no_client(region):
+        raise RuntimeError("NoRegionError")
+
+    monkeypatch.setattr(si, "_ssm_client", no_client)
+    cfn = RecordingCfn(denied=False)
+
+    assert si.api_resolver_function(cfn, HOST, "TestRunnerFunction") == (
+        "cfn-test-runner"
+    )

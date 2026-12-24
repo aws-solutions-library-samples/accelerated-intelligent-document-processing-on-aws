@@ -389,10 +389,19 @@ def api_resolver_function(
     """
     name = CONTRACT_API_RESOLVER_FUNCTIONS.get(logical_id)
     if name is not None:
-        if ssm is None:
-            region = getattr(getattr(cfn, "meta", None), "region_name", None)
-            ssm = _ssm_client(region if isinstance(region, str) else None)
-        answer = read_contract(ssm, stack_name, [name], CLIENT_VALUES_REVISION)
+        answer = None
+        try:
+            if ssm is None:
+                region = getattr(getattr(cfn, "meta", None), "region_name", None)
+                ssm = _ssm_client(region if isinstance(region, str) else None)
+        except Exception as error:  # noqa: BLE001 - no client: read the stack
+            logger.info(
+                "No Parameter Store client for %s (%s); reading the stack",
+                stack_name,
+                type(error).__name__,
+            )
+        else:
+            answer = read_contract(ssm, stack_name, [name], CLIENT_VALUES_REVISION)
         if answer is not None:
             return answer[name]
     try:
