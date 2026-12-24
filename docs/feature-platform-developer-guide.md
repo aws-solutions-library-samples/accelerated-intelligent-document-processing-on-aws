@@ -1353,6 +1353,10 @@ authorizer delivers `cognito:groups` as one bracketed, space-separated string,
 with `idp_common.document_scope.caller_groups(claims)`, which accepts that form, a
 list and the REST API's comma-joined form, and matches names exactly. A string that
 opens or closes a bracket without being well formed yields no groups.
+A backend whose image does not install `idp_common` reads the claim with a
+byte-identical copy of `lib/idp_common_pkg/idp_common/cognito_groups.py` committed
+beside its handler (`from cognito_groups import groups_from_claim`), as the sample
+extensions do, rather than parsing it by hand.
 
 The agent tools in `idp_common.agents` that read documents, log lines or reporting
 rows on a user's behalf apply that user's limits themselves, and refuse every call

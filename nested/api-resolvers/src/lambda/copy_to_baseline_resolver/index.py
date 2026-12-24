@@ -38,6 +38,7 @@ from botocore.exceptions import ClientError
 
 from idp_common import document_scope, testrun_documents
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.document_versions import is_own_output, nested_document_keys
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -418,11 +419,9 @@ def handler(event, context):
         # Defense-in-depth: copyToBaseline is an Admin+Author operation.
         # (Only applied to the API path; the async self-invocation above
         # has no Cognito identity and is reached only from this Lambda.)
-        groups = (event.get("identity") or {}).get("claims", {}).get(
-            "cognito:groups"
-        ) or []
-        if isinstance(groups, str):
-            groups = [groups]
+        groups = groups_from_claim(
+            (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+        )
         if not ({"Admin", "Author"}.intersection(groups)):
             logger.warning(
                 f"Forbidden: caller (groups={groups}) attempted copyToBaseline"

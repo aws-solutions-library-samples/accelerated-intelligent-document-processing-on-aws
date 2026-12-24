@@ -12,6 +12,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
 from idp_common.config.attribute_mappings import (
@@ -189,15 +190,13 @@ def _get_caller_info(event):
     """
     identity = event.get("identity", {})
     claims = identity.get("claims", {})
-    groups = claims.get("cognito:groups", [])
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username", "") or claims.get("sub", "")
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.
     # It is not a fallback for the email: the two go to disjoint key spaces on the
     # UsersTable. See caller_sub_from_claims.
     caller_sub = caller_sub_from_claims(claims)
-    if isinstance(groups, str):
-        groups = [groups]
     return {
         "email": email,
         "sub": caller_sub,

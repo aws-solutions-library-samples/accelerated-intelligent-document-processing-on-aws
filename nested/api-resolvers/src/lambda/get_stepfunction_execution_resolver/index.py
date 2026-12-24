@@ -12,6 +12,7 @@ import boto3
 
 from idp_common import document_scope, testrun_documents
 from idp_common.api_adapter import caller_safe_error_message
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     ScopeLookupError,
     caller_email_from_claims,
@@ -127,9 +128,7 @@ def _get_caller_info(event: Dict[str, Any]) -> Dict[str, Any]:
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups", [])
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.
     # It is not a fallback for the email: the two go to disjoint key spaces on the

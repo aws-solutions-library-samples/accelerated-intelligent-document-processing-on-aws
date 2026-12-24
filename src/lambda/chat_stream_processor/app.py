@@ -89,6 +89,7 @@ from idp_common.chat_session_owner import (
     has_stored_messages,
     holds_session_row,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.cognito_id_token import IdTokenRejected, verify_id_token
 
 logger = logging.getLogger()
@@ -171,10 +172,7 @@ def _verified_caller(request: Request) -> dict:
 
 
 def _groups(claims: dict) -> list[str]:
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return [str(g) for g in groups]
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_identity(claims: dict) -> dict:
@@ -331,7 +329,7 @@ def _require_a_group_or_403(identity: dict) -> None:
     ``sendChatDocumentMessage``. A signed-in user in no group is what a
     domain-scoped self-signup produces before an administrator assigns a role.
     """
-    if not identity["claims"]["cognito:groups"]:
+    if not groups_from_claim(identity["claims"].get("cognito:groups")):
         logger.warning("Rejecting document chat: caller is in no group")
         raise HTTPException(
             status_code=403,
