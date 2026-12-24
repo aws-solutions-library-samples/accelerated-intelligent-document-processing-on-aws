@@ -654,30 +654,16 @@ def test_govcloud_mode_skips_the_main_template_but_still_lints_the_nested_ones(
     assert "GovCloud transformation runs later" in _text(pub)
 
 
-def test_the_headless_nested_skip_names_a_directory_that_no_longer_exists(
+def test_a_headless_govcloud_publish_lints_every_nested_template(
     monkeypatch, tmp_path
 ):
-    """DEFECT: the headless nested-stack skip list was not renamed with the stack.
+    """No nested directory is skipped by name, in any publish.
 
-    publish.py:3307 reads `headless_skip_nested = {"appsync"} if self.headless
-    else set()`, and the comment two lines above it says the stack to skip is
-    "currently: nested/api-resolvers, which contains AWS::AppSync::*". The
-    comment and the value disagree: the directory was renamed from
-    `nested/appsync` to `nested/api-resolvers`, and the set still holds the old
-    leaf name. There is no `nested/appsync` in the repository, so the skip
-    matches nothing and `nested/api-resolvers` is linted in headless mode.
-
-    Observable consequence: whichever way round it should be, the code and its
-    own comment cannot both be right. If the skip is still needed, headless
-    publishes lint a template whose resources the transformer removes; if it is
-    not (AppSync having been removed from the product entirely), the set is dead
-    code that will silently start skipping a real directory if anything is ever
-    named `appsync` again.
-
-    This test pins the current behaviour — `nested/api-resolvers` IS linted in
-    headless mode — so that fixing it in either direction is a deliberate,
-    visible change. The skip applies only to a headless publish for a GovCloud
-    Region; a commercial one skips no nested stack.
+    The lint step used to skip a nested directory named ``appsync`` for a
+    headless publish to a GovCloud Region. The stack was renamed to
+    ``nested/api-resolvers`` and AWS AppSync was removed from the product, so the
+    skip matched nothing; it would have started skipping a real directory had one
+    been given that name again. A directory of that name is linted like any other.
     """
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, ".aws-sam/idp-headless.yaml", "Resources: {}\n")
@@ -693,11 +679,8 @@ def test_the_headless_nested_skip_names_a_directory_that_no_longer_exists(
     pub._validate_cfn_lint()
 
     linted = [cmd[1] for cmd in shim.calls]
-    assert (
-        os.path.join("nested", "api-resolvers", ".aws-sam", "packaged.yaml") in linted
-    )
-    # The skip only bites on the old directory name.
-    assert os.path.join("nested", "appsync", ".aws-sam", "packaged.yaml") not in linted
+    for name in ("api-resolvers", "appsync"):
+        assert os.path.join("nested", name, ".aws-sam", "packaged.yaml") in linted
 
 
 def test_cfn_lint_is_skipped_entirely_when_linting_is_disabled(monkeypatch, tmp_path):
