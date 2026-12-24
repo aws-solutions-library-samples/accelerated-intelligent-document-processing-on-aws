@@ -505,23 +505,86 @@ class TestProcessorRBAC:
 
     @pytest.mark.unit
     @pytest.mark.parametrize("groups", [["Viewer"], ["Reviewer"]])
-    def test_a_test_run_document_is_denied_to_a_role_without_test_studio(
-        self, groups
+    @pytest.mark.parametrize(
+        "item_extra", [{"SubmissionSource": "test-studio"}, {"TestSetId": "set-1"}]
+    )
+    @pytest.mark.parametrize("users_items", [[], [{"allowedConfigVersions": ["x"]}]])
+    def test_a_test_run_document_is_answered_as_a_missing_one(
+        self, groups, item_extra, users_items
     ):
+        """A withheld document gets a missing key's reply, result and transcript.
+
+        For a role without Test Studio, the run document is not shown, and that
+        includes whether it exists: every observable of the turn (what is streamed,
+        what the turn returns and what the session stores) is the one a key that
+        tracks nothing gets, whatever the caller's profile scope.
+        """
         import index
 
         identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
-        result, publishes, bedrock, _users = _run_scope_turn(
-            index,
-            {"identity": identity},
-            users_items=[],
-            item_extra={"SubmissionSource": "test-studio"},
-        )
 
-        assert result == {"ok": False, "reason": "scope_denied"}
-        bedrock.converse_stream.assert_not_called()
-        err = [p for p in publishes if p.get("method") == "assistant_error"]
-        assert "configuration" in err[0]["content"].lower()
+        def turn(item, streaming):
+            messages = MagicMock()
+            tracking_table = MagicMock()
+            tracking_table.get_item.side_effect = lambda Key, **_kw: (
+                {"Item": item} if item and Key["PK"] == item["PK"] else {}
+            )
+            dyn = _dynamodb_resource(tracking_table, users_items=users_items)
+            tables = dyn.Table.side_effect
+            dyn.Table.side_effect = lambda name: (
+                messages if name == "chat-messages" else tables(name)
+            )
+            bedrock = MagicMock()
+            publishes: list[dict] = []
+            if streaming:
+                _install_capture_sink(index, publishes)
+            else:
+                index.set_sink(None)
+            with (
+                patch.object(index, "_dynamodb", dyn),
+                patch.object(index, "_CHAT_MESSAGES_TABLE", "chat-messages"),
+                patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            ):
+                result = index.handler(
+                    {
+                        "sessionId": "s-1",
+                        "turnId": "t-1",
+                        "prompt": "what is this?",
+                        "s3Uri": "uploads/restricted.pdf",
+                        "modelId": "",
+                        "identity": identity,
+                    },
+                    MagicMock(aws_request_id="req-1"),
+                )
+            index.set_sink(None)
+            bedrock.converse_stream.assert_not_called()
+            stored = [
+                (c.kwargs["Item"]["role"], c.kwargs["Item"]["content"])
+                for c in messages.put_item.call_args_list
+            ]
+            return result, publishes, stored
+
+        run_document = {
+            "PK": "doc#uploads/restricted.pdf",
+            "SK": "none",
+            "ConfigVersion": "secret-v1",
+            "Pages": [],
+            **item_extra,
+        }
+        # The streaming route: what is streamed. It stores nothing itself.
+        hidden = turn(run_document, streaming=True)
+        assert hidden == turn(None, streaming=True)
+        assert hidden[0] == {"ok": False, "reason": "document_not_found"}
+        assert [p["content"] for p in hidden[1] if p["method"] == "assistant_error"] == [
+            "This document was not found."
+        ]
+        # The REST route: what the session stores.
+        hidden = turn(run_document, streaming=False)
+        assert hidden == turn(None, streaming=False)
+        assert hidden[2] == [
+            ("user", "what is this?"),
+            ("assistant", "This document was not found."),
+        ]
 
     @pytest.mark.unit
     @pytest.mark.parametrize("groups", [["Author"], ["Annotator"], ["Admin"]])

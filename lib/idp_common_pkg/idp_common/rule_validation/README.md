@@ -83,6 +83,7 @@ The rule validation service uses a three-step approach:
 
 - **Policy Classification**:
   - Deterministic regex matching against `x-aws-idp-document-name-regex` and `x-aws-idp-document-page-content-regex`
+  - A pattern that does not compile is ignored and logged as an error (`idp_common.config.stored_patterns.compile_stored_pattern`), so only its policy class is left without a pattern; a profile save refuses such a pattern
   - Filters rule validation to only relevant policy types
   - Reduces processing time and costs by skipping irrelevant policies
 - **Three-Step Validation Workflow**:

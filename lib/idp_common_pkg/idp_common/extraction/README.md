@@ -230,6 +230,16 @@ The system uses these environment variables for resolving relative paths:
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
 
+`_get_image_files_from_path` in `idp_common.utils.few_shot_example_builder`
+checks every path before it lists or reads anything, and raises
+`ExampleImageLocationRefused` (a `ValueError`) for one outside the allowed
+locations, which the example builders and the embeddings labeler turn into a
+text-only example. With `CONFIGURATION_BUCKET` set, an `s3://` path must be in
+that bucket, and a key or folder must be a non-empty canonical relative path.
+Inside Lambda (`AWS_LAMBDA_FUNCTION_NAME` set) with no `CONFIGURATION_BUCKET`,
+every `s3://` path is refused. A `ROOT_DIR` path must resolve inside `ROOT_DIR`.
+See [Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
+
 ### Task Prompt Integration
 
 All three shipped extraction prompt variants in

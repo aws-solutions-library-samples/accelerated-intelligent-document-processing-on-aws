@@ -55,6 +55,7 @@ import PolicyGroupField from './PolicyGroupField';
 import PolicyGroupChangeField from './PolicyGroupChangeField';
 import usePolicyGroupChange from '../../hooks/use-policy-group-change';
 import useUserRole from '../../hooks/use-user-role';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
@@ -539,16 +540,20 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     setIsDeleting(true);
     setError(null);
     try {
-      await Promise.all(
+      // Settled one by one: a job that is still running is refused, and the others
+      // in the selection are deleted regardless.
+      const outcomes = await Promise.allSettled(
         selectedJobs.map((job) =>
           client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })
         )
       );
-      setSelectedJobs([]);
+      setSelectedJobs(selectedJobs.filter((_, i) => outcomes[i].status === 'rejected'));
       await loadDiscoveryJobs();
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+      if (refused) throw refused.reason;
     } catch (err) {
       console.error('Error deleting discovery jobs:', err);
-      setError(`Failed to delete jobs: ${(err as Error).message}`);
+      setError(`Failed to delete jobs: ${extractGraphQLErrorMessage(err)}`);
     } finally {
       setIsDeleting(false);
     }

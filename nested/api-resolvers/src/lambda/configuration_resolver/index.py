@@ -686,6 +686,16 @@ def handler(event, context):
                         "message": f"Access denied: version '{version}' is not in your allowed scope",
                     },
                 }
+            # The same name rule every other profile operation applies, which
+            # refuses the reserved names of the table's own bookkeeping rows.
+            if not validate_version_name(version):
+                return {
+                    "success": False,
+                    "error": {
+                        "type": "ValidationError",
+                        "message": "versionName is required and must be a valid profile name",
+                    },
+                }
             return handle_set_active_version(manager, version)
         elif operation == "deleteConfigVersion":
             args = event["arguments"]

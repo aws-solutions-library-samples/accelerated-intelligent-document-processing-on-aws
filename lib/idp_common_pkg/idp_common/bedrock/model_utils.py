@@ -538,6 +538,29 @@ def _get_effective_model_limits() -> list[dict]:
     return limits
 
 
+def _limit_pattern_matches(pattern: str, model_id_lower: str) -> Optional[bool]:
+    """Whether a model limit entry's pattern matches, or ``None`` when it does not
+    compile.
+
+    A malformed pattern must never fail a Bedrock call. ``ModelLimitEntry``
+    validates patterns at save time, but data written another way or a
+    hand-edited YAML file could still hold one, and ``re`` raises more than
+    ``re.error`` for some (``OverflowError`` for an oversized repetition count).
+    Imported here rather than at module level because ``idp_common.config``
+    imports this module.
+    """
+    from idp_common.config.stored_patterns import COMPILE_ERRORS
+
+    try:
+        return re.search(pattern, model_id_lower) is not None
+    except COMPILE_ERRORS:
+        logger.warning(
+            "Skipping model limit entry with invalid regex pattern",
+            extra={"pattern": pattern},
+        )
+        return None
+
+
 def get_model_max_output_tokens(model_id: str) -> int:
     """
     Get the maximum output tokens supported by a Bedrock model.
@@ -597,16 +620,8 @@ def get_model_max_output_tokens(model_id: str) -> int:
             )
             continue
 
-        try:
-            matched = re.search(pattern, model_id_lower)
-        except re.error:
-            # A malformed regex should never crash the Bedrock hot path.
-            # ModelLimitEntry validates patterns at save time, but data written
-            # through a bypass path or hand-edited YAML could still be invalid.
-            logger.warning(
-                "Skipping model limit entry with invalid regex pattern",
-                extra={"pattern": pattern},
-            )
+        matched = _limit_pattern_matches(pattern, model_id_lower)
+        if matched is None:
             continue
 
         if matched:
@@ -672,7 +687,7 @@ def get_model_max_input_tokens(model_id: str) -> int:
         max_input = limit_entry.get("max_input_tokens")
         if not pattern:
             continue
-        if re.search(pattern, model_id_lower):
+        if _limit_pattern_matches(pattern, model_id_lower):
             if max_input is None:
                 raise ValueError(
                     f"Model ID {model_id} matched pattern {pattern!r} but that "
