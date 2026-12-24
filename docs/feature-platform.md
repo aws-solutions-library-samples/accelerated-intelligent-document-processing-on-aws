@@ -647,7 +647,8 @@ If you are relying on a hook to **gate** the pipeline (PII redaction, a
 compliance check), register it at `preprocessing`, which runs in both modes ahead
 of the routing decision. To keep a hook in the configuration without it gating
 anything in this mode, set `enabled: false` on it — the least drastic of the
-remedies, and editable in the View/Edit Configuration UI. Mapping the three points
+remedies, and editable by an Admin in the View/Edit Configuration UI (hook
+settings are Admin-only; see [Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)). Mapping the three points
 onto BDA's own output boundaries — so that a `postOcr` hook could run against BDA's
 OCR output — needs a semantics decision per point and remains open under
 [#982](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/982).
@@ -659,8 +660,9 @@ read and the pipeline is unchanged.
 
 **`preprocessing` / `postprocessing` shape** — each is a standalone top-level
 config section holding ONE flat hook (no list; the hook's own settings travel in
-generic `args` key/value pairs, keeping the platform hook-agnostic). Both are
-editable in the View/Edit Configuration UI — Preprocessing appears just above
+generic `args` key/value pairs, keeping the platform hook-agnostic). An Admin
+can edit both in the View/Edit Configuration UI (they are Admin-only; see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)) — Preprocessing appears just above
 OCR, Postprocessing just below Evaluation:
 
 ```yaml

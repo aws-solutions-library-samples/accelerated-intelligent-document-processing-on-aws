@@ -640,7 +640,7 @@ operations:
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
     args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
     note: >-
-      Writing `default` or a stack-managed profile is Admin-only in-code (ConfigurationManager.profile_write_check), whatever the request's flags say, and the saveAsDefault flag is refused to an Author before that. A profile that does not exist yet (Save as Profile, or a save naming it) may be created by an Author within their configuration scope: an unscoped Author any new name, a scoped Author a name one of their pattern entries matches, never `default` or a stack-managed name; an Author's Save as only creates, and its `copyOf` source must be within the caller's scope. run_profile_create_suite in scripts/test_api_rbac.py drives those cases live. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
+      Writing `default` or a stack-managed profile is Admin-only in-code (ConfigurationManager.profile_write_check), whatever the request's flags say, and the saveAsDefault flag is refused to an Author before that. A profile that does not exist yet (Save as Profile, or a save naming it) may be created by an Author within their configuration scope: an unscoped Author any new name, a scoped Author a name one of their pattern entries matches, never `default` or a stack-managed name; an Author's Save as only creates, and its `copyOf` source must be within the caller's scope. run_profile_create_suite in scripts/test_api_rbac.py drives those cases live. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing. Inside a profile an Author may write, the Admin-only settings (idp_common.config.admin_settings: routing, hitl, malware_scanning, model_routing, the preprocessing and postprocessing hooks, value_protection, every postHook list and every function or endpoint a step invokes) are refused to an Author with 403 when the save would change them, in every mode of the save.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -693,7 +693,7 @@ operations:
     enforced_in: *cfg
     args: { profileName: "__resolved-at-runtime__", revision: 999999 }
     note: >-
-      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration, and so is a restore that would change an Admin-only setting. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -1701,7 +1701,11 @@ operations:
       holding none of Admin, Author and Annotator, an answer citing a document a
       Test Studio run submitted is withheld and that reference removed, and the
       session is not continued; a citation that cannot be checked withholds it
-      too. Unit-tested, not asserted live (the allowed-role call is skipped).
+      too. For a caller with a configuration scope, an answer citing a
+      document outside the scope, with no profile recorded or not tracked is
+      withheld the same way, and a scope that cannot be evaluated refuses the
+      request before the knowledge base is queried. Unit-tested, not asserted
+      live (the allowed-role call is skipped).
 
   # ==========================================================================
   # Inbox (idp_common.notifications) — self-scoped by verified identity

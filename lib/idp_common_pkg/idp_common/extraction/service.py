@@ -55,6 +55,7 @@ from idp_common.extraction.page_type_resolver import (
     PageTypePresence,
     resolve_page_types,
 )
+from idp_common.extraction.repetition import collapse_repetition_loops
 from idp_common.extraction.sharding import (
     DEFAULT_MAX_PAGES_PER_SHARD,
     DEFAULT_SHARD_TOKEN_BUDGET,
@@ -211,6 +212,10 @@ class ExtractionResult(BaseModel):
     output_truncated: bool = False
     output_repaired: bool = False
     repair_method: str | None = None
+    repeated_rows_removed: dict[str, int] | None = None
+    """Rows removed, per list path, from the repetition loop the response ended
+    in, cut off or finished (``idp_common.extraction.repetition``). None when
+    none were."""
     schema_analysis: dict[str, Any] | None = None
     ocr_analysis: dict[str, Any] | None = None
     instance_count: int = 0
@@ -2802,6 +2807,12 @@ class ExtractionService:
     #: already opted into ``fail``.
     OUTPUT_TRUNCATED_CODE = "extraction_output_truncated"
 
+    #: The ``ProcessingIssue.code`` for a response that ended in a repetition loop
+    #: whose repeated rows were removed (``idp_common.extraction.repetition``,
+    #: #3031). ``warning``: the rows kept are each row the response held, once,
+    #: and a reviewer should check that no real row was a repeat.
+    REPEATED_ROWS_CODE = "extraction_repeated_rows_removed"
+
     #: The ``ProcessingIssue.code`` for an Advanced extraction the Lambda time
     #: limit cut short, whose already-validated extraction was kept rather than
     #: discarded for a retry (#2875). ``warning``: the section completes, but the
@@ -4890,6 +4901,43 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "repair_method": metadata.get("repair_method"),
                         "agentic": is_agentic,
                         "advanced_mode_available": can_use_agentic,
+                    },
+                )
+            )
+
+        # 1b2) The response ended in a repetition loop, and the repeated rows
+        # were removed (idp_common.extraction.repetition, #3031). Reported on its
+        # own, cut off or not, because a finished response can loop too, and the
+        # rows kept are a judgement a reviewer should be able to see.
+        repeated = metadata.get("repeated_rows_removed") or {}
+        if repeated:
+            counts = ", ".join(f"{name}: {count}" for name, count in repeated.items())
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.REPEATED_ROWS_CODE,
+                    message=(
+                        "The model's extraction response ended by repeating the same "
+                        "block of rows "
+                        + (
+                            "until it was cut off"
+                            if metadata.get("output_truncated")
+                            else "several times before it stopped"
+                        )
+                        + f", so the repeated rows were removed ({counts}). Every "
+                        "row the response held is kept once; rows that were "
+                        "genuinely identical inside that block are kept once too."
+                    ),
+                    root_cause=(
+                        "repetition loop in the model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}"
+                        "'s extraction response"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "repeated_rows_removed": dict(repeated),
+                        "output_truncated": bool(metadata.get("output_truncated")),
                     },
                 )
             )
@@ -7275,6 +7323,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         output_truncated = False
         output_repaired = False
         repair_method = None
+        repeated_rows_removed: dict[str, int] = {}
 
         # Multi-instance tracking (see _normalize_list_result). Stays 0/None on
         # the agentic path, which validates through a Pydantic model and so can
@@ -8180,6 +8229,24 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             if parsing_succeeded and isinstance(extracted_fields, dict):
                 extracted_fields = self._filter_extracted_to_schema(extracted_fields)
 
+            # A response can end in a repetition loop: the same block of rows
+            # emitted again and again, until the output ceiling cuts it off or the
+            # model stops. The confidence pass would score every repeated row, so
+            # the loop is removed here, before anything downstream reads the rows.
+            # A finished response needs stronger evidence of a loop than a cut-off
+            # one (#3031; idp_common.extraction.repetition).
+            if parsing_succeeded and isinstance(extracted_fields, dict):
+                extracted_fields, repeated_rows_removed = collapse_repetition_loops(
+                    extracted_fields, finished=not output_truncated
+                )
+                if repeated_rows_removed:
+                    logger.warning(
+                        "Extraction response for %s ended in a repetition loop; "
+                        "removed the repeated rows: %s",
+                        section_info.class_label,
+                        repeated_rows_removed,
+                    )
+
             # Non-agentic INTEGRATED confidence: the single extraction inference
             # was asked (via the 1S-TopK prompt) to return, per field, its top-K
             # guesses with probabilities (G1/P1 … GK/PK). Split it so
@@ -8245,6 +8312,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             output_truncated=output_truncated,
             output_repaired=output_repaired,
             repair_method=repair_method,
+            repeated_rows_removed=repeated_rows_removed or None,
             schema_analysis=schema_analysis,
             ocr_analysis=ocr_analysis,
             instance_count=instance_count,
@@ -9152,6 +9220,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if result.output_repaired:
             metadata["output_repaired"] = True
             metadata["repair_method"] = result.repair_method
+        if result.repeated_rows_removed:
+            metadata["repeated_rows_removed"] = dict(result.repeated_rows_removed)
 
         # Add full-schema validation outcome (set by _validate_and_maybe_escalate
         # on the agentic path, or _validate_simple_result on the simple path, when

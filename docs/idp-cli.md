@@ -1165,7 +1165,7 @@ When the module comes from the pointer, idp-cli downloads the zip to read its `i
 
 The command writes `main.tf` (the aws provider in the region, plus the awscc provider for a module published before the module stopped using it, and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module changed since the last deploy from that directory, compared by the sha256 of its zip because `main.tf` always names `./.idp-module`, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. When a plan is refused with `Error: Cycle` on an update, it rewrites the dependencies the state recorded (first those on resources the module no longer declares, then, if the plan still cycles, every one of the resources it declares, which a state written by 0.6.15 or 0.6.16 needs) and plans again, printing each rewrite. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan only creates `aws_iam_role_policy` resources (an inline policy the upgrade's apply removed), applies it and plans again to confirm; a plan that changes anything else is not applied, and it warns, naming each policy, so run the same command again, then `terraform plan` in the directory to confirm nothing is left to create (that second deploy does not repeat the check). When an update cannot read which module the directory was on (neither `.terraform/` nor `.idp-module/` there), it warns that the check did not run instead, which matters only if the deployment was ever on a module before 0.6.16. A follow-up plan that fails is a warning, not an error. Output streams to stderr. A new directory keeps its state in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory an earlier deploy used keeps the backend it has, a local state included, until a deploy with `--terraform-state s3` moves it. A first deploy, one that finds no state, of a name whose label stack exists is refused before anything is planned. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is read with your AWS credentials first, so a private bucket works; if S3 refuses that read (`AccessDenied` or 403) the object is read again unsigned, so a public module deploys even when your identity policy grants no `s3:GetObject` on its bucket, and if both fail the error names both attempts.
 
-`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
+`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve` (which, for a deployment whose functions are in a VPC, waits 25 minutes before deleting their roles; see [Deleting a deployment whose functions are in a VPC](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)), and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
 
 Plain `deploy` and `delete` (without `--terraform`) refuse a Terraform deployment's label stack.
 
@@ -3664,26 +3664,28 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 - Cannot delete the 'default' configuration profile
 - Cannot delete the currently active profile (activate another profile first)
 - Includes confirmation prompt unless `--force` is used
+- Unlike the Web UI, it can delete a stack-managed profile, after a warning
 
 **What Happens:**
-1. Loads and parses your YAML or JSON config file
-2. Validates against system defaults (unless `--no-validate`)
-3. If the profile exists: Updates it with the uploaded configuration (saved as a complete snapshot)
-4. If the profile doesn't exist: Creates a new profile with the uploaded configuration
-5. Uploads to the stack's ConfigurationTable in DynamoDB
-6. Configuration is immediately available for document processing
+1. Deletes the profile and its revision history
+2. If the profile links a Bedrock Data Automation or Textract Insights project that this
+   deployment created for it, and no other profile links that project, deletes the
+   project, and then each of its blueprints whose name starts with the stack name and that
+   no other project uses. A project that is only linked is left in place
+3. Prints what happened to the project and its blueprints, worded as the Web UI reports
+   it; anything that could not be read or deleted is left in place and printed as a warning
 
-**Configuration Profiles:**
-- **Existing profile**: Saves the uploaded configuration as the full profile snapshot
-- **New profile**: Creates a new independent profile with the uploaded configuration
-- **Profile descriptions**: Can be added to new profiles for better organization
-
-`--config-revision <n>` pins an exact revision of `--config-profile` on `process`
-and `run-inference`; omit it to process under the profile's current configuration.
-
-For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
-
-This uses the same mechanism as the Web UI configuration management system.
+The project and blueprint handling is the Web UI's (`idp_common.blueprints.profile_delete`),
+run with your AWS credentials, which therefore need what the Web UI's resolver role has
+for it: `bedrock:GetDataAutomationProject`, `bedrock:DeleteDataAutomationProject`,
+`bedrock:ListBlueprints` and `bedrock:DeleteBlueprint` for a Bedrock Data Automation
+project, or `textract:GetProject`, `textract:DeleteProject`, `textract:ListBlueprints`
+and `textract:DeleteBlueprint` for a Textract Insights project. Without them the profile
+is still deleted, and the project or its blueprints are left in place with a warning. Two of the Web UI's refusals are not applied here: a
+stack-managed profile is deleted after a warning, and a profile that a configuration
+prefix mapping or attribute mapping still names is not refused, so delete or repoint
+such a mapping first. For full details on configuration profiles, see
+[configuration-profiles.md](configuration-profiles.md).
 
 ---
 
@@ -4342,10 +4344,16 @@ idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** Blueprints
-belonging to a *different* profile of the same stack are orphans as far as this command
-is concerned, so naming the wrong profile — or letting it fall back to the active one
-when you meant another — deletes live blueprints. There is no dry run.
+⚠️ **The profile decides what survives, and the scope is the whole account.** A
+blueprint that another project uses is kept: one a profile links (`BdaProjectArn`) or
+one this deployment created and still records. When which blueprints those projects use
+cannot be read, nothing is deleted and the command fails. A blueprint carrying the
+stack's prefix that no such project uses, and the named profile's classes do not account
+for, is deleted, so naming the wrong profile, or letting it fall back to the active one
+when you meant another, can still delete blueprints you wanted. There is no dry run.
+
+Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
+parameter the service rejects, and reported none.
 
 It prompts for confirmation and will not proceed on an empty answer; `--force` skips the
 prompt, which is what a script wants. `--mode` is not read. The command reports how many

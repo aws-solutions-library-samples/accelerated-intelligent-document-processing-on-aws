@@ -382,8 +382,10 @@ The wait is `DEFAULT_ENI_WAIT_SECONDS`: the twenty minutes the Lambda Developer
 Guide gives for deleting a Hyperplane ENI, plus a polling margin. An interface still
 attached at the end that Lambda holds (interface type `lambda`, or an orphaned
 `interface` ENI that no instance holds, which is what Lambda leaves when the
-function's execution role is deleted before the interface, as a Terraform destroy
-does seconds after the function) is not a teardown failure: the run records it under
+role of the function that created the interface is deleted before Lambda deletes it;
+a Terraform destroy waits `ENI_RELEASE_DURATION` before deleting the root functions'
+roles, but an interface a nested module's function created can still be orphaned,
+issue 3044) is not a teardown failure: the run records it under
 `ci-lambda-enis/` in the source bucket (`record_lambda_enis_for_later`), and the next
 run's startup sweep `cleanup_stale_lambda_enis` deletes it by its recorded id once it
 is detached, and then the record. An attached interface Lambda does not hold, or one
@@ -652,8 +654,10 @@ What the build (`scripts/sdlc/codebuild_deployment.py`) does differently:
 - **A time reserve.** Before the steps, the build reads its own CodeBuild timeout and
   refuses to start them, and tears down, unless what publish and deploy left still
   holds `TERRAFORM_SUITE_ALLOWANCE_SECONDS` for the suite plus
-  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy. Both are estimates, not
-  measurements of a Terraform run.
+  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy, plus
+  `TERRAFORM_ENI_RELEASE_SECONDS` on the weekly Terraform VPC run, whose destroy
+  waits for Lambda to release the functions' network interfaces. Both are
+  estimates, not measurements of a Terraform run.
 - **The steps** run unchanged. They address the deployment by its name, and the SDK's
   hook answers their CloudFormation resource lookups from the label stack's resource
   directory; the build installs the same hook in its own process before its first
@@ -681,7 +685,10 @@ configuration and runs the same teardown as the run's deploy role. Every stack o
 run whose state is still in the bucket afterwards, its label and `-iam` pre-stack
 included, is kept by `cleanup_stale_idp_stacks`, so a failed attempt can be retried
 by the next build; if the state listing itself fails, every Terraform-labelled run is
-kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, and each
+kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, plus
+`TERRAFORM_REAP_VPC_EXTRA_SECONDS` for a run whose functions are in a VPC (its destroy
+waits `TERRAFORM_ENI_RELEASE_SECONDS` for Lambda to release their network interfaces
+before deleting their roles), and each
 failed reap is counted beside its state (`reap-attempts.json`). A failure is fatal
 only while the run is still worth retrying: from the `TERRAFORM_REAP_MAX_ATTEMPTS`-th
 failure on, or on a destroy that times out again after a first attempt, the build
@@ -1714,10 +1721,14 @@ review runs. The first role's credential values stay registered with the posting
 check. A session assumed from another role's session lasts an hour at most, so
 before each review the script renews it, from the job's own credentials, when it
 would end within that review's timeout plus a margin. A renewal STS refuses stops
-the reviews that remain, each listed with the reason, and the job exits 1. A
-renewal is signed with the job's own session, so it can only succeed while that
-session is valid: a run that outlasts the session the runner gives the job still
-stops there. The UX test jobs keep the
+the reviews that remain, each listed with the reason, and the job exits 1. The
+job's own session is role-chained too and ends an hour after the runner mints it,
+so the switch and every renewal first assume `idp-sdlc-GitLab` again from that
+session (the self-assume grant the integration-test monitor uses) and sign the
+review role's renewal with the new one. A run therefore keeps valid credentials
+for as long as it renews at least once an hour. If that assume is refused, the
+script prints so and keeps the job's first session, and a run that outlasts it
+stops at the next renewal, as it did before. The UX test jobs keep the
 integration-test role and its own Bedrock grant. GitHub's OIDC session already is
 the review role and takes no assume step.
 
@@ -2446,9 +2457,10 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach. A renewal is signed with the job's own session, which
-  expires too, so that session bounds how long the run can review; the job runs
-  `--concurrency 3` reviews at once so more of a run fits inside it.
+  each edge it did not reach. Each renewal first renews the job's own session, which
+  is role-chained and would otherwise end an hour after the runner minted it, so
+  the run's credentials last to its deadline. The job runs `--concurrency 3`
+  reviews at once.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews inside the job's 4-hour timeout, so the report names every edge it did not

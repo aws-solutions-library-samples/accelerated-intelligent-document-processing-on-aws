@@ -536,8 +536,8 @@ the same content security policy (`SecurityHeadersPolicy` in `template.yaml`, th
 is `'self'` with CloudFront and `'none'` with API Gateway to match each mode's
 `X-Frame-Options`. The policy is `default-src 'self'` with explicit sources for
 images, frames, styles, fonts, media, workers and connections (AWS service and
-Cognito hostnames only for `connect-src`); `script-src` is `'self'` and the
-jsDelivr npm path, with neither `'unsafe-inline'` nor `'unsafe-eval'`, so inline
+Cognito hostnames only for `connect-src`); `script-src` is `'self'` only (the
+Monaco editor is served from the same origin), with neither `'unsafe-inline'` nor `'unsafe-eval'`, so inline
 script and string evaluation do not run, while `style-src` keeps `'unsafe-inline'`
 (UI.T01, UI.T07). The two SPA GET routes are
 `AuthorizationType: NONE` (the SPA shell and hashed assets are not secrets; auth
