@@ -322,6 +322,103 @@ class TestGetBatchInfo:
         with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
             processor.get_batch_info("run-1")
 
+    @staticmethod
+    def _s3_denying_get_object(processor):
+        """S3 for a caller with ``s3:GetObject`` but not ``s3:ListBucket``.
+
+        S3 answers such a caller's read of a missing key with 403 AccessDenied, not
+        404 NoSuchKey, because telling the two apart would let it list the bucket.
+        """
+        from botocore.exceptions import ClientError
+
+        s3 = Mock(exceptions=processor.s3.exceptions)
+        s3.get_object.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "Access Denied"}},
+            "GetObject",
+        )
+        processor.s3 = s3
+
+    def test_a_test_run_is_found_when_s3_answers_access_denied(
+        self, processor, tracking_table
+    ):
+        """#2912 with read-but-not-list permissions: still the run, not "not found"."""
+        self._s3_denying_get_object(processor)
+        tracking_table.put_item(
+            Item={
+                "PK": "testrun#run-1",
+                "SK": "metadata",
+                "Status": "RUNNING",
+                "FilesCount": 1,
+                "Files": ["a.pdf"],
+            }
+        )
+
+        info = processor.get_batch_info("run-1")
+
+        assert info["document_ids"] == ["run-1/a.pdf"]
+        assert info["test_run_status"] == "RUNNING"
+
+    def test_access_denied_with_no_test_run_is_absent_and_says_why(
+        self, processor, tracking_table, caplog
+    ):
+        self._s3_denying_get_object(processor)
+
+        with caplog.at_level("WARNING"):
+            assert processor.get_batch_info("never-submitted") is None
+
+        assert "Batch metadata not found: never-submitted" in caplog.text
+        assert "AccessDenied" in caplog.text
+
+    def test_access_denied_does_not_mask_an_unreadable_tracking_table(self, processor):
+        """The fallback reads the table; a permission problem there is raised."""
+        from botocore.exceptions import ClientError
+
+        self._s3_denying_get_object(processor)
+        table = Mock()
+        table.get_item.side_effect = ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "no GetItem"}},
+            "GetItem",
+        )
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        with pytest.raises(IDPProcessingError, match="no GetItem"):
+            processor.get_batch_info("run-1")
+
+    def test_another_s3_error_is_not_taken_for_a_test_run(self, processor, caplog):
+        """Only "the object is not there" falls back; a failing S3 does not."""
+        from botocore.exceptions import ClientError
+
+        s3 = Mock(exceptions=processor.s3.exceptions)
+        s3.get_object.side_effect = ClientError(
+            {"Error": {"Code": "InternalError", "Message": "try again"}}, "GetObject"
+        )
+        processor.s3 = s3
+        processor.dynamodb = Mock()
+
+        with caplog.at_level("ERROR"):
+            assert processor.get_batch_info("run-1") is None
+
+        processor.dynamodb.Table.assert_not_called()
+        assert "Error retrieving batch metadata" in caplog.text
+
+    def test_unreadable_batch_metadata_is_absent_and_not_a_test_run(
+        self, processor, s3, caplog
+    ):
+        """Metadata that is there but is not JSON is an error logged, not a run."""
+        s3.put_object(
+            Bucket=processor.resources["OutputBucket"],
+            Key="cli-batches/batch-1/metadata.json",
+            Body=b"not json",
+        )
+        processor.dynamodb = Mock()
+
+        with caplog.at_level("ERROR"):
+            assert processor.get_batch_info("batch-1") is None
+
+        processor.dynamodb.Table.assert_not_called()
+        assert "Error retrieving batch metadata" in caplog.text
+
     def test_the_run_record_is_read_consistently(self, processor):
         """The monitor reads the record right after the test runner wrote it."""
         table = Mock()

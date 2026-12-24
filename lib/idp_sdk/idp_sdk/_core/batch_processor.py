@@ -26,6 +26,10 @@ from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 logger = logging.getLogger(__name__)
 
+#: What S3 answers a `GetObject` of a batch's metadata that is not there: NoSuchKey,
+#: or AccessDenied (403) for a caller that may read objects but not list the bucket.
+_METADATA_ABSENT_CODES = frozenset({"NoSuchKey", "AccessDenied", "403"})
+
 
 class BatchListDict(dict):
     """Dict that acts like a list when iterated for backward compatibility"""
@@ -921,12 +925,26 @@ class BatchProcessor:
             response = self.s3.get_object(Bucket=output_bucket, Key=metadata_key)
             metadata = json.loads(response["Body"].read())
             return metadata
-        except self.s3.exceptions.NoSuchKey:
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code")
+            if code not in _METADATA_ABSENT_CODES:
+                logger.error(f"Error retrieving batch metadata: {e}")
+                return None
             # A test run is a batch the stack's test runner started, so it has no
             # metadata here; its documents are on its own tracking-table record.
+            # Without `s3:ListBucket` S3 answers a missing key with AccessDenied
+            # rather than NoSuchKey, so that is read as "no CLI batch" too. A
+            # tracking-table read that fails is still raised, not taken for absence.
             test_run = self.get_test_run_batch_info(batch_id)
             if test_run is None:
-                logger.warning(f"Batch metadata not found: {batch_id}")
+                if code == "NoSuchKey":
+                    logger.warning(f"Batch metadata not found: {batch_id}")
+                else:
+                    logger.warning(
+                        f"Batch metadata not found: {batch_id} (S3 answered {code} "
+                        f"for {metadata_key}: the object is absent, or this caller "
+                        "may not read it)"
+                    )
             return test_run
         except Exception as e:
             logger.error(f"Error retrieving batch metadata: {e}")
