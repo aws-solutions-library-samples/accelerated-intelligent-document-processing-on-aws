@@ -4112,6 +4112,7 @@ export type User = {
   createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
   eligibleTenants?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   email: Scalars['String']['output'];
+  isAnnotator?: Maybe<Scalars['Boolean']['output']>;
   persona: Scalars['String']['output'];
   scopeSource?: Maybe<Scalars['String']['output']>;
   scopeTenant?: Maybe<Scalars['String']['output']>;
@@ -5600,7 +5601,7 @@ export type ListTestSetQueuesQuery = { listTestSetQueues?: Array<{ id: string, n
 export type ListUsersQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null } | null> | null } | null };
+export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null, isAnnotator?: boolean | null } | null> | null } | null };
 
 export type LookupDocumentsByAttributeQueryVariables = Exact<{
   key: Scalars['String']['input'];
