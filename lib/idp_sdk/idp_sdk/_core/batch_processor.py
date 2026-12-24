@@ -26,8 +26,9 @@ from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 logger = logging.getLogger(__name__)
 
-#: What S3 answers a `GetObject` of a batch's metadata that is not there: NoSuchKey,
-#: or AccessDenied (403) for a caller that may read objects but not list the bucket.
+#: What S3 answers a `GetObject` of a batch's metadata or a version's manifest that
+#: is not there: NoSuchKey, or AccessDenied (403) for a caller that may read objects
+#: but not list the bucket.
 _METADATA_ABSENT_CODES = frozenset({"NoSuchKey", "AccessDenied", "403"})
 
 
@@ -1235,8 +1236,21 @@ class BatchProcessor:
         try:
             response = self.s3.get_object(Bucket=output_bucket, Key=manifest_key)
             manifest = json.loads(response["Body"].read().decode("utf-8"))
-        except self.s3.exceptions.NoSuchKey:
-            raise ValueError(f"No manifest found for version {run_id} of {document_id}")
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code")
+            if code not in _METADATA_ABSENT_CODES:
+                raise
+            # Without `s3:ListBucket` S3 answers a missing key with AccessDenied
+            # rather than NoSuchKey, so both read as "this version has no manifest".
+            detail = (
+                ""
+                if code == "NoSuchKey"
+                else f" (S3 answered {code} for {manifest_key}: the object is "
+                "absent, or this caller may not read it)"
+            )
+            raise ValueError(
+                f"No manifest found for version {run_id} of {document_id}{detail}"
+            ) from e
 
         files = manifest.get("files", [])
         os.makedirs(output_dir, exist_ok=True)
