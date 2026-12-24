@@ -291,6 +291,9 @@ def test_the_deployer_is_an_arm64_image_after_the_bootstrap(resources):
 def _statements(resources) -> list[dict[str, Any]]:
     out = []
     for policy in resources[ROLE]["Properties"]["Policies"]:
+        # The VPC grant is a policy of its own under DeployInVPC (issue 3044).
+        if isinstance(policy, dict) and "Fn::If" in policy:
+            policy = policy["Fn::If"][1]
         for statement in policy["PolicyDocument"]["Statement"]:
             if isinstance(statement, dict) and "Fn::If" in statement:
                 statement = statement["Fn::If"][1]

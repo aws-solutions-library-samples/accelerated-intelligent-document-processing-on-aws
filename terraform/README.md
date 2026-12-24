@@ -254,6 +254,17 @@ explicitly:
 - **`Ref` on composite identifiers.** See `AWSCC_REF_ATTR` below.
 - **IAM propagation.** A `time_sleep` after each role and its policies, and one after
   the bridge role before Lambda accepts it as a principal.
+- **Network interfaces at destroy.** The root module has one `time_sleep`
+  (`lambda_eni_release`, `Translator.eni_release`) that every function with a
+  `VpcConfig` depends on, and that depends on those functions' roles, their
+  managed-policy attachments and every grant allowing `ec2:DeleteNetworkInterface`.
+  Its `destroy_duration` is 25 minutes when a function is in a VPC and `0s`
+  otherwise, so a destroy keeps the roles until Lambda has released the shared
+  network interfaces, which it does with the role of the function that created
+  them. One wait rather than one per role, because a sleeping `time_sleep` holds a
+  `-parallelism` slot; none in a nested module, whose roles go before the root's
+  functions anyway. A held grant that waits for a function, a custom resource or a
+  nested stack would be a dependency cycle, and fails the translation.
 - **`cfnresponse`.** CloudFormation makes it importable for inline Python functions;
   a stand-in is packaged with each inline function that imports it.
 - **Deterministic zips.** Inline-function and bridge zips are built at translation

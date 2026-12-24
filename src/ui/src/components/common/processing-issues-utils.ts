@@ -368,6 +368,12 @@ const issueCodeMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a list field holds fewer rows than the section's OCR tables suggest, but at least half of them: a shortfall to confirm rather than a certain loss. English is the code itself; translate it as a short readable label.",
   },
+  extraction_repeated_rows_removed: {
+    id: 'documents.processingIssue.code.extractionRepeatedRowsRemoved',
+    defaultMessage: 'extraction_repeated_rows_removed',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the model's response ended by repeating the same block of rows, so the repeated rows were removed and each row is kept once. English is the code itself; translate it as a short readable label.",
+  },
   extraction_row_count_unverified: {
     id: 'documents.processingIssue.code.extractionRowCountUnverified',
     defaultMessage: 'extraction_row_count_unverified',
