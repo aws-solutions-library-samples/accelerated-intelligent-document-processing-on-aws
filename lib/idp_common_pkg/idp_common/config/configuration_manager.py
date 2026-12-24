@@ -49,6 +49,7 @@ from .constants import (
     DEFAULT_VERSION,
     PRE_HISTORY_NOTES,
 )
+from .flags import blueprint_mode_value, flag_is_true
 from .revisions import ConfigRevisionStore, RevisionNotRecordedError
 
 logger = logging.getLogger(__name__)
@@ -4143,7 +4144,7 @@ def bda_routing(
                 f"profile '{version}' for routing: {e}. Routing from the profile head."
             )
             config = manager.get_merged_configuration(version)
-    requested = bool(getattr(config, "use_aws_blueprints", False)) if config else False
+    requested = flag_is_true(blueprint_mode_value(config)) if config else False
     if not requested:
         return BdaRouting(version=version, requested=False)
     return BdaRouting(
