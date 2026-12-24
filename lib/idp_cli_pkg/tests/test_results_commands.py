@@ -207,7 +207,9 @@ class TestStatusWait:
         assert monitor.call_args.kwargs["refresh_interval"] == 13
 
     def test_wait_monitors_a_single_document_by_its_own_id(self, runner):
-        """With `--document-id` there is no search, and the document id is the identifier."""
+        """With `--document-id` there is no search, and the document is watched as a
+        document: no batch id, which the hints would name as `--batch-id <document
+        id>` (#3008)."""
         with patch("idp_cli.cli._monitor_progress", return_value=0) as monitor:
             result = runner.invoke(
                 cli,
@@ -222,7 +224,8 @@ class TestStatusWait:
             )
 
         assert result.exit_code == 0, result.output
-        assert monitor.call_args.kwargs["batch_id"] == "batch-1/invoice.pdf"
+        assert monitor.call_args.kwargs["batch_id"] is None
+        assert monitor.call_args.kwargs["document_id"] == "batch-1/invoice.pdf"
 
     def test_get_time_with_wait_shows_the_timing_statistics_and_then_monitors(
         self, runner
