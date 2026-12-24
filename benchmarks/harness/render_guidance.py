@@ -2144,11 +2144,22 @@ def render_ablation(
         cols = [m for m in ab["metrics"] if kind in metrics[m]["kinds"]]
         if not cols:
             continue
+        kind_sets = [k for k in ab["datasets"] if datasets[k]["kind"] == kind]
         wanted = ab.get("plot") or []
         wanted = [wanted] if isinstance(wanted, str) else list(wanted)
-        plot_metrics = [m for m in wanted if m in cols] or [cols[0]]
+        # A metric `plot` names is drawn wherever it was measured, even outside its
+        # kinds: list recall on invoices that are scored as fields.
+        plot_metrics = [
+            m
+            for m in wanted
+            if m in cols
+            or any(
+                isinstance(cells.get(f"{k}|{v}|{m}"), dict)
+                for k in kind_sets
+                for v in ab["values"]
+            )
+        ] or [cols[0]]
         plot_metric = plot_metrics[0]
-        kind_sets = [k for k in ab["datasets"] if datasets[k]["kind"] == kind]
         cost_col = cost_column(ab, kind, metrics)
         # The `dataset|value`s that have the cost shown.
         priced_keys = {
@@ -2638,11 +2649,14 @@ def render_grid(
             if len(ab["datasets"]) > 1:
                 short = reg["datasets"][ds_key].get("short", ds_key)
                 name = f"{short}: {lower_first(name)}"
-            out += [f"**{name}**", "", "| | " + " | ".join(cols) + " |"]
-            out.append("|---|" + "---|" * len(cols))
-            for r in rows:
+            # A row or column this dataset never ran is left out, not drawn as dashes.
+            shown_rows = [r for r in rows if any((r, c) in means for c in cols)]
+            shown_cols = [c for c in cols if any((r, c) in means for r in rows)]
+            out += [f"**{name}**", "", "| | " + " | ".join(shown_cols) + " |"]
+            out.append("|---|" + "---|" * len(shown_cols))
+            for r in shown_rows:
                 row = [r]
-                for c in cols:
+                for c in shown_cols:
                     m = means.get((r, c))
                     if m is None:
                         row.append(EMPTY)

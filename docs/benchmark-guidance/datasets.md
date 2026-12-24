@@ -69,7 +69,7 @@ describes where each dataset comes from and how its ground truth was made.
 - **About the dataset:** [RealKIE-FCC-Verified](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified)
 - **Preset:** `realkie-fcc-verified`
 - **Test Studio test set:** `realkie-fcc-verified`, 75 documents per run
-- **Used by:** [EX-01](extraction.md#agentic-or-single-pass-extraction)
+- **Used by:** [EX-01](extraction.md#agentic-or-single-pass-extraction), [EX-14](extraction.md#schema-enforcement-and-long-lists)
 
 ### RealKIE-FCC-Verified, long invoices (19 invoices, 8 to 33 pages)
 
@@ -103,7 +103,7 @@ describes where each dataset comes from and how its ground truth was made.
 - **About the dataset:** [OmniAI-OCR-Benchmark](../idp-fundamentals/benchmark-datasets.md#omniai-ocr-benchmark)
 - **Preset:** `ocr-benchmark`
 - **Test Studio test set:** `ocr-benchmark`, 293 documents per run
-- **Used by:** [TU-05](token-use.md#planned) (planned)
+- **Used by:** [EX-14](extraction.md#schema-enforcement-and-long-lists), [TU-05](token-use.md#planned) (planned)
 
 ### Fake-W2-Tax-Forms (W-2 forms, 45 fields)
 
