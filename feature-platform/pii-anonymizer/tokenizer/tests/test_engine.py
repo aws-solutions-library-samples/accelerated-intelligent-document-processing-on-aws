@@ -263,6 +263,79 @@ def test_whitespace_comprehend_includes_does_not_hide_a_cut_number(
     assert is_implausible_address(line, begin, end) is dropped
 
 
+@pytest.mark.parametrize(
+    "text, value, expected",
+    [
+        # A W-2's employee and employer names, which Comprehend reports as
+        # addresses: no digit, no street or unit word, no state, no address near.
+        (
+            "e Employee's first name\n210\nApril Hensley\n13 Statutory",
+            "April Hensley",
+            "NAME",
+        ),
+        ("c Employer's name\nRichardson-Brown PLC\n3", "Richardson-Brown PLC", "NAME"),
+        ("Seth\nBailey\n13 Statutory\nRetirement", "Bailey", "NAME"),
+        # A form label with a box number is not a street line above the name.
+        (
+            "12a See instructions for box 12\n259\nLaura Russo\n13 Statutory",
+            "Laura Russo",
+            "NAME",
+        ),
+        # A state name at the start is a first name, not a state.
+        ("e Employee\nVirginia Smith\n13 Statutory", "Virginia Smith", "NAME"),
+        # A street, a unit and a PO box keep their type.
+        ("payee\nRodriguez Row\nother", "Rodriguez Row", "ADDRESS"),
+        ("payee\nKim Road\nother", "Kim Road", "ADDRESS"),
+        ("payee\nSuite B\nother", "Suite B", "ADDRESS"),
+        ("payee\nPO Box\nother", "PO Box", "ADDRESS"),
+        ("payee\nP.O. Box\nother", "P.O. Box", "ADDRESS"),
+        # A city with its state code, or ending in a state name.
+        ("payee\nWest Erinfort WY\n45881-3334", "West Erinfort WY", "ADDRESS"),
+        ("payee\nRichmond, Virginia\nother", "Richmond, Virginia", "ADDRESS"),
+        (
+            "payee\nSalt Lake City, new york\nother",
+            "Salt Lake City, new york",
+            "ADDRESS",
+        ),
+        # A city on a line of its own, with its state or ZIP below it.
+        ("12\nRobertburgh\nMA\n63545-3314", "Robertburgh", "ADDRESS"),
+        ("5305.39\nNew Joshua\nNE\n07877-3716", "New Joshua", "ADDRESS"),
+        ("Las vegas\nNV, 89123", "Las vegas", "ADDRESS"),
+        ("City\nAustin\n78701", "Austin", "ADDRESS"),
+        # A city after its street line.
+        (
+            "706 Cook Island Apt. 840\n123417.38\nRubiotown\nother",
+            "Rubiotown",
+            "ADDRESS",
+        ),
+        # Anything with a digit is the address filter's to judge, not this one.
+        ("payee\n12 Main\nother", "12 Main", "ADDRESS"),
+    ],
+)
+def test_a_comprehend_address_that_reads_as_a_name_is_typed_name(text, value, expected):
+    detector, _ = _comprehend([(value, "ADDRESS")])
+    assert [(text[s.start : s.end], s.entity_type) for s in detector(text)] == [
+        (value, expected)
+    ]
+
+
+def test_an_address_retyped_as_a_name_stays_tokenized():
+    raw_lines = ["c Employer's name", "Richardson-Brown PLC", "3"]
+    page = make_page(raw_lines)
+    detector, _ = _comprehend([("Richardson-Brown PLC", "ADDRESS")])
+    results, vault = _run({"1": page}, [detector])
+    assert "Richardson-Brown" not in _all_text(results["1"])
+    assert [r.entity_type for r in vault.by_token.values()] == ["NAME"]
+
+
+def test_only_comprehend_addresses_are_retyped():
+    llm = lambda text: [  # noqa: E731
+        Span(text.index("April"), text.index("April") + 13, "ADDRESS", {"llm"})
+    ]
+    spans = detect_page(make_page(["x", "April Hensley", "y"])["raw_text"], [llm])
+    assert [s.entity_type for s in spans] == ["ADDRESS"]
+
+
 def test_the_address_filter_leaves_other_entity_types_alone():
     detector, _ = _comprehend([("8500", "BANK_ACCOUNT_NUMBER"), ("8500", "ADDRESS")])
     assert [s.entity_type for s in detector("Account 8500")] == ["BANK_ACCOUNT_NUMBER"]

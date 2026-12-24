@@ -302,6 +302,20 @@ instance), or a house number on a line of its own, is not tokenized when Compreh
 reports it as an address by itself; the street, city and state beside it still are.
 Add a custom pattern if your documents carry such values and they must be tokenized.
 
+**Names Comprehend reports as addresses.** On a W-2, Comprehend also reports the
+employee's and employer's names as addresses (`April Hensley`, `Mitchell`,
+`Richardson-Brown PLC`), so they were tokenized as `[PII_ADDRESS_0001]` and the
+extraction model often read the name as an address. An `ADDRESS` from Comprehend is
+typed `NAME` when it has no digit, no street type or unit word (`Road`, `Circles`,
+`Suite`, `Apt`, `PO Box`), no two-letter state code in capitals, does not end in a US
+state name, and has no address around it: no state code or ZIP on one of the three
+lines after it, and no street line (a house number, then a street type or unit word)
+on one of the three lines before it. It is still tokenized; only the token's type
+changes. A city on its own line with its state below it, or below its street, stays an
+address. On the sample W-2s in `samples/w2/` (cached Textract and Comprehend output)
+every employee name is now a `NAME` token (5 of 20 before), and one city whose state
+is more than three lines away became a `NAME` token too.
+
 **Detecting on more than one rendering of the page.** By default the detectors
 read the page's Textract lines, one line per line. That rendering breaks a table row
 apart, so a name in a table cell can end up split over lines with other cells
