@@ -1002,17 +1002,25 @@ edges:
     contract:
       - kind: shared-record
         detail: the reporting tables' names and their profile and document-key columns
+      - kind: shared-rule
+        detail: >-
+          how a class's section table is named, including the suffixed name a class
+          gets when another class holds its default one (object_names
+          resolve_section_table_name, used by the writer and the schema prompt)
     sides:
       agent-analysis:
         - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/analytics/schema_provider.py
       reporting:
         - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+        - lib/idp_common_pkg/idp_common/reporting/object_names.py
         - src/lambda/data_mart_rollup/index.py
     docs:
       - docs/rbac.md#analytics-queries-return-only-the-callers-rows
       - docs/reporting-sql-layer.md#consumer-contract
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_table_names.py
 
   analytics-queries-hide-test-studio-runs:
     between: [agent-analysis, test-studio]

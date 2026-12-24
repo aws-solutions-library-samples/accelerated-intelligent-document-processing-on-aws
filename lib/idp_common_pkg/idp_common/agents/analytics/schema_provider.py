@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 # other, and a class's table appears only when its first section is reported.
 SECTION_TABLE_LISTING_TTL_SECONDS = 60.0
 
-_section_table_cache: Dict[str, Tuple[float, Dict[str, str]]] = {}
+# A failed listing is cached too, so one agent turn pays its timeout once.
+_section_table_cache: Dict[str, Tuple[float, Optional[Dict[str, str]]]] = {}
 _section_table_cache_lock = threading.Lock()
 
 # The listing is a convenience: a catalog that cannot be reached (a private
@@ -83,6 +84,8 @@ def _list_section_tables() -> Optional[Dict[str, str]]:
             f"Could not list the section tables of {database}; describing each "
             f"class under its default table name: {e}"
         )
+        with _section_table_cache_lock:
+            _section_table_cache[database] = (now, None)
         return None
     with _section_table_cache_lock:
         _section_table_cache[database] = (now, locations)

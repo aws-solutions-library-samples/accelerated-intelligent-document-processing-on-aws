@@ -154,6 +154,17 @@ def test_an_unreachable_catalog_falls_back_to_the_default_names():
     assert "`document_sections_w2` -" in overview
 
 
+def test_a_failed_listing_is_attempted_once_per_cache_period():
+    with (
+        patch.dict(os.environ, {"ATHENA_DATABASE": DATABASE}),
+        patch("boto3.client", side_effect=RuntimeError("no route")) as client,
+    ):
+        get_database_overview(_config(["W2"]))
+        get_table_info(["document_sections_w2"], _config(["W2"]))
+        get_dynamic_document_sections_description(_config(["W2"]))
+    assert client.call_count == 1
+
+
 def test_the_resolver_agrees_with_the_writer_for_every_write_order(glue):
     # Every order of a set of colliding classes: the resolver applied to the
     # resulting catalog names, for each class, the table holding its data.
