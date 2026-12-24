@@ -559,7 +559,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // Replace the first page and keep the later pages, and their token, as shown.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
-          // there, or if it now sorts at or after the last item of a full first page: an item
+          // there, or if it now sorts at or after the last item of the first page read: an item
           // that sorts earlier (a moved or released item keeps its enqueue time) can push
           // it onto page 2, which the poll does not read. An old first-page item that
           // would still sort within the first page and is missing from it has left the
