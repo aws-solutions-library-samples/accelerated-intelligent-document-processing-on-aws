@@ -499,3 +499,48 @@ def test_a_resumed_invocation_no_longer_reads_as_time_limited():
     assert response["metering"]["m"] == {"outputTokens": 3}
     # The persisted record itself is not changed.
     assert record["metering"]["_time_limit_reached"] is True
+
+
+def test_a_resumed_assessment_only_run_is_not_time_limited():
+    """The invocation died between the extraction checkpoint and the final save,
+    so the retry re-runs only the in-shard assessment. It has a fresh budget: the
+    assessment runs, and the marker becomes the 'earlier' one."""
+    from idp_common.config.models import IDPConfig
+    from idp_common.extraction.runtime import extract_one_shard
+
+    record = {
+        "extracted_fields": {"invoice_number": "J-9"},
+        "metering": {"_time_limit_reached": True},
+        "assessment_pending": True,
+    }
+    saved: list[dict] = []
+
+    class _Store:
+        def load(self, *_args):
+            return record
+
+        def save(self, *args):
+            saved.append(args[-1])
+
+    assessed: list[int] = []
+
+    async def _assess(**_kwargs):
+        assessed.append(1)
+        return {"assessment": {"invoice_number": {"confidence": 0.9}}}
+
+    _fields, response = asyncio.run(
+        extract_one_shard(
+            shard_index=0,
+            total_shards=2,
+            payload={"page_start": 0, "page_end": 2},  # pyright: ignore[reportArgumentType]
+            model_id="us.anthropic.claude-sonnet-4-6",
+            data_format=_Invoice,
+            config=IDPConfig(),
+            section_id="1",
+            persistence=_Store(),  # pyright: ignore[reportArgumentType]
+            assess_runner=_assess,
+        )
+    )
+    assert assessed == [1]
+    assert "_time_limit_reached" not in response["metering"]
+    assert response["metering"]["_time_limit_reached_earlier"] is True

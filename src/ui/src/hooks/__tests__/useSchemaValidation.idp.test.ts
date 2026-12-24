@@ -327,3 +327,24 @@ describe('row key on a multi-instance wrapper (#2857)', () => {
     expect(result.current.validateSchema(wrapper, []).valid).toBe(true);
   });
 });
+
+describe('row key in $defs (#2857)', () => {
+  const rowDef = { type: 'object', properties: { award_number: {} } };
+  const exported = (defs: Record<string, unknown>, history: Record<string, unknown>) => ({
+    ...cls({}, { history }),
+    attributes: { properties: { history }, required: [], $defs: defs },
+  });
+  it('blocks a key on a definition no top-level property references directly', () => {
+    const { result } = renderHook(() => useSchemaValidation());
+    const c = exported(
+      { Notice: { ...rowDef, 'x-aws-idp-row-key': 'award_number' } },
+      { type: 'array', items: { $ref: '#/$defs/Notice' } },
+    );
+    expect(result.current.validateSchema(c, []).valid).toBe(false);
+  });
+  it('accepts a key on a list definition a top-level property references', () => {
+    const { result } = renderHook(() => useSchemaValidation());
+    const c = exported({ History: { type: 'array', items: rowDef, 'x-aws-idp-row-key': 'award_number' } }, { $ref: '#/$defs/History' });
+    expect(result.current.validateSchema(c, []).valid).toBe(true);
+  });
+});

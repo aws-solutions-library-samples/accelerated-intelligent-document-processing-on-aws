@@ -1349,7 +1349,11 @@ async def extract_one_shard(
     if cached_extraction is not None:
         # B5 resume: reuse the persisted extraction; do NOT re-run the agent.
         extracted_fields = cached_extraction["extracted_fields"]
-        response = {"metering": cached_extraction.get("metering", {})}
+        # A later invocation reusing the persisted extraction: not nearly spent
+        # itself (#2875), so the in-shard assessment and escalation run.
+        response = {
+            "metering": _resumed_metering(cached_extraction.get("metering", {}))
+        }
     else:
         if shard_runner is None:
             raise ValueError(
