@@ -2081,11 +2081,12 @@ class ConfigurationManager:
     ) -> "ProfileWriteCheck":
         """Whether a caller who is not an Admin may write this profile.
 
-        Three profiles are written by Admins only, whichever operation writes them:
+        Two kinds of profile are written by Admins only, whichever operation
+        writes them, and a third depends on the caller's scope:
 
         - ``default``, which an Admin changes with Save as Default;
         - a stack-managed profile, which a stack update revises;
-        - a profile that does not exist yet, unless the caller's configuration
+        - a profile that does not exist yet, Admin-only unless the caller's configuration
           scope, ``creator_scope``, lets them create it (an unscoped Author may
           create any new name, a scoped Author a name one of their pattern entries
           matches; see :func:`profile_create_refusal`). Without a scope only an
