@@ -27,7 +27,7 @@ import type { SideNavigationProps } from '@cloudscape-design/components';
 import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { FEATURES_PATH_PREFIX, featureDetailHref } from '../../routes/constants';
-import { entitlementKnownFromCatalog, pageOffersInstall } from '../feature-page/install-offer';
+import { entitlementKnownFromCatalog, installedHasUpdate, pageOffersInstall, pageOffersUpdate } from '../feature-page/install-offer';
 
 export const FEATURES_SECTION_ID = 'idp-feature-platform';
 
@@ -78,7 +78,7 @@ const messages = defineMessages<{
     id: 'navigation.extensions.update',
     defaultMessage: 'Update',
     description:
-      'Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version.',
+      'Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version and whose page offers an update button.',
   },
   notInstalled: {
     id: 'navigation.extensions.notInstalled',
@@ -90,7 +90,7 @@ const messages = defineMessages<{
     id: 'navigation.extensions.updateAvailable',
     defaultMessage: 'Update available',
     description:
-      'Badge, for a user who cannot install, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version.',
+      'Badge next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version, shown in place of Update when the user cannot update it from its page: they are not an Admin, the subscription is not known to be active, or the host cannot install the newer release.',
   },
   marketplaceSubscriptionNote: {
     id: 'navigation.extensions.marketplaceSubscriptionNote',
@@ -117,7 +117,9 @@ const COMING_SOON_EXTENSIONS: { displayName: string; description: string }[] = [
  *                   (see `statusOf`); `buildStatusInfo` shows Install only where
  *                   the extension's page offers an install button, and Not
  *                   installed everywhere else.
- *   - 'update'    — installed at an older version than the catalog latest
+ *   - 'update'    — installed at an older version than the catalog latest.
+ *                   `buildStatusInfo` shows Update only where the page offers
+ *                   an update button, and Update available everywhere else.
  *   - 'ready'     — installed and up to date
  */
 type FeatureStatus = 'unavailable' | 'install' | 'update' | 'ready';
@@ -133,7 +135,7 @@ interface NavEntry {
   source: 'oss' | 'marketplace';
   /** `null` when the feature is catalog-only (not installed). */
   installed: InstalledFeature | null;
-  /** True when installed at an older version than the published latest. */
+  /** True when installed at an older version than the published latest (the page's own test). */
   updateAvailable: boolean;
   /** False only when the catalog says this extension isn't published here. */
   availableInRegion: boolean;
@@ -184,7 +186,7 @@ function mergeEntries(installed: InstalledFeature[], catalog: CatalogFeature[]):
       description: c?.description ?? null,
       source: c?.source === 'marketplace' ? 'marketplace' : 'oss',
       installed: f,
-      updateAvailable: f.updateAvailable,
+      updateAvailable: installedHasUpdate(f),
       // An installed feature demonstrably works here, whatever the catalog now
       // says about this Region.
       availableInRegion: true,
@@ -269,7 +271,19 @@ function buildStatusInfo(entry: NavEntry, canInstall: boolean, intl?: NavIntl): 
       entitlementState: entitlementKnownFromCatalog(entry.catalogEntry),
       isAdmin: canInstall,
     });
-  const statesOnly = status === 'install' ? !offersInstall : status === 'update' && !canInstall;
+  // "Update" likewise needs the page's update button, which it shows only with an
+  // active subscription and on a host that can install the newer release. Without
+  // an entitlement verdict (a Marketplace extension) the function reads the state as
+  // not entitled, as for Install, so the badge says "Update available".
+  const offersUpdate =
+    status === 'update' &&
+    pageOffersUpdate({
+      installed: entry.installed,
+      entitlementState: entitlementKnownFromCatalog(entry.catalogEntry),
+      isAdmin: canInstall,
+      terraformUnavailable: entry.catalogEntry?.terraformUnavailable,
+    });
+  const statesOnly = status === 'install' ? !offersInstall : status === 'update' && !offersUpdate;
   const badgeMessage = statesOnly ? NON_ADMIN_BADGE_MESSAGE[status] : badgeSpec?.message;
   const badge = badgeSpec && badgeMessage ? React.createElement(Badge, { color: badgeSpec.color }, labelOf(badgeMessage, intl)) : null;
 
