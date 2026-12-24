@@ -201,3 +201,31 @@ def pattern_refusals(config: Any, already_stored: Sequence[Any] = ()) -> List[st
         if problem and entry not in already_stored:
             refusals.append(f"{where} {problem}")
     return refusals
+
+
+def drop_invalid_patterns(node: Any, path: str = "") -> List[str]:
+    """Remove, in place, every pattern in ``node`` a save would refuse.
+
+    For a writer whose content a model produced (classes discovery), where
+    losing one setting is better than losing the whole write. Returns one
+    message per pattern removed, naming where it was and why.
+    """
+    dropped: List[str] = []
+    if isinstance(node, dict):
+        for key in list(node):
+            value = node[key]
+            child = f"{path}.{key}" if path else str(key)
+            is_schema_key = key in SCHEMA_PATTERN_KEYS
+            if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
+                if value is None or value == "":
+                    continue
+                problem = pattern_problem(value)
+                if problem:
+                    del node[key]
+                    dropped.append(f"{child}: the pattern {problem}")
+                continue
+            dropped.extend(drop_invalid_patterns(value, child))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            dropped.extend(drop_invalid_patterns(value, f"{path}[{index}]"))
+    return dropped

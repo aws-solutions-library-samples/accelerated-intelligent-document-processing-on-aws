@@ -48,6 +48,7 @@ from idp_common.config.schema_constants import (
 from idp_common.config.stored_patterns import (
     MAX_PATTERN_LENGTH,
     compile_stored_pattern,
+    drop_invalid_patterns,
     pattern_problem,
     pattern_refusals,
     stored_pattern_values,
@@ -302,6 +303,34 @@ def test_an_entry_is_named_by_its_whole_scope(stored, written):
     already = stored_pattern_values(with_bad(stored))
     assert len(pattern_refusals(with_bad(written), already)) == 1
     assert pattern_refusals(with_bad(stored), already) == []
+
+
+def test_drop_invalid_patterns_removes_only_what_a_save_would_refuse():
+    config = {
+        "classes": [
+            {
+                X_AWS_IDP_DOCUMENT_TYPE: "C",
+                X_AWS_IDP_DOCUMENT_NAME_REGEX: BAD["OverflowError"],
+                X_AWS_IDP_PAGE_CONTENT_REGEX: "",
+                "document_name_regex": "(unclosed",
+                "properties": {"document_page_content_regex": {"type": "string"}},
+                X_AWS_IDP_PAGE_TYPES: [
+                    {"name": "S", X_AWS_IDP_PAGE_CONTENT_REGEX: "ok"},
+                    {"name": "T", X_AWS_IDP_PAGE_CONTENT_REGEX: None},
+                ],
+            }
+        ]
+    }
+    dropped = drop_invalid_patterns(config)
+    assert len(dropped) == 2
+    assert dropped[0].startswith("classes[0].x-aws-idp-document-name-regex: ")
+    cls = config["classes"][0]
+    assert X_AWS_IDP_DOCUMENT_NAME_REGEX not in cls
+    assert "document_name_regex" not in cls
+    assert cls[X_AWS_IDP_PAGE_CONTENT_REGEX] == ""
+    assert cls["properties"] == {"document_page_content_regex": {"type": "string"}}
+    assert cls[X_AWS_IDP_PAGE_TYPES][0][X_AWS_IDP_PAGE_CONTENT_REGEX] == "ok"
+    assert pattern_refusals(config) == []
 
 
 def test_a_legacy_key_name_holding_a_schema_is_not_read_as_a_pattern():

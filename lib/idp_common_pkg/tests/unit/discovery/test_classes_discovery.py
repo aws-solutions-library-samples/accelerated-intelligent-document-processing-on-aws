@@ -1382,6 +1382,44 @@ class TestRediscoveryPreservesAuthoredSettings:
 
         IDPConfig(**{"classes": [saved]})  # the save path does this; must not raise
 
+    def test_a_discovered_pattern_that_cannot_compile_is_dropped(self, service):
+        """The save refuses a new pattern that does not compile, so one the model
+        wrote is dropped from the class rather than losing the class; a pattern a
+        person already stored on the class is carried across as it was."""
+        stored_bad = "a{99999999999}"
+        service.config_manager.get_raw_configuration.return_value = {
+            "classes": [
+                {
+                    "$id": "Invoice",
+                    "x-aws-idp-document-type": "Invoice",
+                    "type": "object",
+                    "properties": {},
+                    "x-aws-idp-document-page-content-regex": stored_bad,
+                }
+            ]
+        }
+
+        service._merge_and_save_class(
+            {
+                "$id": "Invoice",
+                "x-aws-idp-document-type": "Invoice",
+                "type": "object",
+                "properties": {"Total": {"type": "string"}},
+                "x-aws-idp-document-name-regex": "(unclosed",
+                "x-aws-idp-page-types": [
+                    {
+                        "name": "Summary",
+                        "x-aws-idp-document-page-content-regex": "b{99999999999}",
+                    }
+                ],
+            }
+        )
+
+        saved = self._saved_class(service, "Invoice")
+        assert "x-aws-idp-document-name-regex" not in saved
+        assert saved["x-aws-idp-page-types"] == [{"name": "Summary"}]
+        assert saved["x-aws-idp-document-page-content-regex"] == stored_bad
+
     def test_two_stale_spellings_pick_a_deterministic_settings_source(self, service):
         """Both normalize to the same id, so both are removed (pre-existing), but
         only one can supply the settings. Sorted, so the choice does not depend on

@@ -3140,6 +3140,11 @@ class ConfigurationManager:
         stored profiles are read only when the write carries a pattern that
         would be refused.
 
+        Classes discovery, whose classes a model writes, drops such a
+        pattern from the class before it saves
+        (``stored_patterns.drop_invalid_patterns``), so a discovery run is
+        not failed by it.
+
         This is the WRITE boundary only, not an ``IDPConfig`` validator. A
         stored pattern that does not compile is ignored, and logged as an
         error, where it is compiled (``stored_patterns.compile_stored_pattern``),

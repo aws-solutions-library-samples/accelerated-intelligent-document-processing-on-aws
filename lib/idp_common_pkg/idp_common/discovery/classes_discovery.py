@@ -30,6 +30,7 @@ from idp_common.config.configuration_manager import (
 from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
+from idp_common.config.stored_patterns import drop_invalid_patterns
 from idp_common.discovery.discovered_text import clean_schema_text
 from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.save_lease import discovery_save_lease
@@ -782,6 +783,13 @@ class ClassesDiscovery:
         token: Any,
     ) -> None:
         """One attempt of ``_merge_and_save_class``, saved conditionally on ``token``."""
+        # A document name or page-content pattern the model wrote that the save
+        # would refuse is dropped from the discovered class, so the run keeps
+        # its class rather than failing over one setting. Done before the
+        # existing class's authored settings are carried across, so a pattern a
+        # person stored is left alone.
+        for dropped in drop_invalid_patterns(new_class):
+            logger.warning("Discovered class: dropped %s", dropped)
         # Read existing config for the target version (raw, no Pydantic defaults)
         existing_custom = (
             self.config_manager.get_raw_configuration("Config", version=self.version)
