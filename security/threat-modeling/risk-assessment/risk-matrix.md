@@ -376,9 +376,8 @@ effort-to-value:
 4. **SDK Credential Management (SDK.T01, SDK.T02)**: Implement credential helper integration; provide secure automation pipeline templates
 5. **Hook IAM Scoping (HOOK.T05, MCP.T04)**: Publish IAM role templates for hook Lambdas with least-privilege configurations
 6. **XSS defense-in-depth (UI.T01)**: `script-src` carries no scheme source,
-   `'unsafe-inline'` or `'unsafe-eval'`; self-host Monaco out of the Web UI bucket
-   to drop the remaining `cdn.jsdelivr.net` source (and the same source in
-   `style-src`) as well
+   `'unsafe-inline'` or `'unsafe-eval'`, and Monaco is served from the web UI's own
+   origin, so neither `script-src` nor `style-src` names a third-party host
 7. **Ground-truth change visibility (RPT.T07)**: surface/alert on baseline
    `_editHistory` mutations for high-value test sets
 8. **Log redaction (AUTH.T15)**: every resolver now applies the one canonical

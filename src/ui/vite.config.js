@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 import svgr from 'vite-plugin-svgr';
 import { resolve } from 'path';
 import i18nCatalogs from './scripts/i18n/vite-plugin-catalogs.mjs';
+import monacoAssets from './scripts/vite-plugin-monaco-assets.mjs';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -28,6 +29,9 @@ export default defineConfig(({ mode }) => ({
     // the `virtual:i18n-catalogs` module (see the plugin header). Vitest reads this
     // config too, so tests see the same virtual modules as the build.
     i18nCatalogs({ catalogDir: resolve(__dirname, 'src/i18n') }),
+    // Copy the installed Monaco editor to monaco/vs/ in the build and serve it there
+    // in development, so the editor loads from this origin (src/monaco-loader-config.ts).
+    monacoAssets(),
   ],
 
   // Ensure all .js and .jsx files are treated as JSX
