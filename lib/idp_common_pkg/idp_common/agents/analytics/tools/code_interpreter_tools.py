@@ -16,6 +16,7 @@ from strands import tool
 
 from ..analytics_logger import analytics_logger
 from ..sandbox_code_checks import SandboxCodeNotAllowedError, check_sandbox_code
+from ..sandbox_runtime_guard import guarded_code
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,8 @@ class CodeInterpreterTools:
 
         The code may read only "query_results.csv" and import only data, charting
         and standard-library computation modules; code that does otherwise is
-        returned with an error instead of being run.
+        returned with an error instead of being run. Processes, network access and
+        files outside the working directory are not available while it runs.
 
         Args:
             code: Python code to execute
@@ -180,7 +182,7 @@ class CodeInterpreterTools:
                 code = f"# {description}\n{code}"
 
             # Checked after the description is prepended, so the text checked is
-            # exactly the text that runs.
+            # exactly the text that runs after the run-time guard.
             try:
                 check_sandbox_code(code)
             except SandboxCodeNotAllowedError as e:
@@ -190,10 +192,16 @@ class CodeInterpreterTools:
             logger.debug(f"Executing Python code: {description}")
             logger.debug(f"Code:\n{code}")
 
-            # Execute code using the invoke_code_interpreter_tool helper
+            # The run-time guard runs first in every call, so it is in place in the
+            # session's Python process before any of the checked code runs, also
+            # after that process has been restarted.
             result = self._invoke_code_interpreter_tool(
                 "executeCode",
-                {"code": code, "language": "python", "clearContext": False},
+                {
+                    "code": guarded_code(code),
+                    "language": "python",
+                    "clearContext": False,
+                },
             )
 
             result_json = json.dumps(result, indent=2)

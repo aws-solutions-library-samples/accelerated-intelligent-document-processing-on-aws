@@ -58,6 +58,10 @@ known at run time:
 - a string literal holding ``://``, a double-underscore name or a format field
   reaching a refused attribute; ``**`` keyword unpacking in any call; ``allow_pickle``
   other than ``False``, and the keywords in :data:`REFUSED_KEYWORDS`;
+- an annotation other than a type written as names, attribute chains, subscripts
+  of those, ``X | Y``, ``None`` or ``...`` (a string or a computed value is
+  refused), and the functions that evaluate annotations (``singledispatch``,
+  ``get_type_hints``);
 - ``DataFrame.query`` other than with a plain literal expression, a matplotlib
   setting key that is computed or in :data:`REFUSED_SETTINGS`, a pandas option other
   than a full ``display.``, ``mode.`` or ``future.`` key, and a backend or style
@@ -67,7 +71,9 @@ known at run time:
 cannot see what a value will be at run time, so it refuses the forms above rather
 than proving the code cannot reach anything: a construction it does not recognise
 would still run. What the sandbox itself can reach is set by the Code Interpreter,
-not by this module. The navigation lists are checked by
+not by this module, and narrowed inside the session by the run-time guard in
+:mod:`~idp_common.agents.analytics.sandbox_runtime_guard`, which refuses processes,
+sockets and native code whatever the code's text says. The navigation lists are checked by
 ``test_no_route_from_an_importable_module_is_accepted``, which walks the module
 attributes and submodules reachable from each importable module in the libraries
 the tests have installed, and fails on any module the check accepts as a value and
@@ -518,6 +524,15 @@ REFUSED_NAMES = frozenset(
         "lookfor",
         "get_type_hints",
         "ForwardRef",
+        # Functions that evaluate annotations, which may hold text built at run time:
+        # functools.singledispatch's register() reads the annotation of the function
+        # it is given through get_type_hints.
+        "singledispatch",
+        "singledispatchmethod",
+        "evaluate_forward_ref",
+        "get_annotations",
+        "call_annotate_function",
+        "call_evaluate_function",
         "CodeType",
         "FunctionType",
         "LambdaType",
@@ -1278,10 +1293,49 @@ def _call_refusals(node: ast.Call, ctx: _Context) -> list[str]:
     return found
 
 
+def _annotation_ok(node: ast.AST | None, depth: int = 0) -> bool:
+    """An annotation written as a type: names, attribute chains, subscripts of those,
+    ``X | Y``, ``None`` and ``...``. A string, a call or any other value is refused,
+    because a function that evaluates annotations would evaluate it."""
+    if node is None:
+        return True
+    if depth > 20:
+        return False
+    if isinstance(node, ast.Name):
+        return True
+    if isinstance(node, ast.Attribute):
+        return _annotation_ok(node.value, depth + 1)
+    if isinstance(node, ast.Constant):
+        return node.value is None or node.value is Ellipsis
+    if isinstance(node, ast.Subscript):
+        return _annotation_ok(node.value, depth + 1) and _annotation_ok(
+            node.slice, depth + 1
+        )
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_annotation_ok(e, depth + 1) for e in node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _annotation_ok(node.left, depth + 1) and _annotation_ok(
+            node.right, depth + 1
+        )
+    return False
+
+
+def _annotations(node: ast.AST) -> list[ast.AST]:
+    if isinstance(node, ast.arg):
+        return [node.annotation] if node.annotation is not None else []
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return [node.returns] if node.returns is not None else []
+    if isinstance(node, ast.AnnAssign):
+        return [node.annotation]
+    return []
+
+
 def _refusals(tree: ast.AST) -> list[str]:
     ctx = _Context(tree)
     found: list[str] = []
     for node in ast.walk(tree):
+        if any(not _annotation_ok(a) for a in _annotations(node)):
+            found.append("an annotation that is not a type name")
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             found += _import_refusals(node)
         elif isinstance(node, ast.Name):
