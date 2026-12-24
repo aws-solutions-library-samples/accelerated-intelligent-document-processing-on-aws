@@ -547,6 +547,29 @@ edges:
       - lib/idp_common_pkg/tests/unit/lambdas/test_pipeline_hooks_dispatcher.py
       - patterns/unified/tests/test_hook_point_reachability.py
 
+  ocr-page-artifacts-pii-anonymizer:
+    between: [processing-pipeline, pii-anonymizer]
+    summary: >-
+      The OCR step writes each page's artifacts to the Output bucket under the
+      document's input key, and the PII tokenizer rewrites them there and, when it
+      fails, deletes every version under that path, so it must know where they are.
+    contract:
+      - kind: shared-record
+        detail: >-
+          the <input key>/pages/<page id>/ Output-bucket key layout of rawText.json,
+          textConfidence.json, pageData.json, result.json and the page image, and
+          the page fields that name them (raw_text_uri, text_confidence_uri,
+          ocr_page_data_uri, parsed_text_uri, image_uri)
+    sides:
+      processing-pipeline:
+        - lib/idp_common_pkg/idp_common/ocr/service.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+    docs:
+      - docs/extensions/pii-anonymizer.md#what-runs-where
+    tests:
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_service.py
+
   decider-invoked-by-name:
     between: [processing-pipeline, decision-model-decider]
     summary: >-
