@@ -466,3 +466,42 @@ def test_the_step_functions_merge_runs_it_only_when_enabled(enabled):
         )
     assert call.called is enabled
     assert captured["fields"]["total"] == (30.0 if enabled else None)
+
+
+class TestEarlierDeadline:
+    """``lambda_deadline.earlier_deadline``, which bounds the pass's agent."""
+
+    def test_an_earlier_deadline_holds_in_the_block_and_in_a_thread(self):
+        import threading
+
+        lambda_deadline.set_lambda_deadline_epoch(1000.0)
+        try:
+            seen = {}
+            with lambda_deadline.earlier_deadline(900.0):
+                seen["here"] = lambda_deadline.get_lambda_deadline_epoch()
+                worker = threading.Thread(
+                    target=lambda: seen.update(
+                        thread=lambda_deadline.get_lambda_deadline_epoch()
+                    )
+                )
+                worker.start()
+                worker.join()
+            assert seen == {"here": 900.0, "thread": 900.0}
+            assert lambda_deadline.get_lambda_deadline_epoch() == 1000.0
+        finally:
+            lambda_deadline.set_lambda_deadline_epoch(None)
+
+    def test_a_later_or_missing_deadline_changes_nothing(self):
+        lambda_deadline.set_lambda_deadline_epoch(1000.0)
+        try:
+            for later in (1100.0, None):
+                with lambda_deadline.earlier_deadline(later):
+                    assert lambda_deadline.get_lambda_deadline_epoch() == 1000.0
+        finally:
+            lambda_deadline.set_lambda_deadline_epoch(None)
+
+    def test_the_deadline_is_restored_when_the_block_raises(self):
+        with pytest.raises(RuntimeError):
+            with lambda_deadline.earlier_deadline(500.0):
+                raise RuntimeError("boom")
+        assert lambda_deadline.get_lambda_deadline_epoch() is None

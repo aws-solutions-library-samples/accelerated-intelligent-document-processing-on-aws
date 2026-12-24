@@ -143,6 +143,34 @@ def lambda_deadline_scope() -> Iterator[None]:
         _FALLBACK_DEADLINE_EPOCH = previous_fallback
 
 
+@contextmanager
+def earlier_deadline(deadline_epoch: float | None) -> Iterator[None]:
+    """Make ``deadline_epoch`` the deadline for the block only, when it is earlier.
+
+    For a step that must stop sooner than the invocation, leaving time for what
+    follows it: every guard and ladder that reads the deadline inside the block
+    reads this one (the Advanced-extraction correction pass uses it, #2876). On
+    exit, by return or by raise, both stores hold what they held on entry, as with
+    :func:`lambda_deadline_scope`. A ``deadline_epoch`` of None, or one no earlier
+    than the deadline in force, changes nothing. It does not publish an
+    invocation's deadline, so it is not a substitute for
+    :func:`set_lambda_deadline_epoch` in a handler.
+    """
+    global _FALLBACK_DEADLINE_EPOCH
+    current = get_lambda_deadline_epoch()
+    if deadline_epoch is None or (current is not None and deadline_epoch >= current):
+        yield
+    else:
+        previous_fallback = _FALLBACK_DEADLINE_EPOCH
+        token = _LAMBDA_DEADLINE_EPOCH.set(deadline_epoch)
+        _FALLBACK_DEADLINE_EPOCH = deadline_epoch
+        try:
+            yield
+        finally:
+            _LAMBDA_DEADLINE_EPOCH.reset(token)
+            _FALLBACK_DEADLINE_EPOCH = previous_fallback
+
+
 def get_lambda_deadline_epoch() -> float | None:
     """The current invocation's deadline, or None when unknown.
 

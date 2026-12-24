@@ -10046,7 +10046,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         Bounded by the invocation's deadline twice: it does not start with less
         than ``MIN_SECONDS + RESERVE_SECONDS`` left, and while it runs the
-        published deadline is moved ``RESERVE_SECONDS`` earlier, so the agent's
+        deadline is moved ``RESERVE_SECONDS`` earlier
+        (``lambda_deadline.earlier_deadline``), so the agent's
         deadline guard stops it with that time still left for the rest of the
         section.
         """
@@ -10104,7 +10105,6 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         agent_config = self.config.model_copy(deep=True)
         agent_config.extraction.agentic.max_images_per_agent = cp.MAX_PAGE_IMAGES
         agent_config.extraction.agentic.table_parsing.enabled = False
-        published = lambda_deadline.get_lambda_deadline_epoch()
         logger.info(
             "Correction pass: %s over the merged result (~%d prompt tokens, %d "
             "conflict(s))",
@@ -10118,19 +10118,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         )
 
         try:
-            if deadline is not None:
-                lambda_deadline.set_lambda_deadline_epoch(deadline - cp.RESERVE_SECONDS)
-            result, response = structured_output(
-                model_id=model,
-                data_format=cp.CorrectionPassResult,
-                prompt=prompt,  # pyright: ignore[reportArgumentType]
-                system_prompt=cp.SYSTEM_PROMPT,
-                page_images=self._page_images or None,
-                attach_page_images=False,
-                config=agent_config,
-                context="ExtractionCorrection",
-                strands_throttle_retries=False,
-            )
+            with lambda_deadline.earlier_deadline(
+                None if deadline is None else deadline - cp.RESERVE_SECONDS
+            ):
+                result, response = structured_output(
+                    model_id=model,
+                    data_format=cp.CorrectionPassResult,
+                    prompt=prompt,  # pyright: ignore[reportArgumentType]
+                    system_prompt=cp.SYSTEM_PROMPT,
+                    page_images=self._page_images or None,
+                    attach_page_images=False,
+                    config=agent_config,
+                    context="ExtractionCorrection",
+                    strands_throttle_retries=False,
+                )
             pass_metering = dict((response or {}).get("metering") or {})
             time_limited = bool(pass_metering.pop("_time_limit_reached", False))
             # Only token counters reach the section's metering: a marker of the
@@ -10156,7 +10157,6 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             logger.warning("Correction pass failed (keeping the merge): %s", e)
             return extracted_fields, None
         finally:
-            lambda_deadline.set_lambda_deadline_epoch(published)
             outcome.seconds = time.time() - started
 
         try:
