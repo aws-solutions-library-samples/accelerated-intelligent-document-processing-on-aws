@@ -278,6 +278,7 @@
         "idp_common/extraction/topk_resolver.py": 92.37,
         "idp_common/extraction/validation.py": 96.09,
         "idp_common/failed_attempt.py": 100.0,
+        "idp_common/field_diff.py": 98.77,
         "idp_common/field_paths.py": 98.92,
         "idp_common/field_values.py": 95.76,
         "idp_common/forced_sections.py": 95.88,

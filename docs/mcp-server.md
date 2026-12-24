@@ -268,7 +268,8 @@ CLI do, so it offers the same steps and refuses the same requests (see
 ```json
 {
   "success": "boolean",
-  "batch_id": "string",
+  "batch_id": "string (the batch the request named; null for document_ids)",
+  "document_ids": ["string"],
   "documents_queued": "integer",
   "documents_failed": "integer",
   "step": "string",
@@ -290,6 +291,13 @@ A document the server refuses (it is being processed, it lacks the output of the
 earlier steps, the step does not exist in its processing mode) is reported in
 `results` with its reason; it does not fail the call or stop the other documents.
 
+A reprocess creates no batch. `document_ids` lists the documents it queued, and
+those are the ones to follow: pass them to [`status`](#status) as its
+`document_ids`. That holds for a reprocess by `batch_id` too, because a document the
+server refused keeps the status of its previous run, which is not this reprocess's
+outcome. `batch_id` in the answer is the batch the request named, and `null` for a
+request by `document_ids`.
+
 **Example Request:**
 ```json
 {
@@ -310,6 +318,7 @@ earlier steps, the step does not exist in its processing mode) is reported in
 {
   "success": true,
   "batch_id": "mcp-batch-20250124-143000-5c1d9e2a",
+  "document_ids": ["mcp-batch-20250124-143000-5c1d9e2a/invoice-1.pdf", "..."],
   "documents_queued": 5,
   "documents_failed": 0,
   "step": "extraction",
@@ -317,7 +326,7 @@ earlier steps, the step does not exist in its processing mode) is reported in
   "results": [
     { "document_id": "mcp-batch-20250124-143000-5c1d9e2a/invoice-1.pdf", "status": "QUEUED", "start_step": "extraction" }
   ],
-  "message": "Queued 5 of 5 documents for reprocessing from extraction"
+  "message": "Queued 5 of 5 documents for reprocessing from extraction; check their progress with the status tool, passing document_ids (comma-separated)"
 }
 ```
 
@@ -531,19 +540,31 @@ the reviewer's email address in `submitted_by.user`, as it does on the REST API.
 
 ### status
 
-Query batch and document processing status.
+Query the processing status of a batch, or of documents named by id.
 
-The counts and the document list cover only the documents the caller may read:
-those in the caller's configuration scope, less, for a Viewer or Reviewer, the
-documents a Test Studio run submitted. A batch holding none of them is reported
+Pass exactly one of `batch_id` or `document_ids`; passing neither, or both, returns a
+`missing_identifier` error. Use `document_ids` for documents that belong to no batch,
+such as the ones a [`reprocess`](#reprocess) returned in its `document_ids`. A
+document id is read as a document and never as a batch id, which would be reported
 as not found.
+
+For a batch, the counts and the document list cover only the documents the caller
+may read: those in the caller's configuration scope, less, for a Viewer or Reviewer,
+the documents a Test Studio run submitted. A batch holding none of them is reported
+as not found. For `document_ids`, one named document the caller may not read
+refuses the whole request, as `get_results` and `reprocess` refuse one, with the
+message a document that does not exist gets.
 
 **Input Schema:**
 ```json
 {
   "batch_id": {
     "type": "string",
-    "description": "Batch identifier (e.g., 'mcp-batch-20250124-143000')"
+    "description": "Batch identifier (e.g., 'mcp-batch-20250124-143000'), as process returned it. Provide either batch_id or document_ids."
+  },
+  "document_ids": {
+    "type": "string",
+    "description": "Comma-separated list of document IDs (their object keys), for documents that belong to no batch, such as the document_ids a reprocess returned. A document id is not a batch id. Provide either batch_id or document_ids."
   },
   "options": {
     "type": "object",
@@ -577,7 +598,8 @@ no error-detail field either way. What you get instead is the **count** of failu
 ```json
 {
   "success": "boolean",
-  "batch_id": "string",
+  "batch_id": "string (null for document_ids)",
+  "document_ids": ["string (present for document_ids only)"],
   "status": {
     "total": "integer",
     "completed": "integer",

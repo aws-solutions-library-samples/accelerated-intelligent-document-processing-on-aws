@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.33 |
+| **Version** | 3.34 |
 | **Last Updated** | 2026-12-24 |
 | **Applies to release** | v0.7.0 |
 | **Last reviewed against version** | 0.7.0 |
@@ -384,6 +384,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.34 | 2026-12-24 | **A documentation correction, not a re-review — `Last reviewed against version` stays at 0.7.0.** **HITL.T04** (`feature-threats/review-queues.md`, the review-queue section of `architecture/system-overview.md` and the STRIDE table): the test-set resolver's grants now include its read of the ConfigurationTable, which it holds to check saved labels against their class schema, and the mitigation records that the label check loads only a profile within the writer's scope. No threat is added or removed, and no rating or status changes. |
 | 3.33 | 2026-12-24 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.0.** **AUTH.T07** and the role tables (`rbac-authentication.md`, `data-flows.md`): an Author may now create a configuration profile only under a name their own `allowedConfigVersions` already covers (an unscoped Author any new name, a scoped Author a name one of their pattern entries matches, never `default` or a stack-managed name), so a create widens no one's access, and the profile a copy reads (`copyOf`) is scope-checked before it is read; prefix mappings, deleting a profile and Quick Start stay Admin-only. The extension backends' group-claim reading (`rbac-authentication.md`, and the PII feature API in `pii-anonymization.md`) is now the host's shared parser, so the lenient bracket unwrapping described there no longer exists. No threat is added or removed, and no rating or status changes. |
 | 3.32 | 2026-12-23 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.0.** **AUTH.T03** (`feature-threats/rbac-authentication.md`): the upgrade neutraliser's role is now denied every function tagged `idp:api-resolver=true` with no exception. Its deny used to leave out the MCP credential manager's logical id, and deny this release's copy by name, so that an upgrade could probe an old copy carrying the tag; only stacks deployed from development builds had one, and none remains in the project's development and CI accounts. **Document status events** (`architecture/data-flows.md`): the workflow tracker now publishes an `IDP Document Status Change` event to the account's default bus after a document's final status is written, carrying the document key, the status and the execution's error and cause, so a data-flow row records it beside the Output-bucket events of HITL.T03's third channel, the same exposure shape. No threat is added or removed, and no rating or status changes. |
 | 3.31 | 2026-12-22 | **A scoring correction, not a re-review — `Last reviewed against version` stays at 0.7.0.** **JOB.T02** and **JOB.T03** (`feature-threats/jobs-api.md`) are rated Likelihood Low and Severity Medium, so their risk is 1 × 2 = **2 (Low)**; both were scored 3. The risk register, the risk distribution and the by-component table move them from Medium to Low (Medium 73, Low 25), and the glossary and the export follow. Neither threat's status, mitigations or recommendation changes. |
