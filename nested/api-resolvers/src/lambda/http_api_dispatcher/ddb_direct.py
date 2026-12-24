@@ -584,9 +584,17 @@ def _delete_discovery_job(event: Dict[str, Any]) -> bool:
         # between (a blueprint optimization run) is not deleted under it.
         table.delete_item(Key={"jobId": job_id}, **condition)
     except ClientError as e:
-        if _conditional_check_failed(e):
-            raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL) from None
-        raise
+        if not _conditional_check_failed(e):
+            raise
+        # The condition also fails when the row went away after the read above
+        # (another delete, or TTL expiry). That is the outcome the caller asked
+        # for, so only a row that is still present with another status is refused.
+        current = table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get(
+            "Item"
+        )
+        if current is None:
+            return True
+        raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL) from None
     return True
 
 
