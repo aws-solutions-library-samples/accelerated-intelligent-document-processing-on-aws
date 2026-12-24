@@ -148,6 +148,7 @@ class TestCheckLabels:
 
     def test_names_the_first_problems_and_counts_the_rest(self):
         refusal = self._check({"InvoiceNumber": "1", "LineItems": [{}] * 3 + [{}] * 5})
+        assert refusal is not None
         assert f"{3 + 5 - MAX_PROBLEMS_NAMED + 1} more problems" in refusal
 
     def test_does_not_check_when_the_schema_cannot_be_read(self, caplog):
