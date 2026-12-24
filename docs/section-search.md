@@ -102,6 +102,10 @@ rules as opening the document:
 - A user without Test Studio does not see documents submitted by Test Studio runs.
 - A result whose document no longer exists is not returned to a scoped user.
 
+When matches were left out for these reasons and fewer results remain than were
+asked for, the tool marks the answer `incomplete`, so the agent can say there may be
+more and suggest narrowing the search by class.
+
 See [Role-based access control](rbac.md) for the scope rules themselves.
 
 ## Deletion and expiry

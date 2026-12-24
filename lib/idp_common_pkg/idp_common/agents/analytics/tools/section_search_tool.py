@@ -136,7 +136,22 @@ def search_sections(
         logger.info(
             "Section search withheld %d hit(s) outside the caller's limits", withheld
         )
-    return {"success": True, "results": results, "count": len(results)}
+    answer: Dict[str, Any] = {
+        "success": True,
+        "results": results,
+        "count": len(results),
+    }
+    if withheld and len(results) < wanted:
+        # Results outside the caller's limits were dropped and the list is short
+        # of what was asked for, so there may be readable sections it did not
+        # reach. Say so rather than present a short list as the whole.
+        answer["incomplete"] = True
+        answer["note"] = (
+            "Some matches are outside what this user may read and were left out, "
+            "so there may be more matching sections than listed. Narrow the search "
+            "with document_class to see more of the ones this user may read."
+        )
+    return answer
 
 
 @tool
@@ -161,6 +176,8 @@ def search_document_sections(
     Returns:
         Dict with ``results``: a list of {document_id, section_id, class,
         page_start, page_end, configuration_profile, similarity}, or ``error``.
+        ``incomplete`` is true when matches the user may not read were left out
+        and the list is shorter than asked for; say so in the answer.
     """
     try:
         return search_sections(search_text, document_class, max_results)

@@ -115,7 +115,7 @@ class FakeS3Vectors:
             keys = [
                 k
                 for k in keys
-                if int(hashlib.md5(k.encode()).hexdigest(), 16) % segmentCount
+                if int(hashlib.sha256(k.encode()).hexdigest(), 16) % segmentCount
                 == segmentIndex
             ]
         start = int(nextToken or 0)

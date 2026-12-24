@@ -128,3 +128,18 @@ def test_neither_type_was_ever_awscc_so_nothing_is_adopted(vendored):
     tr.render()
     assert not mapper_registry.needs_adoption(tr, tr.plans["Bucket"])
     assert not mapper_registry.needs_adoption(tr, tr.plans["Index"])
+
+
+def test_both_types_are_stateful_so_the_plan_guard_refuses_a_replacement(vendored):
+    """Replacing either loses every stored vector, so `idp-cli deploy --terraform`
+    must see both in statefulAddresses and refuse a plan that destroys them."""
+    from idp_tf import safety
+
+    tr = Translator(
+        {"Resources": {"Bucket": BUCKET, "Index": INDEX}}, vendored, mode="aws"
+    )
+    tr.render()
+    assert safety.stateful_reason(tr, "Bucket") and safety.stateful_reason(tr, "Index")
+    addresses = safety.stateful_addresses(tr)
+    assert "aws_s3vectors_vector_bucket.bucket" in addresses
+    assert "aws_s3vectors_index.index" in addresses

@@ -187,6 +187,14 @@ def test_a_pattern_scope_is_applied_after_the_query(index):
     ]
 
 
+def test_a_short_list_after_withholding_says_it_may_be_incomplete(index):
+    """A pattern scope is filtered after the query, so hits can be withheld."""
+    result = _search(PATTERN, max_results=10)
+    assert result["incomplete"] is True and "document_class" in result["note"]
+    # An unrestricted caller who got everything is not told that.
+    assert "incomplete" not in _search(ADMIN, max_results=10)
+
+
 def test_a_viewer_is_not_shown_a_test_studio_run_document(index):
     assert "run-1/c.pdf" not in _docs(_search(VIEWER))
     assert "run-1/c.pdf" in _docs(_search(ADMIN))
