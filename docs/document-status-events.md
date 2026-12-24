@@ -71,10 +71,17 @@ The `detail` object always holds every key below; a value that does not apply is
 }
 ```
 
-Two cases publish no event. A document that a preprocessing hook replaced with a
-redacted copy (`REDACTED_SUPERSEDED`) is deleted rather than written, and the
-redacted copy publishes its own event when it finishes. A redelivered terminal
-event for a review that has since moved on writes nothing, so it publishes nothing.
+An event is published only after the tracker's status write succeeds, so no write
+means no event. Three cases follow from that. A tracking write that fails publishes
+nothing (the tracker's invocation fails and is retried). A document that a
+preprocessing hook replaced with a redacted copy (`REDACTED_SUPERSEDED`) is deleted
+rather than written, and the redacted copy publishes its own event when it
+finishes. A redelivered terminal event for a review that has since moved on writes
+nothing, so it publishes nothing.
+
+Every rule on the account's default bus can match these events, so treat them as
+readable by any principal in the account that can create a rule. The `cause` of a
+failed execution can quote internal failure detail, such as an exception message.
 
 ## Subscribing
 

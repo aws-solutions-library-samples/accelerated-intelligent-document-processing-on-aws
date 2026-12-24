@@ -181,7 +181,7 @@ your machine, and reports the version it needs if that one is older.
   Insights refused it at once with `DocumentTooLargeException`. The same document
   and project shape, measured twice more on 2026-12-23 in us-west-2, completed both
   times, its Textract Insights job taking about 1.5 and 4 minutes (#2670), so this
-  was a service-side condition, and a recurrence is reported as follows. A document whose job fails shows the job and the service's
+  was a service-side condition. A document whose job fails shows the job and the service's
   error as the failed step in **Reports › Processing Flow**; one whose job is
   still running when `BDACallbackTimeoutSeconds` ends the wait shows that instead.
   Process such a document in Pipeline mode, where Textract Insights can still be
