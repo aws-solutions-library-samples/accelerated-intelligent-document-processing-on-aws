@@ -343,7 +343,6 @@ const client = generateClient();
 const logger = new ConsoleLogger('TestSetEditorSlots');
 
 const REEXTRACT_POLL_MS = 3000;
-/** Where a section's file records the class its fields were extracted under (#1816). */
 /**
  * The last sentence of the empty-section notice: re-extract (this section only on a
  * document with several), or enter values by hand, naming the structure controls only
@@ -355,6 +354,7 @@ export const emptyHintMessage = (hasClass: boolean, perSection: boolean, structu
   return structureEditable ? messages.emptyHintSingleControls : messages.emptyHintSingle;
 };
 
+/** Where a section's file records the class its fields were extracted under (#1816). */
 const EXTRACTED_AS_KEY = 'extractedAsClass';
 
 /** The class to name in the note, or null: none recorded, or the section is that class again. */
