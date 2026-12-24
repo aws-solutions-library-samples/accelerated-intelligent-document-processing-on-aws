@@ -1737,7 +1737,8 @@ that cannot be stopped is logged and the delete is attempted anyway. Then each
 EventBridge Scheduler schedule of the deployment that starts a knowledge base ingestion
 job is disabled and every running ingestion job on its data sources is stopped and
 waited for (up to 15 minutes, listed again on every poll), because Bedrock cannot
-delete a data source while a job runs; this needs `scheduler:GetSchedule`, `iam:PassRole` on each schedule's role,
+delete a data source while a job runs; this needs `scheduler:GetSchedule`,
+`iam:PassRole` on each schedule's role,
 `scheduler:UpdateSchedule`, `bedrock:ListIngestionJobs` and `bedrock:StopIngestionJob`,
 and what cannot be done is logged and the delete is attempted anyway
 (`idp_sdk._core.kb_ingestion`). `delete_terraform` does the same from the state, before

@@ -1099,12 +1099,13 @@ class StackDeployer:
         # schedules are disabled and running jobs stopped first. Never raises.
         from idp_sdk._core.kb_ingestion import quiesce_stack
 
-        quiesce_stack(
-            self.cfn,
-            boto3.client("scheduler", region_name=self.region),
-            boto3.client("bedrock-agent", region_name=self.region),
-            stack_name,
-        )
+        try:
+            scheduler = boto3.client("scheduler", region_name=self.region)
+            agent = boto3.client("bedrock-agent", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - an old botocore; the delete goes ahead
+            logger.warning(f"Knowledge base ingestion not quiesced: {e}")
+        else:
+            quiesce_stack(self.cfn, scheduler, agent, stack_name)
 
         # Delete stack
         try:

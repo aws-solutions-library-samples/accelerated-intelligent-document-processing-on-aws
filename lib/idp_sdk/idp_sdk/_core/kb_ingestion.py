@@ -29,9 +29,12 @@ the delete removes it.
 and its nested stacks, :func:`state_targets` those of a Terraform state
 (``terraform show -json``).
 
-The integration-test harness stops running jobs before its own deletes in
-``scripts/sdlc/codebuild_deployment.py`` (``cancel_bedrock_ingestion_jobs``), which
-does not depend on this package; a change to how jobs are stopped belongs in both.
+Two other places stop running jobs, neither depending on this package: the
+knowledge base stack's own custom resource, on its Delete
+(``nested/bedrockkb/src/start_ingestion_job_custom_resource/handler.py``), and the
+integration-test harness before its deletes (``cancel_bedrock_ingestion_jobs`` in
+``scripts/sdlc/codebuild_deployment.py``). A change to how jobs are stopped belongs
+in all three.
 """
 
 from __future__ import annotations
@@ -116,6 +119,13 @@ def stack_targets(cfn: Any, stack_name: str, findings: List[str]) -> Targets:
     return out
 
 
+#: The state types of a schedule and a data source: the module's, and those of the
+#: modules up to 0.6.18, which created both through the awscc provider (an
+#: un-upgraded deployment is deleted from such a state).
+SCHEDULE_TYPES = ("aws_scheduler_schedule", "awscc_scheduler_schedule")
+DATA_SOURCE_TYPES = ("aws_bedrockagent_data_source", "awscc_bedrock_data_source")
+
+
 def state_targets(resources: Iterable[Dict[str, Any]]) -> Targets:
     """The ingestion schedules and data sources among the resources of a
     ``terraform show -json`` state (``terraform_deploy._state_resources``)."""
@@ -125,7 +135,7 @@ def state_targets(resources: Iterable[Dict[str, Any]]) -> Targets:
             continue
         vals = res.get("values") or {}
         kind = res.get("type")
-        if kind == "aws_scheduler_schedule":
+        if kind in SCHEDULE_TYPES:
             target = vals.get("target")
             target = target[0] if isinstance(target, list) and target else target
             arn = str((target or {}).get("arn") or "")
@@ -133,7 +143,7 @@ def state_targets(resources: Iterable[Dict[str, Any]]) -> Targets:
                 out.schedules.append(
                     (str(vals.get("group_name") or "default"), str(vals["name"]))
                 )
-        elif kind == "aws_bedrockagent_data_source":
+        elif kind in DATA_SOURCE_TYPES:
             kb, ds = vals.get("knowledge_base_id"), vals.get("data_source_id")
             if kb and ds:
                 out.data_sources.append((str(kb), str(ds)))

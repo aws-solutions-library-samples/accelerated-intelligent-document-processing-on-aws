@@ -784,8 +784,9 @@ empties any bucket) disables each EventBridge Scheduler schedule in the deployme
 starts an ingestion job, stops every running job on the deployment's data sources, and
 waits up to 15 minutes until none runs, listing the jobs again on every poll so that a
 job started during the wait is stopped too. This needs `scheduler:GetSchedule` and
-`scheduler:UpdateSchedule` on those schedules (with `iam:PassRole` on the role each one runs as), and `bedrock:ListIngestionJobs` and
-`bedrock:StopIngestionJob` on the knowledge base. A disabled schedule stays disabled
+`scheduler:UpdateSchedule` on those schedules (with `iam:PassRole` on the role each
+one runs as), and `bedrock:ListIngestionJobs` and `bedrock:StopIngestionJob` on the
+knowledge base. A disabled schedule stays disabled
 until the delete removes it; if the delete fails and you keep the deployment, turn
 ingestion back on with `aws scheduler update-schedule` and `--state ENABLED` (it takes
 the schedule's other settings again, as `aws scheduler get-schedule` prints them).

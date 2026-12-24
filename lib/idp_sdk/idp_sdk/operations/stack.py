@@ -857,7 +857,8 @@ class StackOperation:
 
         In ``terraform_dir`` (default ``./idp-terraform/<stack_name>``): runs
         ``init``; disables the knowledge base's ingestion schedules and stops its
-        running ingestion jobs (``kb_ingestion.quiesce``, which never raises); empties the deployment's S3 buckets that will be destroyed,
+        running ingestion jobs (``kb_ingestion.quiesce``, which never raises);
+        empties the deployment's S3 buckets that will be destroyed,
         with the helper the CloudFormation delete uses, except those with
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
         empties only after the custom resources that read them; removes every address in
@@ -949,12 +950,14 @@ class StackOperation:
         from idp_sdk._core import kb_ingestion
 
         region = self._client._region
-        kb_ingestion.quiesce(
-            boto3.client("scheduler", region_name=region),
-            boto3.client("bedrock-agent", region_name=region),
-            kb_ingestion.state_targets(tf._state_resources(state)),
-            what="terraform destroy",
-        )
+        try:
+            scheduler = boto3.client("scheduler", region_name=region)
+            agent = boto3.client("bedrock-agent", region_name=region)
+            targets = kb_ingestion.state_targets(tf._state_resources(state))
+        except Exception as e:  # noqa: BLE001 - an old botocore; the delete goes ahead
+            logger.warning("Knowledge base ingestion not quiesced: %s", e)
+        else:
+            kb_ingestion.quiesce(scheduler, agent, targets, what="terraform destroy")
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:
             StackDeployer(region=region)._empty_buckets(buckets)

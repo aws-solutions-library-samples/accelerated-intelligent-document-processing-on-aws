@@ -245,6 +245,28 @@ def test_state_targets_reads_the_ingestion_schedules_and_data_sources():
     assert targets.data_sources == [("KB1", "DS1")]
 
 
+def test_state_targets_reads_the_awscc_types_of_modules_up_to_0_6_18():
+    """A deployment still on a module that created both through awscc is deleted
+    from that state, where the template's order fix is absent."""
+    resources = [
+        {
+            "type": "awscc_scheduler_schedule",
+            "values": {
+                "name": "old-S3DataSourceScheduler-1",
+                "group_name": "default",
+                "target": {"arn": TARGET},
+            },
+        },
+        {
+            "type": "awscc_bedrock_data_source",
+            "values": {"knowledge_base_id": "KB0", "data_source_id": "DS0"},
+        },
+    ]
+    targets = kb_ingestion.state_targets(resources)
+    assert targets.schedules == [("default", "old-S3DataSourceScheduler-1")]
+    assert targets.data_sources == [("KB0", "DS0")]
+
+
 class FakeCfn:
     def __init__(self, tree: Dict[str, List[Dict[str, str]]]):
         self.tree = tree
@@ -426,6 +448,91 @@ def test_delete_terraform_goes_ahead_when_ingestion_cannot_be_read(
     monkeypatch.setattr(tf, "read_manifest_from_dir", lambda d: {})
     monkeypatch.setattr(tf, "state_buckets", lambda *a, **k: [])
     monkeypatch.setattr(boto3, "client", lambda s, **kw: Denied())
+
+    IDPClient(stack_name="tfidp", region="us-west-2").stack.delete_terraform(
+        terraform_dir=str(tmp_path)
+    )
+    assert destroyed == [True]
+
+
+class _UnknownService(Exception):
+    pass
+
+
+def _client_without_ingestion_services(clients):
+    """``boto3.client`` of a botocore that predates the two services."""
+
+    def client(service, **kw):
+        if service in ("scheduler", "bedrock-agent"):
+            raise _UnknownService(f"Unknown service: '{service}'")
+        return clients.get(service, object())
+
+    return client
+
+
+def test_delete_stack_goes_ahead_when_the_clients_cannot_be_built(monkeypatch):
+    from idp_sdk._core import glue_crawlers
+    from idp_sdk._core import stack as stack_mod
+
+    deleted: List[str] = []
+
+    class Cfn(FakeCfn):
+        def describe_stacks(self, StackName: str):  # noqa: N803
+            return {"Stacks": [{"StackId": "arn:S1"}]}
+
+        def delete_stack(self, StackName: str) -> None:  # noqa: N803
+            deleted.append(StackName)
+
+    deployer = stack_mod.StackDeployer.__new__(stack_mod.StackDeployer)
+    deployer.region = "us-west-2"
+    deployer.cfn = Cfn(TREE)
+    monkeypatch.setattr(deployer, "_stack_exists", lambda *a, **k: True)
+    monkeypatch.setattr(deployer, "_get_stack_buckets", lambda name: [])
+    monkeypatch.setattr(glue_crawlers, "stop_stack_crawlers", lambda *a, **k: [])
+    monkeypatch.setattr(
+        stack_mod.boto3, "client", _client_without_ingestion_services({})
+    )
+
+    deployer.delete_stack("S1", wait=False)
+    assert deleted == ["S1"]
+
+
+def test_delete_terraform_goes_ahead_when_the_clients_cannot_be_built(
+    monkeypatch, tmp_path
+):
+    import boto3
+
+    from idp_sdk import IDPClient
+    from idp_sdk._core import terraform_deploy as tf
+
+    (tmp_path / "main.tf").write_text("# Managed by idp-cli\n")
+    destroyed: List[bool] = []
+
+    class Runner:
+        def __init__(self, binary, directory):
+            pass
+
+        def init(self):
+            pass
+
+        def show_state(self):
+            return STATE
+
+        def state_list(self):
+            return []
+
+        def state_rm(self, addresses):
+            pass
+
+        def destroy(self):
+            destroyed.append(True)
+
+    monkeypatch.setattr(tf, "TerraformRunner", Runner)
+    monkeypatch.setattr(tf, "verify_state_backend", lambda *a: None)
+    monkeypatch.setattr(tf, "check_local_module_present", lambda d: None)
+    monkeypatch.setattr(tf, "read_manifest_from_dir", lambda d: {})
+    monkeypatch.setattr(tf, "state_buckets", lambda *a, **k: [])
+    monkeypatch.setattr(boto3, "client", _client_without_ingestion_services({}))
 
     IDPClient(stack_name="tfidp", region="us-west-2").stack.delete_terraform(
         terraform_dir=str(tmp_path)

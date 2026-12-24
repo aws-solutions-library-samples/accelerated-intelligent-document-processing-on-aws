@@ -906,11 +906,25 @@ and the old deployment's destroy plan passed `check-destroy` and left every adop
 bucket and table standing. The DynamoDB time-to-live interval measured in that run is
 in [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live).
 
-The `remove-mcp` command automates that destroy and its checks. Its checks are tested
-offline against a reduction of the plan the live run made, holding one resource of
-each type the plan deleted inside and outside the MCP module, and the live run used the
-manual procedure, so the command itself has not yet been run against a live old
-deployment.
+The `remove-mcp` command, which automates that destroy and its checks, passed the same
+end-to-end run on 2026-12-24 in `us-west-2`, with the same upstream release and
+configuration, used in place of the manual procedure. Without `--apply` it listed the
+27 deletions (11 of them outside the MCP module, as above), refused nothing, applied
+nothing and left no saved plan in the old directory. With `--apply` it wrote the old
+state backup (readable by its owner only) under `~/.idp-cli/terraform-backups/`,
+applied the destroy in 77 seconds and reported no finding; a separate check then found
+the gateway stack, the gateway, the `idp-mcp-connector` resource server and both MCP app
+clients gone, and no `mcp_integration` address left in the old state. The migration
+then ran every phase with `--apply` and `EnableMCP=true` (the adoption plan was
+`22 to import, 1931 to add, 21 to change, 0 to destroy`, with the agent-jobs
+time-to-live change accepted), and the checks above passed again: both users signed in
+with their old passwords and kept their scopes, the configuration edit and both seeded
+documents were there, nothing in a kept bucket or table was missing, a new upload was
+processed once and by the new deployment only, the new gateway was `READY` with its own
+resource server, `terraform plan` in the new directory reported no changes, and after
+the old deployment's destroy (which passed `check-destroy`) both users still signed in.
+Its checks are also tested offline against a reduction of the plan the first run made,
+holding one resource of each type the plan deleted inside and outside the MCP module.
 Not measured: MCP clients calling the new deployment's gateway.
 
 Also measured: Cognito refuses a second resource server with the identifier
