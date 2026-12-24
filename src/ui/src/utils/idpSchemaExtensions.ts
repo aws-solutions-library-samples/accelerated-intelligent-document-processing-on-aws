@@ -236,6 +236,24 @@ const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[],
       });
     }
   }
+  // A `$defs` entry: its own key is read only when a top-level property references
+  // it directly, and a key anywhere inside it is nested. Mirrors the backend's walk.
+  const defs = defsRoot.$defs;
+  if (defs && typeof defs === 'object') {
+    const topRefs = new Set(
+      Object.values(properties)
+        .map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>).$ref : undefined))
+        .filter((r): r is string => typeof r === 'string')
+        .map((r) => r.split('/').pop() as string),
+    );
+    for (const [name, def] of Object.entries(defs as Record<string, unknown>)) {
+      if (!def || typeof def !== 'object') continue;
+      const { [X_AWS_IDP_ROW_KEY]: own, ...inside } = def as Record<string, unknown>;
+      if ((own !== undefined && !topRefs.has(name)) || hasRowKey(inside)) {
+        errors.push({ path: `/$defs/${name}`, message: intl.formatMessage(rowKeyMessages.nested, { field: name }) });
+      }
+    }
+  }
   if (keyed && isDocumentClass && isTruthyFlag(cls[X_AWS_IDP_MULTI_INSTANCE])) {
     errors.push({ path: `/${X_AWS_IDP_MULTI_INSTANCE}`, message: intl.formatMessage(rowKeyMessages.multiInstance) });
   }
@@ -267,7 +285,8 @@ export const validateIdpClassExtensions = (
   // runtime and never stored, but rejecting a schema the pipeline itself emits
   // would be a nasty trap for anyone who round-trips one.
   const isWrapper = multi && Object.keys(properties).length === 1 && 'instances' in properties;
-  if (isWrapper) return [];
+  // The row-key errors still stand: the backend refuses them on a wrapper too.
+  if (isWrapper) return errors;
 
   const hasDesignation = designated !== undefined && designated !== null && designated !== '';
 

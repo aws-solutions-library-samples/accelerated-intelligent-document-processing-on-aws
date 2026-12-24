@@ -911,6 +911,7 @@ request. The resulting thresholds — note `max_concurrent_batches` caps the sha
 | Advanced, **shipped defaults** (`max_concurrent_batches: 10`, `max_pages_per_shard: 5`) | ~101+ pages |
 | Advanced, `max_concurrent_batches: 5` / `2` | ~51+ / ~21+ pages |
 | Advanced, sharding off (`max_concurrent_batches: 1`) | 11+ pages (`min(pages, max_images_per_agent=20) * 2 > 20`) |
+| Advanced, `single_agent_token_limit` set and the section within it | 11+ pages, as sharding off: the section is not sharded |
 | Advanced, `max_images_per_agent` ≤ 10 | never |
 
 The doubling is a heuristic and deliberately pessimistic — clamping to 2,000 px
