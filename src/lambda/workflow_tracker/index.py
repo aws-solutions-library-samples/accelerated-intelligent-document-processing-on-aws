@@ -68,13 +68,67 @@ if TYPE_CHECKING:
 else:
     Table = object
 
-dynamodb = boto3.resource("dynamodb")
+# The function's timeout is 30 s, and botocore's default read timeout is 60 s, so
+# one hung call could outlast the invocation before the counter decrement and the
+# status event run. Every client here gets explicit timeouts well inside it; the
+# retry settings are left at their defaults (#2979).
+_CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
+dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.
-dynamodb_client = boto3.client("dynamodb")
-cloudwatch = boto3.client("cloudwatch")
-s3 = boto3.client("s3")
-lambda_client = boto3.client("lambda")
-sns = boto3.client("sns")
+dynamodb_client = boto3.client("dynamodb", config=_CLIENT_CONFIG)
+cloudwatch = boto3.client("cloudwatch", config=_CLIENT_CONFIG)
+s3 = boto3.client("s3", config=_CLIENT_CONFIG)
+# Asynchronous invokes only (the circuit-breaker broadcast); the synchronous
+# reporting call uses `_reporting_lambda_client`.
+lambda_client = boto3.client("lambda", config=_CLIENT_CONFIG)
+sns = boto3.client("sns", config=_CLIENT_CONFIG)
+
+#: Time the synchronous SaveReportingData call leaves for what runs after it: the
+#: status event (which starts no attempt with less than ``status_event.RESERVE_MS``
+#: left), the run record, the metrics and the counter decrement.
+REPORTING_RESERVE_MS = status_event.RESERVE_MS + 3000
+#: The shortest read timeout worth starting the reporting call with; with less
+#: time than this left above the reserve, the call is skipped and logged.
+REPORTING_MIN_READ_SECONDS = 2
+#: The longest read timeout the reporting call gets, when the invocation's
+#: remaining time is unknown or ample.
+REPORTING_MAX_READ_SECONDS = 15
+_REPORTING_CLIENTS: Dict[int, Any] = {}
+
+
+def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
+    """Whole seconds the reporting call may wait for its response, or None when
+    the invocation has too little time left to start it."""
+    if remaining_ms is None:
+        return REPORTING_MAX_READ_SECONDS
+    try:
+        left = int(remaining_ms())
+    except (TypeError, ValueError):
+        return REPORTING_MAX_READ_SECONDS
+    budget = (left - REPORTING_RESERVE_MS) // 1000
+    if budget < REPORTING_MIN_READ_SECONDS:
+        return None
+    return int(min(budget, REPORTING_MAX_READ_SECONDS))
+
+
+def _reporting_lambda_client(read_timeout_s: int) -> Any:
+    """A Lambda client for the synchronous reporting call, with ``read_timeout_s``.
+
+    No SDK retries: a retried read timeout would invoke SaveReportingData a second
+    time for the same run. One client per timeout value, kept for warm starts.
+    """
+    if read_timeout_s not in _REPORTING_CLIENTS:
+        _REPORTING_CLIENTS[read_timeout_s] = boto3.client(
+            "lambda",
+            config=BotoConfig(
+                connect_timeout=2,
+                read_timeout=read_timeout_s,
+                retries={"max_attempts": 1, "mode": "standard"},
+            ),
+        )
+    return _REPORTING_CLIENTS[read_timeout_s]
+
+
 # The status-change event (status_event.py). Short timeouts and no SDK retries:
 # its own bounded loop retries it, within the invocation's remaining time.
 events = boto3.client(
@@ -85,7 +139,15 @@ events = boto3.client(
         retries={"max_attempts": 1, "mode": "standard"},
     ),
 )
-document_service = create_document_service()
+# The tracking-table writes, with the library's retries for this table
+# (`idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`) and the timeouts above.
+document_service = create_document_service(
+    client_config=BotoConfig(
+        connect_timeout=3,
+        read_timeout=5,
+        retries={"mode": "standard", "total_max_attempts": 6},
+    )
+)
 
 # Review queues (idp_common.review_queues): no store when HITL_TABLE_NAME
 # is unset, in which case no run is treated as a review run. The store is built
@@ -725,7 +787,16 @@ def update_document_completion(
             data_to_save.append("rule_validation_results")
             logger.info("Found rule validation results")
 
-        if data_to_save:
+        read_timeout_s = _reporting_read_timeout(remaining_ms) if data_to_save else None
+        if data_to_save and read_timeout_s is None:
+            # Starting it could not finish before the work below it needs the
+            # remaining time; reporting is best effort, the decrement is not.
+            logger.warning(
+                f"Not saving reporting data ({', '.join(data_to_save)}) for "
+                f"{object_key}: less than {REPORTING_RESERVE_MS} ms plus "
+                f"{REPORTING_MIN_READ_SECONDS} s of the invocation left"
+            )
+        elif data_to_save:
             try:
                 logger.info(
                     f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
@@ -736,7 +807,7 @@ def update_document_completion(
                 reporting_payload.pop("metering_baseline", None)
                 if reporting_arn:
                     reporting_payload["workflow_execution_arn"] = reporting_arn
-                lambda_response = lambda_client.invoke(
+                lambda_response = _reporting_lambda_client(read_timeout_s).invoke(
                     FunctionName=SAVE_REPORTING_FUNCTION_NAME,
                     InvocationType="RequestResponse",
                     Payload=json.dumps(

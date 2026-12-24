@@ -101,6 +101,16 @@ def tracker(monkeypatch):
         module.document_service = DocumentDynamoDBService(dynamodb_client=ddb_client)
         module.cloudwatch = MagicMock()
         module.lambda_client = MagicMock()
+        # The synchronous reporting call has its own client (#2979). The real
+        # factory is kept for the tests that check what it builds.
+        module._real_reporting_lambda_client = module._reporting_lambda_client
+        reporting_timeouts = []
+
+        def _reporting_client(timeout):
+            reporting_timeouts.append(timeout)
+            return module.lambda_client
+
+        module._reporting_lambda_client = _reporting_client
         module.lambda_client.invoke.return_value = {
             "Payload": io.BytesIO(json.dumps({"statusCode": 200}).encode())
         }
@@ -114,7 +124,12 @@ def tracker(monkeypatch):
             "notify_circuit_breaker_success": MagicMock(),
         }.items():
             monkeypatch.setattr(module, name, value)
-        yield {"module": module, "ddb": ddb_client, "record_run": record_run}
+        yield {
+            "module": module,
+            "ddb": ddb_client,
+            "record_run": record_run,
+            "reporting_timeouts": reporting_timeouts,
+        }
         sys.modules.pop(_MODULE_NAME, None)
 
 
@@ -180,3 +195,72 @@ class TestReprocessedRunReporting:
         (recorded,) = tracker["record_run"].call_args.args
         assert recorded.metering == OWN
         assert recorded.metering_baseline == BASELINE
+
+
+class _Context:
+    def __init__(self, remaining_ms):
+        self.remaining_ms = remaining_ms
+
+    def get_remaining_time_in_millis(self):
+        return self.remaining_ms
+
+
+@pytest.mark.unit
+class TestReportingCallTimeouts:
+    """The synchronous reporting call cannot outlast the 30 s function (#2979)."""
+
+    def test_the_read_timeout_is_bounded_by_the_remaining_time(self, tracker):
+        module = tracker["module"]
+        tracker["module"].handler(_event(_reprocessed_output()), _Context(24_000))
+
+        # 24 s left, less the reserve for the status event, run record, metrics
+        # and decrement.
+        expected = (24_000 - module.REPORTING_RESERVE_MS) // 1000
+        assert tracker["reporting_timeouts"] == [expected]
+        assert 0 < expected < module.REPORTING_MAX_READ_SECONDS
+        assert module.lambda_client.invoke.call_count == 1
+
+    def test_ample_time_is_capped(self, tracker):
+        module = tracker["module"]
+        tracker["module"].handler(_event(_reprocessed_output()), _Context(900_000))
+        assert tracker["reporting_timeouts"] == [module.REPORTING_MAX_READ_SECONDS]
+
+    def test_too_little_time_skips_the_call_and_still_finishes(self, tracker):
+        module = tracker["module"]
+        left = module.REPORTING_RESERVE_MS + 1000
+        result = tracker["module"].handler(
+            _event(_reprocessed_output()), _Context(left)
+        )
+
+        assert module.lambda_client.invoke.call_count == 0
+        assert tracker["reporting_timeouts"] == []
+        assert result["statusCode"] == 200
+        module.decrement_counter.assert_called_once()
+
+    def test_the_reporting_client_has_the_timeout_and_no_retries(self, tracker):
+        module = tracker["module"]
+        # boto3 is patched for the fixture's lifetime, so read what was asked for.
+        client = module._real_reporting_lambda_client(7)
+        args, kwargs = module.boto3.client.call_args
+        assert args == ("lambda",)
+        config = kwargs["config"]
+        assert config.read_timeout == 7
+        assert config.connect_timeout == 2
+        assert config.retries["max_attempts"] == 1
+        assert module._real_reporting_lambda_client(7) is client
+
+    def test_every_module_client_times_out_inside_the_function(self, tracker):
+        module = tracker["module"]
+        # The import-time calls: every client and the resource carry a config
+        # whose timeouts sit well inside the function's 30 s.
+        calls = [
+            *module.boto3.client.call_args_list,
+            *module.boto3.resource.call_args_list,
+        ]
+        built = {c.args[0] for c in calls}
+        assert {"dynamodb", "cloudwatch", "s3", "lambda", "sns", "events"} <= built
+        for call in calls:
+            config = call.kwargs.get("config")
+            assert config is not None, f"{call.args[0]} has no explicit timeouts"
+            assert config.read_timeout <= 5, call.args[0]
+            assert config.connect_timeout <= 3, call.args[0]

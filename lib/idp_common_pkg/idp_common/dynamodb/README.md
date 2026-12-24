@@ -297,6 +297,20 @@ client = DynamoDBClient(
 )
 service = DocumentDynamoDBService(dynamodb_client=client)
 
+# Explicit timeouts, for a caller that must finish inside a short Lambda timeout
+# (the workflow tracker does this). `client_config` replaces the default
+# `idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`, so restate its retries; the same
+# `config` argument is on `DynamoDBClient`.
+from botocore.config import Config
+
+service = DocumentDynamoDBService(
+    client_config=Config(
+        connect_timeout=3,
+        read_timeout=5,
+        retries={"mode": "standard", "total_max_attempts": 6},
+    )
+)
+
 # Create with TTL
 ttl = service.calculate_ttl(days=30)
 service.create_document(document, expires_after=ttl)
