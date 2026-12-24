@@ -19,6 +19,6 @@ Auditable, public-safe summary of this release's security tests. Environment-spe
 | [RBAC — static](./rbac-static.md) | PASS ✅ | 0 fail, 1 known-gap warn |
 | [RBAC — dynamic](./rbac-dynamic.md) | PASS ✅ | 1493 checks, 0 hard fail, 0 not run |
 | [ZAP DAST](./zap-dast.md) | PASS ✅ | High=0 |
-| [AWS Continuum pentest](./continuum.md) | not run | no export |
+| [AWS Continuum pentest](./continuum.md) | recorded | 11 confirmed, 12 fixed, 2 accepted of 14 not false positive |
 
 See [`security/README.md`](../../README.md) for what each test covers and how to run it.

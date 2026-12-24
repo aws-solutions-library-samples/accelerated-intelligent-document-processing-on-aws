@@ -46,6 +46,7 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Classification** (section classification) | `classification.split_then_classify.section_classification.llm.model` | `classification.split_then_classify.section_classification.llm.model_lambda_hook_arn` | The per-section call of split-then-classify (`method: llm`) |
 | **Extraction** | `extraction.model` | `extraction.model_lambda_hook_arn` | Structured data extraction; agentic extraction sends each agent turn as a [Converse request with tools](#converse-requests-with-tools) |
 | **Extraction** (validation escalation) | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` | The re-extraction of fields that failed schema validation (`fail_action: escalate`) |
+| **Extraction** (correction pass) | `extraction.agentic.correction_pass.model_id` | `extraction.model_lambda_hook_arn` | The opt-in correction pass after a sharded section's merge; empty uses `extraction.model` |
 | **Assessment** | `extraction.confidence.model` | `extraction.confidence.model_lambda_hook_arn` | Confidence scoring |
 | **Assessment** (escalation) | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` | Re-scoring the rows the confidence model left unscored |
 | **Summarization** | `summarization.model` | `summarization.model_lambda_hook_arn` | Document summarization |
