@@ -1196,6 +1196,23 @@ def test_the_host_publishes_what_deployed_it():
     assert sorted(parameter["AllowedValues"]) == sorted(host_values.DEPLOYMENT_TOOLS)
 
 
+def test_the_host_publishes_where_its_runner_keeps_extension_state():
+    """``idp-feature-cli deploy --terraform --terraform-state runner`` reads the
+    runner's bucket from it (#2888): the runner's own bucket, published exactly
+    when the runner exists, as the runner's environment names it."""
+    entry = current_host_values()[host_values.RUNNER_STATE_BUCKET_NAME]
+    assert entry["template"] == HOST_TEMPLATE
+    assert entry["body"]["Condition"] == "IsExtensionTerraformRunner"
+    assert entry["body"]["Properties"]["Value"] in (
+        {"Ref": "ExtensionTerraformStateBucket"},
+        {"!Ref": "ExtensionTerraformStateBucket"},
+    )
+    resources = image_inventory.load_template(HOST_TEMPLATE, REPO)["Resources"]
+    assert resources["ExtensionTerraformStateBucket"]["Condition"] == (
+        "IsExtensionTerraformRunner"
+    )
+
+
 def test_register_feature_knows_what_deployed_the_host():
     """registerFeature accepts a Terraform install's service principals only on a
     Terraform host, which it reads from ``HOST_DEPLOYMENT_TOOL``. That must be the

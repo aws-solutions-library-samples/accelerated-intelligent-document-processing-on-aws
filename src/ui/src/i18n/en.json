@@ -9087,6 +9087,50 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "featurePage.cloudformation.cliDescription": {
+    "defaultMessage": "The same action with idp-feature-cli, with every value filled in. Run it with AWS credentials for this account that may create the extension, IAM roles included.",
+    "description": "Description of the command section of the CloudFormation install dialog. idp-feature-cli is the name of a command and stays as it is."
+  },
+  "featurePage.cloudformation.cliHeader": {
+    "defaultMessage": "From a terminal",
+    "description": "Header of the section of the CloudFormation install dialog that shows the idp-feature-cli command."
+  },
+  "featurePage.cloudformation.close": {
+    "defaultMessage": "Close",
+    "description": "Button at the foot of the CloudFormation install dialog that closes it."
+  },
+  "featurePage.cloudformation.consoleButton": {
+    "defaultMessage": "{action, select, install {Create the stack in the console} other {Update the stack in the console}}",
+    "description": "Button of the CloudFormation install dialog that opens the console in a new tab. {action} is install or update."
+  },
+  "featurePage.cloudformation.consoleDescription": {
+    "defaultMessage": "Opens the CloudFormation console in a new tab, with the template and its parameters filled in. Review them and confirm there. The console uses your own AWS permissions, which must allow creating everything the extension creates, IAM roles included.",
+    "description": "Description of the console section of the CloudFormation install dialog."
+  },
+  "featurePage.cloudformation.consoleHeader": {
+    "defaultMessage": "In the CloudFormation console",
+    "description": "Header of the section of the CloudFormation install dialog that opens the stack in the AWS console."
+  },
+  "featurePage.cloudformation.copyCliCommand": {
+    "defaultMessage": "Copy the command",
+    "description": "Accessible label of the Copy button beside the idp-feature-cli command in the CloudFormation install dialog."
+  },
+  "featurePage.cloudformation.installButton": {
+    "defaultMessage": "Install",
+    "description": "Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with CloudFormation: opens the dialog that installs it in the CloudFormation console or from a terminal."
+  },
+  "featurePage.cloudformation.installHelp": {
+    "defaultMessage": "The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Help text under the Install button, on a host deployed with CloudFormation."
+  },
+  "featurePage.cloudformation.intro": {
+    "defaultMessage": "{action, select, install {{name} is installed as a CloudFormation stack of its own.} other {{name} is updated by updating its CloudFormation stack.}} Choose how: in the CloudFormation console, or with a command from a terminal. Either way, the extension registers itself with this UI once its stack is deployed, typically within a few minutes.",
+    "description": "Introduction at the top of the CloudFormation install dialog. {action} is install or update; {name} is the extension display name."
+  },
+  "featurePage.cloudformation.title": {
+    "defaultMessage": "{action, select, install {Install {name}} other {Update {name}}}",
+    "description": "Title of the dialog that installs or updates an extension on a host deployed with CloudFormation. {action} is install or update; {name} is the extension display name."
+  },
   "featurePage.landing.update": {
     "defaultMessage": "Update",
     "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
@@ -9354,6 +9398,10 @@
   "featurePage.terraform.title": {
     "defaultMessage": "{action, select, install {Install {name} with Terraform} update {Update {name} with Terraform} other {Uninstall {name} with Terraform}}",
     "description": "Title of the dialog that installs, updates or uninstalls an extension on a host deployed with Terraform. {action} is install, update or uninstall; {name} is the extension display name."
+  },
+  "featurePage.terraform.unavailableHeader": {
+    "defaultMessage": "Not yet available for Terraform deployments",
+    "description": "Header of the notice on the page of an extension, on a host deployed with Terraform, when the extension release publishes no Terraform module, so it cannot be installed or updated here. The reason from the server follows."
   },
   "featurePage.terraform.uninstall": {
     "defaultMessage": "Uninstall",

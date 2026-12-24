@@ -214,7 +214,28 @@ const terraformMessages = defineMessages<{
   installHelp: NoMessageValues;
   installError: NoMessageValues;
   update: NoMessageValues;
+  unavailableHeader: NoMessageValues;
+  cloudFormationInstall: NoMessageValues;
+  cloudFormationInstallHelp: NoMessageValues;
 }>({
+  unavailableHeader: {
+    id: 'featurePage.terraform.unavailableHeader',
+    defaultMessage: 'Not yet available for Terraform deployments',
+    description:
+      'Header of the notice on the page of an extension, on a host deployed with Terraform, when the extension release publishes no Terraform module, so it cannot be installed or updated here. The reason from the server follows.',
+  },
+  cloudFormationInstall: {
+    id: 'featurePage.cloudformation.installButton',
+    defaultMessage: 'Install',
+    description:
+      'Primary button on the page of an extension that is not installed yet, for Admin users, on a host deployed with CloudFormation: opens the dialog that installs it in the CloudFormation console or from a terminal.',
+  },
+  cloudFormationInstallHelp: {
+    id: 'featurePage.cloudformation.installHelp',
+    defaultMessage:
+      'The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its stack is deployed, typically within a few minutes.',
+    description: 'Help text under the Install button, on a host deployed with CloudFormation.',
+  },
   install: {
     id: 'featurePage.terraform.installButton',
     defaultMessage: 'Install with Terraform',
@@ -263,7 +284,20 @@ export const InstallPrompt: React.FC<{
   errorMessage: string | null;
   /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
   installTool?: FeatureDeploymentTool | null;
-}> = ({ featureDisplayName, description, docsUrl, isOss, unverified, loading, onInstall, errorMessage, installTool }) => (
+  /** On a Terraform host: why this release cannot be installed there. No install is offered then. */
+  terraformUnavailable?: string | null;
+}> = ({
+  featureDisplayName,
+  description,
+  docsUrl,
+  isOss,
+  unverified,
+  loading,
+  onInstall,
+  errorMessage,
+  installTool,
+  terraformUnavailable,
+}) => (
   <Container
     header={
       <Header
@@ -307,7 +341,11 @@ export const InstallPrompt: React.FC<{
           </>
         )}
       </Alert>
-      {installTool === 'terraform' ? (
+      {terraformUnavailable ? (
+        <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
+          {terraformUnavailable}
+        </Alert>
+      ) : installTool === 'terraform' ? (
         <>
           {errorMessage && (
             <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
@@ -331,13 +369,12 @@ export const InstallPrompt: React.FC<{
             </Alert>
           )}
           <Box>
-            <Button variant="primary" iconName="external" loading={loading} onClick={onInstall}>
-              Launch stack in CloudFormation Console
+            <Button variant="primary" loading={loading} onClick={onInstall}>
+              <FormattedMessage {...terraformMessages.cloudFormationInstall} />
             </Button>
           </Box>
           <Box color="text-body-secondary">
-            The button opens the CloudFormation Console pre-filled with the feature&apos;s template and parameters. Review the parameters
-            and click <b>Create stack</b> — the feature will register itself back to this UI once deployed (typically 2–3 minutes).
+            <FormattedMessage {...terraformMessages.cloudFormationInstallHelp} />
           </Box>
         </>
       )}
@@ -415,7 +452,9 @@ export const UpdateAvailableBanner: React.FC<{
   loading?: boolean;
   /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
   installTool?: FeatureDeploymentTool | null;
-}> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool }) => (
+  /** On a Terraform host: why the release cannot be installed there; shown in place of the action. */
+  terraformUnavailable?: string | null;
+}> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool, terraformUnavailable }) => (
   <Alert
     type="info"
     header={`Update available: v${latestVersion}`}
@@ -429,6 +468,14 @@ export const UpdateAvailableBanner: React.FC<{
   >
     You are running <b>v{installedVersion}</b>. Version <b>v{latestVersion}</b> is available.
     {!isAdmin && ' Ask your admin to install the update.'}
+    {terraformUnavailable && (
+      <Box margin={{ top: 'xs' }} data-testid="terraform-unavailable">
+        <Box variant="strong">
+          <FormattedMessage {...terraformMessages.unavailableHeader} />
+        </Box>
+        <Box>{terraformUnavailable}</Box>
+      </Box>
+    )}
   </Alert>
 );
 

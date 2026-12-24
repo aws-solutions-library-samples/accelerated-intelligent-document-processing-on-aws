@@ -153,7 +153,7 @@ describe('FeaturePage install and update on a Terraform host', () => {
     mockLaunchUrl(launchUrl({ deploymentTool: 'terraform', launchUrl: '', terraformRunnerEnabled: true }));
     renderPage(['Admin']);
 
-    fireEvent.click(screen.getByRole('button', { name: /Launch stack in CloudFormation Console/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
     // Not installed and no catalog entry: the page names the extension by its ID.
     expect(await screen.findByRole('heading', { name: 'Install docs-by-status with Terraform' })).toBeInTheDocument();
@@ -173,16 +173,51 @@ describe('FeaturePage install and update on a Terraform host', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('keeps opening the CloudFormation quick-create URL on a CloudFormation host', async () => {
+  it('opens one dialog with the console link and the command on a CloudFormation host', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     mockPage();
-    const value = launchUrl();
+    const command = 'idp-feature-cli deploy \\\n    --template-url https://b/t.yaml \\\n    --host-stack-name idp-main\n';
+    const value = launchUrl({ cliCommand: command });
     mockLaunchUrl(value);
     renderPage(['Admin']);
 
-    fireEvent.click(screen.getByRole('button', { name: /Launch stack in CloudFormation Console/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+
+    expect(await screen.findByRole('heading', { name: 'Install docs-by-status' })).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByTestId('cloudformation-cli-command').textContent).toContain('--host-stack-name idp-main');
+    fireEvent.click(screen.getByRole('button', { name: 'Create the stack in the console' }));
+    expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer');
+    expect(graphql).not.toHaveBeenCalled();
+  });
+
+  it('keeps opening the console directly for a host that sends no command', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    mockPage();
+    const value = launchUrl({ cliCommand: null });
+    mockLaunchUrl(value);
+    renderPage(['Admin']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
     await waitFor(() => expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says a release with no Terraform module is not available, and opens no dialog', async () => {
+    mockPage();
+    mockLaunchUrl(
+      launchUrl({
+        deploymentTool: 'terraform',
+        launchUrl: '',
+        terraformUnavailable: 'docs-by-status is not yet available for Terraform deployments: x',
+      }),
+    );
+    renderPage(['Admin']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+
+    expect(await screen.findByText('Not yet available for Terraform deployments')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(graphql).not.toHaveBeenCalled();
   });
@@ -194,7 +229,7 @@ describe('FeaturePage install and update on a Terraform host', () => {
     mockLaunchUrl(value);
     renderPage(['Admin']);
 
-    fireEvent.click(screen.getByRole('button', { name: /Launch stack in CloudFormation Console/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
     await waitFor(() => expect(open).toHaveBeenCalledWith(value.launchUrl, '_blank', 'noopener,noreferrer'));
   });
@@ -289,7 +324,7 @@ describe('FeaturePage after a Terraform run', () => {
   });
 });
 
-const mockCatalogInstallTool = (installTool: FeatureDeploymentTool | null) => {
+const mockCatalogInstallTool = (installTool: FeatureDeploymentTool | null, terraformUnavailable: string | null = null) => {
   const entry: CatalogFeature = {
     featureId: FEATURE_ID,
     displayName: 'Docs By Status',
@@ -304,14 +339,39 @@ const mockCatalogInstallTool = (installTool: FeatureDeploymentTool | null) => {
     availableInRegion: true,
     availableRegions: [],
     installTool,
+    terraformUnavailable,
   };
   vi.mocked(useCatalogFeatures).mockReturnValue({ features: [entry], loading: false, error: null, refresh: vi.fn(), byId: () => entry });
 };
 
-/** The CloudFormation help text under Install, exactly as it rendered before installTool existed. */
+/** The CloudFormation help text under Install. */
 const CLOUDFORMATION_INSTALL_HELP =
-  "The button opens the CloudFormation Console pre-filled with the feature's template and parameters. Review the parameters and " +
-  'click Create stack — the feature will register itself back to this UI once deployed (typically 2–3 minutes).';
+  'The button shows two ways to install the extension as a CloudFormation stack: in the CloudFormation console, pre-filled ' +
+  'with its template and parameters, or with a command from a terminal. The extension registers itself with this UI once its ' +
+  'stack is deployed, typically within a few minutes.';
+
+describe('FeaturePage on a Terraform host, for a release with no Terraform module', () => {
+  const reason = 'docs-by-status is not yet available for Terraform deployments: its current release reads exports';
+
+  it('offers no install, and says why', () => {
+    mockCatalogInstallTool('terraform', reason);
+    mockPage();
+    renderPage(['Admin']);
+
+    expect(screen.getByText('Not yet available for Terraform deployments')).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Install with Terraform' })).not.toBeInTheDocument();
+  });
+
+  it('offers no update of an installed extension, and says why', () => {
+    mockCatalogInstallTool('terraform', reason);
+    mockPage({ feature: installed({ latestVersion: '1.2.0', updateAvailable: true, deployer: 'terraform' }) });
+    renderPage(['Admin']);
+
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Update with Terraform' })).not.toBeInTheDocument();
+  });
+});
 
 describe('FeaturePage install and update labels from the catalog installTool', () => {
   it('labels Install for Terraform, with no CloudFormation console wording, when installTool is terraform', () => {
@@ -335,9 +395,9 @@ describe('FeaturePage install and update labels from the catalog installTool', (
     mockLaunchUrl(launchUrl());
     renderPage(['Admin']);
 
-    expect(screen.getByRole('button', { name: 'Launch stack in CloudFormation Console' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Install with Terraform' })).not.toBeInTheDocument();
-    const help = screen.getByText(/The button opens the CloudFormation Console/);
+    const help = screen.getByText(/The button shows two ways to install the extension/);
     expect(help.textContent).toBe(CLOUDFORMATION_INSTALL_HELP);
   });
 

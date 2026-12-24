@@ -14,7 +14,7 @@ import useSubscribeFeature from '../../hooks/use-subscribe-feature';
 import useUnsubscribeFeature from '../../hooks/use-unsubscribe-feature';
 import { DEFAULT_LOCALE } from '../../i18n/locales';
 import { useOptionalLocale } from '../../i18n/LocaleProvider';
-import type { ExtensionTerraformAction, FeatureHostContext } from '../../types/feature-platform';
+import type { ExtensionTerraformAction, FeatureHostContext, FeatureLaunchUrl } from '../../types/feature-platform';
 // Region this stack runs in — used only to name the Region in the
 // "not available in <region>" message. The server-side catalog resolver is
 // authoritative about availability; this is display text.
@@ -25,6 +25,7 @@ import FeatureLoader from './FeatureLoader';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
 import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
+import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
@@ -107,6 +108,14 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const locale = useOptionalLocale()?.locale ?? DEFAULT_LOCALE;
   // The action of the open Terraform dialog (a Terraform host only), or null.
   const [terraformAction, setTerraformAction] = useState<ExtensionTerraformAction | null>(null);
+  // The open CloudFormation dialog (a CloudFormation host only): the action and
+  // the launch URL it offers, or null.
+  const [cloudFormationLaunch, setCloudFormationLaunch] = useState<{
+    action: ExtensionCloudFormationAction;
+    launch: FeatureLaunchUrl;
+  } | null>(null);
+  // Why this host cannot install the release, when the launch URL says so.
+  const [launchUnavailable, setLaunchUnavailable] = useState<string | null>(null);
 
   const installed = useMemo(() => byId(featureId), [byId, featureId]);
   const catalogEntry = useMemo(() => catalogById(featureId), [catalogById, featureId]);
@@ -128,37 +137,40 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     [routerNavigate, featureId],
   );
 
-  const handleInstall = useCallback(async () => {
-    try {
-      const urlInfo = await fetchLaunchUrl(featureId);
-      // A Terraform host has no stack to create: its launchUrl is empty and must
-      // not be opened. The dialog shows the Terraform configuration instead.
-      if (urlInfo.deploymentTool === 'terraform') {
-        setTerraformAction('install');
-        return;
+  // Install and Update open one dialog per host type. A Terraform host has no
+  // stack to create (its launchUrl is empty and must not be opened): its dialog
+  // shows the Terraform configuration, the command and, with the runner, a run in
+  // this account. A CloudFormation host's dialog offers the console and the
+  // command. Update is the same launch URL: the resolver keeps the stack name, so
+  // the console performs an Update Stack.
+  const openAction = useCallback(
+    async (action: ExtensionCloudFormationAction) => {
+      setLaunchUnavailable(null);
+      try {
+        const urlInfo = await fetchLaunchUrl(featureId);
+        if (urlInfo.deploymentTool === 'terraform') {
+          if (urlInfo.terraformUnavailable) {
+            setLaunchUnavailable(urlInfo.terraformUnavailable);
+            return;
+          }
+          setTerraformAction(action);
+          return;
+        }
+        if (!urlInfo.cliCommand) {
+          // An older host sends no command: straight to the console, as before.
+          window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        setCloudFormationLaunch({ action, launch: urlInfo });
+      } catch {
+        // error is surfaced via the hook's `error` state
       }
-      // Open in a new tab so the user can come back to the IDP UI after Create stack.
-      window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      // error is surfaced via the hook's `error` state
-    }
-  }, [fetchLaunchUrl, featureId]);
-
-  const handleUpdate = useCallback(async () => {
-    // Update == Launch Stack with the latest version. Same CFN quick-create
-    // URL mechanism; because the stackName is preserved by the server-side
-    // resolver, this performs an Update Stack.
-    try {
-      const urlInfo = await fetchLaunchUrl(featureId);
-      if (urlInfo.deploymentTool === 'terraform') {
-        setTerraformAction('update');
-        return;
-      }
-      window.open(urlInfo.launchUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      // error surfaced via hook
-    }
-  }, [fetchLaunchUrl, featureId]);
+    },
+    [fetchLaunchUrl, featureId],
+  );
+  const handleInstall = useCallback(() => void openAction('install'), [openAction]);
+  const handleUpdate = useCallback(() => void openAction('update'), [openAction]);
+  const closeCloudFormationModal = useCallback(() => setCloudFormationLaunch(null), []);
 
   // Uninstall is offered only for an extension Terraform installed: a
   // CloudFormation-installed extension is removed by deleting its stack in the
@@ -233,12 +245,24 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       onSucceeded={handleTerraformRunSucceeded}
     />
   ) : null;
+  const cloudFormationModal = cloudFormationLaunch ? (
+    <ExtensionCloudFormationModal
+      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      action={cloudFormationLaunch.action}
+      launch={cloudFormationLaunch.launch}
+      onDismiss={closeCloudFormationModal}
+    />
+  ) : null;
   const withModal = (node: React.ReactNode): React.JSX.Element => (
     <>
       {node}
       {terraformModal}
+      {cloudFormationModal}
     </>
   );
+  // On a Terraform host, why this release cannot be installed there: from the
+  // catalog before anything is clicked, or from the launch URL afterwards.
+  const terraformUnavailable = catalogEntry?.terraformUnavailable ?? launchUnavailable;
 
   if (!featureId) {
     // /features with no id: the catalog browser — the discovery surface for
@@ -325,6 +349,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           onInstall={handleInstall}
           errorMessage={launchError?.message ?? null}
           installTool={catalogEntry?.installTool}
+          terraformUnavailable={terraformUnavailable}
         />
       ) : (
         <AwaitingAdminInstall featureDisplayName={featureDisplayName} docsUrl={docsUrl} isOss={isOss} unverified={unverifiedGrant} />
@@ -472,7 +497,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         hasUpdate && (
           <LandingUpdateNotice
             latestVersion={installed.latestVersion as string}
-            onUpdate={isAdmin ? handleUpdate : undefined}
+            onUpdate={isAdmin && !terraformUnavailable ? handleUpdate : undefined}
             loading={launchLoading}
             installTool={catalogEntry?.installTool}
           />
@@ -482,9 +507,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           installedVersion={installed.installedVersion}
           latestVersion={installed.latestVersion as string}
           isAdmin={isAdmin}
-          onUpdate={isAdmin ? handleUpdate : undefined}
+          onUpdate={isAdmin && !terraformUnavailable ? handleUpdate : undefined}
           loading={launchLoading}
           installTool={catalogEntry?.installTool}
+          terraformUnavailable={isAdmin ? terraformUnavailable : null}
         />
       ) : (
         // Version only — the subscription is stated once, by the banner above.
