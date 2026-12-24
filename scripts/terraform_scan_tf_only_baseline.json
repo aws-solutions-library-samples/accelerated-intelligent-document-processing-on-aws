@@ -72,16 +72,16 @@
     },
     "CKV_AWS_338": {
       "name": "Ensure CloudWatch log groups retains logs for at least 1 year",
-      "reason": "Accepted. Retention is the deployer's LogRetentionDays parameter (default 30 days, up to 3653), applied as in the template; checkov wants at least 365 days. Includes the three bridge log groups of the custom-resource bridge the translator adds (terraform/translator/idp_tf/static_files.py), fixed at 30 days. The workflows stack's log groups take LogRetentionDays the same way; one more is counted here. The ExtractBench Pro dataset deployer's log group takes LogRetentionDays the same way; one more is counted here. The customer-managed KMS key check no longer has a function of its own (it is a mode of the image bootstrap function), which removed its log group. The UI build's two log groups (UICodeBuildLogGroup and StartUICodeBuildLogGroup) went with the build, and the web UI deployer's (WebUIDeployerLogGroup) takes LogRetentionDays the same way, one fewer in all. Four more take LogRetentionDays the same way: the CloudFront decrypt-grant check's (CustomerManagedKmsKeyGrantCheckFunctionLogGroup), and the groups the stack now creates on its key for three custom-resource functions that used Lambda's default group (DashboardMergerFunctionLogGroup, InitializeConcurrencyTableLambdaLogGroup and TestSetBucketNotificationFunctionLogGroup). In the extension modules: every log group, the bridge's included. confbench-testset, decision-model-decider and idp-data-generator take LogRetentionDays as the host does; feature-template, pii-anonymizer, sample-feature and sample-health-insurance-review fix 30 days in the template, as the bridge's are.",
+      "reason": "Accepted. Retention is the deployer's LogRetentionDays parameter (default 30 days, up to 3653), applied as in the template; checkov wants at least 365 days. Includes the three bridge log groups of the custom-resource bridge the translator adds (terraform/translator/idp_tf/static_files.py), fixed at 30 days. The workflows stack's log groups take LogRetentionDays the same way; one more is counted here. The ExtractBench Pro dataset deployer's log group takes LogRetentionDays the same way; one more is counted here. The customer-managed KMS key check no longer has a function of its own (it is a mode of the image bootstrap function), which removed its log group. The UI build's two log groups (UICodeBuildLogGroup and StartUICodeBuildLogGroup) went with the build, and the web UI deployer's (WebUIDeployerLogGroup) takes LogRetentionDays the same way, one fewer in all. Four more take LogRetentionDays the same way: the CloudFront decrypt-grant check's (CustomerManagedKmsKeyGrantCheckFunctionLogGroup), and the groups the stack now creates on its key for three custom-resource functions that used Lambda's default group (DashboardMergerFunctionLogGroup, InitializeConcurrencyTableLambdaLogGroup and TestSetBucketNotificationFunctionLogGroup). In the extension modules: every log group, the bridge's included. confbench-testset, decision-model-decider and idp-data-generator take LogRetentionDays as the host does; feature-template, pii-anonymizer, sample-feature and sample-health-insurance-review fix 30 days in the template, as the bridge's are. Each extension's FeatureApi access log group (FeatureApiAccessLogGroup) takes the same retention as the template's other groups; one more is counted for each extension with an HTTP API whose groups are counted here.",
       "counts": {
         "aws_cloudwatch_log_group": 72,
-        "extension:confbench-testset/aws_cloudwatch_log_group": 9,
+        "extension:confbench-testset/aws_cloudwatch_log_group": 10,
         "extension:decision-model-decider/aws_cloudwatch_log_group": 4,
-        "extension:feature-template/aws_cloudwatch_log_group": 4,
+        "extension:feature-template/aws_cloudwatch_log_group": 5,
         "extension:idp-data-generator/aws_cloudwatch_log_group": 1,
-        "extension:pii-anonymizer/aws_cloudwatch_log_group": 6,
-        "extension:sample-feature/aws_cloudwatch_log_group": 4,
-        "extension:sample-health-insurance-review/aws_cloudwatch_log_group": 5
+        "extension:pii-anonymizer/aws_cloudwatch_log_group": 7,
+        "extension:sample-feature/aws_cloudwatch_log_group": 5,
+        "extension:sample-health-insurance-review/aws_cloudwatch_log_group": 6
       }
     },
     "CKV_AWS_355": {

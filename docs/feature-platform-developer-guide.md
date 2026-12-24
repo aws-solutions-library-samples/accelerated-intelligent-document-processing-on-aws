@@ -155,7 +155,17 @@ creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
 to `InstalledFeatures.featureApiEndpoint`, and the host passes it to your UI as
 `FeatureContext.featureApiEndpoint`. Authorize the API against the main stack's
 Cognito User Pool (the host value `UserPoolId`, below); the UI gets a fresh token
-via `context.getAuthToken()`.
+via `context.getAuthToken()`. Give the API's stage an access log: every extension with a backend API
+in this repository sets `AccessLogSettings` on its `AWS::Serverless::HttpApi`, sending
+one line per request (never a body) to a log group of its own,
+`/<stack name>/apigateway/FeatureApi`, encrypted with the host value
+`CustomerManagedEncryptionKeyArn` and kept as long as the template's other log
+groups. The Terraform module translated from the template carries the same setting.
+Turning on an HTTP API stage's access log needs the CloudWatch Logs delivery
+permissions API Gateway documents (`logs:CreateLogDelivery`,
+`logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` and the other delivery
+actions) for whoever installs the extension; a host's extension Terraform runner
+holds them.
 
 **Host values** — the host publishes the values an extension needs, such as its
 User Pool, its bucket names and its encryption key, as String parameters in AWS

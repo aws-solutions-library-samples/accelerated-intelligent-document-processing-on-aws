@@ -533,3 +533,66 @@ def test_a_dynamic_reference_inside_a_state_machine_definition_is_refused(defini
                 }
             }
         )
+
+
+def _http_api_templates() -> list[str]:
+    return [
+        t
+        for t in EXTENSIONS
+        if any(
+            isinstance(r, dict) and r.get("Type") == "AWS::Serverless::HttpApi"
+            for r in load_template(REPO / t)["Resources"].values()
+        )
+    ]
+
+
+def test_the_http_api_extension_list_is_not_empty():
+    assert len(_http_api_templates()) >= 6
+
+
+@pytest.mark.parametrize("template", _http_api_templates())
+def test_every_extension_http_api_stage_writes_an_access_log(template, tmp_path):
+    """Every extension HTTP API's stage logs its requests to a log group of the
+    template's own, encrypted with the host's key and with a retention, and the
+    Terraform module carries the same setting on its stage."""
+    resources = load_template(REPO / template)["Resources"]
+    for lid, res in resources.items():
+        if res.get("Type") != "AWS::Serverless::HttpApi":
+            continue
+        settings = (res.get("Properties") or {}).get("AccessLogSettings")
+        assert settings, f"{template}: {lid} sets no AccessLogSettings"
+        dest = settings["DestinationArn"]["Fn::GetAtt"]
+        name, attr = dest.split(".", 1) if isinstance(dest, str) else dest
+        assert attr == "Arn"
+        group = resources[name]
+        assert group["Type"] == "AWS::Logs::LogGroup"
+        props = group["Properties"]
+        assert props.get("RetentionInDays"), f"{template}: {name} has no retention"
+        kms = props.get("KmsKeyId")
+        assert kms == _pair("CustomerManagedEncryptionKeyArn"), kms
+        assert "$context.requestId" in settings["Format"]
+
+    out = tmp_path / "m"
+    assert (
+        main([str(REPO / template), "--offline", "--extension", "--out", str(out)]) == 0
+    )
+    hcl = (out / "main.tf").read_text()
+    stages = re.findall(
+        r'resource "aws_apigatewayv2_stage" "\w+" \{\n(.*?)\n\}\n', hcl, re.S
+    )
+    assert stages
+    for body in stages:
+        m = re.search(
+            r"access_log_settings \{\s*destination_arn\s*=\s*"
+            r"aws_cloudwatch_log_group\.(\w+)\.arn\n",
+            body,
+        )
+        assert m, body
+        group = re.search(
+            rf'resource "aws_cloudwatch_log_group" "{m.group(1)}" \{{\n(.*?)\n\}}\n',
+            hcl,
+            re.S,
+        )
+        assert group, m.group(1)
+        assert "kms_key_id" in group.group(1)
+        assert "retention_in_days" in group.group(1)

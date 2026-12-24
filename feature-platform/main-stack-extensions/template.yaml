@@ -1977,7 +1977,9 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*'
               - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*:*'
           # Describe calls and the Step Functions and API Gateway log
-          # deliveries support no resource-level permissions.
+          # deliveries support no resource-level permissions. PutResourcePolicy
+          # is one of the actions API Gateway documents as needed to turn on an
+          # HTTP API stage's access logging, which every extension FeatureApi has.
           - Effect: Allow
             Action:
               - logs:DescribeLogGroups
@@ -1987,6 +1989,7 @@ Resources:
               - logs:DeleteLogDelivery
               - logs:ListLogDeliveries
               - logs:DescribeResourcePolicies
+              - logs:PutResourcePolicy
               - ec2:DescribeVpcs
               - ec2:DescribeSubnets
               - ec2:DescribeSecurityGroups
