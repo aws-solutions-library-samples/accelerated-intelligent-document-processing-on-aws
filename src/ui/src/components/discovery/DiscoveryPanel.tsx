@@ -56,6 +56,7 @@ import PolicyGroupChangeField from './PolicyGroupChangeField';
 import usePolicyGroupChange from '../../hooks/use-policy-group-change';
 import useUserRole from '../../hooks/use-user-role';
 import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
@@ -128,6 +129,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
   const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   // Nothing is offered or said until the role is known: an Admin whose role has not
   // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
   const roleKnown = !roleLoading && !sessionError;
@@ -878,8 +881,13 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
                 disabled={isUploading || versionsLoading || profileOptions.length === 0}
                 loadingText="Loading profiles..."
               />
-              {isAdmin && (
-                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
+              {createAbility.offered && (
+                <Button
+                  iconName="add-plus"
+                  onClick={() => setShowCreateVersionModal(true)}
+                  disabled={isUploading || !createAbility.enabled}
+                  disabledReason={createAbility.disabledReason}
+                >
                   Create profile
                 </Button>
               )}

@@ -330,6 +330,7 @@ to compare, so this gate says nothing about it.
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
 | `lambda_hook_coverage.py` | The LambdaHook coverage inventory: `HOOKABLE_SETTINGS` (each model setting that reaches a hook when set to `LambdaHook`, with the `model_lambda_hook_arn` field its call reads and the configuration that takes it off the hook route), `UNCOVERED_MODEL_SETTINGS` and `UNCOVERED_MODEL_FEATURES` (each model call that cannot reach a hook, with its reason and the issue that will change it), and `MODEL_CLIENT_SITES` (every place that builds a model client, and what it serves). `profile_uses_lambda_hook()` says whether a profile sends any call to a hook. `multi_doc_analysis_hook_refusal()` returns `MULTI_DOC_ANALYSIS_HOOK_MESSAGE` when a configuration, or the delta a save submits, sets `discovery.multi_document.analysis_model_id` to `LambdaHook`, which the cluster analysis agent cannot use; `validate_config` reports it, a `ConfigurationManager` write that submits it raises `ConfigurationValidationError` (including a Save as or Save as default that sends a stored value), and `startMultiDocDiscovery` refuses a job whose profile has it. `coverage_as_dict()` returns the whole inventory as JSON-serialisable data. Plain data with no imports, so hook-only profiles can drive the UI and save-time validation from it. `scripts/tests/test_lambda_hook_coverage.py` fails when the inventory, `IDPConfig`, the code that builds model clients or the [hook guide](../../../../docs/lambda-hook-inference.md#supported-steps) disagree. A setting that becomes hookable moves from the uncovered list to `HOOKABLE_SETTINGS` in the change that makes it so. |
 | `hook_only.py` | Hook-only profiles (`model_routing.require_lambda_hook`), with every rule derived from `lambda_hook_coverage.py`. `hook_only_violations(config)` lists what a hook-only profile may not select (a hookable setting the profile can call that is not `LambdaHook`, `LambdaHook` with no hook ARN, a class-schema model override that is not `LambdaHook`, an option in `REJECTED_OPTIONS`), each naming its setting; `ConfigurationManager` refuses such a save with `ConfigurationValidationError` (reset to default and restoring a revision excepted) and `validate_config` reports each as an error. `USED_ONLY_WHEN` and `NOT_CHECKED` say when a hookable setting's call cannot be made. `REFUSED_FEATURES` are the features with no hook path; `refuse_if_active_profile_is_hook_only(key)` raises `HookOnlyFeatureRefused` (a `ValueError`) while the active profile is hook-only, read with `GetItem` only (the active-profile pointer, then that profile; `ConfigurationManager.active_version_from_pointer`) and cached for 15 s, refusing too while the pointer is absent, which `ensure_active_pointer` at every deployment makes unreachable, and `refuse_direct_agent_if_active_profile_is_hook_only()` is the backstop in `create_strands_bedrock_model`. `refuse_if_job_profile_is_hook_only(key, version)` is the check a pipeline step makes for the profile its job runs under (`job_profile_hook_only_state`), then for the active profile; the embed, cluster analysis and save steps of multi-document discovery call it before their model calls, so a profile made hook-only while a job runs stops at the next of them. A read that fails (a throttle, a network error) answers with the last state read for that profile in the process, however old (`profile_hook_only_state` keeps one per table and profile, and the 15 s cache entry is kept past its window for this), and with `POLICY_UNCONFIRMED` when none was, which is never cached and raises `HookOnlyPolicyUnconfirmed`: a `HookOnlyFeatureRefused` subclass whose message says to retry, whose `retry_later` is True (so `is_transient_error` reports it as transient), and whose class name the REST dispatcher maps to HTTP 503. `HOOK_ONLY_TREATMENT` gives every uncovered inventory entry exactly one treatment, and a test fails when one has none. Each profile head carries `RequireLambdaHook`, reported by `list_config_versions` as `requireLambdaHook` for the web UI. `scripts/generate_hook_only_policy.py` writes `hook_only_policy_as_dict()` to `src/ui/src/constants/hook-only-policy.json`, which the Configuration page reads; `tests/unit/config/test_hook_only.py` fails when that file is stale or the [hook guide](../../../../docs/lambda-hook-inference.md#hook-only-profiles) disagrees. |
+| `flags.py` | `flag_is_true(value)`: the one tolerant reading of a boolean configuration flag, which accepts a bool or the strings Pydantic accepts (`"true"`, `"false"`, `"yes"`, ...) and reads an unrecognised string as the default, where plain truthiness reads `"false"` as true. `blueprint_mode_value(config)`: the raw processing mode flag of a configuration dict or model: for a dict `use_aws_blueprints`, or the former `use_bda` when only that is present; for a model the `use_aws_blueprints` attribute (on `IDPConfig`, `use_bda` is a property over it). A reader of a raw mode flag (a dict, an event payload, a stored row) uses `flag_is_true(blueprint_mode_value(...))`; a reader of a validated `IDPConfig` may read the attribute, which is already a bool; the pipeline hooks dispatcher and the feature-hook registration function read the state machine's own copy with their own tolerant coercion, and the review routing handler compares it with `is True`, which rejects a string on purpose because the state machine's own `BooleanEquals` choice routes a string to Pipeline mode, and the PII anonymizer's tokenize check reads the stored row and the document wrapper with its own string comparison. `scripts/tests/test_blueprint_mode_flag_reads.py` fails on `bool(...)` around the flag and on a raw read of it used directly as a condition, in the shipped trees; a raw read assigned to a name and tested later is not caught. |
 | `retired_models.py` | `RETIRED_MODELS` / `is_retired()` — the single registry of Bedrock models past their end-of-life date. See [Retired models](#retired-models). |
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
 | `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
@@ -728,15 +729,32 @@ failing the job with the conflict. `save_raw_configuration()` accepts `expected_
 callers. A writer that passes no token keeps last-writer-wins on the body, though
 not on the copied attributes.
 
-`profile_write_refusal(profile)` answers why a caller who is not an Admin may not
-write a profile (`default`, a stack-managed profile, or one with no head, since
-writing it would create it), or `None`. The UI API resolvers call it on every route
-that writes a profile; the manager itself does not, because IAM callers (the CLI,
-the SDK, the stack's custom resource) are not role-checked. The rule itself is
-`admin_only_write_reason(profile, exists=..., managed=...)`, and
+`profile_write_refusal(profile, creator_scope=NO_CREATE)` answers why a caller who
+is not an Admin may not write a profile, or `None`, and `profile_write_check()`
+returns the same decision with whether the profile existed (a `ProfileWriteCheck`).
+`default` and a stack-managed profile are Admin-only. A profile with no head is
+created by the write, and `creator_scope` is the caller's resolved
+`allowedConfigVersions` on a route that may create one: `None` or empty
+(unrestricted) may create any new name, a list only a name one of its **pattern**
+entries matches, and the default `NO_CREATE` nothing. `default` and
+`STACK_MANAGED_PROFILE_NAMES` (`config.constants`, one name per directory of
+`config_library/managed_config`, pinned to it by a test) are Admin-only to create
+whatever the scope. `profile_create_refusal(profile, creator_scope)` is that half on
+its own. The UI API resolvers call these on every route that writes a profile; the
+manager itself does not, because IAM callers (the CLI, the SDK, the stack's custom
+resource) are not role-checked. The rule itself is
+`admin_only_write_reason(profile, exists=..., managed=..., creator_scope=...)`, and
 `list_config_versions()` reports it for each listed profile as `adminOnlyWrite`,
 which the web UI's Discovery profile pickers read to offer a non-Admin only the
 profiles they may write.
+
+`handle_update_custom_configuration()` holds a write to the state the check found:
+`must_exist=True` refuses a save to a profile with no head, and `must_be_new=True` a
+save to one that has a head, so a profile created or deleted between the check and
+the write is not overwritten or recreated. For a Save as with `copyOf`, the write
+guard compares the copy with the source profile rather than with `default`, so a
+copy keeps the source's routing rules; the caller must have checked that the source
+is within the caller's scope, since the manager reads it unchecked.
 
 ### Whether a profile is stack-managed
 

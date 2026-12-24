@@ -39,6 +39,7 @@ from idp_common.api_arguments import (
     encode_page_token,
     validate_start_key,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import scope_allows
 
 logger = logging.getLogger(__name__)
@@ -185,9 +186,7 @@ _REQUIRED_GROUPS: Dict[str, Any] = {
 def _caller_groups(event: Dict[str, Any]) -> list:
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return list(groups)
 
 

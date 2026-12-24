@@ -902,8 +902,13 @@ Three closed forms were tried before this and all were wrong:
   `[1, 41, 1, …]` at Sonnet 4.6's real 18,400-token budget. Reporting 5 there missed
   the clamp entirely.
 
-`max_images_per_agent` is the only hard ceiling on the attached count —
-`_cap_agent_images` truncates the list before every invocation.
+`max_images_per_agent` is the only hard ceiling on the attached count — the
+prompt's images are trimmed to it before every invocation. It does not hide the rest
+of the section from the single agent: the `view_image` tool is given every page and
+may open at most `max_images_per_agent` **different** pages (a page already opened
+can be opened again; `0` means no limit), so a diagram on page 22 of a 27-page
+section can be read (#2872). Each model call is still held to Bedrock's limits by the
+request-size guard below.
 
 The result is then **doubled**, because Strands re-sends the attached page images on
 every turn and a `view_image` tool result adds a further copy of a page to the same
@@ -916,6 +921,7 @@ request. The resulting thresholds — note `max_concurrent_batches` caps the sha
 | Advanced, **shipped defaults** (`max_concurrent_batches: 10`, `max_pages_per_shard: 5`) | ~101+ pages |
 | Advanced, `max_concurrent_batches: 5` / `2` | ~51+ / ~21+ pages |
 | Advanced, sharding off (`max_concurrent_batches: 1`) | 11+ pages (`min(pages, max_images_per_agent=20) * 2 > 20`) |
+| Advanced, `single_agent_token_limit` set and the section within it | 11+ pages, as sharding off: the section is not sharded |
 | Advanced, `max_images_per_agent` ≤ 10 | never |
 
 The doubling is a heuristic and deliberately pessimistic — clamping to 2,000 px
@@ -1344,6 +1350,38 @@ Outside Lambda no deadline is published and the guard does nothing.
 Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the real
 agent with only `converse_stream` scripted) and
 `tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
+
+**A validated extraction survives the stop** (#2875). When the stop reaches
+`_invoke_agent_for_extraction` and `agent.state["current_extraction"]` validates
+against the class model, that extraction is returned with an
+`agentic_idp.TimeLimitedAgentRun` standing in for the response, exactly as the
+output-ceiling salvage below does with `TruncatedAgentRun`. With nothing valid in
+state the stop is raised as before. The same function also refuses to start a
+correction turn (a schema-validator feedback round) with less than
+`agent_deadline.FOLLOW_UP_TURN_MIN_SECONDS` (150 s, a judgement) left, and keeps
+the extraction it already has instead. The run is marked `_time_limit_reached` in
+its metering (ORed across shards by the merge), and the rest of that invocation
+starts no model call: the run's inline confidence is dropped, a shard skips its
+in-shard confidence pass, and the single-agent path and the in-process sharded
+path skip their confidence pass and `_validate_and_maybe_escalate` skips escalation
+(`escalation_skipped` in `metadata.validation`), so the section's confidence comes
+from the standalone Assessment step. On the Step Functions runtime the merge
+(`merge_section_shards`) runs in a fresh invocation with its own time budget, so it
+validates and escalates the merged result as usual; only the time-limited shard's
+own invocation is the one starting no model call. `_save_results` turns the marker into
+`metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
+A section with a time-limited shard that has no assessment is never collated
+(`collate_shard_assessments` returns `None` whatever the shard holds), because
+collating the other shards would write `explainability_info` and the Assessment step
+skips a section that has it. A shard whose assessment a later invocation re-ran is
+scored, and collates like any other. A multi-instance class is not given
+completeness turns, since its `instances` rows are whole records. A
+shard kept this way is persisted as complete, so on the in-process runtime a retry of
+the section reuses it and reruns only the shards that had nothing to keep. The reused
+shard's marker becomes `_time_limit_reached_earlier` (`runtime._resumed_metering`): the
+section is still reported and left to the Assessment step, but the retry, which has a
+fresh budget, escalates as usual.
+Tests: `tests/unit/extraction/test_deadline_salvage.py`.
 
 ### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
 
@@ -2190,16 +2228,50 @@ Key behaviors:
   > call → read timeout. 8,000 + a 5-page ceiling reliably shard large docs so
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
+- **A section one agent can read is not sharded, when asked** (#2873).
+  `single_agent_token_limit` (default `0`, off) sends a section whose whole OCR text
+  (`estimate_tokens` over every page) is within the limit to the single-agent path,
+  whatever its page count: `_build_shard_payloads` returns no shards, and both
+  runtimes plan through it. `_single_agent_token_limit` lowers the configured value
+  to the page-text room the sizing plan leaves (`max_input_tokens * (1 -
+  context_buffer)` less the output, image and prompt-overhead reserves), ignoring a
+  `shard_token_budget` override, which bounds a shard rather than one agent. The
+  many-image estimate (`_agentic_images_per_request`) treats such a section as
+  unsharded. Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
-- **Known limitation: a row several shards each extract appears more than once.**
-  The merge has no notion of row identity, so when shards each extract the same
-  record, for example detail pages plus a summary page of the same records, the
-  merged list holds that row once per shard, and nothing reports it
-  ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-  Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`,
-  avoids it, at the cost of sharding's benefits.
+- **Row identity: `x-aws-idp-row-key`** ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+  The generated Pydantic model drops `x-aws-idp-*` extensions, so
+  `ExtractionService._shard_transport_model` reads the keys with
+  `runtime.row_keys_from_schema` and records them on the shard model
+  (`runtime.attach_row_keys`), which both merge paths receive. After the
+  concatenation and the phantom-row drop, `_merge_shard_results` groups each keyed
+  list's rows by their normalised key (`_key_groups`: case-folded, whitespace
+  collapsed; a row with an empty key field is its own group, and a key one shard
+  returned more than once is split back into single rows, because those may be two
+  real records the key does not tell apart) and `_merge_keyed_rows`
+  folds each group into its first row with `_merge_value`, the key fields excluded
+  so a spelling difference there is not a conflict. Merges are recorded as
+  `_shard_merged_rows` (popped to `metadata.shard_merged_rows`).
+  `collate_shard_assessments` applies the same grouping to the concatenated
+  assessment (`_apply_row_keys_to_assessment`, through `_merge_assessed`, so each
+  leaf's confidence comes from the row whose value was kept) and refuses the
+  collation when a keyed list's assessment is not index-aligned with its rows. An
+  unkeyed list is left as it is and checked by `_suspected_duplicates`: rows from
+  different shards that hold at least two scalar values in common, all equal, and
+  covering at least half of the sparser row. Pairwise, so skipped above
+  `DUPLICATE_CHECK_MAX_ROWS` (1,000) rows. Findings ride as
+  `_shard_suspected_duplicate_rows` into `metadata.shard_suspected_duplicate_rows`
+  and an `extraction_suspected_duplicate_rows` warning. `IDPConfig.validate_row_keys`
+  refuses a key naming a field the rows do not declare, and a key anywhere the merge
+  does not read it (a list nested in a row, or a `$defs` entry no top-level property
+  references), which would otherwise be ignored silently, and a key on a class that
+  sets `x-aws-idp-multi-instance`, whose wrapper moves every list inside `instances`
+  (`row_keys_from_schema` logs a warning and returns no keys for such a wrapped
+  schema). The schema editor's save gate (`validateIdpClassExtensions` in
+  `src/ui/src/utils/idpSchemaExtensions.ts`) mirrors each of these. Tests:
+  `tests/unit/extraction/test_shard_row_key.py`.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.
@@ -2635,6 +2707,37 @@ returned a 100-row `Transactions` list as `null`. Schema-valid, scalar accuracy
 1.000, status COMPLETED. `SYSTEM_PROMPT` and `TABLE_PARSING_PROMPT_ADDENDUM` now
 state the rule outright — declining the tool obliges direct extraction, and one
 unreadable column means that *cell* is null, not the row and not the list.
+
+**A list the agent left unfinished gets up to three follow-up turns** (#2874). The
+check above is deliberately narrow, so an agent that filled one list and said it left
+the others empty, or returned 71 claims holding only a claim number, was accepted.
+On the **single-agent path**, with the same OCR evidence (a substantial table in the
+pre-flight), `_invoke_agent_for_extraction` therefore runs
+`validation.find_unfinished_lists` over the validated extraction. It reports:
+
+- a declared top-level list with no rows, whether or not a sibling list has rows;
+- a list of objects whose rows fill a quarter or less of their declared fields on
+  average (`UNFINISHED_ROW_FILL_RATIO`; only item schemas with two or more fields);
+- a list inside the rows that is empty in every row.
+
+When it reports anything, `_finish_unfinished_lists` sends a follow-up turn naming
+each finding (`build_unfinished_list_feedback`, which forbids placeholders and values
+continued from a pattern the agent has not checked) and asks the agent to finish it or
+say the document does not hold it. It stops when nothing is reported, when a turn adds
+no value, after `MAX_COMPLETENESS_TURNS` (3) turns, or when less than
+`FOLLOW_UP_TURN_MIN_SECONDS` of the invocation is left. A turn whose extraction does
+not validate, breaks a schema check the previous one met, or holds fewer populated
+values is discarded and ends the loop, so the kept extraction never gets worse. An
+integrated confidence assessment the agent did not redo after a kept turn no longer
+matches the rows and is cleared, so the Assessment step scores the section. What is
+still reported at the end goes to `metadata.unfinished_lists` (with
+`metadata.completeness_follow_up_turns`) and an `extraction_unfinished_lists` warning.
+The check is evidence, not proof: a document can hold no rows for a list, and then the
+agent's turn adds nothing and the warning asks a reviewer to confirm. Results with
+follow-ups vary between runs (one measured document scored 15.7 and 95.0 value F1 in
+two runs), so compare them over repeated runs. Shards are not checked, for the reason
+the empty-list check is not applied to them. Tests:
+`tests/unit/extraction/test_unfinished_lists.py`.
 
 **Null = absent.** Extraction follows the convention "return `null` if a field is
 not found". The generated Pydantic model makes every non-required property

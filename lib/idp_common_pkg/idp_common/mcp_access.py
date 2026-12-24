@@ -45,6 +45,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from idp_common.cognito_groups import groups_from_claim
+
 logger = logging.getLogger(__name__)
 
 #: The Cognito groups this stack creates, in ascending order of privilege. A token
@@ -469,7 +471,7 @@ def resolve_user_caller(
         raise refusal("the access token does not match the signed-in user.")
     if user.get("Enabled") is False:
         raise refusal("the signed-in user is disabled.")
-    roles = app_roles(claims.get("cognito:groups") or ())
+    roles = app_roles(groups_from_claim(claims.get("cognito:groups")))
     if not roles:
         raise refusal("the signed-in user holds no role the MCP server admits.")
     if any(role in UNSCOPED_ROLES for role in roles):

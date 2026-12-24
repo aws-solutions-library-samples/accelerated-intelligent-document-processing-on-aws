@@ -59,6 +59,7 @@ credentials,자격 증명,"Noun, plural."
 custom model,사용자 지정 모델,Noun phrase; AWS console usage for custom.
 data extraction,데이터 추출,Noun phrase.
 date range,날짜 범위,Noun phrase.
+decision model,의사 결정 모델,Noun phrase; a model that returns a probability for each class.
 default configuration,기본 구성,Noun phrase.
 discovery,디스커버리,"Noun; feature name, transliterated. 탐색 is what Cloudscape's Korean uses for navigation (탐색 창), so it is not reused here; the two would collide on the same screens."
 document,문서,Noun.
@@ -169,6 +170,7 @@ reviewer inbox,검토자 수신함,Noun phrase.
 reviewers,검토자,"Noun, plural."
 revision,리비전,"Noun: a saved version of a configuration profile (r2). Never 개정, nor 버전: 구성 버전 was the old name of a configuration profile."
 role,역할,Noun.
+row key,행 키,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 rule validation,규칙 검증,Noun phrase.
 RuleJSON,RuleJSON,Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is.
 sample document,샘플 문서,"Noun phrase; an instance of the documents to check, not a policy."
@@ -184,6 +186,7 @@ settings,설정,Noun (settings page and panels). Kept apart from configuration (
 Show when,표시 조건,"Name of a question's display condition in the questionnaire editor: its Show field set to Only when (조건 충족 시에만). The editor's Shown column reads 표시 조건, so help text names it the same way."
 side navigation,측면 탐색,Noun phrase; AWS console usage (탐색 창).
 side panel,측면 패널,Noun phrase.
+single agent token limit,단일 에이전트 토큰 한도,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
 stack,스택,Noun; CloudFormation stack.
 stack-managed profile,스택 관리 프로필,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,시작 날짜,Noun phrase.

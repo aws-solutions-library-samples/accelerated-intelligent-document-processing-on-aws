@@ -606,7 +606,7 @@ operations:
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
     args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
     note: >-
-      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
+      Writing `default` or a stack-managed profile is Admin-only in-code (ConfigurationManager.profile_write_check), whatever the request's flags say, and the saveAsDefault flag is refused to an Author before that. A profile that does not exist yet (Save as Profile, or a save naming it) may be created by an Author within their configuration scope: an unscoped Author any new name, a scoped Author a name one of their pattern entries matches, never `default` or a stack-managed name; an Author's Save as only creates, and its `copyOf` source must be within the caller's scope. run_profile_create_suite in scripts/test_api_rbac.py drives those cases live. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -917,7 +917,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
     note: >-
-      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
+      Discovery saves into the named profile, so an Author is refused on `default` and a stack-managed profile, and on a profile that does not exist unless their scope lets them create it (an Author's save there creates it). The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -1605,8 +1605,9 @@ operations:
     note: server-side _caller_in_groups check matches the schema directive
       (Reviewer excluded, closes former GAP-03); allowed-role call skipped
       (would start a live agent session). A message with method quick_start is
-      Admin only (_QUICK_START_ROLES), because Quick Start creates a
-      configuration profile, which only an Admin may create, and refused from
+      Admin only (_QUICK_START_ROLES), because Quick Start creates and
+      activates a configuration profile, which through Quick Start only an Admin
+      may do, and refused from
       everyone on a stack deployed with EnableQuickStartWidget=false.
   sendChatDocumentMessage:
     groups: ANY_GROUP

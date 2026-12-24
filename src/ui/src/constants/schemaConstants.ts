@@ -357,12 +357,28 @@ export const X_AWS_IDP_EXCLUDE_FROM_PROCESSING = 'x-aws-idp-exclude-from-process
 export const X_AWS_IDP_EXCLUSION_REASON = 'x-aws-idp-exclusion-reason';
 
 /**
+ * Optional class description for the decision-model section labeler
+ * (`section_classification.method: decision_model`), used in place of the class
+ * description when set. Mirrors `X_AWS_IDP_DECISION_MODEL_DESCRIPTION` in
+ * `idp_common/config/schema_constants.py`.
+ */
+export const X_AWS_IDP_DECISION_MODEL_DESCRIPTION = 'x-aws-idp-decision-model-description';
+
+/**
  * Class-level: names the top-level array property whose length is the
  * section's instance count, for a class already modelled as a packet of
  * records (one element per document). Purely a signal - it does not change
  * the extraction shape. Must stay in sync with schema_constants.py.
  */
 export const X_AWS_IDP_INSTANCE_ARRAY = 'x-aws-idp-instance-array';
+
+/**
+ * On a top-level array property: the item field (or list of item fields) that
+ * identifies one row. When Advanced extraction shards a section, rows several
+ * shards each extracted for the same record are merged into one. Must stay in
+ * sync with schema_constants.py.
+ */
+export const X_AWS_IDP_ROW_KEY = 'x-aws-idp-row-key';
 
 /**
  * Class-level: replace the class's EFFECTIVE schema with a List-of-Class

@@ -13,6 +13,7 @@ from idp_common.api_adapter import (
     caller_safe_error_message,
     caller_safe_error_summary,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED, DynamoDBError
 
@@ -86,9 +87,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

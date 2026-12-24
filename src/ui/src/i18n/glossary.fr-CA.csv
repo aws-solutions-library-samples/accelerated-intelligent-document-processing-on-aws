@@ -55,6 +55,7 @@ credentials,identifiants,"Noun, plural; alternative: justificatifs d’identité
 custom model,modèle personnalisé,Noun phrase.
 data extraction,extraction de données,Noun phrase.
 date range,plage de dates,Noun phrase; alternative: intervalle de dates.
+decision model,modèle de décision,Noun phrase; a model that returns a probability for each class.
 default configuration,configuration par défaut,Noun phrase.
 discovery,découverte,Noun; feature name. Alternative: exploration.
 document attributes,attributs du document,"Noun phrase, plural; masculine. Key-value attributes a caller attaches to a document."
@@ -159,6 +160,7 @@ reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often mean
 reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
+row key,clé de ligne,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 rule validation,validation des règles,Noun phrase.
 RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
@@ -174,6 +176,7 @@ settings,paramètres,Noun (settings page and panels).
 Show when,Afficher si,"Name of a question's display condition in a questionnaire, used as a noun (a setting): « Afficher si »."
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
+single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.

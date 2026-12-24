@@ -757,6 +757,13 @@ idp-cli delete [OPTIONS]
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
 - A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
 
+**Glue crawlers:** CloudFormation cannot delete a Glue crawler while it runs, and the
+stack's `DocumentSectionsCrawler` runs daily. Before it deletes the stack, `delete`
+stops every running crawler in the stack and its nested stacks and waits up to ten
+minutes for each one to be `READY`. This needs `glue:GetCrawler` and `glue:StopCrawler`
+on the stack's crawlers. If a crawler cannot be read or stopped, or is not `READY` in
+time, the CLI logs a warning and still attempts the delete.
+
 **Force Delete All Behavior:**
 
 The `--force-delete-all` flag performs a comprehensive cleanup AFTER CloudFormation deletion completes:
@@ -3332,7 +3339,7 @@ idp-cli config-upload [OPTIONS]
 - `--stack-name` (required): CloudFormation stack name
 - `--config-file`, `-f` (required): Path to configuration file (YAML or JSON)
 - `--validate/--no-validate`: Validate config before uploading (default: validate)
-- `--config-profile` (alias: `--config-version`) **(required)**: Configuration profile to update (e.g., `default`, `Production`). If the profile doesn't exist, it will be created automatically. An **empty** value is refused with exit 1 and nothing is written; it used to land the configuration on a key no profile listing can see, reported as "Configuration is now active!" with exit 0
+- `--config-profile` (alias: `--config-version`) **(required)**: Configuration profile to update (e.g., `default`, `Production`). If the profile doesn't exist, it will be created automatically, from the `default` profile with the file applied over it. If the profile cannot be read (throttling, a network error, a stored profile that does not load), the upload is refused with exit 1 and nothing is written, rather than treating the profile as new and replacing its settings with the default profile's. Retry the upload; if the stored profile itself does not load, upload the file under a different profile name, which creates it from the `default` profile with the file applied over it, not from the profile that would not load. That does not help when the unreadable profile is `default` itself, which has to be repaired, because every new profile is built from it. An **empty** value is refused with exit 1 and nothing is written; it used to land the configuration on a key no profile listing can see, reported as "Configuration is now active!" with exit 0
 - `--version-description`: Description for the configuration **profile** (persisted on the profile and overwritten by every save)
 - `--revision-notes`: What this upload changed, recorded on the **revision** it cuts and shown as *Notes* in the revision history (e.g. `'raised topK to 20'`). Per-revision and immutable, unlike `--version-description`
 - `--region`: AWS region (optional)

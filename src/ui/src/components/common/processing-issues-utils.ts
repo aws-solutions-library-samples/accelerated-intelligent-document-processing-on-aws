@@ -374,6 +374,24 @@ const issueCodeMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the share of the schema's fields that were populated is below a threshold: a possible silent extraction loss. English is the code itself; translate it as a short readable label.",
   },
+  extraction_suspected_duplicate_rows: {
+    id: 'documents.processingIssue.code.extractionSuspectedDuplicateRows',
+    defaultMessage: 'extraction_suspected_duplicate_rows',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and rows from different shards look like the same record, in a list that declares no row key; the rows were kept as they are. English is the code itself; translate it as a short readable label.",
+  },
+  extraction_time_limit_reached: {
+    id: 'documents.processingIssue.code.extractionTimeLimitReached',
+    defaultMessage: 'extraction_time_limit_reached',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the Lambda time limit stopped the extraction agent before it finished and the extraction it had already made was kept. English is the code itself; translate it as a short readable label.",
+  },
+  extraction_unfinished_lists: {
+    id: 'documents.processingIssue.code.extractionUnfinishedLists',
+    defaultMessage: 'extraction_unfinished_lists',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the agent left list fields empty or mostly empty although the section's text holds a substantial table, and did not finish them when asked. English is the code itself; translate it as a short readable label.",
+  },
   extraction_validation_failed: {
     id: 'documents.processingIssue.code.extractionValidationFailed',
     defaultMessage: 'extraction_validation_failed',

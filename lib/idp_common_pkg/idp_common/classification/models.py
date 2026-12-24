@@ -37,6 +37,11 @@ class DocumentType:
     (e.g., "instructions", "legal", "cover-page"). Used for UI badges and
     evaluation report annotations."""
 
+    decision_model_description: Optional[str] = None
+    """Optional criterion for the decision-model section labeler, from the class's
+    ``x-aws-idp-decision-model-description``. The labeler uses it in place of
+    ``description`` when set; no other reader uses it."""
+
     # Private compiled regex patterns (not included in init)
     _compiled_name_regex: Optional[re.Pattern] = field(default=None, init=False)
     """Compiled regex pattern for document name matching."""

@@ -2639,6 +2639,22 @@
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
     "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "defaultMessage": "Your configuration scope names profiles exactly, so you cannot create a new one. Ask an Admin to create it, or to give you a scope pattern that covers it.",
+    "description": "Why the Create profile and Save as Profile actions are disabled for an Author whose configuration scope lists exact profile names only. Shown as the disabled reason of those buttons and menu items."
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "defaultMessage": "\"{name}\" is in your scope by its exact name, which does not let you create it. Ask an Admin to create it, or to give you a scope pattern that covers it.",
+    "description": "Error under the new profile name field when the typed name is one of the Author's exact scope entries (not a pattern). {name} is the typed profile name."
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "defaultMessage": "\"{name}\" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.",
+    "description": "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*."
+  },
+  "configuration.profileCreate.patternsHint": {
+    "defaultMessage": "You can create profiles named {patterns}.",
+    "description": "Help text under the new profile name field, shown to an Author whose configuration scope is limited by name patterns. {patterns} is the comma-separated list of their patterns, such as claims-*."
+  },
   "configuration.profiles.activateAction": {
     "defaultMessage": "activate this configuration profile",
     "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when activating a profile failed."
@@ -3348,7 +3364,7 @@
     "description": "Header of the warning on a Policy Discovery job when the uploaded document looks like a sample document (for example one bank statement) rather than a policy that states rules."
   },
   "discovery.writableProfiles.noneWritable": {
-    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only. Create a profile with Create profile if your configuration scope allows it, or ask an Admin to create one for you.",
     "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
   },
   "discovery.writableProfiles.noneWritableHeader": {
@@ -3361,7 +3377,7 @@
   },
   "discovery.writableProfiles.pickerDescription": {
     "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
-    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin."
   },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
@@ -6346,6 +6362,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "defaultMessage": "extraction_sparse",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the share of the schema's fields that were populated is below a threshold: a possible silent extraction loss. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "defaultMessage": "extraction_suspected_duplicate_rows",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when a section was extracted in shards and rows from different shards look like the same record, in a list that declares no row key; the rows were kept as they are. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "defaultMessage": "extraction_time_limit_reached",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the Lambda time limit stopped the extraction agent before it finished and the extraction it had already made was kept. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "defaultMessage": "extraction_unfinished_lists",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by extraction when the agent left list fields empty or mostly empty although the section's text holds a substantial table, and did not finish them when asked. English is the code itself; translate it as a short readable label."
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "defaultMessage": "extraction_validation_failed",
@@ -11637,11 +11665,11 @@
   },
   "navigation.extensions.update": {
     "defaultMessage": "Update",
-    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version and whose page offers an update button."
   },
   "navigation.extensions.updateAvailable": {
     "defaultMessage": "Update available",
-    "description": "Badge, for a user who cannot install, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version, shown in place of Update when the user cannot update it from its page: they are not an Admin, the subscription is not known to be active, or the host cannot install the newer release."
   },
   "navigation.home.jobs": {
     "defaultMessage": "Jobs",
@@ -16315,9 +16343,61 @@
     "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
     "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",
+    "description": "Help under the Decision Model Description field of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "defaultMessage": "Decision Model Description (Optional)",
+    "description": "Label of the optional per-class text field the decision-model section labeler reads, in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "defaultMessage": "e.g., a typed formal letter with a salutation and a signature",
+    "description": "Example text shown in the empty Decision Model Description field of a document class in the schema builder."
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
+  },
+  "schemaBuilder.rowKey.description": {
+    "defaultMessage": "The field or fields that identify one row, such as an award number. When Advanced extraction splits a long section into shards, rows that several shards each extracted for the same record are merged into one, keeping the first value found for each field. Without a row key the rows are kept as they are, and rows that look repeated are reported as a processing issue.",
+    "description": "Help under the Row key field of a list of objects in the schema builder."
+  },
+  "schemaBuilder.rowKey.label": {
+    "defaultMessage": "Row key (optional)",
+    "description": "Label of the field, shown for a list of objects in the schema builder, that picks the item fields identifying one row."
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "defaultMessage": "No row key",
+    "description": "Placeholder of the Row key field in the schema builder when no field is selected."
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "defaultMessage": "{fields} {count, plural, one {is not a field} other {are not fields}} of this list’s rows. Remove {count, plural, one {it} other {them}} or the configuration cannot be saved.",
+    "description": "Error under the Row key field in the schema builder when the stored row key names fields the list items do not declare. {fields} is a comma-separated list of field names; {count} is how many."
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "defaultMessage": "A row key cannot be combined with Multi-instance Sections: that wraps the class in a list of instances, so its lists are no longer top-level and the row key would be ignored.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both a row key and Multi-instance Sections."
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "defaultMessage": "A row key is set inside \"{field}\". A row key is read only on a top-level list of a document class, so on a nested list it would be ignored. Move it or remove it.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list nested inside a row, or on a class that is not a document class. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "defaultMessage": "Row key is set on \"{field}\", which is not a list. A row key names the field that identifies a row of a list.",
+    "description": "Save-blocking validation error in the schema builder when the row key extension is set on an attribute that is not a list. {field} is the attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "defaultMessage": "The row key of \"{field}\" must be a field name or a list of field names.",
+    "description": "Save-blocking validation error in the schema builder when a stored row key is not a field name. {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "defaultMessage": "Row key is set on \"{field}\", whose rows are not objects with fields. Remove the row key or make each row an object.",
+    "description": "Save-blocking validation error in the schema builder when a row key is set on a list whose items are not objects with fields (for example a list of strings). {field} is the list attribute name."
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
   },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",

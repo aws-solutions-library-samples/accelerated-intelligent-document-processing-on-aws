@@ -44,10 +44,12 @@ from .constants import (
     CONFIG_TYPE_SCHEMA,
     CONFIG_TYPE_CONFIG,
     RESERVED_VERSION_NAMES,
+    STACK_MANAGED_PROFILE_NAMES,
     VALID_CONFIG_TYPES,
     DEFAULT_VERSION,
     PRE_HISTORY_NOTES,
 )
+from .flags import blueprint_mode_value, flag_is_true
 from .revisions import ConfigRevisionStore, RevisionNotRecordedError
 
 logger = logging.getLogger(__name__)
@@ -197,15 +199,39 @@ EXPIRED_REVISION_REMEDY = (
 )
 
 
-def admin_only_write_reason(
-    profile: str, *, exists: bool, managed: bool
-) -> Optional[str]:
-    """Why only an Admin may write `profile`, or None when an Author may too.
+class _NoCreateScope:
+    """The type of `NO_CREATE`: the caller's scope is not known."""
 
-    The one statement of the rule: `default`, a profile that does not exist yet
-    (writing it would create it) and a stack-managed profile are written by Admins
-    only. `ConfigurationManager.profile_write_refusal` applies it to the stored
-    profile before a write, and `list_config_versions` reports it per profile as
+    def __repr__(self) -> str:  # pragma: no cover - for log lines only
+        return "NO_CREATE"
+
+
+#: The ``creator_scope`` of a caller whose configuration scope is not known. Every
+#: create is then Admin-only, so a caller that omits the scope can never create a
+#: profile it was not meant to.
+NO_CREATE = _NoCreateScope()
+
+
+def admin_only_write_reason(
+    profile: str,
+    *,
+    exists: bool,
+    managed: bool,
+    creator_scope: Any = NO_CREATE,
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not write `profile`, or None.
+
+    The one statement of the rule:
+
+    - ``default`` is written by Admins only.
+    - A stack-managed profile is written by Admins only.
+    - A profile that does not exist yet is created by the write. An Author may
+      create one within their configuration scope, which ``creator_scope``
+      carries (see :func:`profile_create_refusal`). Without a scope
+      (``NO_CREATE``, the default) only an Admin may.
+
+    `ConfigurationManager.profile_write_refusal` applies it to the stored profile
+    before a write, and `list_config_versions` reports it per existing profile as
     `adminOnlyWrite`, which the web UI's profile pickers read.
     """
     if profile == DEFAULT_VERSION:
@@ -214,16 +240,102 @@ def admin_only_write_reason(
             f"Admin only"
         )
     if not exists:
-        return (
-            f"Configuration Profile '{profile}' does not exist, and only an "
-            f"Admin can create one"
-        )
+        return profile_create_refusal(profile, creator_scope)
     if managed:
         return (
             f"Configuration Profile '{profile}' is stack-managed and can be "
             f"changed by an Admin only"
         )
     return None
+
+
+def profile_create_refusal(
+    profile: str, creator_scope: Any = NO_CREATE
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not create `profile`, or None.
+
+    ``creator_scope`` is the caller's resolved configuration scope
+    (``allowedConfigVersions``), the value every scope check reads:
+
+    - ``None`` or empty: unrestricted. Any new name may be created, since the
+      caller already reads and edits every profile an Author may write.
+    - a list: the name must match one of its **pattern** entries (``claims-*``).
+      The caller already reaches every profile that pattern matches, so the
+      create widens nobody's access. An exact entry grants no create: it names a
+      profile an Admin chose, not a family of them.
+    - ``NO_CREATE`` (the default): the scope is unknown, so only an Admin may.
+
+    Whatever the scope, ``default`` and the names a stack deployment writes as
+    stack-managed profiles (`STACK_MANAGED_PROFILE_NAMES`) are created by Admins
+    only. Under strict tenant isolation an unscoped caller resolves to a scope
+    that matches nothing, so that caller creates nothing.
+    """
+    from fnmatch import fnmatchcase
+
+    from idp_common.config_scope import (
+        STRICT_UNSCOPED_DENY,
+        is_pattern,
+        normalize_scope,
+    )
+
+    if profile == DEFAULT_VERSION:
+        return (
+            f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
+            f"Admin only"
+        )
+    if profile in STACK_MANAGED_PROFILE_NAMES:
+        return (
+            f"Configuration Profile '{profile}' is the name of a stack-managed "
+            f"profile, and only an Admin can create it"
+        )
+    if creator_scope is NO_CREATE:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and only an "
+            f"Admin can create one"
+        )
+    entries = normalize_scope(creator_scope)
+    if not entries:
+        return None
+    if STRICT_UNSCOPED_DENY in entries:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and you have no "
+            f"configuration scope, so only an Admin can create it"
+        )
+    patterns = [entry for entry in entries if is_pattern(entry)]
+    if any(fnmatchcase(profile, pattern) for pattern in patterns):
+        return None
+    if profile in entries:
+        # In scope, but by an exact entry, which grants no create.
+        return (
+            f"Configuration Profile '{profile}' does not exist, and your scope "
+            f"names it exactly rather than by a pattern, so only an Admin can "
+            f"create it. Ask an Admin to create it, or to give you a scope "
+            f"pattern that covers it"
+        )
+    if not patterns:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and your scope "
+            f"names profiles exactly ({', '.join(entries)}), so only an Admin can "
+            f"create it. Ask an Admin to create it, or to give you a scope "
+            f"pattern that covers it"
+        )
+    return (
+        f"Configuration Profile '{profile}' is outside your scope "
+        f"({', '.join(entries)}). Ask an Admin to add a scope entry that "
+        f"covers it"
+    )
+
+
+@dataclass(frozen=True)
+class ProfileWriteCheck:
+    """`ConfigurationManager.profile_write_check`'s answer.
+
+    ``refusal`` is why a caller who is not an Admin may not write the profile, or
+    None; ``exists`` is whether the profile was stored when it was checked.
+    """
+
+    refusal: Optional[str]
+    exists: bool
 
 
 def label_change_refusal(
@@ -1964,23 +2076,43 @@ class ConfigurationManager:
             )
         return self.revisions.delete(profile, revision)
 
-    def profile_write_refusal(self, profile: str) -> Optional[str]:
+    def profile_write_refusal(
+        self, profile: str, creator_scope: Any = NO_CREATE
+    ) -> Optional[str]:
         """Why a caller who is not an Admin may not write this profile, or None.
 
-        Three profiles are written by Admins only, whichever operation writes them:
+        See :meth:`profile_write_check`, which this returns the refusal of.
+        """
+        return self.profile_write_check(profile, creator_scope).refusal
+
+    def profile_write_check(
+        self, profile: str, creator_scope: Any = NO_CREATE
+    ) -> "ProfileWriteCheck":
+        """Whether a caller who is not an Admin may write this profile.
+
+        Two kinds of profile are written by Admins only, whichever operation
+        writes them, and a third depends on the caller's scope:
 
         - ``default``, which an Admin changes with Save as Default;
         - a stack-managed profile, which a stack update revises;
-        - a profile that does not exist yet, because writing one creates it and
-          only an Admin creates a profile (Save as Profile).
+        - a profile that does not exist yet, Admin-only unless the caller's configuration
+          scope, ``creator_scope``, lets them create it (an unscoped Author may
+          create any new name, a scoped Author a name one of their pattern entries
+          matches; see :func:`profile_create_refusal`). Without a scope only an
+          Admin creates a profile.
 
         Decided from the stored profile rather than from the request, so every
         route that writes a profile's configuration applies the same rule. The
         profile listing reports the same decision for each profile it lists as
-        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`).
+        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`). The result also
+        says whether the profile existed, so the write can be held to the same
+        state (``must_exist`` for an edit, ``must_be_new`` for a create).
         """
         if profile == DEFAULT_VERSION:
-            return admin_only_write_reason(profile, exists=True, managed=False)
+            return ProfileWriteCheck(
+                admin_only_write_reason(profile, exists=True, managed=False),
+                exists=True,
+            )
         # Read consistently: an authorization decision must not be made from a
         # copy older than a write that just marked the profile stack-managed.
         item = self.table.get_item(
@@ -1992,11 +2124,15 @@ class ConfigurationManager:
             if isinstance(item, dict)
             else None
         )
-        return admin_only_write_reason(
-            profile,
+        return ProfileWriteCheck(
+            admin_only_write_reason(
+                profile,
+                exists=record is not None,
+                managed=record is not None
+                and getattr(record.config, "managed", False) is True,
+                creator_scope=creator_scope,
+            ),
             exists=record is not None,
-            managed=record is not None
-            and getattr(record.config, "managed", False) is True,
         )
 
     def _stored_managed(self, profile: str, head: Dict[str, Any]) -> bool:
@@ -2714,6 +2850,7 @@ class ConfigurationManager:
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
+        must_be_new: bool = False,
     ) -> bool:
         """
         Handle the updateConfiguration GraphQL mutation.
@@ -2725,8 +2862,11 @@ class ConfigurationManager:
         replaced; after `_PROFILE_WRITE_ATTEMPTS` it raises
         `ConfigurationConflictError`. `must_exist` refuses (``PermissionError``, a 403 at the API) a
         save to a profile that has no head, so a caller allowed to edit profiles
-        but not to create one cannot create one by naming it. The other arguments
-        are documented on `_update_custom_configuration_once`.
+        but not to create one cannot create one by naming it. `must_be_new` is its
+        mirror: it refuses a save to a profile that has a head, so a caller allowed
+        to create this profile but not to edit it (it is stack-managed, say) cannot
+        overwrite one created after their check. The other arguments are
+        documented on `_update_custom_configuration_once`.
         """
         from copy import deepcopy
 
@@ -2747,6 +2887,7 @@ class ConfigurationManager:
                     routing_queue_lookup=routing_queue_lookup,
                     warnings=warnings,
                     must_exist=must_exist,
+                    must_be_new=must_be_new,
                 )
             except ConfigurationConflictError:
                 if attempt == _PROFILE_WRITE_ATTEMPTS:
@@ -2770,6 +2911,7 @@ class ConfigurationManager:
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
+        must_be_new: bool = False,
     ) -> bool:
         """
         One attempt of `handle_update_custom_configuration`.
@@ -2834,6 +2976,11 @@ class ConfigurationManager:
             raise PermissionError(
                 f"ROLE: Configuration Profile '{version}' does not exist, and this "
                 "save may not create it"
+            )
+        if must_be_new and token.exists:
+            raise PermissionError(
+                f"ROLE: Configuration Profile '{version}' was created while this "
+                "save was being made, and this save may only create it"
             )
 
         # Parse input
@@ -3004,7 +3151,9 @@ class ConfigurationManager:
                 )
                 if write_guard is not None:
                     write_guard(
-                        self._get_full_config_for_version(version) or default_config,
+                        self._get_full_config_for_version(version)
+                        or self._copy_source_config(copy_of)
+                        or default_config,
                         full_config,
                         version,
                     )
@@ -3033,7 +3182,12 @@ class ConfigurationManager:
                 self._collect_routing_warnings(config, warnings)
                 self._collect_model_region_warnings(config, config_dict, warnings)
                 if write_guard is not None:
-                    write_guard(self._get_full_config_for_version(version), config, version)
+                    write_guard(
+                        self._get_full_config_for_version(version)
+                        or self._copy_source_config(copy_of),
+                        config,
+                        version,
+                    )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     config,
@@ -3316,6 +3470,19 @@ class ConfigurationManager:
         refuse_single_outcome_shape(delta["routing"])
         validate_routing(config, queue_lookup=queue_lookup)
 
+    def _copy_source_config(self, copy_of: Any) -> Optional[IDPConfig]:
+        """The stored configuration of the profile a Save as copies, or None.
+
+        A new profile's write guard compares the copy with this rather than with
+        `default`, so an Author's copy keeps the routing rules of the profile it
+        copies (which only an Admin can change) instead of being refused for
+        differing from `default`'s. The caller must have checked that ``copy_of``
+        is within the caller's scope: the read here is not scope-checked.
+        """
+        if not isinstance(copy_of, str) or not copy_of:
+            return None
+        return self._get_full_config_for_version(copy_of)
+
     def _validate_routing_of_copy(
         self,
         config: IDPConfig,
@@ -3340,7 +3507,8 @@ class ConfigurationManager:
         ``copy_of`` is only where to look. The section is compared with the one
         stored on that profile, and a section that differs, or a profile that does
         not exist, is refused as any write is. The source is read without a scope
-        check: Save as is Admin-only at the API, and IAM callers are not scoped.
+        check here: the API refuses a ``copyOf`` outside the caller's scope before
+        this runs (an Admin and an IAM caller are not scoped).
         """
         try:
             self._validate_routing(config, delta, queue_lookup)
@@ -4056,7 +4224,7 @@ def bda_routing(
                 f"profile '{version}' for routing: {e}. Routing from the profile head."
             )
             config = manager.get_merged_configuration(version)
-    requested = bool(getattr(config, "use_aws_blueprints", False)) if config else False
+    requested = flag_is_true(blueprint_mode_value(config)) if config else False
     if not requested:
         return BdaRouting(version=version, requested=False)
     return BdaRouting(

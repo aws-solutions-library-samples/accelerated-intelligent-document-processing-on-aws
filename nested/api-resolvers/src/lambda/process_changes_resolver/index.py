@@ -13,6 +13,7 @@ from idp_common.api_adapter import (
     ResourceNotFound,
     caller_error_text,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
@@ -288,9 +289,9 @@ def _assert_annotator_scope(event, object_key):
     fail in, but it also makes the role's legitimate use unavailable. See the note on
     this function in the operation's entry in `scripts/api_rbac_expectations.yaml`.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if _SCOPE_EXEMPT_GROUPS.intersection(groups):
         return
     if _SCOPED_GROUP not in groups and not _is_reviewer_only(groups):
@@ -533,9 +534,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if "Admin" in groups:
         return
 
@@ -1335,11 +1334,9 @@ def _assert_operation_group(event, field_name):
     caller can never reach an operation even if the schema directive is
     missing/misconfigured.
     """
-    caller_groups = (
-        event.get("identity", {}).get("claims", {}).get("cognito:groups") or []
+    caller_groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
     )
-    if isinstance(caller_groups, str):
-        caller_groups = [caller_groups]
     required = _OPERATION_GROUPS.get(field_name, {"Admin", "Reviewer"})
     if not (required.intersection(caller_groups)):
         logger.warning(

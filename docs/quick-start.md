@@ -63,7 +63,8 @@ https://github.com/user-attachments/assets/7096c812-08be-4716-ad37-7ae4f3797fa7
 ## Web UI
 
 Quick Start is for **Admins**: it creates, and can activate, a configuration profile,
-which only an Admin may create (see [Role-based access control](rbac.md#permission-matrix)).
+which through Quick Start only an Admin may do (see [Role-based access control](rbac.md#permission-matrix)).
+An Author may create a profile within their scope from the Configuration Profiles page instead.
 Other roles are not offered it, and the chat routes refuse a Quick Start message
 from them.
 

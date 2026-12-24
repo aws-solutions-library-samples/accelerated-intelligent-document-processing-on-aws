@@ -22,6 +22,7 @@ import { describeApiError } from '../../hooks/utils/graphql-error';
 import StringConstraints from './constraints/StringConstraints';
 import NumberConstraints from './constraints/NumberConstraints';
 import ArrayConstraints from './constraints/ArrayConstraints';
+import RowKeyField, { storedRowKey } from './constraints/RowKeyField';
 import ObjectConstraints from './constraints/ObjectConstraints';
 import MetadataFields from './constraints/MetadataFields';
 import ValueConstraints from './constraints/ValueConstraints';
@@ -54,6 +55,7 @@ import {
   EXTRACTION_MODEL_OVERRIDE_OPTIONS,
   X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
   X_AWS_IDP_EXCLUSION_REASON,
+  X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
   X_AWS_IDP_INSTANCE_ARRAY,
   X_AWS_IDP_MULTI_INSTANCE,
   X_AWS_IDP_PAGE_TYPES,
@@ -61,6 +63,7 @@ import {
   X_AWS_IDP_VALIDATION_ENGINE,
   X_AWS_IDP_RULE_ID,
   X_AWS_IDP_RULE_JSON,
+  X_AWS_IDP_ROW_KEY,
   VALIDATION_ENGINE_OPTIONS,
 } from '../../constants/schemaConstants';
 import { designationProblem } from '../../utils/idpSchemaExtensions';
@@ -493,7 +496,28 @@ const MultiInstanceModeField = ({
   );
 };
 
-const messages = defineMessages<{ excludeDescription: NoMessageValues }>({
+const messages = defineMessages<{
+  excludeDescription: NoMessageValues;
+  decisionModelDescriptionLabel: NoMessageValues;
+  decisionModelDescriptionHelp: NoMessageValues;
+  decisionModelDescriptionPlaceholder: NoMessageValues;
+}>({
+  decisionModelDescriptionLabel: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.label',
+    defaultMessage: 'Decision Model Description (Optional)',
+    description: 'Label of the optional per-class text field the decision-model section labeler reads, in the schema builder.',
+  },
+  decisionModelDescriptionHelp: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.help',
+    defaultMessage:
+      'Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.',
+    description: 'Help under the Decision Model Description field of a document class in the schema builder.',
+  },
+  decisionModelDescriptionPlaceholder: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.placeholder',
+    defaultMessage: 'e.g., a typed formal letter with a salutation and a signature',
+    description: 'Example text shown in the empty Decision Model Description field of a document class in the schema builder.',
+  },
   excludeDescription: {
     id: 'schemaBuilder.inspector.excludeDescription',
     defaultMessage:
@@ -616,6 +640,20 @@ const SchemaInspector = ({
               placeholder="Describe what this class represents"
             />
           </FormField>
+
+          {!isRuleSchema && (
+            <FormField
+              label={intl.formatMessage(messages.decisionModelDescriptionLabel)}
+              description={intl.formatMessage(messages.decisionModelDescriptionHelp)}
+            >
+              <Textarea
+                value={(selectedClass[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] as string) || ''}
+                onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: detail.value || undefined })}
+                rows={2}
+                placeholder={intl.formatMessage(messages.decisionModelDescriptionPlaceholder)}
+              />
+            </FormField>
+          )}
 
           {/* Only for a class Policy Discovery built: one with an upload record (#608). */}
           {isRuleSchema &&
@@ -915,6 +953,11 @@ const SchemaInspector = ({
               if (selectedAttribute.$ref) {
                 updates.$ref = undefined;
               }
+              // A row key belongs to a list; leaving it on another type would block Save
+              // with no Row key field shown to remove it.
+              if (detail.selectedOption.value !== 'array' && selectedAttribute[X_AWS_IDP_ROW_KEY] !== undefined) {
+                updates[X_AWS_IDP_ROW_KEY] = undefined;
+              }
               onUpdate(updates);
             }}
             options={TYPE_OPTIONS}
@@ -1044,8 +1087,22 @@ const SchemaInspector = ({
             </FormField>
 
             <ArrayConstraints attribute={selectedAttribute} onUpdate={onUpdate} availableClasses={availableClasses} />
+            {!!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE] && (
+              <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses} onUpdate={onUpdate} />
+            )}
           </>
         )}
+
+        {/* A stored row key the block above does not show (not a document class, no
+            classes to reference, or not a list) is still shown, so the key the save
+            check reports can always be removed where it is reported. */}
+        {storedRowKey(selectedAttribute).length > 0 &&
+          !(
+            selectedAttribute.type === 'array' &&
+            availableClasses &&
+            availableClasses.length > 0 &&
+            !!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE]
+          ) && <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses || []} onUpdate={onUpdate} />}
 
         {isRuleSchema && (
           <FormField label="Description" description="Describe what information this rule validates and provide specific instructions.">

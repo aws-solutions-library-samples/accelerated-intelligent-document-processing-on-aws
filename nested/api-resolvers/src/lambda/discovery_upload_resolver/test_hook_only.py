@@ -57,7 +57,9 @@ def world(monkeypatch):
     import index as module
 
     importlib.reload(module)
-    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
+    monkeypatch.setattr(
+        module, "_profile_write_refusal", lambda version, creator_scope=None: None
+    )
     monkeypatch.setattr(module, "_active_version", lambda: "production")
     monkeypatch.setattr(module, "resolve_allowed_config_versions", lambda *a, **k: None)
     sfn = mock.MagicMock()

@@ -1414,6 +1414,10 @@ authorizer delivers `cognito:groups` as one bracketed, space-separated string,
 with `idp_common.document_scope.caller_groups(claims)`, which accepts that form, a
 list and the REST API's comma-joined form, and matches names exactly. A string that
 opens or closes a bracket without being well formed yields no groups.
+A backend whose image does not install `idp_common` reads the claim with a
+byte-identical copy of `lib/idp_common_pkg/idp_common/cognito_groups.py` committed
+beside its handler (`from cognito_groups import groups_from_claim`), as the sample
+extensions do, rather than parsing it by hand.
 
 The agent tools in `idp_common.agents` that read documents, log lines or reporting
 rows on a user's behalf apply that user's limits themselves, and refuse every call
@@ -1619,6 +1623,11 @@ idp-feature-cli build ./my-feature                     # build + validate the UM
 idp-feature-cli publish ./my-feature \                 # images + sam package + upload + latest.json + Launch URL
     --bucket-basename <bucket> --region us-east-1        # region appended automatically (matches `idp-cli publish`)
 ```
+
+The bucket is created before anything is written to it if it does not exist yet,
+with S3 Block Public Access on and the `EnforceSSLOnly` policy (`--public` relaxes
+the two public-policy flags, as on the default bucket). A bucket that already
+exists is used as it is.
 
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on
