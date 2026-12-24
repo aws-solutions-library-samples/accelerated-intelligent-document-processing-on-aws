@@ -21,7 +21,7 @@ one of those messages (``REGISTRY_LIMIT_MARKERS``) as the refusal that ended it.
 run with any other failure is left alone, so a real failure is never rerun until it
 happens to pass. The data-limit refusal is terminal, so it counts wherever the log
 carries it. A rate refusal can be survived, because BuildKit retries a 429, so it
-counts only in the output of the build that failed (``BUILD_FAILURE_MARKER``).
+counts only as the error that ended the build (``FINAL_BUILD_ERROR``).
 Runs already on their ``MAX_ATTEMPT``-th attempt are left alone too, which bounds
 the reruns of a run that keeps landing on exhausted addresses.
 
@@ -56,12 +56,13 @@ DATA_LIMIT_MARKER = "toomanyrequests: Data limit exceeded"
 RATE_LIMIT_MARKER = "toomanyrequests: Rate exceeded"
 REGISTRY_LIMIT_MARKERS = (DATA_LIMIT_MARKER, RATE_LIMIT_MARKER)
 
-#: What the image build raises when a ``docker buildx build`` fails, followed by
-#: the tail of that build's output. The data-limit refusal is terminal, so it
-#: counts wherever it appears. A rate refusal can be survived (BuildKit retries a
-#: 429), so it counts only after the last of these, where it is the refusal that
-#: ended the job rather than one a later, real failure followed.
-BUILD_FAILURE_MARKER = "BuildError: "
+#: How BuildKit reports the error that ended a build, on one line, with a
+#: registry's message on the next. The data-limit refusal is terminal, so it counts
+#: wherever it appears. A rate refusal can be survived (BuildKit retries a 429),
+#: even earlier in the same build, so it counts only when the last of these lines
+#: names an ECR Public image and the refusal is the very next line: then the pull
+#: is what ended the build, not a later step.
+FINAL_BUILD_ERROR = "ERROR: failed to build: failed to solve: public.ecr.aws/"
 
 #: The jobs that pull from ECR Public. A failed job outside this set is a real
 #: failure whatever its log says, so a log that merely echoes the marker (a test
@@ -152,9 +153,14 @@ def log_shows_registry_limit(
         return False
     if DATA_LIMIT_MARKER.encode() in body:
         return True
-    final_build_failure = body.rfind(BUILD_FAILURE_MARKER.encode())
-    return final_build_failure >= 0 and (
-        RATE_LIMIT_MARKER.encode() in body[final_build_failure:]
+    final_error = body.rfind(b"ERROR: failed to build: ")
+    if final_error < 0:
+        return False
+    lines = body[final_error:].split(b"\n", 2)
+    return (
+        lines[0].startswith(FINAL_BUILD_ERROR.encode())
+        and len(lines) > 1
+        and lines[1].rstrip().endswith(RATE_LIMIT_MARKER.encode())
     )
 
 

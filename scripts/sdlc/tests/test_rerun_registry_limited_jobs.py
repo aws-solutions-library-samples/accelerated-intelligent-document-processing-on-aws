@@ -127,11 +127,21 @@ RATE_REFUSAL = (
     b"manifests/sha256:cd0a: 429 Too Many Requests\n"
     b"toomanyrequests: Rate exceeded\n"
 )
-RATE_REFUSAL_THAT_ENDED_THE_JOB = (
+FINAL_PULL_ERROR = (
+    b"2026-12-24T16:39:06.2870181Z ERROR: failed to build: failed to solve: "
+    b"public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6: failed to "
+    b"resolve source metadata for public.ecr.aws/awsguru/aws-lambda-adapter\n"
+    b"2026-12-24T16:39:06.2872323Z toomanyrequests: Rate exceeded\n"
+)
+BUILD_ERROR = (
     b"Traceback (most recent call last):\n"
     b"idp_image_build.tools.BuildError: building image chat-stream (docker buildx "
     b"build) failed (exit 1): ..\n"
+)
+RATE_REFUSAL_THAT_ENDED_THE_JOB = (
+    BUILD_ERROR
     + RATE_REFUSAL
+    + FINAL_PULL_ERROR
     + b"make: *** [images-smoke] Error 1\n"
 )
 
@@ -157,6 +167,13 @@ def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
         b": no matching distribution\n",
         # A rate refusal with no build failure after it.
         RATE_REFUSAL,
+        # A 429 survived inside the build that then failed at a later step: the
+        # refusal is inside the BuildError's output tail, but the final error
+        # names the step, not the pull.
+        BUILD_ERROR
+        + RATE_REFUSAL
+        + b'ERROR: failed to build: failed to solve: process "/bin/sh -c uv pip '
+        b'install" did not complete successfully: exit code: 1\n',
         # Docker Hub's pull limit, which the mirror variables address instead.
         b"toomanyrequests: You have reached your unauthenticated pull rate limit\n",
         # An AWS API throttle, which is not a registry refusal of the runner.
