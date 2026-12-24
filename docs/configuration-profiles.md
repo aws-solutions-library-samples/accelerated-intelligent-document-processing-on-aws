@@ -601,8 +601,9 @@ Whoever creates it:
   even when the deployment does not hold that profile yet.
 - A new profile is not active and receives no uploads from a prefix until an Admin
   maps one to it. Prefix mappings and deleting a profile stay Admin-only.
-- A copy (**Create profile**) needs its source profile to be within your scope too,
-  and keeps the source's routing rules, which only an Admin may change.
+- A copy (**Create profile**, or **Save current edits as new profile**, whose source
+  is the open profile) needs its source profile to be within your scope too, and
+  keeps the source's routing rules, which only an Admin may change.
 - The dialogs name the patterns a scoped Author may use, check the name as it is
   typed, and explain a refusal. For an Author scoped to exact names the buttons are
   shown disabled, with the reason.

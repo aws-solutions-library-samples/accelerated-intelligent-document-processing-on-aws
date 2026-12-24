@@ -1444,10 +1444,16 @@ const ConfigurationLayout = (): React.JSX.Element => {
       // Send merged config like "Save as default" - ensures all fields are captured
       const builtObject = deepMerge(customConfig || {}, formValues);
 
-      // No `copyOf`: the edits are the editor's content, not a faithful copy of a
-      // stored profile, so their routing rules get the full save checks and a
-      // refusal shows the server's reason (#2365).
-      const result = await saveAsNewVersion(builtObject, saveAsVersionName, saveAsVersionDescription);
+      // `copyOf` names the open profile. The server checks it is within the caller's
+      // scope, judges the copy's routing rules against that profile's (an Author may
+      // not change them, and would otherwise be refused for differing from
+      // `default`'s), and relaxes the save checks only when the routing section is
+      // that profile's unchanged (#2365, #2366).
+      const result = await saveAsNewVersion(
+        { ...builtObject, copyOf: currentVersionName },
+        saveAsVersionName,
+        saveAsVersionDescription,
+      );
 
       if (result.success) {
         // Replaces the save's own message, so its warnings are repeated here.
