@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Owner of the conversation memory the SDK's local chat writes and reads.
 #: What ``_setup_env`` reads, by the logical id or output the CloudFormation path
 #: reads it from -> the contract name that carries the same value (revision 3 for
 #: IdHelperChatMemoryTableName and ReportingDatabaseName, revision 1 for the rest).
@@ -39,6 +38,7 @@ CHAT_CONTRACT = {
     "ReportingDatabase": "ReportingDatabaseName",
 }
 
+#: Owner of the conversation memory the SDK's local chat writes and reads.
 SDK_MEMORY_OWNER = "sdk-local"
 
 #: Prefix of a generated session id, ``<prefix>-<12 hex>``.

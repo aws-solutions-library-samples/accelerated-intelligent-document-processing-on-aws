@@ -270,7 +270,7 @@ def test_the_retained_report_leaves_out_a_role_the_cleanup_deleted(
     )
 
     def cleanup(_id):
-        d._deleted_retained_roles = ["kb-scheduler"]
+        d._deleted_retained_roles.add("kb-scheduler")
 
     monkeypatch.setattr(d, "_cleanup_additional_resources", cleanup)
     monkeypatch.setattr(d, "_discover_auto_created_log_groups", lambda _name: [])
@@ -287,3 +287,53 @@ def test_the_retained_report_leaves_out_a_role_the_cleanup_deleted(
     d.cleanup_retained_resources(ROOT_ID)
 
     assert [r["physical_id"] for r in captured["retained"]["other"]] == ["kb-kept"]
+
+
+def test_a_second_cleanup_keeps_the_roles_the_first_deleted(deployer, monkeypatch):
+    """``delete --force-delete-all`` runs the cleanup twice on one deployer: once
+    when ``delete_stack`` has waited, and again in ``cleanup_retained_resources``,
+    when the roles are already gone. The report must still leave them out."""
+    d, _ = deployer
+    for name in (
+        "_disable_or_delete_own_distributions",
+        "_delete_own_response_headers_policy",
+    ):
+        monkeypatch.setattr(d, name, lambda _id: None)
+
+    d._cleanup_additional_resources(ROOT_ID)  # delete_stack(wait=True)
+    assert d._deleted_retained_roles == {"kb-ingestion", "kb-scheduler"}
+    d._cleanup_additional_resources(ROOT_ID)  # cleanup_retained_resources
+    assert d._deleted_retained_roles == {"kb-ingestion", "kb-scheduler"}
+
+    monkeypatch.setattr(
+        d,
+        "get_retained_resources_after_deletion",
+        lambda _id: {
+            "dynamodb_tables": [],
+            "log_groups": [],
+            "s3_buckets": [],
+            "other": [
+                {"type": "AWS::IAM::Role", "physical_id": "kb-scheduler"},
+                {"type": "AWS::IAM::Role", "physical_id": "kb-ingestion"},
+            ],
+        },
+    )
+    monkeypatch.setattr(d, "_discover_auto_created_log_groups", lambda _name: [])
+    reported = {}
+    real_cleanup = d._cleanup_additional_resources
+
+    def remember(identifier):
+        real_cleanup(identifier)
+
+    monkeypatch.setattr(d, "_cleanup_additional_resources", remember)
+    original = d.get_retained_resources_after_deletion
+
+    def keep(identifier):
+        reported["retained"] = original(identifier)
+        return reported["retained"]
+
+    monkeypatch.setattr(d, "get_retained_resources_after_deletion", keep)
+
+    d.cleanup_retained_resources(ROOT_ID)
+
+    assert reported["retained"]["other"] == []

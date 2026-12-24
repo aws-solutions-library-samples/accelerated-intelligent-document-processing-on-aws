@@ -136,8 +136,11 @@ class StackDeployer:
         """
         self.region = region
         self.cfn = boto3.client("cloudformation", region_name=region)
-        #: Retained roles the last cleanup deleted (``_delete_own_retained_roles``).
-        self._deleted_retained_roles: List[str] = []
+        #: Retained roles a cleanup by this deployer deleted
+        #: (``_delete_own_retained_roles``). Accumulated: a delete with ``wait`` runs
+        #: the cleanup, and ``cleanup_retained_resources`` runs it again, when the
+        #: roles are already gone.
+        self._deleted_retained_roles: set = set()
 
     def deploy_stack(
         self,
@@ -1781,7 +1784,7 @@ class StackDeployer:
             for r in retained["other"]
             if not (
                 r.get("type") == "AWS::IAM::Role"
-                and r.get("physical_id") in getattr(self, "_deleted_retained_roles", [])
+                and r.get("physical_id") in self._deleted_retained_roles
             )
         ]
 
@@ -2374,8 +2377,8 @@ class StackDeployer:
             # The retained roles a delete of the whole deployment no longer
             # keeps (#2964).
             try:
-                self._deleted_retained_roles = self._delete_own_retained_roles(
-                    stack_identifier
+                self._deleted_retained_roles.update(
+                    self._delete_own_retained_roles(stack_identifier)
                 )
             except Exception as e:
                 logger.warning(f"Failed to delete retained roles: {e}")
