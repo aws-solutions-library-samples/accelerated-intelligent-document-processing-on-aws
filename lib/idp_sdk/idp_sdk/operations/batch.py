@@ -38,6 +38,15 @@ from idp_sdk.models import (
 logger = logging.getLogger(__name__)
 
 
+def _test_run_has_ended(batch_info: Dict) -> bool:
+    """Whether a test run's status is terminal, by the one shared set of them.
+
+    The sweeper and the queue sender decide it with the same set, so a status it
+    does not hold reads as a run still in progress rather than as one that ended.
+    """
+    return (batch_info.get("test_run_status") or "") in RUN_STATUS_TERMINAL
+
+
 def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     """Return when a batch was submitted, from its stored metadata.
 
@@ -52,9 +61,17 @@ def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     Args:
         batch_info: Batch metadata as stored by the batch processor.
 
+    A test run (see ``BatchProcessor.get_test_run_batch_info``) that has not ended
+    answers the time of the call. Its file copier lists the documents and then
+    copies them one by one, which for a large set takes longer than the grace
+    window measured from the run's creation, so a document not copied yet would
+    otherwise read as failed. Once the run has ended, its creation time is used.
+
     Returns:
         The submission time, or None when the metadata does not carry a usable one.
     """
+    if batch_info.get("test_run") and not _test_run_has_ended(batch_info):
+        return datetime.now(timezone.utc)
     raw = batch_info.get("timestamp")
     if not isinstance(raw, str):
         return None
@@ -651,25 +668,19 @@ class BatchOperation:
         document_ids = batch_info["document_ids"]
         batch_started_at = _batch_started_at(batch_info)
 
-        # A test run (see BatchProcessor.get_test_run_batch_info). Its file copier
-        # lists the documents and then copies them one by one, which for a large
-        # set takes longer than the grace window measured from the run's creation,
-        # so a document not copied yet would read as failed. While the run says it
-        # is still in progress every missing document is reported as queued; once
-        # it has ended, a missing document settles as it does for a batch.
-        # Whether a run has ended is decided by the one shared set of terminal run
-        # statuses, as the sweeper and the queue sender decide it, so a status that
-        # set does not hold reads as in progress rather than as ended.
-        if batch_info.get("test_run"):
-            run_status = batch_info.get("test_run_status") or ""
-            if run_status not in RUN_STATUS_TERMINAL:
-                batch_started_at = datetime.now(timezone.utc)
-            elif not document_ids:
-                error = batch_info.get("test_run_error")
-                raise IDPProcessingError(
-                    f"Test run {batch_id} ended with status {run_status} before "
-                    "any document was queued" + (f": {error}" if error else "")
-                )
+        # A test run that ended before its file copier listed any file would
+        # otherwise be watched forever, with no document to settle.
+        if (
+            batch_info.get("test_run")
+            and not document_ids
+            and _test_run_has_ended(batch_info)
+        ):
+            error = batch_info.get("test_run_error")
+            raise IDPProcessingError(
+                f"Test run {batch_id} ended with status "
+                f"{batch_info.get('test_run_status')} before any document was "
+                "queued" + (f": {error}" if error else "")
+            )
 
         monitor = ProgressMonitor(
             stack_name=name, resources=processor.resources, region=self._client._region

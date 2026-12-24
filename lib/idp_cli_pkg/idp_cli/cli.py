@@ -4886,6 +4886,10 @@ def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bo
     not copied them yet, or a batch submitted moments ago. Such a batch is still
     reported, as queued, through ``batch.get_status``, rather than as "No documents
     found". An id the SDK does not know, or cannot read, keeps that answer.
+
+    The caller does not ask this for ``--object-status`` or ``--get-time``: with a
+    status filter no match is a correct answer, and the timing statistics are
+    computed from the search's own rows, of which there are none.
     """
     from idp_sdk import IDPClient as _IDPClient
 
@@ -4893,7 +4897,9 @@ def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bo
         _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
             batch_id
         )
-    except Exception as e:  # noqa: BLE001 - any failure keeps the search's answer
+    except Exception as e:
+        # Deliberately broad: this only decides whether to look further, and any
+        # failure keeps the search's "No documents found" answer.
         logger.debug(f"Batch {batch_id} is not known to the SDK: {e}")
         return False
     return True

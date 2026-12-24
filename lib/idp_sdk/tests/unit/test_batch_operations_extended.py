@@ -946,6 +946,20 @@ class TestGetStatus:
     def test_the_stored_submission_time_is_parsed(self, stored, expected):
         assert _batch_started_at({"timestamp": stored}) == expected
 
+    def test_a_test_run_in_progress_starts_now_for_every_caller(self):
+        """``get_status`` and ``get_confidence`` both read this helper, so a run that
+        has not ended keeps a document not copied yet queued in both."""
+        before = datetime.now(timezone.utc)
+        record = {
+            "test_run": True,
+            "test_run_status": "RUNNING",
+            "timestamp": "2026-01-01T00:00:00Z",
+        }
+
+        assert _batch_started_at(record) >= before
+        record["test_run_status"] = "COMPLETE"
+        assert _batch_started_at(record) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
     @pytest.mark.parametrize(
         "record",
         [

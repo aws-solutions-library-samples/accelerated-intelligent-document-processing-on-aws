@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common.testrun_documents import run_record_key
 from idp_sdk._core import document_attributes as doc_attributes
 from idp_sdk._core.ids import generate_timestamped_id
 from idp_sdk._core.manifest_parser import parse_manifest
@@ -955,7 +956,7 @@ class BatchProcessor:
         try:
             item = (
                 self.dynamodb.Table(table_name)
-                .get_item(Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"})
+                .get_item(Key=run_record_key(test_run_id))
                 .get("Item")
             )
         except ClientError as e:
