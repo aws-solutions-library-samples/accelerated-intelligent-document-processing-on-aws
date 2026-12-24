@@ -411,6 +411,8 @@ class BatchOperation:
         cfn = boto3.client(
             "cloudformation", region_name=region, config=ADAPTIVE_RETRIES
         )
+        # The functions are read from the host's Parameter Store contract first.
+        ssm = boto3.client("ssm", region_name=region, config=ADAPTIVE_RETRIES)
 
         stack_name = self._client._require_stack()
 
@@ -420,7 +422,7 @@ class BatchOperation:
         # This is non-fatal: a missing resolver is logged as a warning and execution continues.
         try:
             test_set_resolver_function = api_resolver_function(
-                cfn, stack_name, "TestSetResolverFunction"
+                cfn, stack_name, "TestSetResolverFunction", ssm=ssm
             )
         except Exception as exc:
             logger.warning("TestSetResolverFunction lookup failed (non-fatal): %s", exc)
@@ -452,7 +454,7 @@ class BatchOperation:
 
         # Locate TestRunnerFunction (required)
         test_runner_function = api_resolver_function(
-            cfn, stack_name, "TestRunnerFunction"
+            cfn, stack_name, "TestRunnerFunction", ssm=ssm
         )
 
         if not test_runner_function:

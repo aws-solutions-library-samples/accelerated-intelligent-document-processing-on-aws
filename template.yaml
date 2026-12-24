@@ -4439,6 +4439,10 @@ Resources:
         UsersTableArn: !GetAtt UsersTable.Arn
         TenantIsolationMode: !Ref TenantIsolationMode
         TenantGrantSource: !Ref TenantGrantSource
+        # Contract revision 3: the client values this nested stack publishes under
+        # /idp/<stack>/ with the Feature Platform (idp_sdk._core.stack_info).
+        PublishClientValues: !If [IsFeaturePlatformEnabled, "true", "false"]
+        AllowedSignUpEmailDomain: !Ref AllowedSignUpEmailDomain
 
         # S3 VPC endpoint URL - passed to presigner resolver Lambdas only when
         # explicitly opted in (S3PresignedUrlViaVpcEndpoint=true or BYO override).

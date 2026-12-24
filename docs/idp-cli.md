@@ -295,12 +295,25 @@ operation does not run against a stack in `ROLLBACK_COMPLETE`, for example). Whe
 deployment without a label), the published values are what say the deployment
 exists.
 
-Some commands still read CloudFormation for values outside that set, and need
-`cloudformation:` read access on any deployment: `deploy`, `delete` and `upgrade`,
-which work on the stack itself, and the commands that find a function or table by
-its logical id in the stack or its API resolver nested stack (the `config-*`
-commands, `process --test-set` and Test Studio's `test-*` commands, `chat`,
-`attributes` and the tenancy commands).
+The commands that find a table, a function, a stack parameter or an API resolver
+output by its name in the stack tree read the same contract first, and fall back to
+CloudFormation the same way, whole, per lookup: the `config-*` commands and
+`attributes` (the configuration table and bucket, which every release from 0.7.0
+publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
+`process --test-set` and Test Studio's `test-*` commands (the test runner and
+resolver functions), `reprocess` and the review queue commands, `chat` (its
+tables and the reporting database), and the tenancy commands (the tables, buckets,
+user pool and web API, and the stack parameters `TenantIsolationMode`,
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+contract also says Terraform deployed it, so the stack-status check above is
+skipped there: a label stack's status says nothing about the deployment.
+
+Some commands still need `cloudformation:` access on any deployment, because what
+they do is CloudFormation work or reads values no contract carries: `deploy`,
+`delete` and `upgrade`, which work on the stack itself; `tenancy deploy-policies`,
+which deploys the access points as a CloudFormation stack of their own; and the MCP
+commands, which read a function in the stack by logical id that the contract does
+not publish.
 
 ### Machine-readable output
 

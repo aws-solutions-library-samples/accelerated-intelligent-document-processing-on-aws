@@ -5331,12 +5331,14 @@ def _invoke_test_set_resolver(
 
     lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
     cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
+    # The functions are read from the host's Parameter Store contract first (#2963).
+    ssm = boto3.client("ssm", region_name=region, config=ADAPTIVE_RETRIES)
 
     # Read from the stack's own resources, never by scanning every function in the
     # account, which throttles in a busy one (#2894).
     try:
         test_set_resolver_function = api_resolver_function(
-            cfn, stack_name, "TestSetResolverFunction"
+            cfn, stack_name, "TestSetResolverFunction", ssm=ssm
         )
     except Exception as e:
         console.print(
@@ -5403,7 +5405,11 @@ def _invoke_test_runner(
     # account, which throttles in a busy one (#2894).
     lambda_client = boto3.client("lambda", region_name=region, config=ADAPTIVE_RETRIES)
     cfn = boto3.client("cloudformation", region_name=region, config=ADAPTIVE_RETRIES)
-    test_runner_function = api_resolver_function(cfn, stack_name, "TestRunnerFunction")
+    # The functions are read from the host's Parameter Store contract first (#2963).
+    ssm = boto3.client("ssm", region_name=region, config=ADAPTIVE_RETRIES)
+    test_runner_function = api_resolver_function(
+        cfn, stack_name, "TestRunnerFunction", ssm=ssm
+    )
 
     if not test_runner_function:
         raise ValueError(f"TestRunnerFunction not found for stack {stack_name}")

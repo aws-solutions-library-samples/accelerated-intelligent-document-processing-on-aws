@@ -79,22 +79,19 @@ class ConfigOperation:
         return boto3.client("cloudformation", region_name=self._client._region)
 
     def _lookup_stack_resources(self, stack_name: str, logical_ids) -> dict:
-        """Physical IDs for the requested logical IDs, in one pass over the stack."""
-        wanted = set(logical_ids)
-        found: dict = {}
+        """Physical IDs for the requested logical IDs, in one read.
 
-        cfn = self._cloudformation_client()
-        paginator = cfn.get_paginator("list_stack_resources")
+        From the host's Parameter Store contract when it publishes all of them,
+        otherwise in one pass over the stack (``stack_info.stack_resources``).
+        """
+        from idp_sdk._core.stack_info import stack_resources
 
-        for page in paginator.paginate(StackName=stack_name):
-            for resource in page.get("StackResourceSummaries", []):
-                logical_id = resource.get("LogicalResourceId")
-                if logical_id in wanted:
-                    found[logical_id] = resource.get("PhysicalResourceId")
-            if len(found) == len(wanted):
-                break
-
-        return found
+        return stack_resources(
+            stack_name,
+            self._client._region,
+            logical_ids,
+            cfn=self._cloudformation_client(),
+        )
 
     def _get_config_table(self, stack_name: str) -> str:
         """Look up the ConfigurationTable physical resource ID for a stack.

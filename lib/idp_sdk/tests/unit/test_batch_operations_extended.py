@@ -531,7 +531,7 @@ def fake_lambda(monkeypatch, idp_stack):
             return holder["fake"]
         return real_client(service_name, *args, **kwargs)
 
-    def lookup(cfn, stack_name, logical_id):
+    def lookup(cfn, stack_name, logical_id, ssm=None):
         holder["fake"].lookups.append((stack_name, logical_id))
         return next(
             (
