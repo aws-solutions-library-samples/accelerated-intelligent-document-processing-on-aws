@@ -2982,6 +2982,8 @@ built from `idp_common.hooks` — the documented helper pair — so the test als
 exercises the contract we publish to feature authors. **Teardown runs in a
 `finally` and is not optional**: a leftover hook ARN pointing at a deleted Lambda
 is the stale-ARN state that fails every subsequent document at a flat hook point.
+It deletes the function, its role, and the `/aws/lambda/<function>` log group
+Lambda created on the first invocation, which deleting the function leaves.
 
 **Resource naming satisfies two IAM policies at once**, which is why it is not
 simply `GENAIIDP-*`: the CI CodeBuild role scopes `iam:*` to `role/idp-*` and
@@ -3201,9 +3203,16 @@ it.
   from the probe, such as a permissions denial, fails the step rather than
   skipping it.
 
+- **Cleans up** in a `finally`: the sync's project (`<stack>-test-textract-insights`)
+  and then every blueprint it pinned, versions first, because neither a stack
+  delete nor `idp-cli delete` removes them and each run's six blueprints count
+  against the account's blueprint quota. A run that dies before this point leaves
+  them to the Step 0 Textract Insights reaper.
+
 **Implementation**: `test_step18_textract_insights_blueprint_mode` in
 `scripts/sdlc/codebuild_deployment.py`; its decision logic is unit-tested in
-`scripts/sdlc/tests/test_textract_insights_steps.py`.
+`scripts/sdlc/tests/test_textract_insights_steps.py` and its cleanup in
+`scripts/sdlc/tests/test_textract_insights_cleanup.py`.
 
 ---
 
@@ -3483,9 +3492,9 @@ SNS on failure. It has two layers:
   as a warning. Neither a skip nor a warning fails the verdict; only a failed row
   does. A step that returns a bare `{"success": True}` is listed as passed, so a
   new skip or inconclusive path must use one of those two.
-  One gap is known: an additional check inside `run_inference_test` whose
-  output file is absent is treated as optional and noted only in the build
-  log, so Steps 3, 4 and 5 can be listed as passed with such a check not run.
+  An additional check inside `run_inference_test` whose output file is absent
+  does not fail its step, but the step (3, 4, 5, 18 or 19) is listed as a
+  warning naming the check that did not run, through `inference_step_result`.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 
@@ -3615,10 +3624,15 @@ credentials expiring mid-cleanup) can leak them — and leaked test resources ha
 previously exhausted the account's IAM-role quota and piled up thousands of
 buckets. To stay self-healing, every run first reaps **stale** leftovers from
 prior runs — test VPCs, IDP stacks (and their IAM helper stacks), orphaned S3
-buckets, BDA blueprints and projects, and leaked IAM roles and managed
-policies — and expires diagnostics bundles past their 30-day window. All but
-the BDA reaper are **age-gated**, so a concurrent pipeline's in-flight run is
-never touched; that one is gated on its run's surviving stacks instead.
+buckets, BDA blueprints and projects, Textract Insights projects and blueprints,
+and leaked IAM roles and managed policies — and expires diagnostics bundles past
+their 30-day window. All but the BDA and Textract Insights reapers are
+**age-gated**, so a concurrent pipeline's in-flight run is never touched; those
+two are gated on their run's surviving stacks instead. Neither a stack delete nor
+`idp-cli delete --force-delete-all` removes a stack's Textract Insights projects
+or blueprints, and the blueprints count against the account's blueprint quota,
+so the Textract Insights reaper is what takes those left by a run that died
+before Step 18's own teardown.
 
 **The stack reaper deletes a run's `-iam` stack only once its main stack is
 gone.** The main stack deletes through the `CFServiceRole` that the `-iam` stack
