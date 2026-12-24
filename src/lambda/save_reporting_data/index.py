@@ -174,20 +174,6 @@ def handler(event, context):
                 "body": "No data was processed - check data_to_save parameter",
             }
 
-        # A writer that declined to write (its object holds another document's
-        # rows) returns a non-200 result. Pass it on, so callers log a warning
-        # and do not record the data as reported.
-        declined = [
-            result
-            for result in results
-            if isinstance(result, dict) and result.get("statusCode", 200) != 200
-        ]
-        if declined:
-            return {
-                "statusCode": declined[0]["statusCode"],
-                "body": "; ".join(str(result.get("body", "")) for result in declined),
-            }
-
         # Return success if all operations completed
         return {
             "statusCode": 200,

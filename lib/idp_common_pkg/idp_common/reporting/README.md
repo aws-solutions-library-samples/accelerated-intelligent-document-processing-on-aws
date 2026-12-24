@@ -684,9 +684,11 @@ as another document's, so that one write is refused and an error is logged. A fa
 `HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
 missing object when the caller may not list the bucket, any other failure has outlasted
 botocore's retries, and the names are injective, so losing the rows would be the worse
-outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409`, and
-the `save_reporting_data` Lambda returns that status to its caller, which logs a warning
-(the workflow tracker then does not record the metering as reported). The sections,
+outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409` and logs
+an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
+several data sets in one call, and the workflow tracker records the execution's metering
+as reported only on a 200, so passing one writer's 409 on would leave metering that was
+written unrecorded and let a later redelivery count it twice. The sections,
 document-review and rule-validation
 writers pass a `legacy_key`, and so does the metering writer for an execution-named
 object, because a redelivery in the same hour replaces it; the evaluation writers and
