@@ -510,10 +510,10 @@ class CorrectionPassConfig(BaseModel):
         "a list the merge left empty. A correction that would remove a value, "
         "rewrite or add to a list that has rows, or that the schema rejects is not "
         "applied, and the corrected values are re-scored for confidence. A "
-        "section processed by one agent is not affected. Measured on the "
-        "ExtractBench Pro sample with Claude Sonnet 5.5: +12.6 and +19.1 points "
-        "of cell accuracy over two runs, for 42 to 53% more Bedrock cost and a "
-        "median of 72 to 77 s more per document.",
+        "section processed by one agent is not affected. A prototype measured "
+        "outside the stack on the ExtractBench Pro sample with Claude Sonnet 5.5 "
+        "gained 12.6 and 19.1 points of cell accuracy over two runs, for 42 to "
+        "53% more Bedrock cost and a median of 72 to 77 s more per document.",
     )
     model_id: str = Field(
         default="",
