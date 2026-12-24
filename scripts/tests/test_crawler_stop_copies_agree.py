@@ -6,8 +6,9 @@
 ``idp_sdk/_core/glue_crawlers.py`` (``idp-cli delete``, #2774) and
 ``scripts/sdlc/teardown_sweeps.py`` (the integration harness, #2742) each stop a
 stack's running Glue crawlers before its delete, and the harness does not import
-the SDK, so the logic is copied. Each says to fix both together; this holds the
-values that have drifted between them before.
+the SDK, so the logic is copied. Each says to fix both together; this holds
+their bounds, their tolerated StopCrawler answers and their reading of a
+crawler reported with no state equal.
 """
 
 from __future__ import annotations
