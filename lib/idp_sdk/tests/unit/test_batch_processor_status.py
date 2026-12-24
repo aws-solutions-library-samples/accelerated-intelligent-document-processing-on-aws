@@ -39,13 +39,14 @@ once passed here.
 import base64
 import json
 import os
+from unittest.mock import Mock
 
 import boto3
 import pytest
 from moto import mock_aws
 
 from idp_sdk._core.batch_processor import BatchListDict, BatchProcessor
-from idp_sdk.exceptions import IDPResourceNotFoundError
+from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 STACK_NAME = "test-idp-stack"
 TABLELESS_STACK = "test-idp-stack-no-table"
@@ -234,6 +235,119 @@ class TestGetBatchInfo:
             assert processor.get_batch_info("batch-1") is None
 
         assert "Error retrieving batch metadata" in caplog.text
+
+    def test_a_test_run_is_read_from_its_tracking_record(
+        self, processor, tracking_table
+    ):
+        """#2912: a test run has no CLI batch metadata, only its ``testrun#`` record.
+
+        Its document ids are the input keys the file copier writes,
+        ``<test run id>/<file>``, and the run's status comes back with them so that
+        ``get_status`` can tell a run still copying from one that has ended.
+        """
+        tracking_table.put_item(
+            Item={
+                "PK": "testrun#fake-w2-20261224-120000",
+                "SK": "metadata",
+                "TestSetId": "fake-w2",
+                "Status": "RUNNING",
+                "FilesCount": 2,
+                "Files": ["W2_1000.pdf", "sub/W2_1001.pdf"],
+                "CreatedAt": "2026-12-24T12:00:00.000000Z",
+            }
+        )
+
+        info = processor.get_batch_info("fake-w2-20261224-120000")
+
+        assert info["document_ids"] == [
+            "fake-w2-20261224-120000/W2_1000.pdf",
+            "fake-w2-20261224-120000/sub/W2_1001.pdf",
+        ]
+        assert info["queued"] == 2
+        assert info["timestamp"] == "2026-12-24T12:00:00.000000Z"
+        assert info["test_run_status"] == "RUNNING"
+        assert info["source"] == "test-set:fake-w2"
+
+    def test_a_test_run_still_queued_has_no_documents_yet(
+        self, processor, tracking_table
+    ):
+        tracking_table.put_item(
+            Item={
+                "PK": "testrun#run-1",
+                "SK": "metadata",
+                "Status": "QUEUED",
+                "FilesCount": 5,
+                "Files": [],
+            }
+        )
+
+        info = processor.get_batch_info("run-1")
+
+        assert info["document_ids"] == []
+        assert (info["queued"], info["test_run_status"]) == (5, "QUEUED")
+
+    def test_cli_batch_metadata_wins_over_a_test_run_of_the_same_id(
+        self, processor, s3, tracking_table
+    ):
+        record = _store_batch(s3, "same-id", ["same-id/a.pdf"])
+        tracking_table.put_item(
+            Item={"PK": "testrun#same-id", "SK": "metadata", "Files": ["b.pdf"]}
+        )
+
+        assert processor.get_batch_info("same-id") == record
+
+    def test_no_test_run_on_a_stack_without_a_tracking_table(self, tableless_processor):
+        assert tableless_processor.get_batch_info("run-1") is None
+
+    def test_a_tracking_table_that_does_not_exist_reads_as_no_run(self, processor):
+        processor.resources["DocumentsTable"] = "table-that-does-not-exist"
+
+        assert processor.get_batch_info("run-1") is None
+
+    def test_an_unreadable_tracking_table_is_not_reported_as_no_such_batch(
+        self, processor
+    ):
+        """Access denied or throttling is an error, not "Batch not found"."""
+        from botocore.exceptions import ClientError
+
+        denied = ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "no GetItem"}},
+            "GetItem",
+        )
+        table = Mock()
+        table.get_item.side_effect = denied
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
+            processor.get_batch_info("run-1")
+
+    def test_the_run_record_is_read_consistently(self, processor):
+        """The monitor reads the record right after the test runner wrote it."""
+        table = Mock()
+        table.get_item.return_value = {
+            "Item": {"Status": "QUEUED", "Files": [], "FilesCount": 1}
+        }
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        assert processor.get_batch_info("run-1")["test_run_status"] == "QUEUED"
+        table.get_item.assert_called_once_with(
+            Key={"PK": "testrun#run-1", "SK": "metadata"}, ConsistentRead=True
+        )
+
+    def test_a_connection_failure_is_not_reported_as_no_such_batch(self, processor):
+        from botocore.exceptions import EndpointConnectionError
+
+        table = Mock()
+        table.get_item.side_effect = EndpointConnectionError(
+            endpoint_url="https://dynamodb.us-east-1.amazonaws.com"
+        )
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
+            processor.get_batch_info("run-1")
 
 
 @pytest.mark.unit
