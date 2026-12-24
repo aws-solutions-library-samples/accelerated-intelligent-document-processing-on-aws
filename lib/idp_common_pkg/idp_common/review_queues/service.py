@@ -33,6 +33,7 @@ from idp_common.run_plan.models import RunKind, RunPlan, encode
 from idp_common.run_plan.planned import planned_run
 from idp_common.run_plan.restart import RestartDecision, decide_restart
 from idp_common.run_plan.steps import APPLY_REVIEW_CHANGES, EXTRACTION, PIPELINE
+from idp_common.testrun_documents import RunRecordLookup, may_read_test_run_documents
 
 from . import keys, status_object
 from . import notify as notify_module
@@ -467,6 +468,7 @@ class ReviewQueueService:
         document_service: Any = None,
         configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
         retention_days: int = 365,
+        tracking_table: Any = None,
     ):
         """``configuration_of(profile, revision)`` returns what
         ``run_plan.mode.resolve_processing_mode`` returns for a profile at a
@@ -475,7 +477,10 @@ class ReviewQueueService:
         ``retention_days`` is how long a case item is kept (the stack's data
         retention). ``scope_lookup(user)`` returns another user's
         ``allowedConfigVersions`` (``None`` when unrestricted) and raises when it
-        cannot be read; ``reassign`` holds the assignee to it.
+        cannot be read; ``reassign`` holds the assignee to it. ``tracking_table`` (a
+        table or a zero-argument callable returning one) is where the listings look
+        up a Test Studio run's record (:meth:`_without_test_run_items`); without it
+        they leave nothing out on that account.
         """
         if s3 is None:
             import idp_common.s3 as s3_module
@@ -494,6 +499,7 @@ class ReviewQueueService:
         self.document_service = document_service
         self.configuration_of = configuration_of
         self.retention_days = retention_days
+        self.tracking_table = tracking_table
         #: Queues whose ``QueueProfileIndex`` reads are usable, with when the mark
         #: was read; re-read after ``PROFILE_INDEX_READY_TTL_S``, because the sweeper
         #: removes a mark when it finds an item without the key.
@@ -629,10 +635,57 @@ class ReviewQueueService:
             logger.warning("event=review_queue_defs_unavailable", exc_info=True)
             return {}
 
+    def _without_test_run_items(
+        self,
+        caller: CallerContext,
+        records: Sequence[ReviewItemRecord],
+        run_exists: Optional[Callable[[str], bool]] = None,
+    ) -> list[ReviewItemRecord]:
+        """``records`` less the items of a Test Studio run's documents the caller is
+        not shown, item by item, by ``document_scope.hides_test_run_document``.
+
+        A caller holding Admin, Author or Annotator keeps every item, with no read.
+        For anyone else an item is judged on its document key: one projected read of
+        the ``testrun#<id>`` record per distinct first folder in the request
+        (``run_exists`` is that request's ``RunRecordLookup``), none for a key with
+        no folder. The tracking row's own markers are not read, because every route
+        that places an item refuses a document carrying one; the folder is what an
+        item placed before routing read it can still be told apart by. A case item
+        has no document and is kept.
+        """
+        if (
+            self.tracking_table is None
+            or not records
+            or may_read_test_run_documents(caller.groups)
+        ):
+            return list(records)
+        from idp_common.document_scope import hides_test_run_document
+
+        lookup = run_exists or RunRecordLookup(self.tracking_table)
+        return [
+            r
+            for r in records
+            if r.subject == "case"
+            or not hides_test_run_document(
+                caller.groups,
+                r.doc_key,
+                tracking_table=self.tracking_table,
+                item=None,
+                run_exists=lookup,
+            )
+        ]
+
     def _views(
         self, records: Sequence[ReviewItemRecord], caller: CallerContext
     ) -> list[ReviewItemView]:
-        """The items as views, each with its queue's name."""
+        """The items as views, each with its queue's name.
+
+        Every listing returns its items through here, so each leaves out the items
+        of a Test Studio run's documents the caller is not shown
+        (:meth:`_without_test_run_items`). A page can then be short, as it can be
+        for the profile scope; its token still resumes after the items it read.
+        """
+        records = self._without_test_run_items(caller, records)
         if not records:
             return []
         names = self._queue_names()
@@ -1437,10 +1490,19 @@ class ReviewQueueService:
         attempts = 0
         saw_open = False
         cap_hits = 0
+        # One run-record lookup for the whole request, shared by every tier.
+        run_exists = (
+            RunRecordLookup(self.tracking_table)
+            if self.tracking_table is not None
+            else None
+        )
         for priority in sorted(tiers, reverse=True):
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
                 candidates.extend(self._claimable_peek(caller, r, now_ms))
+            # An item of a Test Studio run's document the caller is not shown is
+            # never claimed for them, as no listing returns it.
+            candidates = self._without_test_run_items(caller, candidates, run_exists)
             # Oldest first, except that an item the caller just released goes behind
             # the others: Release keeps its enqueue time, so it would be next again.
             candidates.sort(
@@ -3948,7 +4010,25 @@ def create_review_queue_service(
         output_bucket=os.environ.get("OUTPUT_BUCKET", ""),
         document_service=documents,
         configuration_of=configuration_of,
+        tracking_table=_lazy_tracking_table(),
     )
+
+
+def _lazy_tracking_table() -> Optional[Callable[[], Any]]:
+    """``TRACKING_TABLE`` as a zero-argument callable built on first use, or ``None``."""
+    name = os.environ.get("TRACKING_TABLE")
+    if not name:
+        return None
+    built: list[Any] = []
+
+    def table() -> Any:
+        if not built:
+            import boto3
+
+            built.append(boto3.resource("dynamodb").Table(name))
+        return built[0]
+
+    return table
 
 
 def create_case_item_service() -> Optional[ReviewQueueService]:

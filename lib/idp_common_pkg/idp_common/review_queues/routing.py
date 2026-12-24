@@ -20,12 +20,15 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
 from idp_common.config.feature_flags import review_routing_enabled
+from idp_common.document_scope import is_test_run_document_key
 from idp_common.run_plan.restart import layout_of
 from idp_common.run_plan.steps import EXTRACTION
+from idp_common.testrun_documents import RunRecordLookup
 from idp_common.utils import parse_blueprint_confidence
 from idp_common.utils.transient_errors import reraise_if_transient
 
@@ -85,11 +88,77 @@ def row_history_ttl(doc_key: str) -> Optional[int]:
 
 TEST_STUDIO_SOURCE = "test-studio"
 
+#: How long this process reuses a "no such test run" answer for a folder. A run's
+#: ``testrun#<id>`` record is written before any of its documents is copied, and a
+#: run id carries the time the run started, so a folder that was not a run's when a
+#: document under it was routed does not become one minutes later. The bound keeps
+#: the answer from living as long as the process. A "this is a run" answer is kept
+#: for the life of the process: a run's folder stays its folder.
+RUN_RECORD_NEGATIVE_TTL_SECONDS = 300.0
+#: The most folders the memo holds; it is emptied when it reaches this.
+RUN_RECORD_MEMO_LIMIT = 4096
+
+#: ``run id -> (record exists, time.monotonic() of the read)``, for this process.
+_RUN_RECORDS: dict[str, tuple[bool, float]] = {}
+#: The tracking table by name, built once per process.
+_TRACKING_TABLES: dict[str, Any] = {}
+
+
+def _tracking_table() -> Any:
+    name = os.environ["TRACKING_TABLE"]
+    table = _TRACKING_TABLES.get(name)
+    if table is None:
+        import boto3
+
+        table = _TRACKING_TABLES[name] = boto3.resource("dynamodb").Table(name)
+    return table
+
+
+def _test_run_exists(run_id: str) -> bool:
+    """Whether ``testrun#<run_id>`` exists: one projected read, memoised per process.
+
+    With no ``TRACKING_TABLE`` in the environment there is nothing to read and the
+    answer is no (logged); every function that routes documents is given one. A
+    failed read raises: reading it as "no such run" would queue a run's document,
+    and as "a run" would leave a production document unreviewed.
+    """
+    now = time.monotonic()
+    cached = _RUN_RECORDS.get(run_id)
+    if cached is not None and (
+        cached[0] or now - cached[1] < RUN_RECORD_NEGATIVE_TTL_SECONDS
+    ):
+        return cached[0]
+    if not os.environ.get("TRACKING_TABLE"):
+        logger.warning("event=review_routing_no_tracking_table")
+        return False
+    exists = RunRecordLookup(_tracking_table)(run_id)
+    if len(_RUN_RECORDS) >= RUN_RECORD_MEMO_LIMIT:
+        _RUN_RECORDS.clear()
+    _RUN_RECORDS[run_id] = (exists, now)
+    return exists
+
 
 def is_test_studio_document(document: Any) -> bool:
-    """True for a document submitted by a Test Studio run (never queue-routed)."""
-    return getattr(document, "submission_source", None) == TEST_STUDIO_SOURCE or bool(
-        getattr(document, "test_set_id", None)
+    """True for a document submitted by a Test Studio run (never queue-routed).
+
+    The rule every other reader of a document applies
+    (``document_scope.is_test_run_document_key``): ``TestSetId`` or a
+    ``SubmissionSource`` of ``test-studio`` on the document, or a first folder of its
+    key that names a test run. The document carries the two markers its tracking row
+    is written from, so the row is not read. The run record is read only for a key
+    with a folder and neither marker, once per folder per process
+    (:func:`_test_run_exists`); a key with no folder, or a marker, decides with no
+    read.
+    """
+    markers = {
+        "TestSetId": getattr(document, "test_set_id", None),
+        "SubmissionSource": getattr(document, "submission_source", None),
+    }
+    return is_test_run_document_key(
+        getattr(document, "input_key", None) or "",
+        tracking_table=_tracking_table,
+        item=markers,
+        run_exists=_test_run_exists,
     )
 
 

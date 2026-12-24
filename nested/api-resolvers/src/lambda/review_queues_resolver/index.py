@@ -209,13 +209,13 @@ def _tracking_table() -> Any:
 def _refuse_hidden_test_run_document(caller: CallerContext, object_key: Any) -> None:
     """Refuse a caller without Test Studio an operation on a Test Studio run's document.
 
-    Review queues are meant for production documents (routing leaves out a
-    document marked by ``TestSetId`` or ``SubmissionSource``, and Send to review
-    any run's document), so this answers an operation that names a run's document
-    as every other read of a document does (``document_scope``): with its refusal,
-    before the item is looked up. A caller holding Admin, Author or Annotator is
-    answered with no read. The listing operations name no document and are not
-    checked here.
+    Review queues are meant for production documents (routing and Send to review
+    leave out any run's document, by the rule of ``document_scope``), so this
+    answers an operation that names a run's document as every other read of a
+    document does: with its refusal, before the item is looked up. A caller holding
+    Admin, Author or Annotator is answered with no read. The listing operations,
+    and Claim next, name no document; the service leaves such items out of them
+    item by item (``ReviewQueueService._without_test_run_items``).
     """
     if not isinstance(object_key, str) or not object_key:
         return

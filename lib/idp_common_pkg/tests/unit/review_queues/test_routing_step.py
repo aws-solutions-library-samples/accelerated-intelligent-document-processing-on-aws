@@ -53,6 +53,7 @@ from idp_common.review_queues.store import ReviewStore, item_to_dynamo
 from idp_common.run_plan.restart import layout_of
 from idp_common.utils.transient_errors import TransientError
 
+from ._run_records import RunTable, use_tracking_table
 from ._table import REGION
 
 pytestmark = pytest.mark.unit
@@ -570,6 +571,26 @@ class TestWhenNothingIsRouted:
 
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item(key) is None
+
+    def test_a_document_under_a_runs_folder_with_no_marker_continues(
+        self, store, s3, monkeypatch
+    ):
+        """The run's folder alone makes it a run's document, as for every reader."""
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        decision = _decide(_document(key, _section(key, s3, "1", alert=True)), store, s3)
+
+        assert (decision.decision, decision.reason) == ("continue", "test_studio")
+        assert store.get_item(key) is None
+
+    def test_a_document_under_a_customer_folder_is_still_held(
+        self, store, s3, monkeypatch
+    ):
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "invoices/a.pdf"
+        decision = _decide(_document(key, _section(key, s3, "1", alert=True)), store, s3)
+
+        assert decision.decision == "hold"
 
     def test_test_studio_bda_reloaded(self, store, s3):
         """A BDA run reloads the document from its tracking row. The row's Test
