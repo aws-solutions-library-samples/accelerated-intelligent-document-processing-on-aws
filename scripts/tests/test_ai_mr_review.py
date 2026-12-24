@@ -817,6 +817,117 @@ def test_a_head_only_symlinked_agents_md_is_reported_as_removed(
     assert not unpinnable
 
 
+def _head_deletes_from_target_repo(
+    tmp_path: Path, deleted: list[str], gained_on_target: dict[str, str]
+) -> tuple[Path, Path]:
+    """A repository where the MR head deletes ``deleted`` from the merge base and the
+    target branch gains ``gained_on_target`` after the MR branched, with the head
+    checked out as a linked worktree the way the review checks it out.
+
+    The merge base is what tells "the MR deleted it" from "the target added it
+    later", so both histories are real commits rather than a plain directory.
+    """
+    repo = _target_branch_repo(tmp_path, _TARGET_FLOOR, {"AGENTS.md": "CLAUDE.md"})
+
+    def run(*a: str):
+        return subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [a[0], "-C", str(repo), *a[1:]], check=True, capture_output=True
+        )
+
+    _assert_git_target_is(lambda: run("git", "rev-parse", "--show-toplevel"), repo)
+    run("git", "branch", "mr-head")
+    run("git", "switch", "-q", "mr-head")
+    run("git", "rm", "-q", *deleted)
+    run("git", "commit", "-qm", "head deletes")
+    run("git", "switch", "-q", "--detach", "refs/ai-review/target-develop")
+    for relative, text in gained_on_target.items():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(text)
+    run("git", "add", "-A")
+    run("git", "commit", "-qm", "target moves on")
+    run("git", "update-ref", "refs/ai-review/target-develop", "HEAD")
+    worktree = tmp_path / "head"
+    run("git", "worktree", "add", "-q", "--detach", str(worktree), "mr-head")
+    return repo, worktree
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "deleted",
+    [["CLAUDE.md"], ["AGENTS.md"], [".claude/skills/pr-review/SKILL.md"]],
+    ids=["claude-md", "agents-md", "skill"],
+)
+def test_a_pinned_file_the_mr_deletes_is_restored_and_reported(
+    mod, tmp_path, deleted: list[str]
+) -> None:
+    """A pull request that deletes a pinned instruction file is safe, because the
+    target copy is restored, but the review must be told, or it cannot say that the
+    pull request removes instructions every later review reads (#2952). A pinned
+    file the target branch gained after the pull request branched is no change of
+    the pull request's and must not be reported as one."""
+    gained = ".claude/skills/pr-review-new/SKILL.md"
+    repo, worktree = _head_deletes_from_target_repo(
+        tmp_path, deleted, {gained: "target added this later\n"}
+    )
+    relative = deleted[0]
+    assert not os.path.lexists(worktree / relative), "the head must lack the file"
+
+    modified, unpinnable, removed = _prepare_against(mod, repo, worktree)
+
+    assert (worktree / relative).is_file(), f"{relative} was not restored ({removed})"
+    expected = "TARGET PROJECT INSTRUCTIONS\n" if "AGENTS" in relative else None
+    assert (worktree / relative).read_text() == (expected or _TARGET_FLOOR[relative])
+    reported = [entry for entry in modified if entry.startswith(f"{relative} (")]
+    assert len(reported) == 1 and "deleted by this MR" in reported[0], modified
+    assert not any(entry.startswith(gained) for entry in modified), (
+        f"{gained} was added on the target branch, not deleted by the MR: {modified}"
+    )
+    assert not unpinnable
+
+    merge_request = mod.MergeRequest(
+        iid=7,
+        title="t",
+        author="a",
+        source_branch="fix/x",
+        target_branch="develop",
+        web_url="https://example.invalid/7",
+        head_sha="abc1234",
+        draft=False,
+    )
+    prompt = mod.build_prompt(
+        merge_request,
+        "m.json",
+        "d.patch",
+        False,
+        modified,
+        unpinnable,
+    )
+    assert f"{relative} (deleted by this MR" in prompt
+
+
+@pytest.mark.unit
+def test_a_pinned_file_absent_at_a_head_with_no_readable_history_is_reported(
+    mod, tmp_path
+) -> None:
+    """With no merge base to read, the entry says the file is absent at the head and
+    was restored, without claiming the MR removed it."""
+    repo = _target_branch_repo(tmp_path, _TARGET_FLOOR, {})
+    worktree = tmp_path / "head"
+    for relative in _TARGET_FLOOR:
+        if relative != "CLAUDE.md":
+            (worktree / relative).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / relative).write_text(_TARGET_FLOOR[relative])
+
+    modified, unpinnable, _ = _prepare_against(mod, repo, worktree)
+
+    assert (worktree / "CLAUDE.md").read_text() == _TARGET_FLOOR["CLAUDE.md"]
+    assert modified == [
+        "CLAUDE.md (absent at this MR's head; the develop copy was restored for "
+        "this review)"
+    ]
+    assert not unpinnable
+
+
 @pytest.mark.unit
 def test_a_directory_on_the_target_branch_is_not_pinned_as_a_file(
     mod, tmp_path
