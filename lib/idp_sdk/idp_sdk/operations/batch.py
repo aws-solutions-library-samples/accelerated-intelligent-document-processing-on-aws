@@ -60,14 +60,14 @@ def _batch_started_at(batch_info: Dict) -> Optional[datetime]:
     which is the behaviour that predates the grace window -- rather than raise
     and take a status query down with it.
 
-    Args:
-        batch_info: Batch metadata as stored by the batch processor.
-
     A test run (see ``BatchProcessor.get_test_run_batch_info``) that has not ended
     answers the time of the call. Its file copier lists the documents and then
     copies them one by one, which for a large set takes longer than the grace
     window measured from the run's creation, so a document not copied yet would
     otherwise read as failed. Once the run has ended, its creation time is used.
+
+    Args:
+        batch_info: Batch metadata as stored by the batch processor.
 
     Returns:
         The submission time, or None when the metadata does not carry a usable one.

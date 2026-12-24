@@ -322,6 +322,19 @@ class TestGetBatchInfo:
         with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
             processor.get_batch_info("run-1")
 
+    def test_a_connection_failure_is_not_reported_as_no_such_batch(self, processor):
+        from botocore.exceptions import EndpointConnectionError
+
+        table = Mock()
+        table.get_item.side_effect = EndpointConnectionError(
+            endpoint_url="https://dynamodb.us-east-1.amazonaws.com"
+        )
+        processor.dynamodb = Mock()
+        processor.dynamodb.Table.return_value = table
+
+        with pytest.raises(IDPProcessingError, match="Could not read test run run-1"):
+            processor.get_batch_info("run-1")
+
 
 @pytest.mark.unit
 @pytest.mark.batch

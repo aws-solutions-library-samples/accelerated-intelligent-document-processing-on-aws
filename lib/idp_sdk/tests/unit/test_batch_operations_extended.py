@@ -956,7 +956,8 @@ class TestGetStatus:
             "timestamp": "2026-01-01T00:00:00Z",
         }
 
-        assert _batch_started_at(record) >= before
+        started = _batch_started_at(record)
+        assert started is not None and started >= before
         for ended in ("COMPLETE", "complete", " Failed "):
             record["test_run_status"] = ended
             assert _batch_started_at(record) == datetime(

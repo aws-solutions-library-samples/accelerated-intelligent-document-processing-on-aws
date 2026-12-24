@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from idp_common.testrun_documents import run_record_key
 from idp_sdk._core import document_attributes as doc_attributes
@@ -941,12 +941,11 @@ class BatchProcessor:
         then writes the run's ``Files`` and copies each one to
         ``<test run id>/<file>`` in the input bucket, which is its document id. The
         record also carries the run's ``Status``, which ``batch.get_status`` reads
-        to tell a run still copying its files from one that has ended.
+        to tell a run still copying its files from one that has ended. The caller
+        needs ``dynamodb:GetItem`` on the stack's tracking table.
 
         Args:
             test_run_id: Test run identifier (the batch id ``process`` printed)
-
-        The caller needs ``dynamodb:GetItem`` on the stack's tracking table.
 
         Returns:
             The batch metadata, with ``test_run_status`` and ``test_run_error``, or
@@ -954,7 +953,8 @@ class BatchProcessor:
 
         Raises:
             IDPProcessingError: The tracking table could not be read (access denied,
-                throttling), which is not the same answer as "no such batch"
+                throttling, a connection failure), which is not the same answer as
+                "no such batch"
         """
         try:
             table_name = tracking_table_name(self.resources, self.stack_name)
@@ -969,6 +969,11 @@ class BatchProcessor:
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
                 return None
+            raise IDPProcessingError(
+                f"Could not read test run {test_run_id} from tracking table "
+                f"{table_name}: {e}"
+            ) from e
+        except BotoCoreError as e:
             raise IDPProcessingError(
                 f"Could not read test run {test_run_id} from tracking table "
                 f"{table_name}: {e}"
