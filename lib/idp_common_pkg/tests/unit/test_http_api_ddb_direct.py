@@ -133,7 +133,7 @@ def ddb_env(monkeypatch):
     page_tokens.clear_client_cache()
 
 
-def _ev(args, username="user@example.com", groups=("Admin",)):
+def _ev(args, username="user@example.com", groups=("Admin",), sub=None):
     # Default to an Admin caller so RBAC-gated ops pass; individual tests pass
     # groups=... to exercise the group checks that mirror the AppSync schema. The
     # email claim is what the configuration-scope lookup joins on; `user@` has no
@@ -143,7 +143,11 @@ def _ev(args, username="user@example.com", groups=("Admin",)):
         "identity": {
             "username": username,
             "sub": "sub-1",
-            "claims": {"cognito:groups": list(groups), "email": username},
+            "claims": {
+                "cognito:groups": list(groups),
+                "email": username,
+                **({"sub": sub} if sub else {}),
+            },
         },
     }
 
@@ -361,10 +365,37 @@ def test_a_status_write_after_delete_does_not_recreate_the_row(ddb_env):
 
 def _seed_discovery_rows(ddb):
     table = ddb.Table("DiscoveryTable")
-    table.put_item(Item={"jobId": "mine", "status": "QUEUED", "version": "acme-a"})
-    table.put_item(Item={"jobId": "other", "status": "QUEUED", "version": "globex"})
+    table.put_item(
+        Item={
+            "jobId": "mine",
+            "status": "QUEUED",
+            "version": "acme-a",
+            "createdBy": AUTHOR_SUB,
+        }
+    )
+    table.put_item(
+        Item={
+            "jobId": "other",
+            "status": "QUEUED",
+            "version": "globex",
+            "createdBy": "sub-someone-else",
+        }
+    )
     table.put_item(Item={"jobId": "unstamped", "status": "QUEUED"})
+    # In the Author's scope and started by someone else.
+    table.put_item(
+        Item={
+            "jobId": "theirs",
+            "status": "QUEUED",
+            "version": "acme-b",
+            "createdBy": "sub-someone-else",
+        }
+    )
     return table
+
+
+#: The Cognito sub of the Author the discovery tests call as.
+AUTHOR_SUB = "sub-author"
 
 
 def _job_ids(mod, event):
@@ -373,52 +404,73 @@ def _job_ids(mod, event):
     )
 
 
-def test_a_scoped_author_lists_only_jobs_in_scope(ddb_env):
-    mod, ddb = ddb_env
-    _seed_discovery_rows(ddb)
-    scoped = _ev({}, username="scoped@example.com", groups=("Author",))
-    assert _job_ids(mod, scoped) == ["mine"]
+def _author(args, username="scoped@example.com", sub=AUTHOR_SUB):
+    return _ev(args, username=username, groups=("Author",), sub=sub)
 
 
-def test_admins_and_unscoped_authors_list_every_job(ddb_env):
+def test_a_scoped_author_lists_only_their_own_jobs_in_scope(ddb_env):
     mod, ddb = ddb_env
     _seed_discovery_rows(ddb)
-    everything = ["mine", "other", "unstamped"]
+    assert _job_ids(mod, _author({})) == ["mine"]
+
+
+def test_an_unscoped_author_lists_only_the_jobs_they_started(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery_rows(ddb)
+    assert _job_ids(mod, _author({}, username="user@example.com")) == ["mine"]
+
+
+def test_an_author_with_no_sub_claim_lists_no_job(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery_rows(ddb)
+    assert _job_ids(mod, _author({}, username="user@example.com", sub="")) == []
+
+
+def test_admins_list_every_job(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery_rows(ddb)
+    everything = ["mine", "other", "theirs", "unstamped"]
     assert _job_ids(mod, _ev({}, username="scoped@example.com")) == everything
-    assert _job_ids(mod, _ev({}, groups=("Author",))) == everything
+    assert _job_ids(mod, _ev({})) == everything
 
 
-@pytest.mark.parametrize("job_id", ["other", "unstamped", "never-existed"])
-def test_a_scoped_author_cannot_delete_a_job_outside_scope(ddb_env, job_id):
+@pytest.mark.parametrize("job_id", ["other", "unstamped", "never-existed", "theirs"])
+def test_a_scoped_author_cannot_delete_a_job_outside_scope_or_not_theirs(
+    ddb_env, job_id
+):
     mod, ddb = ddb_env
     table = _seed_discovery_rows(ddb)
     before = table.get_item(Key={"jobId": job_id}).get("Item")
     with pytest.raises(PermissionError) as excinfo:
-        mod.dispatch(
-            "deleteDiscoveryJob",
-            _ev({"jobId": job_id}, username="scoped@example.com", groups=("Author",)),
-        )
+        mod.dispatch("deleteDiscoveryJob", _author({"jobId": job_id}))
     assert str(excinfo.value) == mod.document_scope.REFUSAL
     assert table.get_item(Key={"jobId": job_id}).get("Item") == before
 
 
-def test_a_scoped_author_deletes_a_job_in_scope(ddb_env):
+@pytest.mark.parametrize("job_id", ["other", "unstamped", "theirs"])
+def test_an_unscoped_author_cannot_delete_another_users_job(ddb_env, job_id):
     mod, ddb = ddb_env
     table = _seed_discovery_rows(ddb)
-    assert (
+    with pytest.raises(PermissionError) as excinfo:
         mod.dispatch(
             "deleteDiscoveryJob",
-            _ev({"jobId": "mine"}, username="scoped@example.com", groups=("Author",)),
+            _author({"jobId": job_id}, username="user@example.com"),
         )
-        is True
-    )
+    assert str(excinfo.value) == mod.document_scope.REFUSAL
+    assert "Item" in table.get_item(Key={"jobId": job_id})
+
+
+def test_a_scoped_author_deletes_their_own_job_in_scope(ddb_env):
+    mod, ddb = ddb_env
+    table = _seed_discovery_rows(ddb)
+    assert mod.dispatch("deleteDiscoveryJob", _author({"jobId": "mine"})) is True
     assert "Item" not in table.get_item(Key={"jobId": "mine"})
 
 
 def test_an_admin_deletes_any_job(ddb_env):
     mod, ddb = ddb_env
     table = _seed_discovery_rows(ddb)
-    for job_id in ("mine", "other", "unstamped"):
+    for job_id in ("mine", "other", "theirs", "unstamped"):
         assert (
             mod.dispatch(
                 "deleteDiscoveryJob",
@@ -852,3 +904,26 @@ def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
         )
         is None
     )
+
+
+def test_an_authors_jobs_are_found_past_a_page_of_other_users_jobs(ddb_env):
+    mod, ddb = ddb_env
+    table = ddb.Table("DiscoveryTable")
+    for n in range(3 * mod._DISCOVERY_LIST_PAGE):
+        table.put_item(
+            Item={"jobId": f"other-{n:03d}", "status": "COMPLETED", "createdBy": "x"}
+        )
+    table.put_item(
+        Item={"jobId": "mine", "status": "COMPLETED", "createdBy": AUTHOR_SUB}
+    )
+    assert _job_ids(mod, _author({}, username="user@example.com")) == ["mine"]
+
+
+def test_an_author_deleting_a_job_that_does_not_exist_gets_the_same_refusal(ddb_env):
+    mod, _ddb = ddb_env
+    with pytest.raises(PermissionError) as excinfo:
+        mod.dispatch(
+            "deleteDiscoveryJob",
+            _author({"jobId": "never-existed"}, username="user@example.com"),
+        )
+    assert str(excinfo.value) == mod.document_scope.REFUSAL

@@ -735,6 +735,116 @@ def assert_not_test_run_document(
         raise ResourceAccessDenied(REFUSAL)
 
 
+#: The groups that read human-review data: the operations that serve it
+#: (``getReviewItem`` and the review-queue reads) admit these and no other, so the
+#: object-read path admits the same set for the objects those operations read.
+REVIEW_DATA_GROUPS = ("Admin", "Reviewer", "Annotator")
+
+#: The reserved segment a document's review artifacts are stored under,
+#: ``<ObjectKey>/review/`` (``idp_common.document_versions.REVIEW_PREFIX_SEGMENT``):
+#: the review status object, every saved reviewer draft and the base copies kept for
+#: a review. A workflow case's review result, ``cases/<case>/<step>/review/...``, is
+#: under the same segment.
+_REVIEW_SEGMENT = "review"
+
+
+def may_read_review_data(event: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the caller holds one of :data:`REVIEW_DATA_GROUPS`, from the verified
+    claims. A missing identity holds no group."""
+    identity = (event or {}).get("identity")
+    claims = identity.get("claims") if isinstance(identity, Mapping) else None
+    groups = groups_from_claim(
+        (claims if isinstance(claims, Mapping) else {}).get("cognito:groups")
+    )
+    return any(group in REVIEW_DATA_GROUPS for group in groups)
+
+
+def review_artifact_parents(
+    bucket: str, key: str, *, output_bucket: str = "", baseline_bucket: str = ""
+) -> list:
+    """The ancestors of ``key`` it would be a review artifact of, longest first.
+
+    ``key`` is a review artifact of ``parent`` when it lies under
+    ``<parent>/review/``. The Output bucket stores review artifacts, and the
+    Evaluation Baseline bucket can hold copies of them, because ``copyToBaseline``
+    copies everything under a document's output prefix. The list is empty for every
+    other bucket, and for a key with no ``review`` segment below its first one (a
+    document in a top-level ``review/`` folder is not a review artifact of anything).
+    """
+    if not (
+        (output_bucket and bucket == output_bucket)
+        or (baseline_bucket and bucket == baseline_bucket)
+    ):
+        return []
+    segments = key.split("/")
+    return [
+        "/".join(segments[:n])
+        for n in range(len(segments) - 2, 0, -1)
+        if segments[n] == _REVIEW_SEGMENT
+    ]
+
+
+def has_review_segment(
+    bucket: str, key: str, *, output_bucket: str = "", baseline_bucket: str = ""
+) -> bool:
+    """Whether ``key`` could be a review artifact, decided without a lookup."""
+    return bool(
+        review_artifact_parents(
+            bucket, key, output_bucket=output_bucket, baseline_bucket=baseline_bucket
+        )
+    )
+
+
+def assert_not_review_artifact(
+    bucket: str,
+    key: str,
+    resolver: DocumentResolver,
+    *,
+    input_bucket: str = "",
+    output_bucket: str = "",
+    baseline_bucket: str = "",
+) -> None:
+    """Refuse a key under a document's ``review/`` segment. For a
+    caller without a review role; the caller decides that.
+
+    A key is refused when the ancestor its ``review/`` segment follows is a tracked
+    document, and also when no candidate of the key is tracked at all: an untracked
+    key under a ``review/`` segment (a case's review result, or a draft whose
+    document row is gone) cannot be shown to be anything but review data. A key
+    whose ``review`` segment is only a folder name inside a tracked document's own
+    key (``a/review/b.pdf/pages/1/image.jpg`` for the document ``a/review/b.pdf``)
+    is not refused.
+
+    Every tracked parent is checked, not only the longest tracked candidate, so a
+    document stored beneath another document's ``review/`` prefix does not make that
+    document's drafts readable. The refusal is the one an out-of-scope read gets.
+    """
+    parents = review_artifact_parents(
+        bucket, key, output_bucket=output_bucket, baseline_bucket=baseline_bucket
+    )
+    if not parents:
+        return
+    candidates = document_key_candidates(
+        bucket,
+        key,
+        input_bucket=input_bucket,
+        output_bucket=output_bucket,
+        baseline_bucket=baseline_bucket,
+    )
+    if not candidates:
+        return
+    resolver.prime([candidates])
+    refused = any(resolver.owning_record([parent]) is not None for parent in parents)
+    if not refused and resolver.owning_record(candidates) is None:
+        refused = True
+    if refused:
+        logger.warning(
+            "Refusing a document-bucket read: the object is a document's review "
+            "data, and the caller holds no review role."
+        )
+        raise ResourceAccessDenied(REFUSAL)
+
+
 def resolve_bucket_names(env: Optional[Mapping[str, str]] = None) -> tuple:
     """``(input_bucket, output_bucket)`` from the environment the template wires.
 
