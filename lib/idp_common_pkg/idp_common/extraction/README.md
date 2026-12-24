@@ -2258,7 +2258,10 @@ Key behaviors:
   changed value (`_invalidate_corrected_confidence`) and runs
   `_retry_missing_integrated_rows`, which re-scores those rows and fields (and any
   other row or field the section still has unscored), in
-  either confidence mode. Tests: `tests/unit/extraction/test_correction_pass.py`.
+  either confidence mode. A value the retry cannot score stays at `confidence:
+  None` and the coverage audit reports it, rather than keeping the replaced value's
+  score; this was seen live on a group field whose confidence reply the model
+  returns in the wrong shape. Tests: `tests/unit/extraction/test_correction_pass.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.

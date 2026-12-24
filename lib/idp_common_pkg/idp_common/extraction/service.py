@@ -1388,7 +1388,7 @@ class ExtractionService:
     #: A page whose OCR text is estimated below this many tokens is read from its
     #: image rather than its text: a scanned page with poor OCR, a chart, a photo.
     #: About 400 characters, a few lines; the measured text-rich sections that gained
-    #: from one agent averaged 260 tokens a page or more (#2873).
+    #: from one agent carried about 300 to 400 tokens a page (#2873).
     _LOW_TEXT_PAGE_TOKENS = 100
 
     def _section_fits_one_agent(self, page_texts: list[str] | None) -> bool:
