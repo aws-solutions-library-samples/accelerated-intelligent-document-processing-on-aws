@@ -337,3 +337,60 @@ def test_a_second_cleanup_keeps_the_roles_the_first_deleted(deployer, monkeypatc
     d.cleanup_retained_resources(ROOT_ID)
 
     assert reported["retained"]["other"] == []
+
+
+class _Refusing(FakeCfn):
+    """Refuses to list the stack named ``refuse``."""
+
+    def __init__(self, stacks, refuse):
+        super().__init__(stacks)
+        self.refuse = refuse
+
+    def get_paginator(self, name):
+        inner = super().get_paginator(name)
+        refuse = self.refuse
+
+        class Paginator:
+            def paginate(self, StackName):
+                if StackName == refuse:
+                    raise RuntimeError("Throttling: Rate exceeded")
+                return inner.paginate(StackName=StackName)
+
+        return Paginator()
+
+
+def test_a_deleted_stack_that_cannot_be_listed_deletes_nothing(deployer, caplog):
+    d, iam = deployer
+    d.cfn = _Refusing(d.cfn.stacks, ROOT_ID)
+
+    assert d._delete_own_retained_roles(ROOT_ID) == []
+    assert "kb-scheduler" in _roles(iam)
+    assert "Could not list the stacks" in caplog.text
+
+
+def test_a_nested_stack_that_cannot_be_listed_deletes_nothing(deployer, caplog):
+    d, iam = deployer
+    d.cfn = _Refusing(d.cfn.stacks, KB_ID)
+
+    assert d._delete_own_retained_roles(ROOT_ID) == []
+    assert "kb-ingestion" in _roles(iam)
+    assert "Could not list the resources of DOCUMENTKB" in caplog.text
+
+
+def test_a_failing_role_cleanup_does_not_stop_the_rest(deployer, monkeypatch, caplog):
+    d, _ = deployer
+
+    def broken(_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(d, "_delete_own_retained_roles", broken)
+    reached = []
+    monkeypatch.setattr(
+        d, "_disable_or_delete_own_distributions", lambda _id: reached.append(_id)
+    )
+    monkeypatch.setattr(d, "_delete_own_response_headers_policy", lambda _id: None)
+
+    d._cleanup_additional_resources(ROOT_ID)
+
+    assert "Failed to delete retained roles: boom" in caplog.text
+    assert reached == [ROOT_ID]

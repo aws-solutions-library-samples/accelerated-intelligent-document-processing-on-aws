@@ -2389,6 +2389,30 @@ class TestGetDocumentsStatus:
         assert [d.status for d in status.documents] == ["RUNNING"]
         assert status.in_progress == 1
 
+    def test_a_document_id_with_no_batch_prefix_reads_no_batch(self, client):
+        with (
+            self._lookup({"loose.pdf": "COMPLETED"}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=AssertionError("read a batch for an id with no prefix"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["loose.pdf"])
+        assert status.completed == 1
+
+    def test_unreadable_batch_metadata_still_answers(self, client):
+        """The batch read is best effort: a failure costs the grace window only."""
+        with (
+            self._lookup({}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=RuntimeError("AccessDenied"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["b9/a.pdf"])
+        # No submission time, so the missing record has settled as a failure.
+        assert (status.failed, status.queued) == (1, 0)
+
     def test_no_document_id_is_a_configuration_error(self, client):
         with pytest.raises(IDPConfigurationError, match="No document id"):
             client.batch.get_documents_status([])
