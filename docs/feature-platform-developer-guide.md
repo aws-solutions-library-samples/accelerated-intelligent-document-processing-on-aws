@@ -316,9 +316,9 @@ The names are append-only within contract version 1: a later host release does n
 remove or rename one. CloudFormation refuses to delete an export another stack
 imports, and it does not refuse deleting a parameter, so this rule is what stands in
 for that. `scripts/tests/test_feature_stack_host_contract.py` compares the host's
-set with the previous release's. The previous release, 0.6.18, published none, so
-until a release that publishes the set has been tagged that comparison has nothing
-to compare against and passes by construction.
+set with a pinned earlier release's. That pin is still 0.6.18, which published
+none, so the comparison has nothing to compare against and passes by construction
+until the pin moves to 0.7.0, the first release that publishes the set.
 
 #### Contract revisions and the client values
 

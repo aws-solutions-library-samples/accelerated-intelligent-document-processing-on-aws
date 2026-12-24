@@ -299,8 +299,8 @@ Some commands still read CloudFormation for values outside that set, and need
 `cloudformation:` read access on any deployment: `deploy`, `delete` and `upgrade`,
 which work on the stack itself, and the commands that find a function or table by
 its logical id in the stack or its API resolver nested stack (the `config-*`
-commands, Test Studio's `test-*` commands, `chat`, `attributes` and the tenancy
-commands).
+commands, `process --test-set` and Test Studio's `test-*` commands, `chat`,
+`attributes` and the tenancy commands).
 
 ### Machine-readable output
 

@@ -1091,7 +1091,7 @@ CloudFormation. With `idp-cli deploy --terraform`, pass `--terraform-no-label`, 
 writes `enable_cfn_stack_label = false` into `main.tf`; a later deploy from the same
 directory keeps it off unless you pass `--terraform-label`. Without the label,
 `idp-cli` and the SDK find the deployment through the values it publishes in
-Parameter Store instead, which serves the commands that work on documents and not
+Parameter Store instead (with the Feature Platform enabled, the default), which serves the commands that work on documents and not
 the ones that look up resources in the stack tree (see
 [Using `idp-cli` and the SDK](#using-idp-cli-and-the-sdk)).
 
@@ -1107,10 +1107,11 @@ Two optional things use CloudFormation's API:
   `enable_cfn_stack_label = false` removes it. `idp-cli` and the SDK still address
   the deployment by `--stack-name` for the commands that work on documents
   (`process`, `status`, `download-results` and the like), through the values the
-  module publishes under `/idp/<stack name>/` in Parameter Store, which need
+  module publishes under `/idp/<stack name>/` in Parameter Store when the Feature
+  Platform is enabled, which need
   `ssm:GetParameters` and no CloudFormation permission; the commands that read
-  CloudFormation for anything else (`config-*`, Test Studio, `chat` and others) then
-  cannot find it. See
+  CloudFormation for anything else (`config-*`, `process --test-set`, Test Studio,
+  `chat` and others) then cannot find it. See
   [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
 - **Feature-platform extensions installed as CloudFormation stacks** (see
   [Feature Platform](./feature-platform.md)). The module creates no CloudFormation
@@ -1264,12 +1265,13 @@ idp-cli config-download --stack-name idp-tf --output config.yaml
 The commands that work on documents (`process`, `status`, `download-results` and
 the like) read the deployment's buckets, queue, tables, state machine and lookup
 function from Parameter Store, under `/idp/<stack name>/`, where the module
-publishes them as a CloudFormation deployment does. That needs
+publishes them as a CloudFormation deployment does when the Feature Platform is
+enabled (`EnableFeaturePlatform`, the default). That needs
 `ssm:GetParameters` and no CloudFormation permission, and works with the label off;
 see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
 
-The commands that look a resource up by its logical ID, such as `config-download`,
-use the label stack. This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
+The commands that look a resource up by its logical ID, such as `config-download`
+and `process --test-set`, use the label stack. This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
 a hook on the CloudFormation clients it creates when `idp_sdk` is imported. For a
 label stack, the hook answers the resource lookups (`ListStackResources`,
 `DescribeStackResource`, `DescribeStackResources`, and `DescribeStacks` for nested

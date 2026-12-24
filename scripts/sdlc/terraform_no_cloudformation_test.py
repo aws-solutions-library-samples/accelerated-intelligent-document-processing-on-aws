@@ -36,8 +36,10 @@ actually happened.
   ``aws_cloudformation_*`` or ``awscc_*`` resource.
 * **process**: ``samples/lending_package.pdf`` uploaded to the deployment's input
   bucket starts a document-processing state machine execution that SUCCEEDS. The
-  bucket and state machine are read from ``terraform show -json``: without the
-  label, ``idp-cli`` cannot address the deployment by ``--stack-name``.
+  bucket and state machine are read from ``terraform show -json``, so this phase
+  does not depend on how ``idp-cli`` resolves a deployment; without the label,
+  ``idp-cli`` reads them from the host's Parameter Store contract instead
+  (``idp_sdk._core.stack_info``, issue #2880).
 
 The host is deployed with ``EnableFeaturePlatform=true`` and
 ``EnableExtensionTerraformRunner=true`` (:func:`host_parameters`), and the bundled
