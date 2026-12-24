@@ -440,9 +440,11 @@ inside the stack. That has these consequences:
   same harness runs on a throwaway Strict stack on the CI's weekly variant-probe
   schedule (`make stacktest-tenancy` runs that probe by hand). The group-permission
   test `make api-test` creates its role users with no tenant, so on a stack under
-  `Strict`, `IdpClaim` or `Api` it reports each cell such a user is refused by
-  anything other than the group check as `skipped: Strict isolation` (or
-  `skipped: TenantGrantSource=<value>`) rather than as a pass or a failure. Run it
+  `Strict`, `IdpClaim` or `Api` it reports as `skipped: Strict isolation` (or
+  `skipped: TenantGrantSource=<value>`), rather than as a pass or a failure, each
+  cell where the operation's policy admits a non-Admin role and that role was
+  refused by anything other than the group check. Admin cells, cells whose policy
+  refuses the role, and refusals by the group check are still asserted. Run it
   against a stack in `Off` with `Manual` grants for the full matrix.
 - **Test sets have no tenant.** An Annotator's test-set scope (`allowedTestSets`) is
   not checked against tenant declarations, because a test set records no tenant. In a

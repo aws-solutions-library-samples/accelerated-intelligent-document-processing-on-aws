@@ -1058,10 +1058,13 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
             or f"claimer preview {st}, Home > Tasks {w_st}, item listed: {bool(work and key in work)}"
         )
         reason = ctx.get("unscoped_denied")
-        if reason and not why and st in (401, 403):
+        if reason and not why:
             # The seeded Annotators carry no allowedConfigVersions, and this stack
-            # refuses an unscoped non-admin every profile, so the claimer is
-            # refused its own item and no leak check could prove anything.
+            # refuses an unscoped non-admin every profile, so the claimer cannot
+            # reach its own item, whether the refusal arrives as a 403 or as a
+            # listing the item is filtered out of. Any completed answer is read that
+            # way, because the result is a skip and never a pass; a call that did
+            # not complete is still an ERROR.
             record(
                 results,
                 "getReviewItem",

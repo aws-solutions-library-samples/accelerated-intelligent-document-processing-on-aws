@@ -3096,6 +3096,12 @@ def run_profile_create_suite(ctx, tokens, results):
     * the scoped Author's Save as naming an out-of-scope **copyOf** source is
       refused for the source, before the source is read.
 
+    On a stack that refuses an unscoped non-admin every profile
+    (``ctx["unscoped_denied"]``: Strict isolation, or tenants granted from
+    outside) the two unscoped-Author arms are recorded as skipped and not called,
+    since the scope check refuses that Author whatever the create rule says; the
+    scoped arms still run.
+
     The pattern-scoped case is a unit-tested function of the name and the scope
     (``test_profile_create_rule.py``); this suite has no pattern-scoped user.
     """

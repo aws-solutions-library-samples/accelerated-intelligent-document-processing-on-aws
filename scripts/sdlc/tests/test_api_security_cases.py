@@ -1930,6 +1930,17 @@ class TestReviewQueueIdorSuite:
         assert harness.hard_failures(results) == []
         assert len(api.cleaned) == 1
 
+    def test_a_claimer_whose_work_omits_the_item_under_strict_isolation_is_skipped(
+        self,
+    ):
+        api = _FakeReviewApi(status={("listMyReviewWork", "A"): (200, '{"items": []}')})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["SKIP"]
+        assert harness.hard_failures(results) == []
+
     def test_a_timed_out_claimer_under_strict_isolation_is_still_an_error(self):
         api = _FakeReviewApi(status={("getReviewItem", "A"): (0, "<request error: x>")})
         ctx = {**CTX, "unscoped_denied": "Strict isolation"}

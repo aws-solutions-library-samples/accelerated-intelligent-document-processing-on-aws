@@ -26,7 +26,9 @@ complementary layers that share one source of truth:
 > mode (`detect_unscoped_denial`, through the SDK's tenancy operations, so a
 > Terraform host's contract counts) and reports every non-Admin cell whose policy
 > admits the role and whose refusal is not the group floor's as `skipped: Strict
-> isolation`, including object-scoped refusals that would otherwise pass; it also
+> isolation`, including object-scoped refusals that would otherwise pass (Admin
+> cells, cells whose policy refuses the role and group-floor refusals are still
+> asserted); it also
 > skips the unscoped Author's profile-create arms and, when the claimer is
 > refused, the review-queue IDOR suite. A mode it cannot read judges every cell as
 > on an unrestricted stack. For the full matrix, run against a stack in `Off` with
