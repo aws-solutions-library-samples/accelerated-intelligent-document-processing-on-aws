@@ -28,6 +28,21 @@ over:
   rule exactly, so such a finding is skipped on both sides and is not counted
   here at all.
 
+The same comparison is made for every in-tree feature-platform extension (each
+``feature-platform/<dir>/template.yaml`` beside a ``feature.yaml``, derived by
+``idp_tf.cli.extension_templates``, so a new extension is covered unlisted): its
+template, and the same template prepared and SAM-expanded as ``--extension``
+prepares it (``HostValueSource`` fixed to ``ssm``), against the module the
+translator generates from it with ``--extension``, which is the module
+``idp-feature-cli publish --terraform`` publishes. Each extension is compared on
+its own, because its logical ids are its own, and its findings are named
+``extension:<dir>/<resource>`` (and its Terraform-only findings counted by
+``extension:<dir>/<resource type>``) in the same two baselines; the pinned
+not-evaluated count of an extension is ``extensionNotEvaluatedCounts[<label>]``.
+A translator-added finding is named after its extension too: the bridge follows
+the template it is generated for, so an entry for the main module's bridge does
+not answer for an extension's.
+
 Each finding is reduced to (resource identity, check id). The identity is the
 nested-stack path and logical id the translator's manifest records for every
 Terraform address, so a bucket's ``aws_s3_bucket_versioning`` is the bucket.
@@ -83,6 +98,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +108,42 @@ TF_ONLY_BASELINE = (
     Path(__file__).resolve().with_name("terraform_scan_tf_only_baseline.json")
 )
 CHECK_ID = re.compile(r"\b(CKV2?_AWS_\d+)\b")
+#: The label of the module generated from ``template.yaml``.
+MAIN = "main"
+#: The label of an extension's module: ``extension:<directory>``, as
+#: ``scripts/terraform_check.py`` labels it.
+EXTENSION_LABEL_PREFIX = "extension:"
+NOT_EVALUATED = "not evaluated on the CloudFormation side"
+
+
+@dataclass(frozen=True)
+class Subject:
+    """One CloudFormation template and the module generated from it."""
+
+    label: str
+    template: Path
+
+    @property
+    def extension(self) -> bool:
+        return self.label != MAIN
+
+    @property
+    def slug(self) -> str:
+        return self.label.replace(":", "-")
+
+
+def subjects() -> list[Subject]:
+    """The standard template, then every in-tree extension's template."""
+    sys.path.insert(0, str(TRANSLATOR_DIR))
+    from idp_tf.cli import extension_templates  # noqa: PLC0415
+
+    found = extension_templates(REPO_ROOT)
+    if not found:
+        raise GateError("no feature-platform extension found to scan")
+    return [Subject(MAIN, REPO_ROOT / "template.yaml")] + [
+        Subject(EXTENSION_LABEL_PREFIX + Path(t).parent.name, REPO_ROOT / t)
+        for t in found
+    ]
 
 
 class GateError(Exception):
@@ -228,37 +280,62 @@ def _norm(policy: str) -> str:
 
 
 # --------------------------------------------------------------- translation
-def translate(work: Path):
-    """Translate the standard template offline. Returns (module dir, tree)."""
+def _loaded(subject: Subject) -> dict:
+    """The subject's template as the translator reads it: an extension's
+    prepared as ``--extension`` prepares it."""
+    sys.path.insert(0, str(TRANSLATOR_DIR))
+    from idp_tf import extension
+    from idp_tf.expand import load_template
+
+    loaded = load_template(subject.template)
+    return extension.prepare(loaded) if subject.extension else loaded
+
+
+def translate(work: Path, subject: Subject | None = None):
+    """Translate the subject's template offline (the standard one by default).
+    Returns (module dir, tree)."""
+    subject = subject or Subject(MAIN, REPO_ROOT / "template.yaml")
     sys.path.insert(0, str(TRANSLATOR_DIR))
     from idp_tf.awscc_schema import AwsccSchema
     from idp_tf.cli import VENDORED_SCHEMA, local_loader, main
-    from idp_tf.expand import expand, load_template, offline_placeholders
+    from idp_tf.expand import expand, offline_placeholders
     from idp_tf.translate import Translator
 
-    out = work / "module"
-    if main([str(REPO_ROOT / "template.yaml"), "--offline", "--out", str(out)]) != 0:
-        raise GateError("the translator failed on template.yaml")
-    template = expand(offline_placeholders(load_template(REPO_ROOT / "template.yaml")))
+    out = work / subject.slug / "module"
+    args = [str(subject.template), "--offline", "--out", str(out)]
+    if subject.extension:
+        args.append("--extension")
+    if main(args) != 0:
+        rel = subject.template.relative_to(REPO_ROOT)
+        raise GateError(f"the translator failed on {rel}")
+    template = expand(offline_placeholders(_loaded(subject)))
     tree = Translator(
-        template, AwsccSchema(VENDORED_SCHEMA), nested_loader=local_loader(REPO_ROOT)
+        template,
+        AwsccSchema(VENDORED_SCHEMA),
+        nested_loader=local_loader(subject.template.parent),
     )
     return out, tree
 
 
-def source_templates(work: Path) -> tuple[dict[str, str], Path]:
+def source_templates(
+    work: Path, subject: Subject | None = None
+) -> tuple[dict[str, str], Path]:
     """``{repo-relative source template: stack path}``, and a directory of the
-    same templates SAM-expanded, one ``<stack path>.json`` each."""
+    same templates SAM-expanded, one ``<stack path>.json`` each. The subject's
+    own template is expanded as the translator reads it (an extension's
+    prepared), its nested ones as they are."""
+    subject = subject or Subject(MAIN, REPO_ROOT / "template.yaml")
     sys.path.insert(0, str(TRANSLATOR_DIR))
     from idp_tf.expand import expand, load_template, offline_placeholders
 
-    expanded = work / "cfn-expanded"
-    expanded.mkdir()
+    expanded = work / subject.slug / "cfn-expanded"
+    expanded.mkdir(parents=True)
     sources: dict[str, str] = {}
 
     def walk(path: Path, stack: str) -> None:
         sources[str(path.relative_to(REPO_ROOT))] = stack
-        t = expand(offline_placeholders(load_template(path)))
+        loaded = _loaded(subject) if path == subject.template else load_template(path)
+        t = expand(offline_placeholders(loaded))
         (expanded / f"{stack.replace('/', '__') or '_root'}.json").write_text(
             json.dumps(t, default=str)
         )
@@ -267,13 +344,13 @@ def source_templates(work: Path) -> tuple[dict[str, str], Path]:
                 continue
             url = res["Properties"]["TemplateURL"].removeprefix("./")
             child = (
-                REPO_ROOT
+                path.parent
                 / url.removesuffix("/.aws-sam/packaged.yaml")
                 / "template.yaml"
             )
             walk(child, f"{stack}/{lid}" if stack else lid)
 
-    walk(REPO_ROOT / "template.yaml", "")
+    walk(subject.template, "")
     return sources, expanded
 
 
@@ -373,6 +450,35 @@ def classify(
     return out
 
 
+def qualify(classes: dict[str, list[dict]], label: str) -> dict[str, list[dict]]:
+    """Name an extension's findings after its module, so they cannot collide with
+    the main module's or another extension's: ``<label>/<resource>``, and a
+    Terraform-only finding's ``<label>/<resource type>``. The main module's are
+    left as they are.
+
+    A translator-added finding is named after its module too, although the bridge
+    it is on is the same generated file in every module: the bridge follows the
+    template it is generated for (its VPC attachment, its bucket's access log
+    destination, its key), so whether a check passes on it is a property of each
+    module, and an entry on the bare address would also answer for the main
+    module's bridge."""
+    if label == MAIN:
+        return classes
+    for findings in classes.values():
+        for f in findings:
+            f["module"] = label
+            f["address"] = f"{label}/{f['address']}"
+            for key in ("resource", "resourceType"):
+                if key in f:
+                    f[key] = f"{label}/{f[key]}"
+    return classes
+
+
+def merge(into: dict[str, list[dict]], classes: dict[str, list[dict]]) -> None:
+    for cls, findings in classes.items():
+        into.setdefault(cls, []).extend(findings)
+
+
 def _bare(address: str) -> str:
     """``module.a.module.b.aws_x.y`` -> ``aws_x.y``."""
     parts = address.split(".")
@@ -420,14 +526,25 @@ def verdict(classes: dict[str, list[dict]], baseline: dict, version: str) -> lis
             )
     for key in sorted(set(entries) - seen):
         problems.append(f"stale baseline entry, matches no finding: {key}")
+    by_module = Counter(f.get("module", MAIN) for f in classes.get(NOT_EVALUATED, []))
     pinned = baseline.get("notEvaluatedCount")
-    actual = len(classes.get("not evaluated on the CloudFormation side", []))
+    actual = by_module.pop(MAIN, 0)
     if pinned != actual:
         problems.append(
             f"findings on resources the CloudFormation scan skips (condition false "
             f"at the defaults): {actual}, pinned at {pinned} in the baseline. Read "
             "the new ones (printed above) and update notEvaluatedCount"
         )
+    extension_pins = baseline.get("extensionNotEvaluatedCounts", {})
+    for label in sorted(set(extension_pins) | set(by_module)):
+        n, pin = by_module.get(label, 0), extension_pins.get(label)
+        if pin != (n or None):
+            problems.append(
+                f"{label}: findings on resources the CloudFormation scan skips "
+                f"(condition false at the defaults): {n}, pinned at {pin} in the "
+                "baseline. Read the new ones (printed above) and update "
+                "extensionNotEvaluatedCounts" + (" (remove the key)" if n == 0 else "")
+            )
     return problems
 
 
@@ -477,41 +594,51 @@ def tf_only_verdict(findings: list[dict], baseline: dict, version: str) -> list[
     return problems
 
 
+def scan_subject(
+    exe: Path, tmp: Path, subject: Subject, counterpart: dict[str, str]
+) -> dict[str, list[dict]]:
+    """Translate one subject, scan both sides, and classify its Terraform
+    findings (unqualified)."""
+    module, tree = translate(tmp, subject)
+    manifest = json.loads((module / "idp-terraform.json").read_text())
+    sources, expanded = source_templates(tmp, subject)
+    file_args = [a for s in sources for a in ("-f", s)]
+    cfn_src = run_checkov(exe, [*file_args, "--framework", "cloudformation"], REPO_ROOT)
+    cfn_exp = run_checkov(
+        exe, ["-d", str(expanded), "--framework", "cloudformation"], expanded
+    )
+    tf = run_checkov(
+        exe,
+        [
+            "-d",
+            str(module),
+            "--framework",
+            "terraform",
+            "--download-external-modules",
+            "false",
+        ],
+        module,
+    )
+    status = cfn_status(cfn_src, cfn_exp, sources)
+    return classify(tf, status, manifest, conditional_resources(tree), counterpart)
+
+
 def run(args: argparse.Namespace) -> int:
     baseline = json.loads(BASELINE.read_text())
     tf_only_baseline = json.loads(TF_ONLY_BASELINE.read_text())
     exe = checkov_binary(args.checkov_version, args.cache_dir)
+    counterpart = counterparts(
+        check_policies(exe, "cloudformation"), check_policies(exe, "terraform")
+    )
+    classes: dict[str, list[dict]] = {}
+    per_subject: dict[str, Counter] = {}
     with tempfile.TemporaryDirectory(prefix="idp-tf-scan-") as tmp:
-        work = Path(tmp)
-        module, tree = translate(work)
-        manifest = json.loads((module / "idp-terraform.json").read_text())
-        sources, expanded = source_templates(work)
-        file_args = [a for s in sources for a in ("-f", s)]
-        cfn_src = run_checkov(
-            exe, [*file_args, "--framework", "cloudformation"], REPO_ROOT
-        )
-        cfn_exp = run_checkov(
-            exe, ["-d", str(expanded), "--framework", "cloudformation"], expanded
-        )
-        tf = run_checkov(
-            exe,
-            [
-                "-d",
-                str(module),
-                "--framework",
-                "terraform",
-                "--download-external-modules",
-                "false",
-            ],
-            module,
-        )
-        counterpart = counterparts(
-            check_policies(exe, "cloudformation"), check_policies(exe, "terraform")
-        )
-        status = cfn_status(cfn_src, cfn_exp, sources)
-        classes = classify(
-            tf, status, manifest, conditional_resources(tree), counterpart
-        )
+        for subject in subjects():
+            found = qualify(
+                scan_subject(exe, Path(tmp), subject, counterpart), subject.label
+            )
+            per_subject[subject.label] = Counter({k: len(v) for k, v in found.items()})
+            merge(classes, found)
     counts = Counter({k: len(v) for k, v in classes.items()})
     print(f"checkov {args.checkov_version}: failed Terraform checks by class:")
     for cls in (
@@ -519,11 +646,15 @@ def run(args: argparse.Namespace) -> int:
         "softer",
         "translator-added",
         "no counterpart",
-        "not evaluated on the CloudFormation side",
+        NOT_EVALUATED,
         "terraform-only check",
     ):
         print(f"  {cls:45} {counts.get(cls, 0)}")
-    for f in classes.get("not evaluated on the CloudFormation side", []):
+    print(f"  modules scanned: {len(per_subject)}")
+    for label, found in per_subject.items():
+        detail = ", ".join(f"{k} {n}" for k, n in sorted(found.items())) or "none"
+        print(f"    {label}: {detail}")
+    for f in classes.get(NOT_EVALUATED, []):
         print(f"  not evaluated: {f['check']} {f['address']}")
     if args.json:
         args.json.write_text(json.dumps(classes, indent=1, sort_keys=True) + "\n")

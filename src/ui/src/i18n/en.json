@@ -11633,11 +11633,11 @@
   },
   "navigation.extensions.update": {
     "defaultMessage": "Update",
-    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge, for an Admin, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version and whose page offers an update button."
   },
   "navigation.extensions.updateAvailable": {
     "defaultMessage": "Update available",
-    "description": "Badge, for a user who cannot install, next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version."
+    "description": "Badge next to an installed extension in the Extensions section of the side navigation whose catalog has a newer version, shown in place of Update when the user cannot update it from its page: they are not an Admin, the subscription is not known to be active, or the host cannot install the newer release."
   },
   "navigation.home.jobs": {
     "defaultMessage": "Jobs",
@@ -16310,6 +16310,18 @@
   "runtimeConfig.error.wrongType": {
     "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
     "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",
+    "description": "Help under the Decision Model Description field of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "defaultMessage": "Decision Model Description (Optional)",
+    "description": "Label of the optional per-class text field the decision-model section labeler reads, in the schema builder."
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "defaultMessage": "e.g., a typed formal letter with a salutation and a signature",
+    "description": "Example text shown in the empty Decision Model Description field of a document class in the schema builder."
   },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",

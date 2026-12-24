@@ -331,9 +331,10 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
         # 3. Ground truth file was provided
         # 4. Document is a PDF
         from idp_common.blueprints.backend import BACKEND_BDA, configured_backend
+        from idp_common.config.flags import blueprint_mode_value, flag_is_true
 
-        use_bda = bool(
-            getattr(classes_discovery.config, "use_aws_blueprints", False)
+        use_bda = flag_is_true(
+            blueprint_mode_value(classes_discovery.config)
         ) and configured_backend(classes_discovery.config) == BACKEND_BDA
         optimization_enabled = getattr(
             classes_discovery.config, "enable_blueprint_optimization", False

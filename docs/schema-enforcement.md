@@ -20,6 +20,10 @@ Both are under **Configuration → Extraction**, shown when Extraction mode is S
 replaces the forced tool for that request. Where it can't apply, the section runs
 exactly as it would with structured outputs off.
 
+Classification's packet calls have their own setting for the same two
+mechanisms, `packet.schema_enforcement`, described in
+[Schema enforcement for packet calls](classification.md#schema-enforcement-for-packet-calls).
+
 ## Should I turn it on?
 
 Measure on your own documents first. Both settings constrain the *shape* of the
