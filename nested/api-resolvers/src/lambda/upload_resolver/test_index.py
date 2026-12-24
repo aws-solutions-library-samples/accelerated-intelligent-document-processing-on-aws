@@ -47,6 +47,24 @@ MANIFEST = {
 }
 
 
+#: The Configuration Profiles the fixture creates, with the revisions each keeps.
+EXISTING_PROFILES = {"bank-statement-sample": (), "fake-w2": (), "chosen": (3,)}
+
+
+def _put_profile(name, revisions=()):
+    from idp_common.config.revisions import REVISION_INDEX_PREFIX
+
+    table = boto3.resource("dynamodb", region_name="us-east-1").Table(CONFIG_TABLE)
+    table.put_item(Item={"Configuration": f"Config#{name}"})
+    if revisions:
+        table.put_item(
+            Item={
+                "Configuration": f"{REVISION_INDEX_PREFIX}#{name}",
+                "Revisions": [{"revision": r} for r in revisions],
+            }
+        )
+
+
 def _event(field, arguments=None, groups=("Admin",), email="user@example.com"):
     return {
         "info": {"fieldName": field},
@@ -131,6 +149,10 @@ def resolver(monkeypatch):
         )
         s3.put_object(Bucket=CONFIG_BUCKET, Key="samples/w2/W2_0.pdf", Body=b"%PDF a")
         s3.put_object(Bucket=CONFIG_BUCKET, Key="samples/w2/W2_1.pdf", Body=b"%PDF b")
+        # The profiles the uploads below name. An upload naming a profile, or a
+        # revision of one, that does not exist is refused.
+        for name, revisions in EXISTING_PROFILES.items():
+            _put_profile(name, revisions)
 
         # Import after the mock + env are in place so the module-level S3 client
         # is created against moto.
@@ -1830,6 +1852,7 @@ class TestUploadDocumentAttributes:
         attributes = {"a": "v" * 1000, "b": "w" * 1000}
         inline = sum(len("idp-attr-" + k) + len(v) for k, v in attributes.items())
         chosen = "p" * 40
+        _put_profile(chosen)
         assert inline <= 2048 < inline + len("config-version") + len(chosen)
 
         fields, policy = self._post(self._upload(index, attributes, version=chosen))
@@ -2034,3 +2057,118 @@ class TestANewDocumentCannotTakeAKeyThatBelongsToSomethingElse:
             _event("uploadDocument", {"fileName": "a.pdf", "prefix": "inbox"})
         )
         assert result["objectKey"] == "inbox/a.pdf"
+
+
+@pytest.mark.unit
+class TestAnUploadNamesAConfigurationThatExists:
+    """An upload naming a profile, or a revision, that does not exist is refused,
+    as reprocessing a document under one is, before anything is written."""
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"fileName": "x.pdf", "version": "no-such-profile"},
+            {"fileName": "x.pdf", "version": "chosen", "revision": 99},
+        ],
+    )
+    def test_an_upload_is_refused_and_no_url_is_minted(
+        self, artifacts, monkeypatch, arguments
+    ):
+        index, _ = artifacts
+        minted = _spy_mint(index, monkeypatch)
+        with pytest.raises(ValueError, match="does not exist"):
+            index.handler(_event("uploadDocument", arguments))
+        assert minted == []
+
+    def test_an_existing_profile_and_revision_are_accepted(self, artifacts):
+        index, _ = artifacts
+        out = index.handler(
+            _event(
+                "uploadDocument",
+                {"fileName": "x.pdf", "version": "chosen", "revision": 3},
+            )
+        )
+        assert out["objectKey"] == "x.pdf"
+
+    def test_a_sample_copy_is_refused_and_copies_nothing(self, artifacts):
+        index, _ = artifacts
+        s3 = boto3.client("s3", region_name="us-east-1")
+        out = index.handler(
+            _event(
+                "uploadSampleDocument", {"sampleId": "w2", "version": "no-such-profile"}
+            )
+        )
+        assert out["success"] is False
+        assert "does not exist" in out["error"]
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+
+@pytest.mark.unit
+class TestAnUploadOverATrackedDocument:
+    """An upload to a tracked document's key replaces it, so it is held to what
+    reprocessing the document requires."""
+
+    def test_a_document_in_a_review_queue_is_refused_for_every_role(
+        self, artifacts, monkeypatch
+    ):
+        index, table = artifacts
+        table.put_item(
+            Item={
+                "PK": "doc#in/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "chosen",
+                "HITLStatus": "in_review",
+            }
+        )
+        minted = _spy_mint(index, monkeypatch)
+        with pytest.raises(ValueError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "x.pdf", "prefix": "in", "version": "chosen"},
+                )
+            )
+        assert str(excinfo.value).startswith("QUEUE_MANAGED:")
+        assert minted == []
+
+    def test_a_document_outside_the_callers_scope_is_refused(
+        self, artifacts, monkeypatch
+    ):
+        index, table = artifacts
+        _document(table, "in/x.pdf", profile="finance-prod")
+        _scope("chosen")
+        index._user_scope_cache.clear()
+        minted = _spy_mint(index, monkeypatch)
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "x.pdf", "prefix": "in", "version": "chosen"},
+                    groups=("Author",),
+                )
+            )
+        assert str(excinfo.value) == index._ARTIFACT_REFUSAL
+        assert minted == []
+
+    def test_a_sample_copy_over_a_document_in_review_copies_nothing(self, artifacts):
+        index, table = artifacts
+        table.put_item(
+            Item={"PK": "doc#W2_1.pdf", "SK": "none", "HITLStatus": "in_review"}
+        )
+        out = index.handler(
+            _event("uploadSampleDocument", {"sampleId": "w2", "version": "fake-w2"})
+        )
+        assert out["success"] is False
+        s3 = boto3.client("s3", region_name="us-east-1")
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+    def test_an_in_scope_document_not_in_review_can_be_replaced(self, artifacts):
+        index, table = artifacts
+        _document(table, "in/x.pdf", profile="chosen")
+        out = index.handler(
+            _event(
+                "uploadDocument",
+                {"fileName": "x.pdf", "prefix": "in", "version": "chosen"},
+            )
+        )
+        assert out["objectKey"] == "in/x.pdf"

@@ -25,11 +25,13 @@ sees their own jobs.
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from idp_common import document_scope, page_tokens, testrun_documents
 from idp_common.api_arguments import (
@@ -486,35 +488,105 @@ def _update_discovery_job_status(event: Dict[str, Any]) -> Any:
         values[":completedAt"] = _now_iso()
         expr += ", #completedAt = :completedAt"
 
-    resp = _discovery_table().update_item(
-        Key={"jobId": args["jobId"]},
-        UpdateExpression=expr,
-        ExpressionAttributeNames=names,
-        ExpressionAttributeValues=values,
-        ReturnValues="ALL_NEW",
-    )
+    try:
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
+        resp = _discovery_table().update_item(
+            Key={"jobId": args["jobId"]},
+            UpdateExpression=expr,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+            ConditionExpression="attribute_exists(jobId)",
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as e:
+        if _conditional_check_failed(e):
+            logger.info("Discovery job row is gone; status not written")
+            return None
+        raise
     return _to_native(resp.get("Attributes"))
+
+
+def _conditional_check_failed(error: ClientError) -> bool:
+    return (
+        error.response.get("Error", {}).get("Code")
+        == "ConditionalCheckFailedException"
+    )
+
+
+#: The refusal for deleting a discovery job that is still running.
+DISCOVERY_JOB_RUNNING_REFUSAL = (
+    "This discovery job is still running. Delete it once it has finished."
+)
+
+#: How long a job that has not finished may go without a status write before it is
+#: treated as no longer running, so a job whose processing stopped without
+#: recording an end can still be deleted. Single-document discovery writes its
+#: status at the start of every attempt and before every stage, and an attempt is
+#: bounded by the 15-minute Lambda limit and the queue's 15-minute visibility
+#: timeout, so a running job is never this quiet. Multi-document discovery writes no
+#: status while it analyzes clusters, which can take longer; a job deleted then is
+#: deleted for good: the save step saves nothing into the profile for it and no
+#: status write recreates its row.
+_DISCOVERY_JOB_STALE_SECONDS = 3600
+
+
+def _discovery_job_running(item: Dict[str, Any], now: float) -> bool:
+    """Whether a discovery job row describes work that is still going on."""
+    status = item.get("status")
+    if not status or status in _DISCOVERY_TERMINAL:
+        return False
+    stamp = str(item.get("updatedAt") or item.get("createdAt") or "")
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return now - when.timestamp() < _DISCOVERY_JOB_STALE_SECONDS
 
 
 def _delete_discovery_job(event: Dict[str, Any]) -> bool:
     """Delete a discovery job row, if the caller's configuration scope admits it.
 
-    For a caller with a scope the row is read first, and a row outside the scope,
-    a row recording no profile, and a missing row are all refused with the same
-    message, so the answer does not say whether another profile's job exists.
+    For a caller with a scope, a row outside the scope, a row recording no profile,
+    and a missing row are all refused with the same message, so the answer does not
+    say whether another profile's job exists. A job that is still running is
+    refused for every caller (``DISCOVERY_JOB_RUNNING_REFUSAL``): its processing
+    would carry on and save its result into the profile regardless.
     """
     job_id = event["arguments"]["jobId"]
     scope = _caller_scope(event)
     table = _discovery_table()
+    item = table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get("Item")
     if scope is not None:
-        item = table.get_item(Key={"jobId": job_id}).get("Item")
         if item is None or not _discovery_job_in_scope(scope, item):
             logger.warning(
                 "Denied deleteDiscoveryJob: the job's configuration profile is "
                 "outside the caller's allowedConfigVersions."
             )
             raise PermissionError(document_scope.REFUSAL)
-    table.delete_item(Key={"jobId": job_id})
+    if item is None:
+        return True
+    # A running job keeps working after its row is deleted, and would still save
+    # its result into the profile, so the delete would not do what it says.
+    if _discovery_job_running(item, time.time()):
+        raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL)
+    status = item.get("status")
+    condition: Dict[str, Any] = {"ExpressionAttributeNames": {"#status": "status"}}
+    if status:
+        condition["ConditionExpression"] = "#status = :status"
+        condition["ExpressionAttributeValues"] = {":status": status}
+    else:
+        condition["ConditionExpression"] = "attribute_not_exists(#status)"
+    try:
+        # Conditional on the status read above, so a job that started again in
+        # between (a blueprint optimization run) is not deleted under it.
+        table.delete_item(Key={"jobId": job_id}, **condition)
+    except ClientError as e:
+        if _conditional_check_failed(e):
+            raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL) from None
+        raise
     return True
 
 

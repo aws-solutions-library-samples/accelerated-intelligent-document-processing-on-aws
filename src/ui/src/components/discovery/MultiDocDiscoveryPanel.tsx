@@ -56,6 +56,7 @@ import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
 import { useIntl } from 'react-intl';
 import useUserRole from '../../hooks/use-user-role';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 import { ownDiscoveryUploadFolder, ownUploadFolderMessages, prefixForBucket } from './ownUploadFolder';
 
@@ -330,12 +331,19 @@ const MultiDocDiscoveryPanel = () => {
     setIsDeleting(true);
     setError(null);
     try {
-      await Promise.all(selectedJobs.map((job) => client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })));
-      setJobs((prev) => prev.filter((j) => !selectedJobs.find((s) => s.jobId === j.jobId)));
-      setSelectedJobs([]);
-    } catch (err: any) {
-      console.error('Failed to delete jobs:', err);
-      setError('Failed to delete selected jobs');
+      // Settled one by one: a job that is still running is refused, and the others
+      // in the selection are deleted regardless.
+      const outcomes = await Promise.allSettled(
+        selectedJobs.map((job) => client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })),
+      );
+      const deleted = selectedJobs.filter((_, i) => outcomes[i].status === 'fulfilled').map((job) => job.jobId);
+      setJobs((prev) => prev.filter((j) => !deleted.includes(j.jobId)));
+      setSelectedJobs(selectedJobs.filter((job) => !deleted.includes(job.jobId)));
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+      if (refused) {
+        console.error('Failed to delete jobs:', refused.reason);
+        setError(`Failed to delete jobs: ${extractGraphQLErrorMessage(refused.reason)}`);
+      }
     } finally {
       setIsDeleting(false);
     }
