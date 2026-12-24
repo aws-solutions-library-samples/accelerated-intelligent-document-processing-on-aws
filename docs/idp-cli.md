@@ -768,7 +768,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
-- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once the stack is gone. See [The Knowledge Base roles](#the-knowledge-base-roles)
+- A stack with a Knowledge Base has two IAM roles that CloudFormation retains; `delete` removes them once it sees the stack gone (with `--wait`). See [The Knowledge Base roles](#the-knowledge-base-roles)
 
 **Force Delete All Behavior:**
 
@@ -1040,8 +1040,10 @@ the Knowledge Base does not fail for a deploying principal that may not call
 `iam:DeleteRole`, which also makes CloudFormation skip them when the whole stack is
 deleted. Nothing uses either role once the stack is gone.
 
-`delete` removes them after the stack is deleted, with or without
-`--force-delete-all`. It finds them in the deleted stack's own `DOCUMENTKB` nested
+`delete` removes them once the stack is deleted, when it sees the delete finish:
+with `--wait` or `--force-delete-all`, or by a later `delete --wait` that watches a
+delete already in progress, which is what `delete` without `--wait` tells you to
+run. It finds them in the deleted stack's own `DOCUMENTKB` nested
 stack, by logical id and the `DELETE_SKIPPED` status CloudFormation records, never by
 name, and deletes their policies and then the roles. The caller needs
 `iam:DeleteRole`, `iam:DeleteRolePolicy` and `iam:DetachRolePolicy` on them; when it
@@ -1049,8 +1051,9 @@ is refused, the stack is still deleted and the command logs the role it could no
 delete. `delete --terraform` destroys them with the rest of the deployment: the
 Terraform module does not count them as retained.
 
-A stack deleted with an earlier release of `idp-cli`, from the CloudFormation
-console, or by a principal refused the role deletion leaves the pair behind, and each
+A stack deleted with an earlier release of `idp-cli`, by a `delete` nobody waited
+for, from the CloudFormation console, or by a principal refused the role deletion
+leaves the pair behind, and each
 pair counts against the account's IAM role quota. A Terraform deployment applied from
 an earlier module keeps them too until the deployment is updated to this release's
 module, because `delete --terraform` reads which resources to keep from the module in
