@@ -4277,6 +4277,9 @@ type CatalogFeature @aws_cognito_user_pools {
   # How this host installs the feature: "cloudformation" (a console link) or
   # "terraform" (a Terraform module, on a host deployed with Terraform).
   installTool: String
+  # On a Terraform host: why this release cannot be installed there (it
+  # publishes no Terraform module), or null.
+  terraformUnavailable: String
 }
 
 """Subscription / entitlement state for a feature."""
@@ -4331,6 +4334,12 @@ type FeatureLaunchUrl {
   deploymentTool: String
   # True on a Terraform host whose extension Terraform runner is on.
   terraformRunnerEnabled: Boolean
+  # On a Terraform host: why it cannot install this release (no Terraform
+  # module), or null.
+  terraformUnavailable: String
+  # The idp-feature-cli deploy command that installs or updates it, with every
+  # value given.
+  cliCommand: String
 }
 
 """One file of an extension's Terraform root configuration."""

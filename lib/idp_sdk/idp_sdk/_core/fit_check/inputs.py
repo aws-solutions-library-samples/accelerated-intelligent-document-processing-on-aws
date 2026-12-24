@@ -6,7 +6,8 @@
 Every file is either accepted or refused here, and a refusal says why. The routing
 question is asked of ``idp_common.ocr.file_types``, the function the OCR step itself
 asks first, so a file is refused exactly when the OCR step would not route it by its
-extension.
+extension. Pages are counted by ``idp_common.ocr.page_count``, the count the OCR
+step bills.
 """
 
 from __future__ import annotations
@@ -22,9 +23,6 @@ from idp_sdk._core.fit_check.scripts import count_scripts
 #: read by multi-document Discovery only.
 DISCOVERY_FORMATS = frozenset({"pdf", "png", "jpg", "jpeg", "tiff", "tif"})
 MULTI_DOC_DISCOVERY_FORMATS = DISCOVERY_FORMATS | {"webp"}
-
-#: Image formats the OCR step processes as one page.
-_IMAGE_FORMATS = frozenset({"jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp"})
 
 #: Text-layer pages read per PDF when counting scripts; enough to see the script a
 #: document is written in without reading a very long file end to end.
@@ -49,29 +47,28 @@ class SampleFile:
 
 
 def _pdf_pages_and_scripts(path: Path) -> tuple[Optional[int], Dict[str, int]]:
-    """Page count and text-layer script counts, or ``(None, {})`` if unreadable."""
+    """Page count and text-layer script counts, from one open of the PDF.
+
+    A PDF with no pages is ``(0, {})``; one that cannot be read is ``(None, {})``.
+    """
     try:
-        import pypdfium2 as pdfium
+        from idp_common.ocr.page_count import PageCountError, opened_pdf
     except ImportError:
         return None, {}
     try:
-        pdf = pdfium.PdfDocument(str(path))
+        with opened_pdf(path) as (pages, pdf):
+            text = []
+            for index in range(min(pages, _TEXT_LAYER_PAGES)):
+                page = pdf[index]
+                textpage = page.get_textpage()
+                text.append(textpage.get_text_range())
+                textpage.close()
+                page.close()
+            return pages, count_scripts("\n".join(text))
+    except PageCountError as error:
+        return (0, {}) if error.problem == "no-pages" else (None, {})
     except Exception:
         return None, {}
-    try:
-        pages = len(pdf)
-        text = []
-        for index in range(min(pages, _TEXT_LAYER_PAGES)):
-            page = pdf[index]
-            textpage = page.get_textpage()
-            text.append(textpage.get_text_range())
-            textpage.close()
-            page.close()
-        return pages, count_scripts("\n".join(text))
-    except Exception:
-        return None, {}
-    finally:
-        pdf.close()
 
 
 def inspect_file(path: Path) -> SampleFile:
@@ -81,6 +78,7 @@ def inspect_file(path: Path) -> SampleFile:
         is_legacy_ole2_office_file,
         routed_file_type,
     )
+    from idp_common.ocr.page_count import IMAGE_FILE_TYPES, ocr_page_count
 
     sample = SampleFile(
         path=str(path.resolve()),
@@ -109,8 +107,8 @@ def inspect_file(path: Path) -> SampleFile:
             return sample
     if routed == "pdf":
         sample.pages, sample.text_layer_scripts = _pdf_pages_and_scripts(path)
-    elif routed in _IMAGE_FORMATS:
-        sample.pages = 1
+    elif routed in IMAGE_FILE_TYPES:
+        sample.pages = ocr_page_count(path, path.name)
     return sample
 
 

@@ -275,6 +275,7 @@ export type CatalogFeature = {
   productCode?: Maybe<Scalars['String']['output']>;
   showInNav?: Maybe<Scalars['Boolean']['output']>;
   source?: Maybe<Scalars['String']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
 };
 
 export type ChatDocumentMessage = {
@@ -859,6 +860,7 @@ export type FeatureHooksRegistration = {
 
 /** CloudFormation Console quick-create URL + metadata for installing/updating a feature. */
 export type FeatureLaunchUrl = {
+  cliCommand?: Maybe<Scalars['String']['output']>;
   deploymentTool?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   launchUrl: Scalars['String']['output'];
@@ -866,6 +868,7 @@ export type FeatureLaunchUrl = {
   stackName: Scalars['String']['output'];
   templateUrl: Scalars['String']['output'];
   terraformRunnerEnabled?: Maybe<Scalars['Boolean']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
   version: Scalars['String']['output'];
 };
 
