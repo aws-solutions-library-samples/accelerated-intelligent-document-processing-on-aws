@@ -7442,18 +7442,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # pool the view_image tool reads from — never a second attachment,
             # hence attach_page_images=False at every call below.
             #
-            # ``0 = unlimited`` per the config schema's documented "legacy
-            # behavior" (see ``max_images_per_agent`` in
-            # ``idp_common/config/models.py``). ``x or None`` collapses
-            # the operator-authored 0 to ``None`` here so downstream
-            # ``_limit_content_images`` treats it as "no cap". A recent
-            # code review flagged that ``image_limit == 0`` downstream
-            # is now ambiguous — it could mean either "operator wrote 0"
-            # (unlimited) or "lazy_images suppressed" (drop-all). Making
-            # ``0`` an actual cap of zero would fix the ambiguity but
-            # break the documented contract; a config-schema evolution
-            # to a nullable ``Optional[int]`` cap is the right fix, out
-            # of scope here.
+            # The two zeros mean different things, so they are kept apart here.
+            # ``max_images_per_agent: 0`` means no limit (see that field in
+            # ``idp_common/config/models.py``), so ``or None`` turns it into
+            # ``None``, which ``_limit_content_images`` reads as "no cap". An
+            # ``image_limit`` of ``0`` reaching ``_limit_content_images`` comes
+            # only from lazy images suppressing the images, and drops them all.
             cap = self.config.extraction.agentic.max_images_per_agent or None
             image_limit = 0 if not send_images else cap
             if isinstance(message_prompt, dict):
