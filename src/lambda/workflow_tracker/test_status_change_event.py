@@ -210,3 +210,24 @@ def test_a_superseded_original_publishes_nothing(m, monkeypatch):
     )
     m._delete_superseded_original.assert_called_once_with("a/doc.pdf")
     m.events.put_events.assert_not_called()
+
+
+def test_the_event_follows_the_reporting_save(m, monkeypatch):
+    """The reporting invoke can be long; the event is published after it, so the
+    tracker's own work never waits on EventBridge, and the reporting rows exist
+    when the event is seen."""
+    monkeypatch.setattr(m, "REPORTING_BUCKET", "reporting")
+    monkeypatch.setattr(m, "SAVE_REPORTING_FUNCTION_NAME", "save-reporting")
+    monkeypatch.setattr(m, "_metering_already_reported", lambda arn: False)
+    monkeypatch.setattr(m, "_record_metering_reported", lambda arn: None)
+    m.Document.return_value.metering = {"x": {"inputTokens": 1}}
+    m.Document.return_value.to_dict.return_value = {}
+    m.lambda_client = MagicMock()
+    m.lambda_client.invoke.return_value = {
+        "Payload": MagicMock(read=lambda: b'{"statusCode": 200}')
+    }
+    order = MagicMock()
+    order.attach_mock(m.lambda_client.invoke, "report")
+    order.attach_mock(m.events.put_events, "publish")
+    m.update_document_completion("a/doc.pdf", "FAILED", None, execution_arn="arn:x")
+    assert [c[0] for c in order.mock_calls] == ["report", "publish"]

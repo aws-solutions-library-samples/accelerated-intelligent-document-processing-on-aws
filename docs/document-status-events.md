@@ -71,7 +71,7 @@ The `detail` object always holds every key below; a value that does not apply is
 }
 ```
 
-An event is published only after the tracker's status write succeeds, so no write
+An event is published only after the tracker's status write succeeds, and after it has saved the document's reporting data, so no write
 means no event. Three cases follow from that. A tracking write that fails publishes
 nothing (the tracker's invocation fails and is retried). A document that a
 preprocessing hook replaced with a redacted copy (`REDACTED_SUPERSEDED`) is deleted
@@ -105,8 +105,8 @@ The event is published at most once per tracker run, and the tracker does not fa
 when it cannot publish it, because retrying the whole tracker would repeat writes
 that are not all safe to repeat. A failed `PutEvents` call, or one that reports
 the entry as failed, is attempted up to three times in all (two retries), and never with less than
-twelve seconds of the tracker's invocation left. When every attempt fails, the
-tracker logs an error naming the document and adds 1 to the
+twelve seconds of the tracker's invocation left. When no attempt succeeds, including when
+the reserve stops it before the first, the tracker logs an error naming the document and adds 1 to the
 `DocumentStatusEventPublishFailed` metric in the stack's metric namespace (the
 stack name). The tracking record is written either way, so a consumer that must
 not miss a document should reconcile against the tracking record or the API, and
@@ -119,11 +119,6 @@ as the same news.
 In a VPC deployment with no egress route, the tracker reaches EventBridge through
 the `events` interface endpoint (`CreateEventsEndpoint`, on by default); without
 it, every publish fails and is counted in the metric.
-
-The event guarantees the tracking record and what the API reads from it, not the
-reporting tables: the tracker writes a document's reporting rows (the Athena and
-reporting-bucket data) after it publishes the event, so a consumer that queries
-those on this event can find them not there yet.
 
 ## Permissions
 

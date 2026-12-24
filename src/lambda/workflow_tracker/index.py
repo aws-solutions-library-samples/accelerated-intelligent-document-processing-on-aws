@@ -669,25 +669,6 @@ def update_document_completion(
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
 
-    # The final status is written, and for a timed-out execution its TIMED_OUT
-    # WorkflowStatus too: announce it (#2437). After the write, so a
-    # consumer that reads the tracking record on this event reads the final one;
-    # never fails the tracker.
-    status_event.publish(
-        events,
-        status_event.build_detail(
-            document_id=object_key,
-            status=getattr(document.status, "value", str(document.status)),
-            execution_arn=execution_arn,
-            workflow_status=workflow_status,
-            error=execution_error,
-            cause=execution_cause,
-            stack_name=STACK_NAME,
-        ),
-        remaining_ms=remaining_ms,
-        emit_metric=_emit_event_metric,
-    )
-
     # Every run reports only its own usage (``metering``). The earlier runs'
     # usage travels in ``metering_baseline`` (moved there at run start, and for a
     # finalize run the phase-1 usage too); only the tracking row stores the sum.
@@ -788,6 +769,28 @@ def update_document_completion(
             logger.info(
                 "No reporting data available to save (no metering data or sections with extraction results)"
             )
+
+    # The final status is written, and for a timed-out execution its TIMED_OUT
+    # WorkflowStatus too, and the reporting data is saved: announce it (#2437).
+    # Last, so nothing before it waits on EventBridge, and after the write, so a
+    # consumer that reads the tracking record on this event reads the final one;
+    # never fails the tracker.
+    status_event.publish(
+        events,
+        status_event.build_detail(
+            document_id=object_key,
+            status=getattr(
+                tracked_document.status, "value", str(tracked_document.status)
+            ),
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=execution_error,
+            cause=execution_cause,
+            stack_name=STACK_NAME,
+        ),
+        remaining_ms=remaining_ms,
+        emit_metric=_emit_event_metric,
+    )
 
     if updated_doc is not None:
         # The row read back holds the cumulative total in ``metering``. Restore
