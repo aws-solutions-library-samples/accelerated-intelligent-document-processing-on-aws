@@ -30,8 +30,8 @@ Once per run it also refreshes each registry queue's member snapshot (read by th
 Document List filter) and emits ``ReviewQueueDepth``. Until it has finished, it also
 gives the items written before ``QueueProfileIndex`` existed their ``QueueProfilePK``
 (:meth:`ReviewSweeper._backfill_profile_index`), a bounded number of pages per run,
-resuming where the last run stopped; scoped reads use that index once a whole pass
-over every queue has found no item left without it. Every write is conditional
+resuming where the last run stopped; a scoped read of a queue uses that index once
+a whole read of the queue has found no item left without it. Every write is conditional
 on the item Version; a condition failure means another writer won, so the item
 is skipped.
 """
@@ -488,43 +488,47 @@ class ReviewSweeper:
                 logger.debug("depth metric skipped", exc_info=True)
 
     def _backfill_profile_index(self, report: SweepReport, stop_at: int) -> None:
-        """Give OPEN and CLAIMED items their ``QueueProfilePK``, until none lacks it.
+        """Give OPEN and CLAIMED items their ``QueueProfilePK``, queue by queue.
 
         Items written by this release derive the attribute themselves; only those
-        written before ``QueueProfileIndex`` existed lack it. The pass walks every
-        queue (the registry's and the defined ones) in id order, a bounded number of
-        pages per run, and records where it stopped. A pass that reaches the end
-        having updated items starts again; one that updated none marks the index
-        ready (``ReadyAt``), after which scoped reads go through it. A failure leaves
-        the recorded position, so the next run carries on from it.
+        written before ``QueueProfileIndex`` existed lack it. Every queue (the
+        registry's and the defined ones) not yet marked ready is read in id order, a
+        bounded number of pages per run, resuming where the last run stopped. A queue
+        whose whole read updated no item is marked ready (``QPINDEX`` / ``Q#<id>``)
+        once DynamoDB answers a query of the index; one whose read updated items is
+        read again on a later run, to confirm none was written meanwhile without the
+        key. A scoped read of a queue uses the index only once the queue is ready, so
+        a queue defined later, or one whose items arrived before the index, is read
+        the bounded way until this has been through it.
         """
         try:
-            state = dict(self.store.profile_index_state())
-            if state.get("ReadyAt"):
-                return
-            if state.get("Clean"):
-                # Every item carries its key; ready once DynamoDB has built the
-                # index, which can still be running after the stack update.
-                self._mark_profile_index_ready()
-                return
+            ready = self.store.profile_index_ready_queues()
             queues = sorted(
-                {
-                    QueueRef.from_partition(str(row.get("SK", ""))).queue
-                    for row in self.store.list_registry()
-                    if str(row.get("SK", "")).startswith("Q#")
-                }
-                | {d.id for d in self.store.queue_defs.list(fresh=True)}
+                (
+                    {
+                        QueueRef.from_partition(str(row.get("SK", ""))).queue
+                        for row in self.store.list_registry()
+                        if str(row.get("SK", "")).startswith("Q#")
+                    }
+                    | {d.id for d in self.store.queue_defs.list(fresh=True)}
+                )
+                - ready
             )
+            if not queues:
+                return
+            state = dict(self.store.profile_index_state())
             current = state.get("Queue")
-            start = json.loads(state["StartKey"]) if state.get("StartKey") else None
-            updated = int(state.get("Updated") or 0)
-            index = 0
+            index, start, updated = 0, None, 0
             if current is not None:
                 index = next(
                     (i for i, q in enumerate(queues) if q >= current), len(queues)
                 )
-                if index < len(queues) and queues[index] != current:
-                    start = None
+                if index < len(queues) and queues[index] == current:
+                    start = (
+                        json.loads(state["StartKey"]) if state.get("StartKey") else None
+                    )
+                    updated = int(state.get("Updated") or 0)
+            queryable: Optional[bool] = None
             pages = 0
             while index < len(queues):
                 if pages >= BACKFILL_MAX_PAGES or self._now_ms() >= stop_at:
@@ -542,26 +546,23 @@ class ReviewSweeper:
                 pages += 1
                 updated += count
                 report.profile_index_backfilled += count
-                if not start:
-                    index += 1
-            if updated:
-                # Items were updated in this pass: another pass confirms that none
-                # was written meanwhile without the attribute.
-                self.store.put_profile_index_state({"Updated": 0})
-                return
-            self.store.put_profile_index_state({"Clean": True})
-            self._mark_profile_index_ready()
+                if start:
+                    continue
+                if not updated:
+                    if queryable is None:
+                        queryable = self.store.profile_index_queryable()
+                    if queryable:
+                        # Ready once DynamoDB has built the index, which can still
+                        # be running after the stack update.
+                        self.store.mark_queue_profile_index_ready(
+                            queues[index], now_iso=_iso(self.clock())
+                        )
+                        logger.info("event=review_profile_index_queue_ready")
+                    else:
+                        logger.info("event=review_profile_index_building")
+                index, updated = index + 1, 0
+            # The pass reached the end: the next run starts from the first queue
+            # still not ready.
+            self.store.put_profile_index_state({})
         except Exception:  # noqa: BLE001 — the pass never stops the sweep
             logger.warning("event=review_profile_index_backfill_failed", exc_info=True)
-
-    def _mark_profile_index_ready(self) -> None:
-        """Mark ``QueueProfileIndex`` ready, once DynamoDB answers a query of it.
-
-        Scoped reads use it from then on; marking it while DynamoDB still builds it
-        would have every one of them refused until the build ends.
-        """
-        if not self.store.profile_index_queryable():
-            logger.info("event=review_profile_index_building")
-            return
-        self.store.put_profile_index_state({"ReadyAt": _iso(self.clock())})
-        logger.info("event=review_profile_index_ready")

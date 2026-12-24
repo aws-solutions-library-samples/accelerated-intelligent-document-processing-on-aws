@@ -489,8 +489,9 @@ class ReviewQueueService:
         self.document_service = document_service
         self.configuration_of = configuration_of
         self.retention_days = retention_days
-        #: Once true, stays true: items written since carry their ``QueueProfilePK``.
-        self._profile_index_ready = False
+        #: Queues whose ``QueueProfileIndex`` reads are usable. Once ready, a queue
+        #: stays ready: items written since carry their ``QueueProfilePK``.
+        self._profile_index_ready: set[str] = set()
 
     # --------------------------------------------------------------- helpers
 
@@ -746,33 +747,35 @@ class ReviewQueueService:
 
     # ------------------------------------------------------------- listing
 
-    def _profile_index_usable(self) -> bool:
-        """Whether ``QueueProfileIndex`` holds every OPEN and CLAIMED item: the
-        sweeper has finished giving items written before it existed their key."""
-        if not self._profile_index_ready:
-            try:
-                self._profile_index_ready = self.store.profile_index_ready()
-            except Exception:  # noqa: BLE001 — the bounded read still answers
-                logger.warning("event=review_profile_index_state_failed", exc_info=True)
-        return self._profile_index_ready
+    def _profile_index_usable(self, queue: str, client: Any = None) -> bool:
+        """Whether ``QueueProfileIndex`` holds every OPEN and CLAIMED item of
+        ``queue``: the sweeper has been through the queue and marked it ready."""
+        if queue in self._profile_index_ready:
+            return True
+        try:
+            if self.store.queue_profile_index_ready(queue, client=client):
+                self._profile_index_ready.add(queue)
+                return True
+        except Exception:  # noqa: BLE001 — the bounded read still answers
+            logger.warning("event=review_profile_index_state_failed", exc_info=True)
+        return False
 
     def _scoped_profiles(
         self,
         caller: CallerContext,
         ref: QueueRef,
         client: Any = None,
-        usable: Optional[bool] = None,
     ) -> Optional[list[str]]:
         """The profiles of ``ref``'s items the caller's scope admits, when the read
         can go through ``QueueProfileIndex``; ``None`` to read the whole queue.
 
         ``None`` for an Admin or an unscoped caller, whose reads admit every item,
-        and until the index holds every item. A caller fanning out over threads
-        passes ``usable``, decided once, with each thread's own ``client``.
+        and until the index holds every item of the queue. A caller fanning out over
+        threads passes each thread's own ``client``.
         """
         if caller.is_admin or not normalize_scope(caller.allowed_versions):
             return None
-        if not (self._profile_index_usable() if usable is None else usable):
+        if not self._profile_index_usable(ref.queue, client):
             return None
         return [
             p
@@ -888,8 +891,6 @@ class ReviewQueueService:
         # item (one projected pass per queue); Admins and unscoped callers keep the
         # cheap whole-queue counts.
         scoped = not caller.is_admin and bool(normalize_scope(caller.allowed_versions))
-        # Decided once, here: the threads below each read with their own client.
-        use_index = scoped and self._profile_index_usable()
         owned = [
             r
             for r in self.store.all_owned(caller.reviewer_key)
@@ -902,11 +903,7 @@ class ReviewQueueService:
         def summarise(entry) -> ReviewQueueSummary:
             ref, definition, rq = entry
             client = self.store.thread_client()
-            profiles = (
-                self._scoped_profiles(caller, ref, client, usable=True)
-                if use_index
-                else None
-            )
+            profiles = self._scoped_profiles(caller, ref, client) if scoped else None
             counted = None
             if profiles is not None:
                 try:

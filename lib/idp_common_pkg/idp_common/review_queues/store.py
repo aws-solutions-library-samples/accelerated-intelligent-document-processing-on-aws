@@ -478,7 +478,8 @@ class ReviewStore:
         )
 
     def profile_index_state(self) -> dict[str, Any]:
-        """The ``QPINDEX`` / ``BACKFILL`` row (empty before the first pass)."""
+        """Where the backfill pass stopped: the ``QPINDEX`` / ``BACKFILL`` row (empty
+        before the first pass and between passes)."""
         return (
             self.client.get_item(
                 keys.profile_index_backfill_key(), consistent_read=True
@@ -507,9 +508,33 @@ class ReviewStore:
                 return False
             raise
 
-    def profile_index_ready(self) -> bool:
-        """Whether every item of every queue carries its ``QueueProfilePK``."""
-        return bool(self.profile_index_state().get("ReadyAt"))
+    def queue_profile_index_ready(
+        self, queue: str, *, client: Optional[DynamoDBClient] = None
+    ) -> bool:
+        """Whether every item of ``queue`` carries its ``QueueProfilePK`` and the
+        index can be read: the queue's ``QPINDEX`` row has ``ReadyAt``."""
+        row = (client or self.client).get_item(
+            keys.profile_index_queue_key(queue), consistent_read=True
+        )
+        return bool(row and row.get("ReadyAt"))
+
+    def profile_index_ready_queues(self) -> set[str]:
+        """The queues whose ``QPINDEX`` row has ``ReadyAt``."""
+        ready: set[str] = set()
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :q)",
+            expression_attribute_values={":pk": keys.PROFILE_INDEX_PK, ":q": "Q#"},
+            consistent_read=True,
+        ):
+            for row in page.get("Items", []):
+                if row.get("ReadyAt"):
+                    ready.add(str(row["SK"])[2:])
+        return ready
+
+    def mark_queue_profile_index_ready(self, queue: str, *, now_iso: str) -> None:
+        self.client.put_item(
+            {**keys.profile_index_queue_key(queue), "ReadyAt": now_iso}
+        )
 
     def put_profile_index_state(self, state: Mapping[str, Any]) -> None:
         self.client.put_item({**keys.profile_index_backfill_key(), **dict(state)})

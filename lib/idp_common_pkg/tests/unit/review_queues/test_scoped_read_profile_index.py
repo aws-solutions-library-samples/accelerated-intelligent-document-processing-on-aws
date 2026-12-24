@@ -112,8 +112,15 @@ def _seed_legacy(service, doc_key, profile, **kw):
     service.store.client.put_item(item)
 
 
-def _ready(service):
-    service.store.put_profile_index_state({"ReadyAt": "2026-12-24T00:00:00.000Z"})
+def _ready(service, *queues):
+    for queue in queues or ("first", "second"):
+        service.store.mark_queue_profile_index_ready(
+            queue, now_iso="2026-12-24T00:00:00.000Z"
+        )
+
+
+def _all_ready(service):
+    return {"first", "second"} <= service.store.profile_index_ready_queues()
 
 
 def _backlog(service, n, *, queue="first"):
@@ -234,18 +241,17 @@ class TestWhileDynamoDBStillBuildsTheIndex:
         result = service.claim_next(SCOPED, FIRST)
         assert result.item is not None and result.item.object_key == "a.pdf"
 
-    def test_the_sweeper_marks_it_ready_only_once_it_answers(
+    def test_the_sweeper_marks_a_queue_ready_only_once_it_answers(
         self, service, monkeypatch
     ):
         sweeper = _sweeper(service)
         far = int(time.time() * 1000) + 600_000
         monkeypatch.setattr(service.store, "profile_index_queryable", lambda: False)
         sweeper._backfill_profile_index(SweepReport(), far)
-        assert not service.store.profile_index_ready()
-        assert service.store.profile_index_state().get("Clean") is True
+        assert service.store.profile_index_ready_queues() == set()
         monkeypatch.setattr(service.store, "profile_index_queryable", lambda: True)
         sweeper._backfill_profile_index(SweepReport(), far)
-        assert service.store.profile_index_ready()
+        assert _all_ready(service)
 
     def test_the_probe_reads_a_built_index(self, service):
         assert service.store.profile_index_queryable() is True
@@ -299,10 +305,10 @@ class TestTheSweeperBackfill:
             report = SweepReport()
             sweeper._backfill_profile_index(report, far)
             backfilled += report.profile_index_backfilled
-            if service.store.profile_index_ready():
+            if _all_ready(service):
                 break
         assert backfilled == 32
-        assert service.store.profile_index_ready()
+        assert _all_ready(service)
         assert service.store.queue_profiles("first") == ["profile-a", "profile-b"]
         raw = service.store.client.get_item(keys.item_key("a.pdf"))
         assert raw["QueueProfilePK"] == keys.queue_profile_pk("first", "profile-a")
@@ -316,15 +322,42 @@ class TestTheSweeperBackfill:
         sweeper = _sweeper(service)
         far = int(time.time() * 1000) + 600_000
         sweeper._backfill_profile_index(SweepReport(), far)
-        assert not service.store.profile_index_ready()
+        # "second" had nothing to update; "first" is read again to confirm.
+        assert "second" in service.store.profile_index_ready_queues()
+        assert "first" not in service.store.profile_index_ready_queues()
         sweeper._backfill_profile_index(SweepReport(), far)
-        assert service.store.profile_index_ready()
+        assert _all_ready(service)
 
     def test_an_empty_table_is_ready_after_one_pass(self, service):
         _sweeper(service)._backfill_profile_index(
             SweepReport(), int(time.time() * 1000) + 600_000
         )
-        assert service.store.profile_index_ready()
+        assert _all_ready(service)
+
+    def test_a_queue_defined_after_the_others_were_ready_is_read_first(self, service):
+        # Older items in a queue with no definition and no registry row when the
+        # others were marked: once it is defined, its scoped reads stay bounded
+        # until the sweeper has given them their key.
+        _ready(service)
+        _seed_legacy(service, "late.pdf", "profile-a", queue="third")
+        service.directory.queue_defs.put(
+            QueueDefinition(id="third", eligible_annotators=[ANN]), create=True
+        )
+        service.directory.invalidate()
+        third = QueueRef(queue="third")
+        page = service.list_queue_items(
+            SCOPED, third, claimable=False, limit=10, cursor=None
+        )
+        assert _keys(page) == ["late.pdf"]  # the bounded read, not the index
+        sweeper = _sweeper(service)
+        far = int(time.time() * 1000) + 600_000
+        sweeper._backfill_profile_index(SweepReport(), far)
+        sweeper._backfill_profile_index(SweepReport(), far)
+        assert "third" in service.store.profile_index_ready_queues()
+        page = service.list_queue_items(
+            SCOPED, third, claimable=False, limit=10, cursor=None
+        )
+        assert _keys(page) == ["late.pdf"]
 
 
 class TestTheWritePath:

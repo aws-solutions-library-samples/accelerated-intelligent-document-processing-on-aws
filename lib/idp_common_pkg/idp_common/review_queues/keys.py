@@ -36,10 +36,11 @@ Base table (``PK`` / ``SK``):
   in the queue (OPEN or CLAIMED), written with that item. A scoped read lists them
   to find the profiles its scope admits, then reads ``QueueProfileIndex`` for each.
   Never deleted, so a profile with no item left costs one empty read.
-* ``QPINDEX`` / ``BACKFILL``: the progress of the sweeper's one-time pass that gives
-  items written before ``QueueProfileIndex`` existed their ``QueueProfilePK``, and
-  ``ReadyAt`` once a whole pass found none left without it. Until then a scoped
-  read uses the bounded queue read.
+* ``QPINDEX`` / ``BACKFILL``: where the sweeper's pass that gives items written
+  before ``QueueProfileIndex`` existed their ``QueueProfilePK`` stopped.
+  ``QPINDEX`` / ``Q#<queueId>``: ``ReadyAt``, once a whole read of that queue found no
+  item without the key and DynamoDB answered a query of the index. Until a queue has
+  it, a scoped read of that queue uses the bounded queue read.
 * ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
   selected-mode key chunks; ``R#<sha256(objectKey)[:32]>`` its per-document results.
 * ``BRJOBS#U#<reviewerKey>`` and ``BRJOBS#ALL`` / ``<createdAt>#<jobId>``: the
@@ -248,6 +249,10 @@ def queue_profile_key(queue: str, profile: str) -> dict[str, str]:
 
 def profile_index_backfill_key() -> dict[str, str]:
     return {"PK": PROFILE_INDEX_PK, "SK": PROFILE_INDEX_BACKFILL_SK}
+
+
+def profile_index_queue_key(queue: str) -> dict[str, str]:
+    return {"PK": PROFILE_INDEX_PK, "SK": queue_partition(queue)}
 
 
 def announce_key(queue: str) -> dict[str, str]:
