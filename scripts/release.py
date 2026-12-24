@@ -664,6 +664,11 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
     phase_post(version)
 
 
+#: Regenerates the previous release's host snapshot
+#: (``scripts/tests/previous_host_exports.json``) from the newest release tag.
+HOST_SNAPSHOT_WRITER = "scripts/tests/test_feature_stack_host_contract.py"
+
+
 def next_dev(version: str) -> str:
     major, minor, patch = (int(x) for x in version.split("."))
     return f"{major}.{minor}.{patch + 1}.dev1"
@@ -702,6 +707,20 @@ def phase_post(version: str, skip_docs: bool = False, skip_bump: bool = False) -
             if r.returncode != 0:
                 raise ReleaseError(
                     f"make version V={dev} failed; fix it and rerun with PHASE=post SKIP_DOCS=1."
+                )
+        # The host-contract checks compare this cycle's extensions with the host of
+        # the release just tagged, from a snapshot of its exports and Parameter
+        # Store names that a clone without tags reads; they fail until it names
+        # this release (#2962).
+        say(f"  $ python3 {HOST_SNAPSHOT_WRITER} --write")
+        if not DRY_RUN:
+            r = subprocess.run(
+                [sys.executable, HOST_SNAPSHOT_WRITER, "--write"], cwd=ROOT
+            )
+            if r.returncode != 0:
+                raise ReleaseError(
+                    f"{HOST_SNAPSHOT_WRITER} --write failed; fix it and rerun with "
+                    "PHASE=post SKIP_DOCS=1."
                 )
         git("commit", "-a", "-m", f"Start {dev} development", mutate=True)
         for remote in REMOTES:

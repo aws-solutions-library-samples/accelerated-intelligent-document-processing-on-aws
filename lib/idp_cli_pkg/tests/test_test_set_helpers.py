@@ -456,7 +456,9 @@ def test_resolver_builds_its_client_in_the_requested_region():
         _invoke_test_set_resolver("IDP", "set1", "eu-west-2")
 
     built = {c.args[0]: c.kwargs for c in patched.call_args_list}
-    assert set(built) == {"lambda", "cloudformation"}
+    # ssm: the function is read from the host's Parameter Store contract first
+    # (#2963), in the same region.
+    assert set(built) == {"lambda", "cloudformation", "ssm"}
     for kwargs in built.values():
         # Adaptive retries wait out throttling in an account other automation is
         # also calling, where botocore's default gives up after two retries.

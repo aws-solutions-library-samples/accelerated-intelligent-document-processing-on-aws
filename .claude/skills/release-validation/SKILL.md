@@ -645,8 +645,9 @@ make stacktest-terraform-no-cloudformation \
 
 The driver reads the variant from the URL and runs the deploy, re-plan, label check,
 document and CloudTrail phases, then the teardown; it leaves out the extension and
-runner phases, because the headless module has no web UI, Cognito or feature
-platform, and it refuses `EnableFeaturePlatform=true` in `PARAMETERS`. **Pass:** exit
+runner phases and `cli-process`, because the headless module has no web UI, Cognito or
+feature platform (and so no Parameter Store host contract for `idp-cli --stack-name`),
+and it refuses `EnableFeaturePlatform=true` in `PARAMETERS`. **Pass:** exit
 0, `result.json` status `PASS` with `variant` `headless`, an empty re-plan, a SUCCEEDED
 document and a clean CloudTrail line. Record it as its own row of tier M. An upgrade of
 the headless module from the previous release is not tested: tier K refuses a headless

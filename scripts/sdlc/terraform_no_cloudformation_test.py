@@ -40,6 +40,14 @@ actually happened.
   does not depend on how ``idp-cli`` resolves a deployment; without the label,
   ``idp-cli`` reads them from the host's Parameter Store contract instead
   (``idp_sdk._core.stack_info``, issue #2880).
+* **cli-process**: ``idp-cli process --dir`` and ``idp-cli status --document-id
+  --wait`` by ``--stack-name``, under a fresh denied session: the document is
+  processed (``COMPLETED``, or ``HITL_IN_PROGRESS`` when the host's routing holds
+  it for review, :data:`CLI_PROCESSED_STATUSES`), and the commands' logs say the deployment was resolved through its
+  Parameter Store contract and never through CloudFormation
+  (:func:`cli_source_problems`). The CloudTrail check below covers this session
+  like the others, so a CloudFormation call from either command, even a refused
+  one, fails the run (issue #2965).
 
 The host is deployed with ``EnableFeaturePlatform=true`` and
 ``EnableExtensionTerraformRunner=true`` (:func:`host_parameters`), and the bundled
@@ -112,7 +120,9 @@ that module: the deploy, the re-plan, the label check, the document and the
 CloudTrail check, then the teardown, all under the same deny
 (:func:`phases_for`). The headless module has no web UI, Cognito or feature
 platform, so there is no extension to install and no runner: the extension and
-runner phases are left out, the host is deployed with the caller's
+runner phases are left out, and so is the cli-process phase, because the
+Parameter Store host contract it resolves the deployment through is published by
+the feature platform's stack. The host is deployed with the caller's
 ``--parameters`` only (asking for the feature platform is refused), and the
 CloudTrail check has no runner role to cover. This is the apply test of the
 headless module that the release validation runs (tier M).
@@ -159,10 +169,10 @@ WHAT IT DOES NOT COVER
 * That the runner's roles made no CloudFormation call while no run was in
   progress, beyond what the window reads: the window covers the whole run, but
   the delivery of their events is shown for the install only.
-* Anything ``idp-cli`` does by ``--stack-name``. Without the label it resolves the
-  deployment through the host's Parameter Store contract; that read is not driven
-  here, and ``scripts/tests/test_stack_info_contract.py`` and
-  ``lib/idp_sdk/tests/unit/test_stack_info_parameter_store.py`` stand in for it.
+* What ``idp-cli`` does by ``--stack-name`` beyond ``process`` and ``status``
+  (the cli-process phase). The configuration, Test Studio, chat and tenancy
+  commands read the same contract; ``scripts/tests/test_stack_info_contract.py``
+  and ``lib/idp_sdk/tests/unit/test_contract_lookups.py`` stand in for them.
 
 SAFETY
 ------
@@ -186,7 +196,7 @@ USAGE
         --module-url <zip url> [--stack-name nocfn1] [--deploy-role-arn <arn>] \\
         [--work-dir ~/scratch/nocfn1] [--stop-after process] [--resume] [--keep]
 
-Budget about two hours: the apply about half an hour, the document a few minutes,
+Budget about two hours: the apply about half an hour, each of the two documents a few minutes,
 the extension's four CLI phases and the runner's two runs about ten minutes
 together, the CloudTrail wait up to half an hour, the destroy twenty minutes to an
 hour. Measured end to end (December 2026, us-west-2): 89 minutes, of which the
@@ -226,6 +236,7 @@ PHASES = (
     "replan",
     "no-label",
     "process",
+    "cli-process",
     "extension-deploy",
     "extension-replan",
     "extension-update",
@@ -252,7 +263,7 @@ TEARDOWN_PHASES = ("extension-teardown", "destroy", "sweep", "leftover-check")
 #: GovCloud variant is not covered.
 HEADLESS = "headless"
 SUPPORTED_VARIANTS = (None, HEADLESS)
-#: The phases a headless run leaves out, every one of them about the extension.
+#: The extension's and the runner's phases.
 EXTENSION_PHASES = (
     "extension-deploy",
     "extension-replan",
@@ -264,11 +275,19 @@ EXTENSION_PHASES = (
 )
 
 
+#: The phases a headless run leaves out: the extension's, and ``cli-process``.
+#: That one addresses the deployment by stack name through its Parameter Store
+#: host contract, which the feature platform's nested stack publishes; the
+#: headless transform removes that stack, so with the label off a headless
+#: deployment has nothing for ``idp-cli --stack-name`` to resolve.
+HEADLESS_SKIPPED_PHASES = (*EXTENSION_PHASES, "cli-process")
+
+
 def phases_for(variant: Optional[str]) -> Tuple[str, ...]:
     """The phases a run of the module ``variant`` (None for the standard module)
     runs, in order."""
     if variant == HEADLESS:
-        return tuple(p for p in PHASES if p not in EXTENSION_PHASES)
+        return tuple(p for p in PHASES if p not in HEADLESS_SKIPPED_PHASES)
     return PHASES
 
 
@@ -304,6 +323,13 @@ RUNNER_WITNESS_SOURCES = ("lambda.amazonaws.com", "ecr.amazonaws.com")
 
 #: The document processed, as the integration test's general-purpose packet.
 DOCUMENT = "samples/lending_package.pdf"
+#: Seconds between the status polls of ``idp-cli status --wait`` in the
+#: cli-process phase.
+CLI_STATUS_REFRESH_SECONDS = 20
+#: The statuses that mean the cli-process phase's document was processed:
+#: completed, or held for human review by the host's routing rules, which the
+#: default configuration does for a document with low-confidence fields.
+CLI_PROCESSED_STATUSES = ("COMPLETED", "HITL_IN_PROGRESS")
 UPLOAD_PREFIX = "no-cloudformation-check/"
 
 #: Every session this run assumes is named ``<prefix><stack>-<purpose>``, which is
@@ -328,7 +354,7 @@ EXTENSION_PURPOSES = (
 )
 #: Sessions that deploy, re-plan and change the extension. Any CloudFormation call
 #: from them is a finding.
-DEPLOY_PURPOSES = ("deploy", "replan") + EXTENSION_PURPOSES
+DEPLOY_PURPOSES = ("deploy", "replan", "cli-process") + EXTENSION_PURPOSES
 
 #: Role chaining caps a session at one hour, and asking for more fails.
 SESSION_SECONDS = 3600
@@ -671,6 +697,41 @@ def show_resources(show: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Every managed resource in a ``terraform show -json`` of the state."""
     root = ((show or {}).get("values") or {}).get("root_module") or {}
     return [r for r in _module_resources(root) if r.get("mode", "managed") == "managed"]
+
+
+def cli_batch_id(run_id: str) -> str:
+    """The batch id ``idp-cli process`` is given in the cli-process phase."""
+    return f"nocfn-cli-{run_id}"
+
+
+def cli_document_status(text: str) -> Optional[str]:
+    """The ``status`` of ``idp-cli status --document-id --format json`` output, or
+    None when it holds no such object."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        parsed = json.loads(text[start:])
+    except ValueError:
+        return None
+    status = parsed.get("status") if isinstance(parsed, dict) else None
+    return status if isinstance(status, str) else None
+
+
+def cli_source_problems(text: str, stack: str) -> List[str]:
+    """What the cli-process phase's ``idp-cli`` logs show about how the deployment
+    was found: through its Parameter Store contract (``idp_sdk._core.stack_info``
+    logs which source answered), never through CloudFormation. A log that names
+    neither proves nothing, so it is a problem too."""
+    problems = []
+    if f"Resolved {stack} through its Parameter Store contract" not in text:
+        problems.append(
+            f"idp-cli never logged resolving {stack} through its Parameter Store "
+            "contract"
+        )
+    if f"Resolved {stack} through CloudFormation" in text:
+        problems.append(f"idp-cli resolved {stack} through CloudFormation")
+    return problems
 
 
 def deployment_handles(show: Dict[str, Any]) -> Dict[str, str]:
@@ -1540,6 +1601,85 @@ class Run(tut.Run):
                 + ("" if execution else " (no execution started for it)")
             )
         return f"{Path(DOCUMENT).name} processed: execution SUCCEEDED"
+
+    def phase_cli_process(self) -> str:
+        """``idp-cli process --dir`` and ``idp-cli status --document-id --wait`` by
+        ``--stack-name``, under a fresh denied session (issue 2965).
+
+        With no label stack, ``idp-cli`` can address the deployment only through
+        its Parameter Store contract, so this is the live read of that path: the
+        document must complete, and the logs must say the contract answered. The
+        CloudTrail phase then holds these commands to the same rule as every other
+        denied session: no CloudFormation call at all, allowed or refused.
+        """
+        batch = cli_batch_id(self.ctx["runId"])
+        source = self.work / "cli-process"
+        source.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / DOCUMENT, source / Path(DOCUMENT).name)
+        document_id = f"{batch}/{Path(DOCUMENT).name}"
+        common = ("--stack-name", self.s.stack_name, "--region", self.s.region)
+        self.ctx["cliDocument"] = {"id": document_id, "status": "NOT STARTED"}
+        self.save()
+        with self.denied_identity("cli-process"):
+            code, _ = self.idp_cli(
+                "process",
+                *common,
+                "--dir",
+                str(source),
+                "--batch-id",
+                batch,
+                log="cli-process.log",
+                check=False,
+            )
+            if code != 0:
+                raise PhaseFailed(
+                    f"idp-cli process --dir exited {code}; see logs/cli-process.log"
+                )
+            self.idp_cli(
+                "status",
+                *common,
+                "--document-id",
+                document_id,
+                "--wait",
+                "--refresh-interval",
+                str(CLI_STATUS_REFRESH_SECONDS),
+                log="cli-status.log",
+                timeout=self.s.document_timeout,
+                check=False,
+            )
+            # The settled status, read the same way: --wait exits 2 for a document
+            # held for review as well as for one it could not establish.
+            code, out = self.idp_cli(
+                "status",
+                *common,
+                "--document-id",
+                document_id,
+                "--format",
+                "json",
+                log="cli-status.log",
+                check=False,
+            )
+        status = cli_document_status(out if isinstance(out, str) else "")
+        self.ctx["cliDocument"]["status"] = status or f"exit {code}"
+        self.save()
+        text = "".join(
+            (self.work / "logs" / name).read_text(errors="replace")
+            for name in ("cli-process.log", "cli-status.log")
+            if (self.work / "logs" / name).is_file()
+        )
+        problems = cli_source_problems(text, self.s.stack_name)
+        if status not in CLI_PROCESSED_STATUSES:
+            problems.append(
+                f"idp-cli status --document-id {document_id} reports "
+                f"{status or 'no status'} (exit {code}), not one of "
+                f"{', '.join(CLI_PROCESSED_STATUSES)}; see logs/cli-status.log"
+            )
+        if problems:
+            raise PhaseFailed("; ".join(problems))
+        return (
+            f"{document_id} processed and its status read by --stack-name through "
+            "the Parameter Store contract"
+        )
 
     def show_handles(self) -> Dict[str, str]:
         handles = deployment_handles(self.show())

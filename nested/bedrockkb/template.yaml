@@ -1214,7 +1214,12 @@ Resources:
     # Retain on delete: this role is only assumed by StartIngestionJobFunction
     # (also being deleted with the stack), so orphaning it is harmless. Retaining
     # decouples nested-stack delete from the deployer's iam:DeleteRole permission
-    # - see GitHub issue #315 for the failure mode this avoids.
+    # - see GitHub issue #315 for the failure mode this avoids, an update that
+    # removes the knowledge base. Deleting the whole deployment removes it:
+    # IdpDeleteWithDeployment makes idp-cli delete remove it once CloudFormation
+    # has skipped it, and makes the Terraform module destroy it (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -1390,7 +1395,10 @@ Resources:
     # Retain on delete: this role is only assumed by EventBridge Scheduler;
     # once the Schedule resources are gone (CFN deletes them before this),
     # nothing trusts it. Retaining decouples nested-stack delete from the
-    # deployer's iam:DeleteRole permission - see GitHub issue #315.
+    # deployer's iam:DeleteRole permission - see GitHub issue #315. Deleting
+    # the whole deployment removes it, as StartIngestionJobFunctionRole (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
