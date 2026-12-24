@@ -13835,6 +13835,10 @@
     "defaultMessage": "Accepted reasons",
     "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review."
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "defaultMessage": "Add Annotators",
+    "description": "Placeholder of the Eligible Annotators list once at least one Annotator is chosen; the chosen Annotators are shown under the list. Annotator is a user role."
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "defaultMessage": "No Annotator users. Add one in User Management.",
     "description": "Shown in the Eligible Annotators list when there is no Annotator user. User Management is the name of a page."
@@ -13855,8 +13859,12 @@
     "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every Production queue without being listed, and claim their own items.",
     "description": "Description of the Eligible Annotators field for a production queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "defaultMessage": "Remove {email}",
+    "description": "Accessible name of the button that takes a chosen Annotator off the Eligible Annotators list. {email} is the Annotator's e-mail address."
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every test set their configuration-profile scope admits without being listed, and claim their own items.",
+    "defaultMessage": "The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Only the Annotators listed here work a Test Studio queue; Reviewers work Production queues only.",
     "description": "Description of the Eligible Annotators field for a Test Studio queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page."
   },
   "reviewQueues.queueSettings.cancel": {
@@ -13976,7 +13984,7 @@
     "description": "Error under the Name field of the Queue Settings dialog when it is empty."
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "defaultMessage": "A whole number. For information: orders the queues and Next item.",
+    "defaultMessage": "A whole number from 0 to 100. For information: orders the queues and Next item.",
     "description": "Text under the Priority field. Next item is the label of a button."
   },
   "reviewQueues.queueSettings.priority.description": {
@@ -13988,8 +13996,8 @@
     "description": "Label of the Queue Settings dialog's field for the queue's priority, a whole number."
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "defaultMessage": "Enter a whole number.",
-    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
+    "defaultMessage": "Enter a whole number from 0 to 100.",
+    "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number from 0 to 100."
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "defaultMessage": "The questionnaire was not saved: {reason}",
@@ -14264,8 +14272,8 @@
     "description": "Button of a Review Management load warning or error that loads the queues again."
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "defaultMessage": "Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
-    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
+    "defaultMessage": "Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the <link>Configuration</link> page.",
+    "description": "Warning above the Production Queues table of Review Management when the Review Routing switch of the active configuration profile is off. The queues also hold documents of other profiles, which have a switch of their own. Review Routing is the name of a processing step and of its switch; <link>Configuration</link> is the name of the page it links to; Processing Settings is the name of a tab of that page."
   },
   "reviewQueues.queuesPage.rowActions": {
     "defaultMessage": "Actions for {name}",
@@ -14446,6 +14454,18 @@
   "reviewQueues.references.revisionColumn": {
     "defaultMessage": "Revision",
     "description": "Column header: which configuration of the profile holds the routing rule (the published revision, or the current one)."
+  },
+  "reviewQueues.references.routingColumn": {
+    "defaultMessage": "Review Routing",
+    "description": "Column header: whether the Review Routing switch is on in the configuration that holds the routing rule. Review Routing is the name of a processing step and of its switch."
+  },
+  "reviewQueues.references.routingOff": {
+    "defaultMessage": "Off: not evaluated",
+    "description": "Review Routing column of a routing rule reference: the switch is off in that configuration, so the rule is not evaluated and sends no document to the queue."
+  },
+  "reviewQueues.references.routingOn": {
+    "defaultMessage": "On",
+    "description": "Review Routing column of a routing rule reference: the switch is on, so the rule is evaluated."
   },
   "reviewQueues.references.ruleColumn": {
     "defaultMessage": "Routing rule",
@@ -17126,6 +17146,46 @@
   "topNavigation.user.withRole": {
     "defaultMessage": "{user} ({role})",
     "description": "Text of the user menu button in the top navigation. {user} is the display name or username, {role} the role label (Admin, Author, Reviewer, Viewer or Annotator)."
+  },
+  "userManagement.delete.ariaLabel": {
+    "defaultMessage": "Delete {email}",
+    "description": "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address."
+  },
+  "userManagement.delete.body": {
+    "defaultMessage": "Delete the user {email}? They can no longer sign in. This cannot be undone.",
+    "description": "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address."
+  },
+  "userManagement.delete.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Delete user dialog that closes it without deleting."
+  },
+  "userManagement.delete.confirm": {
+    "defaultMessage": "Delete",
+    "description": "Button of the Delete user dialog that deletes the user."
+  },
+  "userManagement.delete.row": {
+    "defaultMessage": "Delete",
+    "description": "Button in a row of the users table that opens the Delete user dialog for that user."
+  },
+  "userManagement.delete.title": {
+    "defaultMessage": "Delete user",
+    "description": "Title of the dialog that confirms deleting a user in User Management."
+  },
+  "userManagement.removeToken": {
+    "defaultMessage": "Remove {name}",
+    "description": "Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name."
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "defaultMessage": "Choose more profiles",
+    "description": "Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field."
+  },
+  "userManagement.table.actionsColumn": {
+    "defaultMessage": "Actions",
+    "description": "Header of the users table column that holds the Edit scope and Delete buttons of each user."
+  },
+  "userManagement.table.editScope": {
+    "defaultMessage": "Edit scope",
+    "description": "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets."
   },
   "userManagement.testSets.createDescription": {
     "defaultMessage": "The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.",

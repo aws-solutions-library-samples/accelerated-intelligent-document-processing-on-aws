@@ -1055,7 +1055,7 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
     if why or st != 200 or w_st != 200 or work is None or key not in work:
         detail = (
             why
-            or f"claimer preview {st}, My Work {w_st}, item listed: {bool(work and key in work)}"
+            or f"claimer preview {st}, Home > Tasks {w_st}, item listed: {bool(work and key in work)}"
         )
         record(
             results,
@@ -1075,7 +1075,7 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
         "review-claimer(positive control)",
         st,
         True,
-        f"{SEC_REVIEW_IDOR}: the claimer sees the item and it is in their My Work",
+        f"{SEC_REVIEW_IDOR}: the claimer sees the item and it is in their Home > Tasks",
     )
     print(f"  Claimer getReviewItem -> {st} (OK)")
 
@@ -1107,7 +1107,7 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
             record, results, field, "member-B(acts on A's claim)", (st, body), 403
         )
 
-    # 4. B's own My Work doesn't hold A's item.
+    # 4. B's own Home > Tasks doesn't hold A's item.
     st, body = call_body(api, "listMyReviewWork", {"limit": 100}, toks["B"])
     why = _inconclusive_response(st, body)
     keys_b = _review_page_keys(body)
@@ -1115,12 +1115,12 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
     record(
         results,
         "listMyReviewWork",
-        "member-B(My Work)",
+        "member-B(Home > Tasks)",
         st,
         ok,
         f"{SEC_REVIEW_IDOR}: INCONCLUSIVE — {why}"
         if why
-        else f"{SEC_REVIEW_IDOR}: B's My Work must not hold A's claim; got {st}",
+        else f"{SEC_REVIEW_IDOR}: B's Home > Tasks must not hold A's claim; got {st}",
         outcome="ERROR" if why else None,
     )
 

@@ -256,7 +256,7 @@ describe('the warnings that routing rules are not evaluated', () => {
       .filter((alert) => !alert.getElement().closest('[role="dialog"]'));
   const warnings = () => pageAlerts().map((alert) => alert.findContent().getElement().textContent);
   const ROUTING_OFF =
-    "Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the Configuration page.";
+    "Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the Configuration page.";
   const DEFAULT_OFF = 'The Default review queue is off, so routing rules are not evaluated.';
   const queuesOn = () => listReviewQueues.mockResolvedValue([def('default'), def('claims', { priority: 5 })]);
   const settingsDialog = () =>
@@ -452,8 +452,8 @@ describe('Create queue', () => {
 
 describe('the routing rules in the delete confirmation', () => {
   const REFERENCES = [
-    { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans' },
-    { profile: 'lending', revision: 4, published: false, ruleId: 'bigger', ruleLabel: null },
+    { profile: 'lending', revision: 3, published: true, ruleId: 'big', ruleLabel: 'Big loans', reviewRoutingEnabled: true },
+    { profile: 'lending', revision: 4, published: false, ruleId: 'bigger', ruleLabel: null, reviewRoutingEnabled: false },
   ];
   const openDelete = async () => {
     await renderPage();
@@ -477,8 +477,8 @@ describe('the routing rules in the delete confirmation', () => {
         .findRows()
         .map((row) => row.findAll('td, th').map((found) => found.getElement().textContent)),
     ).toEqual([
-      ['lending', 'published r3', 'Big loans (big)'],
-      ['lending', 'current', 'bigger'],
+      ['lending', 'published r3', 'Big loans (big)', 'On'],
+      ['lending', 'current', 'bigger', 'Off: not evaluated'],
     ]);
     expect(alert.getElement().textContent).toContain(
       'Documents these routing rules send to this queue will go to the Default queue instead.',

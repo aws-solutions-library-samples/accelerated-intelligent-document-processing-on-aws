@@ -28,7 +28,7 @@ vi.mock('../../../hooks/use-polling', () => ({
   },
 }));
 
-import JobsPage from '../JobsPage';
+import JobsPage, { DEFAULT_JOBS_PREFERENCES } from '../JobsPage';
 import JobDetailPage from '../JobDetailPage';
 
 const job = (over = {}) => ({
@@ -82,10 +82,20 @@ const headersOf = (table: ReturnType<typeof createWrapper>['findTable'] extends 
   table.findColumnHeaders().map((h) => h.getElement().textContent);
 
 describe('JobsPage', () => {
-  it('shows Job ID, Type, Requested by, Created, Finished and Action first, and polls while a job is active', async () => {
+  it('shows Job ID, Type, Status, Requested by, Created, Finished, Processed, Skipped and Action first, and polls while a job is active', async () => {
     api.listBulkJobs.mockResolvedValue({ jobs: [job()], nextToken: null });
     const table = await renderJobs();
-    expect(headersOf(table)).toEqual(['Job ID', 'Type', 'Requested by', 'Created', 'Finished', 'Action']);
+    expect(headersOf(table)).toEqual([
+      'Job ID',
+      'Type',
+      'Status',
+      'Requested by',
+      'Created',
+      'Finished',
+      'Processed / Total',
+      'Skipped',
+      'Action',
+    ]);
     expect(table.getElement().textContent).toContain('Skip All Reviews');
     expect(table.getElement().textContent).toContain('rev@example.com');
     expect(polling.calls.at(-1)).toEqual({ enabled: true, intervalMs: 10_000 });
@@ -121,7 +131,7 @@ describe('JobsPage', () => {
     api.listBulkJobs.mockResolvedValue({ jobs: [job()], nextToken: null });
     api.cancelBulkJob.mockResolvedValue(job({ status: 'CANCELLED', finishedAt: '2026-01-09T01:00:00.000Z' }));
     const table = await renderJobs();
-    const menu = table.findBodyCell(1, 6)!.findButtonDropdown()!;
+    const menu = table.findBodyCell(1, headersOf(table).indexOf('Action') + 1)!.findButtonDropdown()!;
     menu.openDropdown();
     expect(menu.findItemById('delete')!.getElement().querySelector('[aria-disabled="true"]')).not.toBeNull();
     act(() => menu.findItemById('cancel')!.click());
@@ -136,7 +146,7 @@ describe('JobsPage', () => {
     api.listBulkJobs.mockResolvedValue({ jobs: [job({ status: 'SUCCEEDED' })], nextToken: null });
     api.deleteBulkJob.mockResolvedValue(undefined);
     const table = await renderJobs();
-    const menu = table.findBodyCell(1, 6)!.findButtonDropdown()!;
+    const menu = table.findBodyCell(1, headersOf(table).indexOf('Action') + 1)!.findButtonDropdown()!;
     menu.openDropdown();
     expect(menu.findItemById('cancel')).toBeNull();
     act(() => menu.findItemById('delete')!.click());
@@ -197,5 +207,12 @@ describe('JobDetailPage', () => {
     api.getBulkJob.mockRejectedValue({ errors: [{ message: 'NOT_FOUND: no such job' }] });
     renderDetail();
     await waitFor(() => expect(screen.getByText('Job not found, or not yours.')).toBeInTheDocument());
+  });
+});
+
+describe('the Jobs table default columns', () => {
+  it("shows each job's status and its counts before the user changes the table's settings", () => {
+    const visible = DEFAULT_JOBS_PREFERENCES.contentDisplay.filter((c) => c.visible).map((c) => c.id);
+    expect(visible).toEqual(expect.arrayContaining(['status', 'processed', 'skipped']));
   });
 });
