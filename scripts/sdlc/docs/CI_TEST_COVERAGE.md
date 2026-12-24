@@ -3643,13 +3643,19 @@ run_command("idp-cli test-result --stack-name {stack} --test-run-id {id} --wait"
 ### Bedrock Ingestion Job Cleanup
 **Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If the suite aborts at its deadline, or a failing run is torn down, cleanup can run while jobs are `IN_PROGRESS`, blocking stack deletion.
 
-**Solution**: `cancel_bedrock_ingestion_jobs()` function:
-1. Scans all stack resources for `AWS::Bedrock::DataSource`
-2. Lists ingestion jobs for each data source
-3. Stops any `IN_PROGRESS` jobs
-4. Then proceeds with stack deletion
+**Solution**: `cancel_bedrock_ingestion_jobs()` runs the SDK's
+`kb_ingestion.quiesce_stack` (the same quiesce `idp-cli delete` runs):
+1. Scans the stack and its nested stacks for `AWS::Scheduler::Schedule` and
+   `AWS::Bedrock::DataSource`
+2. Disables each schedule that starts an ingestion job, so it cannot start a new job
+   between the stop and the data source's delete
+3. Stops every running job on each data source and waits up to 15 minutes, listing
+   the jobs again on every poll so a job started during the wait is stopped too
+4. Then proceeds with stack deletion; nothing it fails at stops the delete
 
-**IAM Permissions**: `bedrock:ListIngestionJobs`, `bedrock:StopIngestionJob`
+**IAM Permissions**: `scheduler:GetSchedule`, `scheduler:UpdateSchedule`,
+`iam:PassRole` on the schedules' role, `bedrock:ListIngestionJobs`,
+`bedrock:StopIngestionJob`
 
 ### Stack Deletion
 - Cancels all Bedrock ingestion jobs
