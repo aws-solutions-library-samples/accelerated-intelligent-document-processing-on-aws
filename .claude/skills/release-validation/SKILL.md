@@ -372,7 +372,8 @@ prints the estimated spend per benchmark and runs nothing; repeat it with
 (`GUIDANCE_ONLY=<IDs or page slugs>` for a subset), collects each results file, renders
 the pages, and prints a report of each **Finding** against its re-measured results
 (`benchmarks/harness/guidance_release.py`; procedure in `run-benchmarks.md`). Estimate
-its spend first: at 0.7.1 a full pass was about $2,600 at on-demand prices, most of it
+its spend first (the command prints it): at 0.7.1 a full pass was estimated at about
+$2,500 at on-demand prices, most of it
 SC-13, SC-14, SC-12 and EX-01, so a budget below that runs the benchmarks whose pins are
 oldest first and the record says which were not re-run.
 

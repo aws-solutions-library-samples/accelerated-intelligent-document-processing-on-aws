@@ -249,13 +249,15 @@ def render() -> int:
     return worst
 
 
-def estimate(ab: dict[str, Any], reg: dict[str, Any]) -> tuple[float, list[str]]:
+def estimate(
+    ab: dict[str, Any], reg: dict[str, Any], runs: int | None = None
+) -> tuple[float, list[str]]:
     """What re-running a benchmark costs, from its committed results: each value's
     priced cost per document times the documents and runs it will run again. Values
     the results file has no usage for are named, unpriced."""
     results = read_json(RESULTS / f"{ab['id']}.json")
     costs = priced(results)
-    runs = int(ab.get("runs") or 3)
+    runs = int(runs or ab.get("runs") or 3)
     total, missing = 0.0, []
     for ds_key in ab.get("datasets") or []:
         docs = int((reg["datasets"].get(ds_key) or {}).get("docs") or 0)
@@ -274,7 +276,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     # The spend first, from the committed results: a full pass is thousands of dollars.
     grand = 0.0
     for ab in picked:
-        cost, missing = estimate(ab, reg)
+        cost, missing = estimate(ab, reg, getattr(args, "runs", None))
         grand += cost
         note = f"; not priced: {', '.join(missing)}" if missing else ""
         print(f"  {ab['id']}: about ${cost:,.0f}{note}")

@@ -330,7 +330,7 @@ def test_a_serial_benchmark_runs_alone_after_the_parallel_ones(monkeypatch):
     monkeypatch.setattr(release, "select", lambda reg, only: picked)
     monkeypatch.setattr(release, "load_registry", lambda: {})
     monkeypatch.setattr(release, "run_one", fake_run_one)
-    monkeypatch.setattr(release, "estimate", lambda ab, reg: (0.0, []))
+    monkeypatch.setattr(release, "estimate", lambda ab, reg, runs=None: (0.0, []))
     monkeypatch.setattr(release, "render", lambda: 0)
     monkeypatch.setattr(release, "compare_report", lambda *a: "")
     args = release.argparse.Namespace(
@@ -383,3 +383,20 @@ def test_run_prints_the_estimate_and_spends_nothing_without_confirmation(
     assert "EX-03: about $" in out and "nothing run" in out
     cost, missing = release.estimate(ab, reg)
     assert cost > 0 and not missing
+
+
+def test_re_collecting_without_a_pinned_manifest_keeps_the_results_pin(tmp_path):
+    """Several committed manifests predate the pin; collecting one of them must not
+    write a results file that drops the Finding's pin."""
+    path = tmp_path / "EX-99.json"
+    old = results_file()
+    path.write_text(json.dumps(old), encoding="utf-8")
+    new = {"release": "0.7.1", "verdict": "v", "cells": {}, "usage": {}}
+    kept = cgr.keep_pin(new, path)
+    assert kept["finding"] == old["finding"]
+    assert list(kept) == ["release", "verdict", "finding", "cells", "usage"]
+    # A manifest pin wins, and a file without one adds nothing.
+    assert cgr.keep_pin({**new, "finding": {"data": "x"}}, path)["finding"] == {
+        "data": "x"
+    }
+    assert "finding" not in cgr.keep_pin(new, tmp_path / "missing.json")

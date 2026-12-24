@@ -1636,6 +1636,28 @@ def tracking_table(resources: dict[str, str], stack: str) -> str:
     return name
 
 
+def keep_pin(out: dict[str, Any], path: Path) -> dict[str, Any]:
+    """`out` with the Finding's pin the results file at `path` carries, when the
+    manifest gave none.
+
+    A manifest written before Findings were pinned has no `finding`, and writing the
+    results without one would unpin a published Finding. The pin keeps naming the data
+    it was written for, so after a re-run the page says the Finding is not yet
+    re-confirmed. The pin goes straight after `verdict`.
+    """
+    if "finding" in out or not path.exists():
+        return out
+    previous = json.loads(path.read_text(encoding="utf-8")).get("finding")
+    if not previous:
+        return out
+    keys = list(out)
+    at = keys.index("verdict") + 1 if "verdict" in keys else len(keys)
+    ordered = {k: out[k] for k in keys[:at]}
+    ordered["finding"] = previous
+    ordered.update({k: out[k] for k in keys[at:]})
+    return ordered
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("manifest", type=Path)
@@ -2236,6 +2258,7 @@ def main() -> int:
             if counts
         }
     path = args.out or OUT / f"{man['ablation']}.json"
+    out = keep_pin(out, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {path.relative_to(REPO) if path.is_relative_to(REPO) else path}")
