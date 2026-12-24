@@ -230,5 +230,13 @@ class StackResources(BaseModel):
         default=None,
         description="DynamoDB review queues table (empty on a headless stack)",
     )
+    section_vector_index: Optional[str] = Field(
+        alias="SectionVectorIndex",
+        default=None,
+        description=(
+            "S3 Vectors index of stored section embeddings (empty unless the "
+            "stack was deployed with SectionVectorSearch enabled)"
+        ),
+    )
 
     model_config = ConfigDict(populate_by_name=True)

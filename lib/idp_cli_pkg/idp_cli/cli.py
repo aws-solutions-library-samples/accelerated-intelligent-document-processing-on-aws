@@ -2506,6 +2506,10 @@ def delete_documents_cmd(
                 dry_run=dry_run,
                 continue_on_error=True,
                 review_store=review_store,
+                section_vector_index_arn=getattr(
+                    resources, "section_vector_index", None
+                )
+                or None,
             )
 
         # Show results

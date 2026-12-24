@@ -487,6 +487,19 @@ data are bounded in code rather than by the prompt:
   limit the caller needs, and a statement the rewrite cannot read are refused, and
   nothing runs. An unrestricted caller's statement is sent as written. The result
   reports the agent's own query, not the rewritten one.
+- **`search_document_sections`** exists only on a stack with section search
+  (`SECTION_VECTOR_INDEX_ARN`, see `idp_common/section_vectors/README.md`), and is
+  added to the tool list and the system prompt (`SECTION_SEARCH_PROMPT`) only
+  there. It embeds the search text with the stack's pinned model and queries the
+  section vector index, filtered to that model's unexpired vectors. It applies the
+  caller's limits itself, in `analytics/tools/section_search_tool.py`: it refuses
+  with no recorded caller (`reporting_limits()`), filters the query on a
+  literal-only `allowedConfigVersions` scope (a pattern scope is applied to each
+  hit's profile instead), and passes every hit through `authorize_document` before
+  returning it, so the profile on the document's tracking row and the Test Studio
+  rule decide, and a hit whose document no longer exists is dropped for a scoped
+  caller. It returns document ids, section ids, classes, pages and similarities,
+  never page content.
 - **`get_database_overview` and `get_table_info` describe the active profile's
   tables, whoever the caller is.** `analytics/schema_provider.py` reads the
   configuration with `get_config(as_model=True)` and no version, which is the active

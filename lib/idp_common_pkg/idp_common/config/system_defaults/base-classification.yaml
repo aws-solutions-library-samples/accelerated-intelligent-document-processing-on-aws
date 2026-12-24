@@ -232,3 +232,12 @@ classification:
     sectionSplitting: llm_determined
     maxPagesForClassification: ALL
     pageOrder: scan
+  # Section search (#2176): store an embedding of each classified section in the
+  # stack's S3 Vectors index so the Analytics agent can search them. Effective
+  # only on a stack deployed with SectionVectorSearch=ENABLED. Pipeline mode only.
+  # max_pages: how many of a section's first pages are embedded (one call each).
+  # max_image_dimension: each page image's long side, in pixels, when embedded.
+  section_vectors:
+    enabled: false
+    max_pages: 1
+    max_image_dimension: 512

@@ -1023,6 +1023,7 @@ class BatchOperation:
                 dry_run=dry_run,
                 continue_on_error=continue_on_error,
                 review_store=review_store,
+                section_vector_index_arn=resources.get("SectionVectorIndex") or None,
             )
 
             single_results = [

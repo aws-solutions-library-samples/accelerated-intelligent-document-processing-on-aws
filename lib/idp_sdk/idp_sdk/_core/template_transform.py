@@ -93,6 +93,24 @@ def check_transform_format(template: Dict[str, Any], variant: str) -> None:
         )
 
 
+#: The condition that creates section vector search's resources (#2176).
+SECTION_VECTORS_CONDITION = "ShouldCreateSectionVectors"
+
+
+def force_section_vectors_off(template: Dict[str, Any]) -> None:
+    """Make ``ShouldCreateSectionVectors`` false, whatever ``SectionVectorSearch`` is.
+
+    Both transforms leave section vector search out: headless removes the agents
+    that search it, and GovCloud has no multimodal embedding model to write it.
+    The resources stay in the template under their (now false) condition, so every
+    ``Fn::If`` naming them still resolves.
+    """
+    conditions = template.get("Conditions", {})
+    if SECTION_VECTORS_CONDITION in conditions:
+        conditions[SECTION_VECTORS_CONDITION] = {"Fn::Equals": ["false", "true"]}
+        logger.info(f"Forced {SECTION_VECTORS_CONDITION} to always False")
+
+
 def _named_in(node: Any) -> Set[str]:
     """Every resource or condition name ``node`` refers to through ``Ref``, ``GetAtt``
     or the first argument of ``If``, in short or long form."""
@@ -912,6 +930,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         if "IsS3VectorsVectorStore" in conditions:
             conditions["IsS3VectorsVectorStore"] = {"Fn::Equals": ["false", "true"]}
             logger.info("Forced IsS3VectorsVectorStore to always False")
+        force_section_vectors_off(template)
 
         removed: List[str] = []
         for condition_name in list(conditions.keys()):
@@ -1799,6 +1818,10 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #    (ValidationException: "The provided model identifier is
         #    invalid."), which would fail every Knowledge Base query.
         template = self._force_govcloud_kb_model(template)
+        # 7b. Section vector search (#2176) embeds page images with Cohere Embed
+        #     v4, and GovCloud offered no multimodal embedding model when the
+        #     GovCloud preset was last checked, so its resources are never created.
+        force_section_vectors_off(template)
         # 8. Partition + description.
         template = self._update_arn_partitions(template)
         template = self._update_description(template)

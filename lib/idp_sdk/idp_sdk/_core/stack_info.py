@@ -113,6 +113,8 @@ class StackInfo:
         resources["DocumentsTable"] = self._get_table_name("TrackingTable")
         # Review queue table (absent on stacks without review queues, e.g. headless)
         resources["HITLTable"] = outputs.get("HITLTableName", "")
+        # Section vector index (#2176); absent unless SectionVectorSearch=ENABLED
+        resources["SectionVectorIndex"] = outputs.get("SectionVectorIndexArn", "")
 
         # Get settings parameter name
         resources["SettingsParameter"] = f"{self.stack_name}-Settings"

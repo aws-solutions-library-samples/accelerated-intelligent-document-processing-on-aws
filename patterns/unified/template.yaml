@@ -15,6 +15,13 @@ Parameters:
   StackName:
     Type: String
 
+  SectionVectorIndexArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The parent's S3 Vectors index of section embeddings (#2176), or empty when the
+      parent was deployed without SectionVectorSearch.
+
   InputBucket:
     Type: String
 
@@ -299,6 +306,7 @@ Parameters:
     Description: SageMaker MLflow tracking server ARN
 
 Conditions:
+  HasSectionVectorIndex: !Not [!Equals [!Ref SectionVectorIndexArn, ""]]
   DeployTestSetRealKieFccVerified: !Equals [!Ref EnableTestSetRealKieFccVerified, 'true']
   DeployTestSetOcrBenchmark: !Equals [!Ref EnableTestSetOcrBenchmark, 'true']
   DeployTestSetDocSplit: !Equals [!Ref EnableTestSetDocSplit, 'true']
@@ -2421,6 +2429,38 @@ Resources:
                     enumLabels: { scan: "Scan order (default)", printed_page_numbers: "Printed page numbers" }
                     default: "scan"
                     order: 2
+              section_vectors:
+                type: object
+                sectionLabel: Section search
+                collapsible: true
+                defaultExpanded: false
+                description: "Store an embedding of each section this profile classifies, so the Analytics agent can find sections by what they show. Needs a stack deployed with SectionVectorSearch set to ENABLED; otherwise nothing is stored. Pipeline mode only. [Section search](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/section-search/)"
+                order: 4
+                properties:
+                  enabled:
+                    type: boolean
+                    title: Store section embeddings
+                    description: "Embed each section's first pages with the stack's Cohere Embed v4 model and store the vector with the section's class, pages and profile. Each embedded page is one embedding call, metered as SectionVectors."
+                    default: false
+                    order: 0
+                  max_pages:
+                    type: integer
+                    title: Pages embedded per section
+                    description: "How many of a section's first pages are embedded and averaged (1 to 20). Each page is one call."
+                    minimum: 1
+                    maximum: 20
+                    default: 1
+                    order: 1
+                    dependsOn: { field: "enabled", value: true }
+                  max_image_dimension:
+                    type: integer
+                    title: Image size (pixels)
+                    description: "Each page image is scaled to fit this many pixels on its long side before it is embedded (128 to 2048). About 1,000 input tokens per page at 512."
+                    minimum: 128
+                    maximum: 2048
+                    default: 512
+                    order: 2
+                    dependsOn: { field: "enabled", value: true }
               postHook:
                 type: array
                 collapsible: true
@@ -6367,6 +6407,7 @@ Resources:
           - !Ref AWS::NoValue
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [HasSectionVectorIndex, !Ref SectionVectorIndexArn, !Ref AWS::NoValue]
           METRIC_NAMESPACE: !Ref StackName
           MAX_WORKERS: 20
           TRACKING_TABLE: !Ref TrackingTable
@@ -6408,6 +6449,17 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
         - Statement:
+            # Stores section vectors for classification.section_vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
+            - !If
+              - HasSectionVectorIndex
+              - Effect: Allow
+                Action:
+                  - s3vectors:PutVectors
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
+                Resource: !Ref SectionVectorIndexArn
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action: cloudwatch:PutMetricData
               Resource: "*"

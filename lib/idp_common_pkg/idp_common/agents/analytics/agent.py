@@ -13,6 +13,8 @@ from typing import Any, Dict
 import boto3
 import strands
 
+from idp_common import section_vectors
+
 from ..common.config import (
     DEFAULT_AGENT_MODEL_ID,
     load_result_format_description,
@@ -27,9 +29,24 @@ from .tools import (
     get_table_info,
     run_athena_query,
 )
+from .tools.section_search_tool import search_document_sections
 from .utils import register_code_interpreter_tools
 
 logger = logging.getLogger(__name__)
+
+
+#: Appended to the system prompt when the stack has section search.
+SECTION_SEARCH_PROMPT = """
+
+    # Section search
+    search_document_sections finds processed document sections by what their pages
+    look like, described in words, optionally limited to one class. Use it when the
+    question is about finding documents or sections that resemble a description
+    ("find statements that look like this vendor's", "which packets contain a
+    hand-written letter"), not for exact values, counts or totals, which come from
+    Athena. Its results name each section's document_id, section_id, class and pages;
+    return them as a table, or use the document ids in a following Athena query.
+    """
 
 
 def create_analytics_agent(
@@ -402,6 +419,11 @@ def create_analytics_agent(
         code_interpreter_tools.execute_python,
         get_table_info,  # Detailed schema for specific tables
     ]
+    # Section search exists only on a stack deployed with SectionVectorSearch
+    # enabled (#2176); the tool applies the caller's limits itself.
+    if section_vectors.index_arn():
+        tools.append(search_document_sections)
+        system_prompt += SECTION_SEARCH_PROMPT
 
     # Get model ID using configuration system (reads user-changed values from DynamoDB)
     try:

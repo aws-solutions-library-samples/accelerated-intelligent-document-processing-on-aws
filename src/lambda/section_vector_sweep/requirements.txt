@@ -1,0 +1,1 @@
+../../../lib/idp_common_pkg[core]  # section_vectors (boto3 only)

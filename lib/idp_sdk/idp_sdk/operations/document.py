@@ -508,6 +508,7 @@ class DocumentOperation:
                 dry_run=dry_run,
                 continue_on_error=False,
                 review_store=review_store,
+                section_vector_index_arn=resources.get("SectionVectorIndex") or None,
             )
 
             if result.get("results"):

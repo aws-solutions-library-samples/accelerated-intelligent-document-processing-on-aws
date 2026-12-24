@@ -12,7 +12,7 @@ import logging
 import os
 import time
 
-from idp_common import classification, metrics, get_config
+from idp_common import classification, metrics, get_config, section_vectors
 from idp_common.classification import apply_forced_document_class
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
@@ -116,6 +116,12 @@ def _handle(event, context):
         logger.info(f"Updating document execution ARN for classification skip")
         document_service.update_document(document)
         
+        # The sections may have been regrouped since the document's vectors were
+        # last written, so they are written again here too (#2176).
+        document.metering = merge_metering_data(
+            document.metering, section_vectors.store_after_classification(document, config)
+        )
+
         # Add Lambda metering for classification skip execution
         try:
             lambda_metering = calculate_lambda_metering("Classification", context, start_time)
@@ -232,6 +238,12 @@ def _handle(event, context):
     
     t1 = time.time()
     logger.info(f"Time taken for classification: {t1-t0:.2f} seconds")
+
+    # Opt-in: store each section's embedding for agent search (#2176). Never fails
+    # the document; see section_vectors.store_after_classification.
+    document.metering = merge_metering_data(
+        document.metering, section_vectors.store_after_classification(document, config)
+    )
     
     # Add Lambda metering for successful classification execution
     try:

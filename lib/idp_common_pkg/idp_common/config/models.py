@@ -3451,6 +3451,62 @@ class DocumentShapeConfig(BaseModel):
         return str(pages)
 
 
+class SectionVectorsConfig(BaseModel):
+    """Store each section's embedding for agent search (``classification.section_vectors``).
+
+    Opt-in per profile, and effective only on a stack deployed with
+    ``SectionVectorSearch=ENABLED``, which creates the Amazon S3 Vectors index the
+    vectors are written to. When both are on, the classification step embeds the
+    page images of each section it produced (the first ``max_pages`` pages, scaled
+    to ``max_image_dimension`` pixels on the long side) with the stack's pinned
+    embedding model, averages them into one unit vector, and writes it with the
+    section's metadata. The model is not a setting here: vectors from different
+    models cannot be compared, so the stack pins one. See
+    ``idp_common.section_vectors``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Store an embedding of every section this profile classifies so agents "
+            "can search them. Needs a stack deployed with SectionVectorSearch "
+            "enabled; otherwise nothing is stored and a warning is logged."
+        ),
+    )
+    max_pages: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description=(
+            "How many of a section's first pages are embedded. Each page is one "
+            "embedding call, so this multiplies the cost."
+        ),
+    )
+    max_image_dimension: int = Field(
+        default=512,
+        ge=128,
+        le=2048,
+        description=(
+            "Each page image is scaled down to fit this many pixels on its long "
+            "side before it is embedded. About 1,000 input tokens per page at 512."
+        ),
+    )
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def parse_enabled(cls, v: Any) -> bool:
+        if isinstance(v, str):
+            return v.strip().lower() in ("true", "1", "yes", "on")
+        return bool(v)
+
+    @field_validator("max_pages", "max_image_dimension", mode="before")
+    @classmethod
+    def parse_int(cls, v: Any) -> Any:
+        if isinstance(v, str) and v.strip():
+            return int(v.strip())
+        return v
+
+
 class ClassificationConfig(BaseModel):
     """Document classification configuration (config format 0.9).
 
@@ -3503,6 +3559,7 @@ class ClassificationConfig(BaseModel):
         default_factory=SplitThenClassifyConfig
     )
     document_shape: DocumentShapeConfig = Field(default_factory=DocumentShapeConfig)
+    section_vectors: SectionVectorsConfig = Field(default_factory=SectionVectorsConfig)
 
     @model_validator(mode="before")
     @classmethod
