@@ -267,7 +267,8 @@ export const validateIdpClassExtensions = (
   // runtime and never stored, but rejecting a schema the pipeline itself emits
   // would be a nasty trap for anyone who round-trips one.
   const isWrapper = multi && Object.keys(properties).length === 1 && 'instances' in properties;
-  if (isWrapper) return [];
+  // The row-key errors still stand: the backend refuses them on a wrapper too.
+  if (isWrapper) return errors;
 
   const hasDesignation = designated !== undefined && designated !== null && designated !== '';
 

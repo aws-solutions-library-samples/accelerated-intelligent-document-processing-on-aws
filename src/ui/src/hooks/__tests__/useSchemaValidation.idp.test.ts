@@ -307,3 +307,23 @@ describe('row key save check language (#2857)', () => {
     expect(res.errors[0].message).toBe('pas une liste : title');
   });
 });
+
+describe('row key on a multi-instance wrapper (#2857)', () => {
+  it('still blocks Save, as the backend refuses it', () => {
+    const { result } = renderHook(() => useSchemaValidation());
+    const wrapper = cls(
+      { 'x-aws-idp-multi-instance': true },
+      { instances: { type: 'array', items: { type: 'object', properties: { a: {} } }, 'x-aws-idp-row-key': 'a' } },
+    );
+    expect(result.current.validateSchema(wrapper, []).valid).toBe(false);
+  });
+
+  it('still accepts the wrapper itself', () => {
+    const { result } = renderHook(() => useSchemaValidation());
+    const wrapper = cls(
+      { 'x-aws-idp-multi-instance': true },
+      { instances: { type: 'array', items: { type: 'object', properties: { a: {} } } } },
+    );
+    expect(result.current.validateSchema(wrapper, []).valid).toBe(true);
+  });
+});
