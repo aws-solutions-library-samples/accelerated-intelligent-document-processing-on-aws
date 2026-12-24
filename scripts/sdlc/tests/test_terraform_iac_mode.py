@@ -2107,3 +2107,22 @@ def test_retained_iam_roles_of_the_run_are_swept_and_no_others(cbd):
     assert cbd.retained_iam_roles("idp-1113-051052", retained) == [
         "idp-1113-051052-DOCUMENTKB-StartIngestionJob-891d5ee"
     ]
+
+
+def test_the_vpc_run_keeps_back_time_for_the_eni_release_wait(cbd):
+    """Issue 3044: the weekly Terraform VPC run's destroy waits for Lambda to
+    release the network interfaces, so the build keeps that much more back for
+    its teardown, and the parity join waits that much less."""
+    base = cbd.TERRAFORM_TEARDOWN_RESERVE_SECONDS
+    assert cbd.terraform_teardown_reserve_seconds({}) == base
+    vpc = {cbd.TERRAFORM_VPC_VARIABLE: "true"}
+    assert (
+        cbd.terraform_teardown_reserve_seconds(vpc)
+        == base + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )
+    assert cbd.TERRAFORM_ENI_RELEASE_SECONDS >= 25 * 60
+    assert cbd.TERRAFORM_REAP_VPC_EXTRA_SECONDS > cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    # The no-CloudFormation run always deploys into the VPC.
+    assert cbd.TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS >= (
+        80 * 60 + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )

@@ -199,10 +199,12 @@ USAGE
 Budget about two hours: the apply about half an hour, each of the two documents a few minutes,
 the extension's four CLI phases and the runner's two runs about ten minutes
 together, the CloudTrail wait up to half an hour, the destroy twenty minutes to an
-hour. Measured end to end (December 2026, us-west-2): 89 minutes, of which the
-apply 22, the extension's CLI phases 4, the runner's two runs 4, CloudTrail 3 and
-the destroy 51 (an earlier run of the module without the feature platform
-destroyed in 25).
+hour, plus the 25 minutes the destroy of a VPC deployment waits for Lambda to
+release the functions' network interfaces (issue 3044). Measured end to end
+(December 2026, us-west-2, before that wait): 89 minutes, of which the apply 22,
+the extension's CLI phases 4, the runner's two runs 4, CloudTrail 3 and the
+destroy 51 (an earlier run of the module without the feature platform destroyed
+in 25).
 """
 
 from __future__ import annotations

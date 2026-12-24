@@ -652,8 +652,10 @@ What the build (`scripts/sdlc/codebuild_deployment.py`) does differently:
 - **A time reserve.** Before the steps, the build reads its own CodeBuild timeout and
   refuses to start them, and tears down, unless what publish and deploy left still
   holds `TERRAFORM_SUITE_ALLOWANCE_SECONDS` for the suite plus
-  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy. Both are estimates, not
-  measurements of a Terraform run.
+  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy, plus
+  `TERRAFORM_ENI_RELEASE_SECONDS` on the weekly Terraform VPC run, whose destroy
+  waits for Lambda to release the functions' network interfaces. Both are
+  estimates, not measurements of a Terraform run.
 - **The steps** run unchanged. They address the deployment by its name, and the SDK's
   hook answers their CloudFormation resource lookups from the label stack's resource
   directory; the build installs the same hook in its own process before its first
@@ -683,7 +685,8 @@ included, is kept by `cleanup_stale_idp_stacks`, so a failed attempt can be retr
 by the next build; if the state listing itself fails, every Terraform-labelled run is
 kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, plus
 `TERRAFORM_REAP_VPC_EXTRA_SECONDS` for a run whose functions are in a VPC (its destroy
-waits for Lambda to release their network interfaces before deleting their roles), and each
+waits `TERRAFORM_ENI_RELEASE_SECONDS` for Lambda to release their network interfaces
+before deleting their roles), and each
 failed reap is counted beside its state (`reap-attempts.json`). A failure is fatal
 only while the run is still worth retrying: from the `TERRAFORM_REAP_MAX_ATTEMPTS`-th
 failure on, or on a destroy that times out again after a first attempt, the build
