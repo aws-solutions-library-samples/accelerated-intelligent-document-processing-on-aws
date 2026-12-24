@@ -583,7 +583,15 @@ const terraformMessages = defineMessages<{
   unavailableHeader: NoMessageValues;
   cloudFormationInstall: NoMessageValues;
   cloudFormationInstallHelp: NoMessageValues;
+  unavailableNoModule: { readonly featureId: string };
 }>({
+  unavailableNoModule: {
+    id: 'featurePage.terraform.unavailableNoModule',
+    defaultMessage:
+      "{featureId} is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module (its catalog entry does not list ssm in hostValueSources). It can be installed on this host once a release of it reads host values from Parameter Store.",
+    description:
+      'Body of the Not yet available for Terraform deployments notice, on a host deployed with Terraform. {featureId} is the extension ID, such as pii-anonymizer; ssm and hostValueSources are a value and a field name of the catalog, kept as written.',
+  },
   unavailableHeader: {
     id: 'featurePage.terraform.unavailableHeader',
     defaultMessage: 'Not yet available for Terraform deployments',
@@ -628,6 +636,23 @@ const terraformMessages = defineMessages<{
       'Button on the update notice of an installed extension, for Admin users, on a host deployed with Terraform: opens the dialog with the Terraform configuration that updates it.',
   },
 });
+
+/**
+ * The server's one reason a Terraform host cannot install a release, as
+ * `terraform_unavailable_reason` in `lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`
+ * (and its two copies in the `list_catalog_features` and `get_feature_launch_url`
+ * resolvers) writes it. The server sends English text rather than a code, so the
+ * known sentence is recognised here and rendered in the UI's language; any other
+ * text is shown as the server sent it.
+ */
+const TERRAFORM_NO_MODULE_REASON =
+  /^(\S+) is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module \(its catalog entry does not list ssm in hostValueSources\)\. It can be installed on this host once a release of it reads host values from Parameter Store\.$/;
+
+/** The reason a Terraform host cannot install the release, in the UI's language when the server sent the known sentence. */
+const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
+  const match = TERRAFORM_NO_MODULE_REASON.exec(reason.trim());
+  return match ? <FormattedMessage {...terraformMessages.unavailableNoModule} values={{ featureId: match[1] }} /> : <>{reason}</>;
+};
 
 /** Installable (not yet installed) — admin sees this.
  *
@@ -707,7 +732,7 @@ export const InstallPrompt: React.FC<{
         </Alert>
         {terraformUnavailable ? (
           <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
-            {terraformUnavailable}
+            <TerraformUnavailableReason reason={terraformUnavailable} />
           </Alert>
         ) : installTool === 'terraform' ? (
           <>
@@ -834,7 +859,9 @@ export const UpdateAvailableBanner: React.FC<{
         <Box variant="strong">
           <FormattedMessage {...terraformMessages.unavailableHeader} />
         </Box>
-        <Box>{terraformUnavailable}</Box>
+        <Box>
+          <TerraformUnavailableReason reason={terraformUnavailable} />
+        </Box>
       </Box>
     )}
   </Alert>

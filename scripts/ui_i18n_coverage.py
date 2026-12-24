@@ -60,6 +60,7 @@ USAGE
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -114,6 +115,10 @@ class Layout:
         """The one installed package the worker imports (through ``validate-message.mjs``)."""
         return self.ui_root / "node_modules" / "@formatjs" / "icu-messageformat-parser"
 
+    @property
+    def string_debt(self) -> Path:
+        return self.repo_root / "scripts" / "ui_string_debt.json"
+
     def relative(self, path: Path) -> str:
         """``path`` as the messages name it: relative to the repository root."""
         try:
@@ -156,7 +161,35 @@ def report(layout: Layout, *, as_json: bool = False, locale: str | None = None) 
             file=sys.stderr,
         )
         return TOOL_ERROR
+    if not as_json:
+        outside = outside_the_catalog(layout)
+        if outside:
+            print(outside)
     return 0
+
+
+def outside_the_catalog(layout: Layout) -> str | None:
+    """The line saying how much UI text the figures above cannot see, or None.
+
+    The coverage figures count only messages, so a screen whose text is hardcoded reads
+    as fully translated: the 0.7.0 release reported every message translated while
+    several screens a French user sees were mostly English (issue #3061). The string-debt
+    baseline is the count of those hardcoded strings, so the report states it beside the
+    figures rather than leaving them to be read as the whole UI.
+    """
+    try:
+        data = json.loads(layout.string_debt.read_text(encoding="utf-8"))
+        files = data["stringDebt"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(files, dict) or not files:
+        return None
+    findings = sum(n for n in files.values() if isinstance(n, int))
+    return (
+        f"Not counted above: {findings} hardcoded user-facing strings in {len(files)} "
+        f"files are not messages yet, so they show in English in every locale "
+        f"({layout.relative(layout.string_debt)}; make check-ui-string-debt)."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

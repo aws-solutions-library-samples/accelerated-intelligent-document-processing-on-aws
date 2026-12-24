@@ -3,7 +3,7 @@
 
 /* eslint-disable react/no-array-index-key */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Box,
   SpaceBetween,
@@ -22,10 +22,12 @@ import {
 } from '@cloudscape-design/components';
 import type { BoxProps } from '@cloudscape-design/components';
 import { useNavigate } from 'react-router';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
+import { humanizeKey } from './config-schema-text';
+import { localizeConfigSchema } from './localize-config-schema';
 import RoutingLayout from '../config-routing/RoutingLayout';
 import type { RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
@@ -47,6 +49,42 @@ const messages = defineMessages<{
   generateWritersOnly: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
+  generateTestSet: NoMessageValues;
+  constraintMin: { readonly value: string };
+  constraintMax: { readonly value: string };
+  nameRequired: NoMessageValues;
+  nameExists: NoMessageValues;
+  adminOnlySettings: NoMessageValues;
+  collapseSection: NoMessageValues;
+  expandSection: NoMessageValues;
+  collapseList: NoMessageValues;
+  expandList: NoMessageValues;
+  listHeading: { readonly label: string; readonly count: number };
+  customized: NoMessageValues;
+  noItems: NoMessageValues;
+  removeItem: NoMessageValues;
+  itemNumbered: { readonly label: string; readonly number: number };
+  addItem: { readonly label: string };
+  expandEditor: NoMessageValues;
+  restoreDefault: NoMessageValues;
+  unsavedChange: NoMessageValues;
+  processingSettingsTab: NoMessageValues;
+  profileDescriptionLabel: NoMessageValues;
+  profileDescriptionHint: NoMessageValues;
+  profileDescriptionTooLong: NoMessageValues;
+  profileDescriptionPlaceholder: NoMessageValues;
+  documentSchemaTab: NoMessageValues;
+  policySchemaTab: NoMessageValues;
+  addNewItemHeader: { readonly label: string };
+  addItemHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  add: NoMessageValues;
+  nameLabel: NoMessageValues;
+  nameHint: NoMessageValues;
+  namePlaceholder: NoMessageValues;
+  editFieldHeader: { readonly label: string };
+  editHeader: NoMessageValues;
+  done: NoMessageValues;
 }>({
   blueprintModeOn: {
     id: 'configuration.builder.blueprintModeOn',
@@ -72,13 +110,200 @@ const messages = defineMessages<{
     description:
       'Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author.',
   },
+  generateTestSet: {
+    id: 'configuration.builder.generateTestSet',
+    defaultMessage: 'Generate test set',
+    description:
+      'Button on the Document Schema tab of the configuration page that opens Test Studio to generate a test set for this profile.',
+  },
+  constraintMin: {
+    id: 'configuration.builder.constraintMin',
+    defaultMessage: 'Min: {value}',
+    description: 'Constraint shown under a number setting of the configuration editor. {value} is the smallest value allowed.',
+  },
+  constraintMax: {
+    id: 'configuration.builder.constraintMax',
+    defaultMessage: 'Max: {value}',
+    description: 'Constraint shown under a number setting of the configuration editor. {value} is the largest value allowed.',
+  },
+  nameRequired: {
+    id: 'configuration.builder.nameRequired',
+    defaultMessage: 'Name is required',
+    description: 'Error in the dialog that adds an entry to a list of the configuration editor, when no name was entered.',
+  },
+  nameExists: {
+    id: 'configuration.builder.nameExists',
+    defaultMessage: 'An item with this name already exists',
+    description:
+      'Error in the dialog that adds an entry to a list of the configuration editor, when the list already has an entry of that name.',
+  },
+  adminOnlySettings: {
+    id: 'configuration.builder.adminOnlySettings',
+    defaultMessage: 'Only Admins can change review queue settings.',
+    description:
+      'Notice above the review queue settings of the configuration editor, shown to a user who is not an Admin; the settings below it are read-only.',
+  },
+  collapseSection: {
+    id: 'configuration.builder.collapseSection',
+    defaultMessage: 'Collapse section',
+    description: 'Accessible name of the button that collapses a section of the configuration editor.',
+  },
+  expandSection: {
+    id: 'configuration.builder.expandSection',
+    defaultMessage: 'Expand section',
+    description: 'Accessible name of the button that expands a section of the configuration editor.',
+  },
+  collapseList: {
+    id: 'configuration.builder.collapseList',
+    defaultMessage: 'Collapse list',
+    description: 'Accessible name of the button that collapses a list of entries in the configuration editor.',
+  },
+  expandList: {
+    id: 'configuration.builder.expandList',
+    defaultMessage: 'Expand list',
+    description: 'Accessible name of the button that expands a list of entries in the configuration editor.',
+  },
+  listHeading: {
+    id: 'configuration.builder.listHeading',
+    defaultMessage: '{label} ({count})',
+    description:
+      "Heading of a list of entries in the configuration editor. {label} is the list's name, such as Classes, and {count} the number of entries in it.",
+  },
+  customized: {
+    id: 'configuration.builder.customized',
+    defaultMessage: '(customized)',
+    description: 'Marker after a list or list entry of the configuration editor whose value differs from the default configuration.',
+  },
+  noItems: {
+    id: 'configuration.builder.noItems',
+    defaultMessage: 'No items added yet',
+    description: 'Shown in an empty list of the configuration editor.',
+  },
+  removeItem: {
+    id: 'configuration.builder.removeItem',
+    defaultMessage: 'Remove item',
+    description: 'Accessible name of the button that removes an entry from a list of the configuration editor.',
+  },
+  itemNumbered: {
+    id: 'configuration.builder.itemNumbered',
+    defaultMessage: '{label} {number}',
+    description:
+      'Name shown for an unnamed entry of a list in the configuration editor. {label} is the name of one entry, such as Class, and {number} its position in the list.',
+  },
+  addItem: {
+    id: 'configuration.builder.addItem',
+    defaultMessage: 'Add {label}',
+    description: 'Button under a list of the configuration editor that adds an entry. {label} is the name of one entry, such as Class.',
+  },
+  expandEditor: {
+    id: 'configuration.builder.expandEditor',
+    defaultMessage: 'Expand editor',
+    description: 'Link under a prompt setting of the configuration editor that opens a larger editor for it.',
+  },
+  restoreDefault: {
+    id: 'configuration.builder.restoreDefault',
+    defaultMessage: 'Restore default',
+    description: 'Link beside a setting of the configuration editor whose value differs from the default; it puts the default value back.',
+  },
+  unsavedChange: {
+    id: 'configuration.builder.unsavedChange',
+    defaultMessage: 'Unsaved change',
+    description: 'Tooltip of the dot beside a setting of the configuration editor that was changed and not yet saved.',
+  },
+  processingSettingsTab: {
+    id: 'configuration.builder.processingSettingsTab',
+    defaultMessage: 'Processing Settings',
+    description: 'Label of the configuration page tab that holds the processing settings of a profile.',
+  },
+  profileDescriptionLabel: {
+    id: 'configuration.builder.profileDescriptionLabel',
+    defaultMessage: 'Profile Description',
+    description:
+      'Label of the field, at the top of the Processing Settings tab, that holds a short description of the configuration profile.',
+  },
+  profileDescriptionHint: {
+    id: 'configuration.builder.profileDescriptionHint',
+    defaultMessage: 'Optional description for this configuration profile (max 200 characters)',
+    description: 'Help text of the Profile Description field of the configuration page.',
+  },
+  profileDescriptionTooLong: {
+    id: 'configuration.builder.profileDescriptionTooLong',
+    defaultMessage: 'Description cannot exceed 200 characters',
+    description: 'Error under the Profile Description field of the configuration page when the description is too long.',
+  },
+  profileDescriptionPlaceholder: {
+    id: 'configuration.builder.profileDescriptionPlaceholder',
+    defaultMessage: 'Enter a description for this configuration profile...',
+    description: 'Placeholder of the Profile Description field of the configuration page.',
+  },
+  documentSchemaTab: {
+    id: 'configuration.builder.documentSchemaTab',
+    defaultMessage: 'Document Schema',
+    description: "Label of the configuration page tab that edits the profile's document classes.",
+  },
+  policySchemaTab: {
+    id: 'configuration.builder.policySchemaTab',
+    defaultMessage: 'Policy Schema',
+    description: "Label of the configuration page tab that edits the profile's policy classes (rule validation).",
+  },
+  addNewItemHeader: {
+    id: 'configuration.builder.addNewItemHeader',
+    defaultMessage: 'Add new {label}',
+    description:
+      'Heading of the dialog that adds an entry to a list of the configuration editor. {label} is the name of one entry, such as Class.',
+  },
+  addItemHeader: {
+    id: 'configuration.builder.addItemHeader',
+    defaultMessage: 'Add Item',
+    description: 'Heading of the dialog that adds an entry to a list of the configuration editor, when the list names no entry type.',
+  },
+  cancel: {
+    id: 'configuration.builder.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the dialog that adds an entry to a list of the configuration editor, adding nothing.',
+  },
+  add: {
+    id: 'configuration.builder.add',
+    defaultMessage: 'Add',
+    description: 'Button that adds the entry in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  nameLabel: {
+    id: 'configuration.builder.nameLabel',
+    defaultMessage: 'Name',
+    description: 'Label of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  nameHint: {
+    id: 'configuration.builder.nameHint',
+    defaultMessage: 'Enter a unique name for this item',
+    description: 'Help text of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  namePlaceholder: {
+    id: 'configuration.builder.namePlaceholder',
+    defaultMessage: 'Enter name',
+    description: 'Placeholder of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  editFieldHeader: {
+    id: 'configuration.builder.editFieldHeader',
+    defaultMessage: 'Edit {label}',
+    description: "Heading of the large editor for a prompt setting of the configuration editor. {label} is the setting's label.",
+  },
+  editHeader: {
+    id: 'configuration.builder.editHeader',
+    defaultMessage: 'Edit',
+    description: 'Heading of the large editor for a prompt setting of the configuration editor, before it names a setting.',
+  },
+  done: {
+    id: 'configuration.builder.done',
+    defaultMessage: 'Done',
+    description: 'Button that closes the large editor for a prompt setting of the configuration editor.',
+  },
 });
 
 const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
   const intl = useIntl();
   return (
     <Button iconName="add-plus" onClick={onClick} disabled={!canWrite} disabledReason={intl.formatMessage(messages.generateWritersOnly)}>
-      Generate test set
+      <FormattedMessage {...messages.generateTestSet} />
     </Button>
   );
 };
@@ -134,20 +359,6 @@ const hookOnlyNotes = (
       ) : undefined,
   };
 };
-
-// Turn a schema key into a concise, human-readable field label.
-// e.g. "assessment_integration" -> "Assessment Integration",
-//      "model_lambda_hook_arn"  -> "Model Lambda Hook Arn",
-//      "top_p" -> "Top P". Small acronyms are upper-cased.
-const _ACRONYMS = new Set(['ocr', 'llm', 'hitl', 'arn', 'bda', 'id', 'url', 'api', 'ui', 's3']);
-function humanizeKey(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2') // camelCase -> spaced
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((w) => (_ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(' ');
-}
 
 // Numeric sort weight for a schema property's `order`.
 //
@@ -537,13 +748,13 @@ const customStyles = `
 `;
 
 // Helper functions outside the component to avoid hoisting issues
-const getConstraintText = (property: Record<string, unknown>): string => {
+const getConstraintText = (property: Record<string, unknown>, intl: IntlShape): string => {
   const constraints: string[] = [];
   if (property.minimum !== undefined) {
-    constraints.push(`Min: ${property.minimum}`);
+    constraints.push(intl.formatMessage(messages.constraintMin, { value: String(property.minimum) }));
   }
   if (property.maximum !== undefined) {
-    constraints.push(`Max: ${property.maximum}`);
+    constraints.push(intl.formatMessage(messages.constraintMax, { value: String(property.maximum) }));
   }
   return constraints.join(', ');
 };
@@ -747,7 +958,7 @@ interface ConfigBuilderProps {
 }
 
 const ConfigBuilder = ({
-  schema = { properties: {} },
+  schema: sourceSchema = { properties: {} },
   formValues = {},
   defaultConfig = null,
   mergedConfig = null,
@@ -776,6 +987,9 @@ const ConfigBuilder = ({
   policyClasses = null,
   routingServerError = null,
 }: ConfigBuilderProps): React.JSX.Element => {
+  const intl = useIntl();
+  // The schema's labels, help text and option names in the UI's language (issue #3061).
+  const schema = useMemo(() => localizeConfigSchema(sourceSchema, intl), [sourceSchema, intl]);
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
   const { isAdmin, canWrite } = useUserRole();
@@ -820,13 +1034,13 @@ const ConfigBuilder = ({
 
     // Validate name first
     if (!name || !name.trim()) {
-      setNameError('Name is required');
+      setNameError(intl.formatMessage(messages.nameRequired));
       return;
     }
 
     // Check if name already exists
     if ((values as Record<string, unknown>[]).some((item) => item && (item as Record<string, unknown>).name === name.trim())) {
-      setNameError('An item with this name already exists');
+      setNameError(intl.formatMessage(messages.nameExists));
       return;
     }
 
@@ -1217,7 +1431,9 @@ const ConfigBuilder = ({
         // refuses the change anyway, this keeps the UI from offering it.
         return (
           <SpaceBetween size="xs">
-            <Alert type="info">Only Admins can change review queue settings.</Alert>
+            <Alert type="info">
+              <FormattedMessage {...messages.adminOnlySettings} />
+            </Alert>
             <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
               {rendered}
             </fieldset>
@@ -1358,7 +1574,7 @@ const ConfigBuilder = ({
                   e.stopPropagation();
                   toggleExpand();
                 }}
-                ariaLabel={isExpanded ? 'Collapse section' : 'Expand section'}
+                ariaLabel={intl.formatMessage(isExpanded ? messages.collapseSection : messages.expandSection)}
               />
               <ExtBox fontWeight="bold" fontSize="body-m" marginLeft="xxs" display="inline-block">
                 {sectionTitle}
@@ -1474,13 +1690,13 @@ const ConfigBuilder = ({
                 e.stopPropagation();
                 toggleListExpand();
               }}
-              ariaLabel={isListExpanded ? 'Collapse list' : 'Expand list'}
+              ariaLabel={intl.formatMessage(isListExpanded ? messages.collapseList : messages.expandList)}
             />
             <ExtBox fontWeight="bold" fontSize="body-m" marginLeft="xxs" display="inline-block">
-              {`${listLabel} (${values.length})`}
+              {intl.formatMessage(messages.listHeading, { label: listLabel, count: values.length })}
               {hasCustomizedItems && (
                 <ExtBox as="span" color="text-status-info" fontSize="body-s" fontWeight="normal" marginLeft="xs">
-                  (customized)
+                  <FormattedMessage {...messages.customized} />
                 </ExtBox>
               )}
             </ExtBox>
@@ -1495,7 +1711,7 @@ const ConfigBuilder = ({
         <SpaceBetween size="xs" {...({ size: 'none' } as Record<string, unknown>)}>
           {values.length === 0 && (
             <ExtBox fontStyle="italic" color="text-body-secondary" padding="xs">
-              No items added yet
+              <FormattedMessage {...messages.noItems} />
             </ExtBox>
           )}
 
@@ -1536,7 +1752,7 @@ const ConfigBuilder = ({
                           newValues.splice(index, 1);
                           updateValue(path, newValues);
                         }}
-                        ariaLabel="Remove item"
+                        ariaLabel={intl.formatMessage(messages.removeItem)}
                       />
 
                       <ExtBox
@@ -1545,10 +1761,13 @@ const ConfigBuilder = ({
                         color={isCustomized?.(`${itemPath}`) ? 'text-status-info' : 'text-body-default'}
                         display="inline-block"
                       >
-                        {String((item as Record<string, unknown>).name || `${itemLabel} ${index + 1}`)}
+                        {String(
+                          (item as Record<string, unknown>).name ||
+                            intl.formatMessage(messages.itemNumbered, { label: itemLabel, number: index + 1 }),
+                        )}
                         {isCustomized?.(`${itemPath}`) && (
                           <ExtBox as="span" fontSize="body-s" fontWeight="normal" marginLeft="xs" color="text-status-info">
-                            (customized)
+                            <FormattedMessage {...messages.customized} />
                           </ExtBox>
                         )}
                       </ExtBox>
@@ -1823,7 +2042,7 @@ const ConfigBuilder = ({
                 }
               }}
             >
-              Add {itemLabel}
+              <FormattedMessage {...messages.addItem} values={{ label: itemLabel }} />
             </Button>
           </ExtBox>
         </SpaceBetween>
@@ -2005,7 +2224,7 @@ const ConfigBuilder = ({
                 iconName="expand"
                 onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property) })}
               >
-                Expand editor
+                <FormattedMessage {...messages.expandEditor} />
               </Button>
             </Box>
           )}
@@ -2062,7 +2281,7 @@ const ConfigBuilder = ({
     // lighter help text under the field (Cloudscape FormField `description`).
     const displayText = getFieldLabel(key, property);
     const fieldDescription = (property.description as string) || undefined;
-    const constraints = getConstraintText(property);
+    const constraints = getConstraintText(property, intl);
 
     // Input on the left; the "Restore default" action inline on the right (only
     // when the current value differs from default). Kept in the control row so it
@@ -2072,7 +2291,7 @@ const ConfigBuilder = ({
         <ExtBox flex="1">{input}</ExtBox>
         {showRestoreDefault && (
           <Button variant="link" onClick={handleRestoreDefault} className="restore-default-button" iconName="undo">
-            Restore default
+            <FormattedMessage {...messages.restoreDefault} />
           </Button>
         )}
       </ExtBox>
@@ -2098,7 +2317,7 @@ const ConfigBuilder = ({
     const labelContent = hasUnsavedChange ? (
       <span>
         {displayText}
-        <span className="unsaved-change-dot" title="Unsaved change" />
+        <span className="unsaved-change-dot" title={intl.formatMessage(messages.unsavedChange)} />
       </span>
     ) : (
       displayText
@@ -2231,20 +2450,22 @@ const ConfigBuilder = ({
         tabs={[
           {
             id: 'configuration',
-            label: 'Processing Settings',
+            label: intl.formatMessage(messages.processingSettingsTab),
             content: (
               <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
                 <SpaceBetween size="l">
                   {/* Version Description Field */}
                   <FormField
-                    label="Profile Description"
-                    description="Optional description for this configuration profile (max 200 characters)"
-                    errorText={versionDescription && versionDescription.length > 200 ? 'Description cannot exceed 200 characters' : ''}
+                    label={intl.formatMessage(messages.profileDescriptionLabel)}
+                    description={intl.formatMessage(messages.profileDescriptionHint)}
+                    errorText={
+                      versionDescription && versionDescription.length > 200 ? intl.formatMessage(messages.profileDescriptionTooLong) : ''
+                    }
                   >
                     <Input
                       value={versionDescription}
                       onChange={({ detail }) => onDescriptionChange?.(detail.value)}
-                      placeholder="Enter a description for this configuration profile..."
+                      placeholder={intl.formatMessage(messages.profileDescriptionPlaceholder)}
                       invalid={!!versionDescription && versionDescription.length > 200}
                     />
                   </FormField>
@@ -2256,7 +2477,7 @@ const ConfigBuilder = ({
           },
           {
             id: 'extraction-schema',
-            label: 'Document Schema',
+            label: intl.formatMessage(messages.documentSchemaTab),
             content: (
               <SpaceBetween size="s">
                 {generatorAvailable && (
@@ -2283,7 +2504,7 @@ const ConfigBuilder = ({
             ? [
                 {
                   id: 'rule-schema',
-                  label: 'Policy Schema',
+                  label: intl.formatMessage(messages.policySchemaTab),
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)' }}>
                       <SchemaBuilder
@@ -2340,15 +2561,19 @@ const ConfigBuilder = ({
       <Modal
         visible={!!activeAddModal}
         onDismiss={() => setActiveAddModal(null)}
-        header={activeAddModal ? `Add new ${getPropertyFromPath(activeAddModal)?.itemLabel || 'Item'}` : 'Add Item'}
+        header={
+          activeAddModal && getPropertyFromPath(activeAddModal)?.itemLabel
+            ? intl.formatMessage(messages.addNewItemHeader, { label: String(getPropertyFromPath(activeAddModal)?.itemLabel) })
+            : intl.formatMessage(messages.addItemHeader)
+        }
         footer={
           <ExtBox float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setActiveAddModal(null)}>
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" onClick={() => activeAddModal && addNewItem(activeAddModal, newItemName)}>
-                Add
+                <FormattedMessage {...messages.add} />
               </Button>
             </SpaceBetween>
           </ExtBox>
@@ -2356,8 +2581,8 @@ const ConfigBuilder = ({
       >
         {activeAddModal && (
           <FormField
-            label="Name"
-            description={getPropertyFromPath(activeAddModal)?.items?.properties?.name?.description || 'Enter a unique name for this item'}
+            label={intl.formatMessage(messages.nameLabel)}
+            description={getPropertyFromPath(activeAddModal)?.items?.properties?.name?.description || intl.formatMessage(messages.nameHint)}
             errorText={nameError}
           >
             {showNameAsDropdown ? (
@@ -2388,7 +2613,7 @@ const ConfigBuilder = ({
                     setNameError('');
                   }
                 }}
-                placeholder="Enter name"
+                placeholder={intl.formatMessage(messages.namePlaceholder)}
               />
             )}
           </FormField>
@@ -2401,11 +2626,15 @@ const ConfigBuilder = ({
         visible={!!expandEditor}
         onDismiss={() => setExpandEditor(null)}
         size="max"
-        header={expandEditor ? `Edit ${expandEditor.label}` : 'Edit'}
+        header={
+          expandEditor
+            ? intl.formatMessage(messages.editFieldHeader, { label: expandEditor.label })
+            : intl.formatMessage(messages.editHeader)
+        }
         footer={
           <ExtBox float="right">
             <Button variant="primary" onClick={() => setExpandEditor(null)}>
-              Done
+              <FormattedMessage {...messages.done} />
             </Button>
           </ExtBox>
         }

@@ -123,6 +123,33 @@ literal in `amplify.ts` because the string-debt gate counts every literal in a `
 untranslated English. The UI's own sign-in strings ([`UnauthRoutes.tsx`](../routes/UnauthRoutes.tsx),
 [`SessionStates.tsx`](../routes/SessionStates.tsx)) are ordinary messages.
 
+### Configuration schema text
+
+The configuration editor's setting labels, section headings, help text and drop-down option
+names are not in the UI's source: they come from the configuration schema in
+`patterns/unified/template.yaml` (`UpdateSchemaConfigG2.Properties.Schema`: each property's
+`title`, or the label made from its key when it has none, and its `description`,
+`sectionLabel`, `listLabel`, `itemLabel` and `enumLabels`). Neither the extraction nor the
+string-debt gate can see YAML, so `make ui-i18n-config-schema`
+([`config-schema-messages.mjs`](../../scripts/i18n/config-schema-messages.mjs)) writes every
+one of them into
+[`config-schema-messages.generated.ts`](../components/configuration-layout/config-schema-messages.generated.ts)
+as an ordinary message, id `configSchema.<setting path>.<kind>` (`configSchema.useAwsBlueprints.title`,
+`configSchema.blueprintService.enum.textractInsights`), with the English ICU-escaped so a literal
+`{` or `<` stays literal. Run it after changing the schema's text, then `make ui-i18n-extract`
+and translate as for any message. `config-schema-messages.test.ts` fails when the generated
+module does not match the template, so a setting added without it fails both CIs rather than
+showing English.
+
+At render time `ConfigBuilder` passes the fetched schema through
+[`localizeConfigSchema`](../components/configuration-layout/localize-config-schema.ts), which
+walks it the same way ([`config-schema-text.ts`](../components/configuration-layout/config-schema-text.ts)
+is shared by both) and replaces a text with its translation only when the catalog has one
+and the message's English is exactly the text the schema holds. A setting this build does not
+catalogue, from a newer stack or an extension, or one whose English changed, keeps its English
+instead of showing the translation of something else. Under English the schema is used as it
+is.
+
 ## Dates, numbers, money
 
 [`format.ts`](format.ts) holds the display-only helpers and `useFormatters()`, which returns
@@ -431,6 +458,14 @@ advisory: exit 0 for any report, 2 only for a tool error (no `en.json`, malforme
 `--locale` with no file); it is in none of `lint`, `fastlint` or `lint-cicd`. `en-XA` is never a
 candidate (it is never a file). This is the figure release notes quote.
 
+⚠️ **The figures count messages, not screens.** Text that was never declared as a message has
+no id in `en.json`, so a screen of hardcoded English reads as fully translated: the 0.7.0
+release reported every `fr-CA` message translated while the configuration editor, the Test
+Studio results page and the User Management create form were mostly English (issue #3061). The
+text report therefore ends with a `Not counted above:` line giving the string-debt baseline's
+count of hardcoded strings (the `--json` form leaves it out). Quote both when a release states
+translation coverage.
+
 ## Translating in the same change
 
 A message's translations are added, updated or removed in the change that adds or edits its
@@ -674,6 +709,6 @@ or tab as the screen shows it, so a control's English name in Korean help text i
 the control itself, and both go when the control converts. In the text that list keeps English, the
 unit suffixes on durations and sizes (`s`, `m`, `KB`, `MB`) and the English `%` placement on
 integer percents built in template strings (`${progressPct}%`) stay until that text converts.
-The follow-ups (keeping the choice with the user account, the configuration editor, stable error
+The follow-ups (keeping the choice with the user account, stable error
 codes, agent-convention docs) are listed in
 [issue #1770](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1770).
