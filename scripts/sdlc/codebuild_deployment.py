@@ -118,6 +118,13 @@ DIAGNOSTICS_S3_PREFIX = "ci-diagnostics"
 # deleted when the stack is reaped.
 RETENTION_S3_PREFIX = "ci-retained"
 
+# S3 prefix holding one record per torn-down stack whose Lambda network interfaces
+# Lambda had not released by the end of that run's teardown wait
+# (teardown_sweeps.sweep_lambda_enis), named for the stack. A later run's startup
+# sweep (cleanup_stale_lambda_enis) deletes each recorded interface once it is
+# detached, then the record.
+LAMBDA_ENI_RECORD_S3_PREFIX = "ci-lambda-enis"
+
 # How long a retained failed stack is kept before the startup reaper takes it.
 #
 # Bounded hard, because retention is measured in IAM roles rather than in
@@ -632,6 +639,23 @@ STARTUP_SWEEPS = (
             "Ending a run red over that is disproportionate, and a red mark whose "
             "cause is month-old diagnostics objects is how a reader learns to "
             "stop reading the verdict — the failure mode #1391 was."
+        ),
+    ),
+    StartupSweep(
+        func="cleanup_stale_lambda_enis",
+        label="Recorded Lambda ENI sweep",
+        fails_run=False,
+        why=(
+            "Reported in the table, not fatal. What an inert sweep leaves is the "
+            "detached Lambda network interfaces earlier runs recorded (the "
+            "weekly Terraform VPC run left one per subnet), each holding one private address in a subnet of the pipeline's "
+            "persistent test VPC and a reference to its security group. That VPC "
+            "is never deleted, so no delete is blocked by them; what they "
+            "approach is the subnets' free addresses, about 187 in each of two "
+            "/24 subnets on 2026-12-24, which a leak of one address per subnet a "
+            "week takes years to reach. Ending a run red over that would put a "
+            "slow leak, which the row reports on every run, ahead of every "
+            "signal the deploy and the suite give."
         ),
     ),
 )
@@ -7371,12 +7395,64 @@ def _sweep_lambda_enis_of(stack_name, functions):
     record = teardown_sweeps.StackRecord(
         stack_name=stack_name, functions=list(functions)
     )
+    releasing = []
     try:
-        return teardown_sweeps.sweep_lambda_enis(
-            record, boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG)
+        findings = teardown_sweeps.sweep_lambda_enis(
+            record,
+            boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG),
+            deferred=releasing,
         )
     except Exception as e:  # noqa: BLE001
         return [f"Lambda ENI sweep of {stack_name} did not run: {e}"]
+    return findings + record_lambda_enis_for_later(stack_name, releasing)
+
+
+def record_lambda_enis_for_later(stack_name, enis):
+    """Hand ``enis`` (teardown_sweeps.sweep_lambda_enis's ``deferred``) to a later
+    run's cleanup_stale_lambda_enis. Returns findings; never raises.
+
+    The interfaces are Lambda's own and still being released, which the Lambda
+    Developer Guide bounds at twenty minutes, except that an orphaned one (its
+    function's execution role gone before Lambda deleted it) is never deleted by
+    Lambda at all. Either way nothing in this run can delete one while it is
+    attached, and failing the run over that would report a teardown defect that
+    the next run's startup sweep resolves. Recorded, they are not a finding.
+    Unrecorded (no bucket, or the write failed) nothing would ever take them, so
+    each is a finding, exactly as before this hand-over existed.
+    """
+    if not enis:
+        return []
+    ids = ", ".join(sorted(e["id"] for e in enis))
+    bucket = _diagnostics_bucket()
+    key = f"{LAMBDA_ENI_RECORD_S3_PREFIX}/{stack_name}.json"
+    try:
+        if not bucket:
+            raise RuntimeError("SOURCE_BUCKET is unset")
+        boto3.client("s3", config=_THROTTLE_RETRY_CONFIG).put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=json.dumps(
+                {
+                    "stack_name": stack_name,
+                    "region": ci_region(),
+                    "build_id": os.environ.get("CODEBUILD_BUILD_ID", ""),
+                    "recorded_at": datetime.now(tz=timezone.utc).isoformat(),
+                    "enis": enis,
+                },
+                indent=2,
+            ).encode(),
+            ContentType="application/json",
+        )
+    except Exception as e:  # noqa: BLE001
+        return [
+            f"Lambda ENI(s) of {stack_name} still attached and not recorded for a "
+            f"later sweep ({e}): {ids}"
+        ]
+    print(
+        f"[{stack_name}] 📝 Recorded Lambda ENI(s) still being released for the "
+        f"next run's startup sweep: {ids} (s3://{bucket}/{key})"
+    )
+    return []
 
 
 def _sweep_terraform_retained(stack_name, retained, deployer=None):
@@ -10293,15 +10369,18 @@ def _sweep_stack_after_delete(record):
     """`teardown_sweeps.sweep_after_delete` with this run's clients. Never raises."""
     if record is None or record.absent:
         return []
+    releasing = []
     try:
-        return teardown_sweeps.sweep_after_delete(
+        findings = teardown_sweeps.sweep_after_delete(
             record,
             boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG),
             boto3.client("iam", config=_THROTTLE_RETRY_CONFIG),
             boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG),
+            deferred_enis=releasing,
         )
     except Exception as e:  # noqa: BLE001
         return [f"teardown sweep of {record.stack_name} did not run: {e}"]
+    return findings + record_lambda_enis_for_later(record.stack_name, releasing)
 
 
 def teardown_primary_stack(result, stack_name, terraform=None):
@@ -11149,6 +11228,126 @@ def cleanup_stale_ci_diagnostics():
             "the diagnostics expiry gave out part-way through the objects it "
             f"listed, so an unknown number were never expired: {e}"
         )
+
+
+def cleanup_stale_lambda_enis():
+    """Delete the Lambda network interfaces earlier runs recorded, once detached.
+
+    A run's teardown records, under LAMBDA_ENI_RECORD_S3_PREFIX, each interface
+    of its own functions that Lambda had not released when the teardown's wait
+    ended (record_lambda_enis_for_later). Nothing is selected by a name: each
+    interface is looked up by the id its run recorded, and deleted only while
+    its description is still the one recorded, a Lambda ENI description naming
+    that run's function, and its status is ``available``. One still attached is
+    left for the next run. A record is deleted once none of its interfaces is
+    left, so a record standing means interfaces standing.
+
+    ONE enumeration, `list_objects_v2` over the record prefix. Returns the Step 0
+    sweep outcome described at STARTUP_SWEEPS: an empty list only if the listing
+    answered and every record was considered; None when no bucket is named. An
+    interface or record that could not be read or deleted is best effort and NOT
+    a finding. Never raises.
+    """
+    bucket = _diagnostics_bucket()
+    if not bucket:
+        return None
+    print("🧹 Deleting Lambda ENIs earlier runs recorded as still being released...")
+    try:
+        s3 = boto3.client("s3", config=_THROTTLE_RETRY_CONFIG)
+        keys = []
+        paginator = s3.get_paginator("list_objects_v2")
+        for page in paginator.paginate(
+            Bucket=bucket, Prefix=f"{LAMBDA_ENI_RECORD_S3_PREFIX}/"
+        ):
+            keys += [obj["Key"] for obj in page.get("Contents", [])]
+    except Exception as e:  # noqa: BLE001
+        return _sweep_finding(
+            "did not get through the Lambda ENI records, so an unknown number of "
+            f"detached interfaces earlier runs recorded were never deleted: {e}"
+        )
+    if not keys:
+        print("✅ No Lambda ENIs recorded by an earlier run")
+        return []
+    try:
+        for key in sorted(keys):
+            _sweep_recorded_lambda_enis(s3, bucket, key)
+        return []
+    except Exception as e:  # noqa: BLE001
+        # Not a per-record failure: those are handled inside the helper.
+        return _sweep_finding(
+            "the Lambda ENI sweep gave out part-way through the records it "
+            f"listed, so an unknown number were never considered: {e}"
+        )
+
+
+def _sweep_recorded_lambda_enis(s3, bucket, key):
+    """One record of cleanup_stale_lambda_enis. Best effort; prints its outcome."""
+    try:
+        record = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        stack_name = str(record["stack_name"])
+        enis = list(record["enis"])
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠️ Lambda ENI record {key} not read, kept: {e}")
+        return
+    ec2 = boto3.client(
+        "ec2",
+        region_name=str(record.get("region") or ci_region()),
+        config=_THROTTLE_RETRY_CONFIG,
+    )
+    standing = []
+    for eni in enis:
+        eni_id = str(eni.get("id") or "")
+        try:
+            found = ec2.describe_network_interfaces(NetworkInterfaceIds=[eni_id])[
+                "NetworkInterfaces"
+            ]
+        except Exception as e:  # noqa: BLE001
+            if "InvalidNetworkInterfaceID.NotFound" in str(e):
+                continue
+            print(f"  ⚠️ [{stack_name}] Lambda ENI {eni_id} not read, kept: {e}")
+            standing.append(eni_id)
+            continue
+        if not found:
+            continue
+        current = found[0]
+        description = current.get("Description") or ""
+        match = teardown_sweeps.LAMBDA_ENI_DESCRIPTION_RE.match(description)
+        if (
+            description != eni.get("description")
+            or not match
+            or not match.group("function").startswith(f"{stack_name}-")
+        ):
+            # An id is never reused, so this is not expected; it is still not an
+            # interface this record can vouch for.
+            print(
+                f"  ⚠️ [{stack_name}] {eni_id} no longer carries the description "
+                f"its run recorded ({description!r}); left alone"
+            )
+            standing.append(eni_id)
+            continue
+        if current.get("Status") != "available":
+            print(
+                f"  ⏳ [{stack_name}] Lambda ENI {eni_id} still "
+                f"{current.get('Status')} ({current.get('InterfaceType')}), recorded "
+                f"{record.get('recorded_at')}; kept for the next run"
+            )
+            standing.append(eni_id)
+            continue
+        try:
+            ec2.delete_network_interface(NetworkInterfaceId=eni_id)
+            print(f"  ✅ [{stack_name}] Deleted detached Lambda ENI {eni_id}")
+        except Exception as e:  # noqa: BLE001
+            if "InvalidNetworkInterfaceID.NotFound" in str(e):
+                continue
+            print(f"  ⚠️ [{stack_name}] Lambda ENI {eni_id} not deleted: {e}")
+            standing.append(eni_id)
+    if standing:
+        return
+    try:
+        s3.delete_object(Bucket=bucket, Key=key)
+        print(f"  ✅ [{stack_name}] every recorded Lambda ENI is gone; record removed")
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠️ [{stack_name}] Lambda ENI record {key} not deleted: {e}")
 
 
 # Reap idp- test stacks (main, -iam, and probe stacks) older than this. A CI
@@ -17430,6 +17629,10 @@ def main():
     # Evidence bundles from runs long since diagnosed. Not reaped by an S3
     # lifecycle rule because the bucket is not managed by this repository.
     diagnostics_sweep_findings = cleanup_stale_ci_diagnostics()
+    # Lambda network interfaces an earlier run's teardown recorded because
+    # Lambda had not released them yet; any order is safe, as each is selected
+    # by its recorded id.
+    lambda_eni_sweep_findings = cleanup_stale_lambda_enis()
 
     # Keyed by function name so the status table can pair each result with its
     # STARTUP_SWEEPS row without this dict having to repeat the labels.
@@ -17445,6 +17648,7 @@ def main():
         "cleanup_stale_idp_policies": stale_policy_findings,
         "cleanup_stale_idp_kms_keys": stale_kms_key_findings,
         "cleanup_stale_ci_diagnostics": diagnostics_sweep_findings,
+        "cleanup_stale_lambda_enis": lambda_eni_sweep_findings,
     }
 
     ux_nightly_requested = ux_nightly_update_requested(run_options)
