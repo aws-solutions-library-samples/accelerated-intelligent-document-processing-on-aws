@@ -1314,6 +1314,7 @@ idp-cli run-inference [OPTIONS]
 - `--config-profile` (alias: `--config-version`): Configuration profile to use for processing (e.g., `default`, `lending`)
 - `--config-revision`: Revision of `--config-profile` to pin (e.g. `7`). Omit it to process under the profile's current configuration; pinning reproduces exactly what that revision recorded
 - `--context`: Context description for test run (used with --test-set, e.g., "Model v2.1", "Production validation")
+- `--test-set-version`: Published version of `--test-set` to score the run against (e.g. `3`), the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `--test-set`; the stack refuses a version the set has not published
 - `--attribute KEY=VALUE` (repeatable) and `--attributes-file <json>`: [Document attributes](./document-attributes.md) stored with every document and returned with its results. Values given with `--attribute` are strings and override the file's value for the same key; a manifest's `attributes` column overrides both per row. An invalid set is refused before anything is uploaded. Not accepted with `--test-set`
 - `--monitor`: Monitor progress until completion
 - `--refresh-interval`: Seconds between status checks (default: 5)
@@ -1428,6 +1429,16 @@ idp-cli process \
     --test-set fcc-example-test \
     --config-profile lending \
     --context "Testing with the lending profile" \
+    --monitor
+
+# Score a test set run against published version 3 of its labels, under
+# revision 7 of a profile, so a later run pinned the same way is comparable
+idp-cli process \
+    --stack-name my-stack \
+    --test-set fcc-example-test \
+    --test-set-version 3 \
+    --config-profile lending \
+    --config-revision 7 \
     --monitor
 ```
 

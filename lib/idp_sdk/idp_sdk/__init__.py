@@ -26,6 +26,7 @@ Example:
 from ._core import terraform_stack as _terraform_stack
 from ._core.ids import generate_timestamped_id
 from ._core.region import resolve_region
+from ._core.run_request import test_runner_input
 from ._core.stack_info import ADAPTIVE_RETRIES, api_resolver_function
 from ._core.terraform_deploy import (
     default_pointer_url as default_terraform_pointer_url,
@@ -189,6 +190,8 @@ __all__ = [
     # adaptive retry configuration for clients used against a busy account
     "api_resolver_function",
     "ADAPTIVE_RETRIES",
+    # The test runner input a test set run sends, shared with idp-cli
+    "test_runner_input",
     # Exceptions
     "IDPError",
     "IDPConfigurationError",

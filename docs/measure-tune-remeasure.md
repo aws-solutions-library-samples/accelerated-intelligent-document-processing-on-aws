@@ -46,18 +46,16 @@ Two runs are comparable only when each names the labels and the configuration it
 scored with.
 
 - **The test set version.** Click **Publish version** on the test set, then pick that
-  version under **Test set version** on the run form. A run left on **Current labels**
-  scores the set as it stands, including corrections still in progress. See
+  version under **Test set version** on the run form, or pass `--test-set-version` to
+  `idp-cli process --test-set`. A run left on **Current labels**, or started from the
+  CLI without `--test-set-version`, scores the set as it stands, including corrections
+  still in progress. See
   [Publishing a version](test-studio.md#publishing-a-version) and
   [Run pinning](test-studio.md#run-pinning).
 - **The configuration revision.** Every save of a profile cuts a revision. Pick it
   under **Configuration revision** on the run form, or pass `--config-revision` with
   `--config-profile` to `idp-cli process`. See
   [Configuration Profiles and Revisions](test-studio.md#configuration-profiles-and-revisions).
-
-⚠️ `idp-cli process --test-set` has no option for a test set version, so a run started
-from the CLI scores the set's current labels. Publish a version and leave the set
-unedited while you compare, or start the runs from Test Studio.
 
 ## 3. Run a baseline
 
@@ -66,7 +64,8 @@ Run the test set under the profile and revision you start from, from
 
 ```bash
 idp-cli process --stack-name <stack-name> --test-set <test-set-id> \
-    --config-profile <profile> --config-revision <revision> --context "baseline"
+    --test-set-version <version> --config-profile <profile> \
+    --config-revision <revision> --context "baseline"
 idp-cli test-result --stack-name <stack-name> --test-run-id <test-run-id> --wait
 ```
 

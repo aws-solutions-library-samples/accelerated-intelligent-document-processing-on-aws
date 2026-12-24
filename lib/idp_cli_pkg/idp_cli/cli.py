@@ -2661,9 +2661,20 @@ def _process_impl(
     config_revision: Optional[int] = None,
     attribute_pairs: Tuple[str, ...] = (),
     attributes_file: Optional[str] = None,
+    test_set_version: Optional[int] = None,
 ):
     """Implementation for process and run_inference commands"""
     try:
+        # A test set version pins the labels a test set run is scored against, so
+        # it means nothing for any other source. Refused rather than ignored, or a
+        # caller who meant to pin would believe the batch was scored against it.
+        if test_set_version is not None and not test_set:
+            console.print(
+                "[red]✗ Error: --test-set-version can only be used with "
+                "--test-set[/red]"
+            )
+            sys.exit(1)
+
         # Caller-supplied document attributes (#1851): `--attributes-file`, then
         # each `--attribute key=value` on top. Only the input syntax is checked
         # here; the SDK validates the set against the attribute rules and refuses
@@ -2760,6 +2771,7 @@ def _process_impl(
                 # ran under whatever v2 currently held while the run was recorded,
                 # and later compared, as r7.
                 config_revision=config_revision,
+                test_set_version=test_set_version,
             )
             # test_set path returns legacy dict — extract fields
             result_batch_id = batch_result["batch_id"]
@@ -2922,6 +2934,15 @@ def _process_impl(
     ),
 )
 @click.option(
+    "--test-set-version",
+    type=click.IntRange(min=1),
+    help=(
+        "Published version of --test-set to score the run against (e.g. 3). Omit "
+        "to score the set's current labels, including corrections still in "
+        "progress."
+    ),
+)
+@click.option(
     "--attribute",
     "attribute_pairs",
     multiple=True,
@@ -2956,6 +2977,7 @@ def process(
     number_of_files: Optional[int],
     config_version: Optional[str],
     config_revision: Optional[int],
+    test_set_version: Optional[int],
     attribute_pairs: Tuple[str, ...],
     attributes_file: Optional[str],
 ):
@@ -3002,6 +3024,9 @@ def process(
       # Process test set with limited files for quick testing
       idp-cli process --stack-name my-stack --test-set fcc-example-test --number-of-files 5 --monitor
 
+      # Score a test set run against its published version 3, not its current labels
+      idp-cli process --stack-name my-stack --test-set fcc-example-test --test-set-version 3 --monitor
+
       # Process with specific configuration profile
       idp-cli process --stack-name my-stack --dir ./documents/ --config-profile v2 --monitor
 
@@ -3028,6 +3053,7 @@ def process(
         config_revision,
         attribute_pairs,
         attributes_file,
+        test_set_version=test_set_version,
     )
 
 
@@ -3260,6 +3286,15 @@ def reprocess(
     ),
 )
 @click.option(
+    "--test-set-version",
+    type=click.IntRange(min=1),
+    help=(
+        "Published version of --test-set to score the run against (e.g. 3). Omit "
+        "to score the set's current labels, including corrections still in "
+        "progress."
+    ),
+)
+@click.option(
     "--attribute",
     "attribute_pairs",
     multiple=True,
@@ -3294,6 +3329,7 @@ def run_inference(
     number_of_files: Optional[int],
     config_version: Optional[str],
     config_revision: Optional[int],
+    test_set_version: Optional[int],
     attribute_pairs: Tuple[str, ...],
     attributes_file: Optional[str],
 ):
@@ -3326,6 +3362,7 @@ def run_inference(
         config_revision,
         attribute_pairs,
         attributes_file,
+        test_set_version=test_set_version,
     )
 
 
@@ -5250,6 +5287,7 @@ def _process_test_set(
     number_of_files: Optional[int] = None,
     config_version: Optional[str] = None,
     config_revision: Optional[int] = None,
+    test_set_version: Optional[int] = None,
 ):
     """Common function to process test sets"""
     # Resolve resources dict from IDPClient for Lambda helper functions
@@ -5276,6 +5314,7 @@ def _process_test_set(
         number_of_files,
         config_version,
         config_revision,
+        test_set_version=test_set_version,
     )
     batch_id = test_run_result["testRunId"]
 
@@ -5378,11 +5417,12 @@ def _invoke_test_runner(
     number_of_files: Optional[int] = None,
     config_version: Optional[str] = None,
     config_revision: Optional[int] = None,
+    test_set_version: Optional[int] = None,
 ):
     """Invoke test runner lambda to start test set processing"""
     import json
 
-    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function
+    from idp_sdk import ADAPTIVE_RETRIES, api_resolver_function, test_runner_input
 
     # Read from the stack's own resources, never by scanning every function in the
     # account, which throttles in a busy one (#2894).
@@ -5393,34 +5433,29 @@ def _invoke_test_runner(
     if not test_runner_function:
         raise ValueError(f"TestRunnerFunction not found for stack {stack_name}")
 
-    # Prepare payload
+    # The SDK builds the input, so this path and `IDPClient.batch.process` pin the
+    # same things: the configuration revision, and the test set version the run is
+    # scored against. Either left out, the run records a pin it did not apply.
     payload = {
         "arguments": {
-            "input": {
-                "testSetId": test_set,
-            }
+            "input": test_runner_input(
+                test_set,
+                context=context,
+                number_of_files=number_of_files,
+                config_version=config_version,
+                config_revision=config_revision,
+                test_set_version=test_set_version,
+            )
         }
     }
-
-    # Add context if provided
-    if context:
-        payload["arguments"]["input"]["context"] = context
-
-    # Add numberOfFiles if provided
-    if number_of_files is not None:
-        payload["arguments"]["input"]["numberOfFiles"] = number_of_files
-
-    # Add configVersion if provided
-    if config_version:
-        payload["arguments"]["input"]["configVersion"] = config_version
-    # Pin the revision too, or the run records a profile while actually using
-    # whatever that profile currently holds.
-    if config_revision is not None:
-        payload["arguments"]["input"]["configRevision"] = int(config_revision)
 
     console.print(f"[bold blue]Starting test run for test set: {test_set}[/bold blue]")
     if number_of_files:
         console.print(f"[blue]Limiting to {number_of_files} files[/blue]")
+    if test_set_version is not None:
+        console.print(
+            f"[blue]Scoring against test set version {test_set_version}[/blue]"
+        )
 
     # Invoke test runner lambda
     response = lambda_client.invoke(

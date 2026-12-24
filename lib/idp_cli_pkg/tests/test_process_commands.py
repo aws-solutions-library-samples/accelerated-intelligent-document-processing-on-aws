@@ -808,6 +808,7 @@ class TestTestSetPath:
             number_of_files=6,
             config_version="v2",
             config_revision=None,
+            test_set_version=None,
         )
         assert "Batch ID: test-run-42" in result.output
         assert "Documents queued: 6" in result.output
@@ -2162,3 +2163,91 @@ class TestReprocessDocumentResults:
         )
 
         assert "batch/[red]a[/red].pdf: starts at extraction" in result.output
+
+
+class TestTestSetVersion:
+    """`--test-set-version` pins the labels a `--test-set` run is scored against (#2951).
+
+    Without it a CLI run always scored the set's current labels, while Test Studio
+    could pin a published version, so the two could not run the same comparison.
+    """
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_reaches_the_test_runner(self, runner, command):
+        from idp_cli import cli as cli_module
+
+        captured = {}
+
+        def _runner(*args, **kwargs):
+            captured["kwargs"] = kwargs
+            return {"testRunId": "test-run-9", "filesCount": 2}
+
+        patcher, mock_cls, client = patched_client()
+        try:
+            with (
+                patch.object(cli_module, "_invoke_test_set_resolver", lambda *a: None),
+                patch.object(cli_module, "_invoke_test_runner", _runner),
+                patch.object(
+                    cli_module, "_get_test_set_document_ids", lambda *a: ["a", "b"]
+                ),
+            ):
+                result = runner.invoke(
+                    cli,
+                    [
+                        command,
+                        "--stack-name",
+                        "my-stack",
+                        "--test-set",
+                        "fcc-example-test",
+                        "--test-set-version",
+                        "3",
+                    ],
+                )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        assert captured["kwargs"].get("test_set_version") == 3
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_version_is_refused_without_a_test_set(self, runner, command):
+        """Refused, not ignored: a caller who meant to pin must not believe a
+        directory batch was scored against a test set version."""
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--dir",
+                    ".",
+                    "--test-set-version",
+                    "3",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "--test-set-version can only be used with --test-set" in result.output
+        assert mock_cls.called is False
+
+    @pytest.mark.parametrize("value", ["0", "-1", "latest"])
+    def test_a_version_that_cannot_exist_is_refused_by_the_option(self, runner, value):
+        with patch("idp_sdk.IDPClient") as mock_cls:
+            result = runner.invoke(
+                cli,
+                [
+                    "process",
+                    "--stack-name",
+                    "my-stack",
+                    "--test-set",
+                    "fcc-example-test",
+                    "--test-set-version",
+                    value,
+                ],
+            )
+
+        assert result.exit_code == 2, result.output
+        # The option's own validation, not click's "No such option".
+        assert "Invalid value for '--test-set-version'" in result.output
+        assert mock_cls.called is False

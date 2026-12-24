@@ -2218,3 +2218,59 @@ def test_process_test_set_resolves_the_test_set_before_starting_the_run():
         cli_module._process_test_set("IDP", "set1", None, None, client)
 
     assert order == ["resolver", "runner", "ids"]
+
+
+@pytest.mark.unit
+def test_runner_pins_the_test_set_version_as_an_int(capsys):
+    """`testSetVersion` is the field the web UI's `startTestRun` sends (#2951).
+
+    Asserted whole and as an `int`: the test runner compares it with the set's
+    `latestVersion` and stores it on the run, and a run without it is scored against
+    the set's current labels while the caller believes it was pinned.
+    """
+    from idp_cli.cli import _invoke_test_runner
+
+    fake = FakeLambdaClient(
+        [[RUNNER_FUNCTION]], [lambda_response({"testRunId": "r", "filesCount": 1})]
+    )
+
+    with patched_boto3(fake_lambda=fake):
+        _invoke_test_runner("IDP", "set1", None, None, resources(), test_set_version=3)
+
+    sent = fake.sent_payload["arguments"]["input"]
+    assert sent == {"testSetId": "set1", "testSetVersion": 3}
+    assert isinstance(sent["testSetVersion"], int)
+    assert "Scoring against test set version 3" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_process_test_set_forwards_the_version_to_the_runner_payload():
+    """The chain from `_process_test_set` to the payload, with the real runner helper.
+
+    The revision was once dropped at a call site between two separately tested ends;
+    this spans the call site for the version.
+    """
+    from idp_cli import cli as cli_module
+
+    fake = FakeLambdaClient(
+        [[RUNNER_FUNCTION]], [lambda_response({"testRunId": "r", "filesCount": 1})]
+    )
+    client = SimpleNamespace(
+        stack=SimpleNamespace(
+            get_resources=lambda: _resources_object(test_set_bucket=TEST_SET_BUCKET)
+        )
+    )
+
+    with (
+        patched_boto3(fake_lambda=fake),
+        patch.object(cli_module, "_invoke_test_set_resolver", lambda *a: None),
+        patch.object(cli_module, "_get_test_set_document_ids", lambda *a: ["r/a"]),
+    ):
+        cli_module._process_test_set(
+            "IDP", "set1", None, None, client, test_set_version=2
+        )
+
+    assert fake.sent_payload["arguments"]["input"] == {
+        "testSetId": "set1",
+        "testSetVersion": 2,
+    }

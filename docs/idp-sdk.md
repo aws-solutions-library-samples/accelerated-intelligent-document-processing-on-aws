@@ -681,7 +681,9 @@ Process multiple documents through the IDP pipeline.
 - `number_of_files` (int, optional): Limit number of files to process
 - `config_path` (str, optional): Path to custom configuration file
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
+- `config_revision` (int, optional): Revision of that profile to pin. Omit it to process under the profile's current configuration
 - `context` (str, optional): Context for test set processing
+- `test_set_version` (int, optional, keyword-only): Published version of `test_set` to score the run against, the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `test_set`; a value that is not a positive integer raises `IDPConfigurationError` before anything starts, and the stack refuses a version the set has not published
 - `attributes` (dict, optional, keyword-only): [Document attributes](./document-attributes.md) for every document in the batch; a manifest row's own `attributes` override them per key. Refused with `test_set`
 - `stack_name` (str, optional): Stack name override
 
@@ -710,6 +712,16 @@ result = client.batch.process(
 
 print(f"Batch ID: {result.batch_id}")
 print(f"Documents queued: {result.queued}")
+
+# A test set run scored against published version 3 of its labels,
+# under revision 7 of a profile
+run = client.batch.process(
+    test_set="invoices",
+    config_profile="tuning",
+    config_revision=7,
+    test_set_version=3,
+    context="baseline",
+)
 ```
 
 ### batch.get_status()

@@ -135,6 +135,7 @@ class BatchOperation:
         *,
         config_profile: Optional[str] = None,
         attributes: Optional[Dict[str, Any]] = None,
+        test_set_version: Optional[int] = None,
         **kwargs,
     ) -> BatchProcessResult:
         """Process multiple documents through the IDP pipeline.
@@ -158,6 +159,10 @@ class BatchOperation:
             config_revision: Optional revision of that profile. Omit to process
                 under the profile's current configuration.
             context: Context for test set processing
+            test_set_version: Published version of the test set to score the
+                run against. Omit to score the set's current labels, including
+                corrections still in progress. Only with ``test_set``; the stack
+                refuses a version the set has not published.
             attributes: Caller-supplied document attributes stored with every
                 document and returned with its results (see
                 ``docs/document-attributes.md``). A manifest row's own
@@ -170,6 +175,17 @@ class BatchOperation:
             BatchProcessResult with batch processing information
         """
         config_version = resolve_config_profile(config_profile, config_version)
+        if test_set_version is not None:
+            from idp_sdk._core.run_request import validate_test_set_version
+
+            if not test_set:
+                raise IDPConfigurationError(
+                    "test_set_version applies only to a test set run"
+                )
+            try:
+                test_set_version = validate_test_set_version(test_set_version)
+            except ValueError as e:
+                raise IDPConfigurationError(str(e)) from e
         if attributes:
             from idp_sdk._core.document_attributes import validate
 
@@ -222,6 +238,7 @@ class BatchOperation:
                     number_of_files,
                     config_version,
                     config_revision,
+                    test_set_version,
                 )
             elif manifest:
                 # Pass config_version to process_batch if the method supports it
@@ -360,13 +377,14 @@ class BatchOperation:
         number_of_files: Optional[int],
         config_version: Optional[str] = None,
         config_revision: Optional[int] = None,
+        test_set_version: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Process a test set (internal helper).
 
         Enhancement 1:
         - Step 1: Invoke TestSetResolverFunction (non-fatal if missing)
-        - Step 2: Invoke TestRunnerFunction with configVersion (and configRevision,
-          when the caller pinned one) in payload
+        - Step 2: Invoke TestRunnerFunction with configVersion (and configRevision
+          and testSetVersion, when the caller pinned them) in payload
         """
         import json
 
@@ -430,19 +448,25 @@ class BatchOperation:
                 f"TestRunnerFunction not found for stack {stack_name}"
             )
 
-        # Enhancement 1 — Step 2: Include configVersion in the TestRunnerFunction payload.
-        payload = {"arguments": {"input": {"testSetId": test_set}}}
-        if context:
-            payload["arguments"]["input"]["context"] = context
-        if number_of_files:
-            payload["arguments"]["input"]["numberOfFiles"] = number_of_files
-        if config_version:
-            payload["arguments"]["input"]["configVersion"] = config_version
-        # Pinning must reach the run, or the caller believes they scored r7 while
-        # the run actually used whatever the profile currently holds — a silently
-        # wrong answer that then goes into a comparison.
-        if config_revision is not None:
-            payload["arguments"]["input"]["configRevision"] = int(config_revision)
+        # Pinning must reach the run, or the caller believes they scored r7 (or
+        # test set version 3) while the run actually used whatever the profile or
+        # the labels currently hold — a silently wrong answer that then goes into a
+        # comparison. `idp-cli process --test-set` builds its input the same way.
+        from idp_sdk._core.run_request import test_runner_input
+
+        payload = {
+            "arguments": {
+                "input": test_runner_input(
+                    test_set,
+                    context=context,
+                    # Falsy means "all files" here, as it always has.
+                    number_of_files=number_of_files or None,
+                    config_version=config_version,
+                    config_revision=config_revision,
+                    test_set_version=test_set_version,
+                )
+            }
+        }
 
         response = lambda_client.invoke(
             FunctionName=test_runner_function, Payload=json.dumps(payload)
