@@ -420,4 +420,12 @@ describe('SectionEditor structure edits', () => {
     expect(await save()).toBe(true);
     expect(lineItems(onSave.mock.calls[0][1])[1]).toEqual({ Description: 'B', Amount: '1' });
   });
+
+  it('names the Add field menu of a list row by its path', async () => {
+    await setup({}, { ...LOADED, inference_result: { InvoiceNumber: 'INV-1', LineItems: [{ Amount: 5 }] } });
+    const names = createWrapper(document.body)
+      .findAllButtonDropdowns()
+      .map((d) => d.findNativeButton().getElement().getAttribute('aria-label'));
+    expect(names).toContain('Add a field to LineItems[0]');
+  });
 });

@@ -252,7 +252,7 @@ const messages = defineMessages<{
     id: 'documents.formField.addFieldAriaLabel',
     defaultMessage: 'Add a field to {label}',
     description:
-      "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's name as the document holds it, or Document Data for the open section's own fields.",
+      "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's path in the results (such as Vendor, or LineItems[1] for a list row), shown as is, or Document Data for the open section's own fields.",
   },
   fillFields: {
     id: 'documents.formField.fillFields',
@@ -1821,7 +1821,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     <Box>
                       <ButtonDropdown
                         ariaLabel={intl.formatMessage(messages.addFieldAriaLabel, {
-                          label: path.length === 0 ? intl.formatMessage(messages.rootHeading) : fieldKey,
+                          label: path.length === 0 ? intl.formatMessage(messages.rootHeading) : buildComparisonKey(path) || fieldKey,
                         })}
                         items={objectMissing.map((name) => ({ id: name, text: name }))}
                         onItemClick={({ detail }) => structure.addField(path, detail.id)}
