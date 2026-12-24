@@ -426,9 +426,10 @@ def plan_cmd(
         1 for r in result.resources if r.verdict == "bucket-or-table-setting"
     )
     err_console.print(
-        f"{result.import_count} import blocks in adopt.tf; the user pool is imported "
-        f"by adopt-user-pool. {settings} settings of kept buckets and tables are "
-        f"detached with them; {generic} other resources are destroyed with the old "
+        f"{escape(str(result.import_count))} import blocks in adopt.tf; the user "
+        f"pool is imported by adopt-user-pool. {escape(str(settings))} settings of "
+        f"kept buckets and tables are detached with them; {escape(str(generic))} "
+        "other resources are destroyed with the old "
         "deployment and recreated by the module."
     )
     if result.parameters:
@@ -441,7 +442,7 @@ def plan_cmd(
     for w in result.warnings:
         err_console.print(f"[yellow]⚠ {escape(w)}[/yellow]")
     for role, path in result.files.items():
-        err_console.print(f"  {role}: {escape(path)}")
+        err_console.print(f"  {escape(role)}: {escape(path)}")
     err_console.print(
         "[bold]After the new deployment is verified, detach these from the old state[/bold] "
         "(the `detach` phase runs this for you):"
@@ -492,9 +493,9 @@ def check_retention_cmd(
             table.add_row(
                 escape(row["kind"]),
                 escape(row["bucket"]),
-                cell(row["expiryDays"], "never"),
-                cell(row["oldestObjectAgeDays"], "empty"),
-                cell(row.get("noncurrentExpiryDays"), "never"),
+                escape(cell(row["expiryDays"], "never")),
+                escape(cell(row["oldestObjectAgeDays"], "empty")),
+                escape(cell(row.get("noncurrentExpiryDays"), "never")),
                 escape(
                     cell(
                         row.get("oldestNoncurrentAgeDays"),
@@ -516,10 +517,10 @@ def check_retention_cmd(
                 table.add_row(
                     "",
                     escape(f"  under {scoped['prefix']}"),
-                    cell(scoped["expiryDays"], "never"),
-                    cell(scoped["oldestObjectAgeDays"], "empty"),
-                    cell(scoped["noncurrentExpiryDays"], "never"),
-                    cell(scoped["oldestNoncurrentAgeDays"], "none"),
+                    escape(cell(scoped["expiryDays"], "never")),
+                    escape(cell(scoped["oldestObjectAgeDays"], "empty")),
+                    escape(cell(scoped["noncurrentExpiryDays"], "never")),
+                    escape(cell(scoped["oldestNoncurrentAgeDays"], "none")),
                     "",
                 )
         err_console.print(table)
@@ -767,6 +768,7 @@ def check_destroy_cmd(
         _fail(str(e))
     if not as_json:
         err_console.print(
-            f"The destroy plan deletes {result.details.get('deletions', 0)} resources."
+            "The destroy plan deletes "
+            f"{escape(str(result.details.get('deletions', 0)))} resources."
         )
     _finish(result, as_json)

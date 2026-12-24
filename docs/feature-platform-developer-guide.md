@@ -347,6 +347,7 @@ a host that does not publish it is revision 1.
 | 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
 | 3 | 0.7.1 | the client values the config, Test Studio, chat, attributes and tenancy commands read: `TestRunnerFunctionName`, `TestSetResolverFunctionName`, `TestResultsResolverFunctionArn`, `AbortTestRunsResolverFunctionArn`, `ReprocessDocumentResolverFunctionArn`, `ReviewQueuesResolverFunctionArn`, `HttpApiEndpoint`, `IdHelperChatMemoryTableName`, `ReportingDatabaseName`, `TenantIsolationMode`, `TenantGrantSource` and `AllowedSignUpEmailDomain`, published by the API resolver nested stack |
 | 4 | 0.7.1 | the host value `LoggingBucketName` (with its `<MainStackName>-LoggingBucketName` export), where an extension's custom-resource bridge bucket logs its access on a Terraform install (see [The bridge bucket's access log](#the-bridge-buckets-access-log)) |
+| 5 | 0.7.1 | `FeaturePlatformSimulatorControlEndpoint`, the marketplace simulator's IAM-authorized control endpoint, published only when the stack parameter of that name is set (`SIMULATOR_CONTROL_ENDPOINT_NAME` in `host_values.py`). Like `HostDeploymentTool` it has no export and no extension reads it; `idp-feature-cli` does |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
 the SDK need, together with some of the host values, to address a host by its name
@@ -1660,9 +1661,36 @@ idp-feature-cli publish ./my-feature \                 # images + sam package + 
 ```
 
 The bucket is created before anything is written to it if it does not exist yet,
-with S3 Block Public Access on and the `EnforceSSLOnly` policy (`--public` relaxes
-the two public-policy flags, as on the default bucket). A bucket that already
-exists is used as it is.
+with S3 Block Public Access on and the `EnforceSSLOnly` policy. A bucket that
+already exists is used as it is.
+
+`--public` makes the extension readable without credentials through one bucket
+policy statement, `Principal: "*"` and `s3:GetObject` on
+`[<prefix>/]extensions/<featureId>/*` and nothing wider, so publishing one
+extension never makes another in the same bucket public. No object ACL is written:
+buckets created with S3's default Object Ownership (`BucketOwnerEnforced`) refuse
+them. On a bucket the publish creates, `--public` turns off only the two Block
+Public Access settings a public policy needs (`BlockPublicPolicy` and
+`RestrictPublicBuckets`), and object ACLs stay blocked. This account's default
+artifacts bucket (no `--bucket-basename`) gets the same two settings turned off even
+when it already exists, plus a `host/*` read statement for the host accelerator that
+`deploy-pack --from-code` publishes there. On a `--bucket-basename` bucket that already
+exists, Block Public Access is never changed, because that would also give effect to
+any other public statement in its policy: if either of those two settings is on, the
+publish stops before uploading anything and names them, and you turn them off on that
+bucket yourself or publish to a new bucket. The grant persists: a later publish
+of the same extension without `--public` leaves its `IdpPublicRead<hash>` statement
+in place, so that version is readable too. To make the prefix private again, remove
+that statement from the bucket policy, and, on this account's default artifacts
+bucket, also the `PackPublicArtifactsRead` statement if an earlier release wrote it
+with `extensions/*` among its resources: that statement grants read on every
+extension in the bucket and is kept as it is, so that artifacts already published
+under it stay readable. After uploading, the publish requests the
+template with no credentials and stops before moving `latest.json` if that request is
+refused, which is how account-level Block Public Access shows up. The grant needs
+`s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` and `s3:PutBucketPolicy` on the
+bucket, and on a bucket the publish creates or this account's default bucket also
+`s3:PutBucketPublicAccessBlock`; `s3:PutObjectAcl` is no longer used.
 
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on
@@ -1705,8 +1733,9 @@ The extension stack's `ImageBootstrap` then copies its images from there into it
 own `ImageRepository`, exactly as for a bundled extension. Its role's read grant
 is written as `<bucket>/<extension base>/*/images/*`, so it covers this version's
 layout and every earlier version's, which an update reads to keep the previous
-images for a rollback. With `--public` the layout is made public-read along with
-the other artifacts, so a stack in another account can copy it.
+images for a rollback. With `--public` the layout is readable without credentials
+along with the other artifacts, since it sits under the extension's prefix, so a stack
+in another account can copy it.
 
 What this needs:
 
@@ -2453,6 +2482,37 @@ to exercise the Subscribe → Install → Active flow without a real listing:
 
 With `FeaturePlatformSubscriptionMode=auto` OSS features skip the subscription
 step entirely and go straight to **Install**.
+
+### Seeding a simulator with an IAM-authorized control endpoint
+
+A simulator may serve `/admin/*` and `/buyer/*` only through a Lambda function URL
+with `AuthType: AWS_IAM`, its **control endpoint**, and refuse them on its public
+endpoint with HTTP 403 and `{"__type": "ControlPlaneNotServedHere"}`.
+`idp-feature-cli` signs its simulator calls for such an endpoint with SigV4 for
+service `lambda`, in the Region the URL names, using the AWS credentials it runs
+with (the usual environment, profile and role chain):
+
+- `deploy --from-code` seeds the feature's product through the control endpoint
+  named by `IDP_SIMULATOR_CONTROL_ENDPOINT`, or else by the host's
+  `FeaturePlatformSimulatorControlEndpoint` parameter, or else by the host's
+  `/idp/<host>/FeaturePlatformSimulatorControlEndpoint` value (contract revision
+  5, read with `ssm:GetParameter`; a read that is refused counts as unset). With
+  none of them set it calls
+  `FeaturePlatformSimulatorEndpoint` unsigned, as before, and when that endpoint
+  refuses with `ControlPlaneNotServedHere` it prints which of the two to set.
+- `publish --register-with-simulator <url>` signs when `<url>` is a function URL,
+  so pass the control endpoint there. A local simulator URL is called unsigned.
+
+Only an `https` Lambda function URL is ever signed; a control endpoint that is
+anything else (a local simulator) is called unsigned, with a line saying so. The
+calling identity needs `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on
+the function behind the URL. A signed call that is refused (HTTP 403) prints that
+requirement; missing credentials skip the seed with a message, and neither fails
+the deploy. The signer (`idp_feature_sdk.simulator_auth`) logs no header,
+signature or credential, and drops the DEBUG records of botocore's `botocore.auth` logger while
+it signs, because at DEBUG that logger writes the canonical request, session token
+included. The host's own Unsubscribe call uses the same signer; see
+[A simulator with an IAM-authorized control endpoint](feature-platform.md#a-simulator-with-an-iam-authorized-control-endpoint).
 
 ### Simulator fidelity contract
 

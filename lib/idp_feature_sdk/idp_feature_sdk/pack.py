@@ -293,11 +293,11 @@ class PackPublisher:
         # feature: same `extensions/<id>/` version-free layout, the SAME five
         # publish-time tokens baked into the template (VERSION, ARTIFACT_PREFIX,
         # BUCKET, PRODUCT_CODE, LISTING_URL), the same SAM build/package (with
-        # captured stderr surfaced on failure), and the same public-ACL pass
-        # when --public is set. Sharing one publisher is what keeps pack and
-        # feature publishing from drifting apart (issue #375). The pack then
-        # reads these artifacts IN PLACE from this bucket at deploy time — there
-        # is no seller bucket and no pre-stage copy.
+        # captured stderr surfaced on failure), and the same prefix-scoped
+        # public-read grant when --public is set. Sharing one publisher is what
+        # keeps pack and feature publishing from drifting apart (issue #375). The
+        # pack then reads these artifacts IN PLACE from this bucket at deploy
+        # time — there is no seller bucket and no pre-stage copy.
         feature_publisher = FeaturePublisher(
             self.project_dir, console=self.console, s3_client=s3
         )
@@ -312,14 +312,10 @@ class PackPublisher:
 
         feature_template_url = feat_result.template_url
         wrapper_key = f"{feat_prefix}/deploy.yaml"
-        # Mirror FeaturePublisher's per-object publicness: with --public, tag
-        # the wrapper public-read just like every feature artifact (the bucket
-        # policy from _resolve_bucket's auto-bucket path covers it too, but the
-        # ACL keeps an explicit-basename public bucket working identically to
-        # `publish`). Without --public the wrapper stays private (same-account).
+        # The wrapper sits under the extension's prefix, which FeaturePublisher
+        # made anonymously readable through the bucket policy when --public is
+        # set (no object ACL, #2980). Without --public it stays private.
         wrapper_extra: Dict[str, str] = {"ContentType": "application/x-yaml"}
-        if make_public:
-            wrapper_extra["ACL"] = "public-read"
         s3.put_object(
             Bucket=artifacts_bucket,
             Key=wrapper_key,
@@ -334,8 +330,8 @@ class PackPublisher:
         # 4b. When publishing public (opt-in, cross-account), sanity-check the
         # wrapper is publicly readable. A Quick-Create / cross-account deploy
         # fetches the wrapper template via plain HTTPS — if the object isn't
-        # public (per-object ACL blocked, or account-level S3 Block Public
-        # Access overriding the policy) the deploy fails late with HTTP 403.
+        # public (account-level S3 Block Public Access overriding the bucket
+        # policy, say) the deploy fails late with HTTP 403.
         # Catch that here, before CFN starts spinning up.
         #
         # Without `--public` the artifacts are private (same-account flow):
@@ -386,9 +382,9 @@ class PackPublisher:
         except urllib.error.HTTPError as exc:
             raise RuntimeError(
                 f"Published wrapper at {url} is not publicly reachable "
-                f"(HTTP {exc.code}). The object did not become public — either "
-                f"the per-object public-read ACL was rejected or account-level "
-                f"S3 Block Public Access is overriding the bucket policy. "
+                f"(HTTP {exc.code}). The object did not become public, which "
+                f"usually means account-level S3 Block Public Access is "
+                f"overriding the bucket policy. "
                 f"Disable BlockPublicPolicy + RestrictPublicBuckets at the "
                 f"account level, or pass --bucket-basename pointing at a bucket "
                 f"where you control BPA."
@@ -737,16 +733,18 @@ def create_or_update_stack(
     raise RuntimeError(f"Timed out waiting for stack {stack_name}")
 
 
-# Public-read bucket-policy prefixes for the AUTO-CREATED artifacts bucket
-# (applied by ensure_artifacts_bucket on --public). These match the real
-# published layout: feature/pack artifacts + the baked wrapper live under
-# `extensions/<id>/...` (the same version-free layout `publish` uses), and the
-# host accelerator (publish_host_accelerator / `idp-cli publish`) under
-# `host/...`. Objects are ALSO tagged public-read per-object (mirroring
-# `publish`), which covers any custom `--prefix` that nests the layout under
-# `<prefix>/extensions/...`; this policy is the convenience layer for the
-# default (unprefixed) auto-bucket case.
-_PACK_PUBLIC_PREFIXES = ("extensions/", "host/")
+# Public-read bucket-policy prefix for this account's DEFAULT artifacts bucket
+# (applied by ensure_artifacts_bucket on --public): the host accelerator that
+# publish_host_accelerator (`idp-cli publish`) writes under `host/...`. An
+# extension's own artifacts are not covered here: every --public feature or pack
+# publish grants read on its own `[<prefix>/]extensions/<featureId>/` prefix and
+# nothing wider (grant_public_read_on_prefix, #2980), so publishing one extension
+# never makes another one in the same bucket public.
+_PACK_PUBLIC_PREFIXES = ("host/",)
+
+#: Sid prefix of the per-extension public-read statements; the rest of the Sid is
+#: a hash of the prefix, so each published prefix has its own statement.
+_PREFIX_PUBLIC_READ_SID = "IdpPublicRead"
 
 # Sid of the deny-non-TLS statement every IDP-created bucket carries (the
 # CloudFormation-managed buckets in template.yaml use the same Sid).
@@ -886,15 +884,15 @@ def apply_enforce_ssl_only(
 
 
 def _pack_public_bucket_policy(bucket: str, partition: str = "aws") -> Dict[str, Any]:
-    """Bucket policy granting `s3:GetObject` to anyone for the prefixes
-    pack publishing uses. Required so cross-account CFN deploys can
-    download the wrapper / host / feature templates and Lambda zips.
+    """Bucket policy granting `s3:GetObject` to anyone on ``host/*``, where
+    ``publish_host_accelerator`` writes the host accelerator that a cross-account
+    pack deploy fetches over plain HTTPS.
 
-    This is the auto-bucket convenience layer (applied by
-    ``ensure_artifacts_bucket`` when ``--public`` creates/owns the bucket).
-    Publicness of the individual objects is ALSO set per-object via
-    ``ACL=public-read`` (mirroring ``publish``), so an explicit-basename
-    public bucket works the same way without relying on this policy.
+    Applied by ``ensure_artifacts_bucket`` to this account's default artifacts
+    bucket when ``--public`` is passed. Extension artifacts get their own
+    per-prefix statement instead (:func:`grant_public_read_on_prefix`); no
+    object ACL is used, because buckets created with S3's default Object
+    Ownership (``BucketOwnerEnforced``) refuse them.
     """
     return {
         "Version": "2012-10-17",
@@ -923,47 +921,47 @@ def ensure_artifacts_bucket(
     bucket: Optional[str] = None,
     s3_client: Any = None,
 ) -> str:
-    """Auto-generate the per-account artifacts bucket name and create it
-    if missing. Returns the bucket name.
+    """Resolve the artifacts bucket, creating it if missing, and return its name.
+
+    Without ``bucket`` the name is this account's default artifacts bucket,
+    ``idp-accelerator-artifacts-<account>-<region>`` (the name
+    `idp-cli deploy --from-code` uses, so both flows can share it), and an
+    existing bucket of that name counts only if this account owns it: every
+    request carries ``ExpectedBucketOwner``.
 
     With ``bucket`` (an explicit ``--bucket-basename`` already resolved to its
-    full name), that bucket is created if missing, with the same settings a
-    new default bucket gets, and an existing one is used exactly as it is: no
-    owner check (an explicit bucket may be shared from another account), and
-    its policy and Block Public Access settings are left alone. Every publish
-    step that writes to the bucket, including the remote arm64 builder's input
+    full name), that bucket is created if missing, with the same settings a new
+    default bucket gets, and an existing one is used exactly as it is: no owner
+    check (an explicit bucket may be shared from another account), and its
+    policy and Block Public Access settings are left alone. Every publish step
+    that writes to the bucket, including the remote arm64 builder's input
     staging, runs after this (:meth:`FeaturePublisher.publish` calls it before
-    its first write), so a publish to a new bucket name no longer fails with
+    its first write), so a publish to a new bucket name does not fail with
     ``NoSuchBucket`` part-way through (#2885). ``s3_client`` is the client to
     use; one is created for ``region`` when omitted.
 
-    Mirrors `idp-cli deploy --from-code` for the bucket name so the same
-    bucket can host both flows.
-
     Security model (matches `idp-cli publish`): **private by default**.
 
-      * Without ``make_public`` (the default), the bucket is treated as a
-        same-account artifacts bucket. A freshly-created bucket has all
-        four S3 Block Public Access (BPA) flags enabled. A *pre-existing*
-        bucket is left untouched — we NEVER weaken its BPA settings, so a
-        manual security remediation can't be silently reverted by a
-        publish run.
-      * Either way the ``EnforceSSLOnly`` bucket-policy statement (deny all
-        S3 actions when ``aws:SecureTransport`` is false) is applied — it is
-        purely additive hardening, so unlike BPA it's also applied to a
-        pre-existing default bucket (best-effort there, since the operator may
-        own the bucket policy). A pre-existing explicit ``bucket`` is the
-        exception: it is used as it is, with no policy change.
-      * With ``make_public=True`` (opt-in, e.g. ``--make-public``), the
-        bucket's ``BlockPublicPolicy``/``RestrictPublicBuckets`` flags are
-        relaxed and a bucket policy granting public read on the
-        ``extensions/*`` and ``host/*`` prefixes is applied/merged. This is
-        only needed for sharing published artifacts for *cross-account* pack
-        deploys,
-        where the deploying account's CloudFormation + feature stack fetch
-        the wrapper/host/feature templates and Lambda code zips via plain
-        HTTPS (object ACLs don't work — modern buckets default to
-        BucketOwnerEnforced, which rejects ACLs entirely).
+      * Without ``make_public`` (the default), a bucket this call creates gets
+        all four S3 Block Public Access (BPA) settings on. A bucket that already
+        exists keeps its BPA settings: they are never weakened, so a manual
+        security remediation cannot be reverted by a publish run.
+      * The ``EnforceSSLOnly`` bucket-policy statement (deny every S3 action when
+        ``aws:SecureTransport`` is false) is applied to a bucket this call
+        creates, and, best effort, to an existing default bucket. An existing
+        explicit ``bucket`` is used as it is, with no policy change.
+      * With ``make_public=True`` (``--public``), a bucket this call creates
+        gets ``BlockPublicAcls`` and ``IgnorePublicAcls`` on and
+        ``BlockPublicPolicy`` and ``RestrictPublicBuckets`` off, which is what a
+        public bucket policy needs; nothing is granted here. The default bucket
+        also gets the ``host/*`` read statement of
+        :func:`apply_public_artifacts_policy` (and its BPA relaxed the same way
+        if it already existed). The extension's own artifacts are made readable
+        by the publish itself, with a statement scoped to its
+        ``[<prefix>/]extensions/<featureId>/`` prefix
+        (:func:`grant_public_read_on_prefix`), never by object ACLs, which
+        buckets created with S3's default Object Ownership
+        (``BucketOwnerEnforced``) refuse (#2980).
     """
     cons = console or Console()
     s3 = s3_client or boto3.client("s3", region_name=region)
@@ -1028,34 +1026,27 @@ def ensure_artifacts_bucket(
         s3, bucket, region, console=cons, raise_on_error=bucket_created
     )
 
+    if explicit:
+        # Reached only for a bucket this call just created. Its policy holds
+        # nothing but EnforceSSLOnly, so allowing a public policy grants nothing
+        # by itself; the publish adds the one statement for its own prefix.
+        _put_new_bucket_public_access_block(
+            s3, bucket, allow_public_policy=make_public, console=cons
+        )
+        return bucket
+
     if not make_public:
         # Secure by default. Never weaken Block Public Access on a bucket
         # we didn't just create — that would silently revert any manual
         # security remediation an operator applied.
         if bucket_created:
-            secure_pab = {
-                "BlockPublicAcls": True,
-                "IgnorePublicAcls": True,
-                "BlockPublicPolicy": True,
-                "RestrictPublicBuckets": True,
-            }
-            try:
-                s3.put_public_access_block(
-                    Bucket=bucket,
-                    PublicAccessBlockConfiguration=secure_pab,
-                )
-                cons.log(
-                    "[green]✓[/green] enabled S3 Block Public Access on new "
-                    "artifacts bucket"
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Couldn't enable Block Public Access on new bucket {bucket}: {exc}"
-                ) from exc
+            _put_new_bucket_public_access_block(
+                s3, bucket, allow_public_policy=False, console=cons
+            )
         else:
             cons.log(
                 "[dim]Block Public Access settings left unchanged on existing "
-                "bucket (private same-account deploy). Pass --make-public to "
+                "bucket (private same-account deploy). Pass --public to "
                 "share artifacts for cross-account pack deploys.[/dim]"
             )
         return bucket
@@ -1065,19 +1056,176 @@ def ensure_artifacts_bucket(
     return bucket
 
 
+def _put_new_bucket_public_access_block(
+    s3: Any, bucket: str, *, allow_public_policy: bool, console: Console
+) -> None:
+    """Block Public Access for a bucket this tool has just created: all four
+    settings on, or, for ``--public``, the two ACL settings on and the two
+    public-policy settings off, so the publish's own prefix-scoped statement can
+    take effect. Object ACLs stay blocked either way."""
+    pab = {
+        "BlockPublicAcls": True,
+        "IgnorePublicAcls": True,
+        "BlockPublicPolicy": not allow_public_policy,
+        "RestrictPublicBuckets": not allow_public_policy,
+    }
+    try:
+        s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration=pab)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Couldn't set Block Public Access on new bucket {bucket}: {exc}"
+        ) from exc
+    if allow_public_policy:
+        console.log(
+            "[green]✓[/green] new artifacts bucket allows a public bucket policy "
+            "(--public); object ACLs stay blocked"
+        )
+    else:
+        console.log(
+            "[green]✓[/green] enabled S3 Block Public Access on new artifacts bucket"
+        )
+
+
+def public_read_sid(prefix: str) -> str:
+    """The Sid of the public-read statement for ``prefix``: one per prefix, so a
+    re-publish replaces its own statement and leaves every other one alone."""
+    import hashlib
+
+    clean = prefix.strip("/")
+    return _PREFIX_PUBLIC_READ_SID + hashlib.sha256(clean.encode()).hexdigest()[:16]
+
+
+def grant_public_read_on_prefix(
+    s3: Any,
+    bucket: str,
+    prefix: str,
+    *,
+    console: Optional[Console] = None,
+    already_uploaded: bool = False,
+) -> None:
+    """Grant anonymous ``s3:GetObject`` on ``s3://bucket/<prefix>/*`` and nothing
+    wider, through the bucket policy (#2980).
+
+    This is what ``--public`` does for an extension: a buyer account's
+    CloudFormation, its ``ImageBootstrap`` and Lambda fetch the template, image
+    layout and code zips over plain HTTPS. No object ACL is involved, so it works
+    on buckets with S3's default Object Ownership (``BucketOwnerEnforced``).
+
+    Block Public Access is never changed here. A bucket whose
+    ``BlockPublicPolicy`` or ``RestrictPublicBuckets`` is on (one named with
+    ``--bucket-basename`` that already existed, typically) is refused before
+    anything is written, naming the settings, because turning them off would also
+    give effect to any other public statement the bucket's policy holds. The
+    statement is identified by :func:`public_read_sid`, so a re-publish replaces
+    only its own and every other statement is kept as it is.
+
+    ``already_uploaded`` is for a caller that grants after writing (the host
+    accelerator, which ``idp-cli publish`` uploads first): the refusal then says
+    the artifacts are in the bucket but not public, rather than that nothing was
+    uploaded.
+
+    Raises ``ValueError`` for an empty or wildcard prefix and ``RuntimeError``
+    when the grant cannot be made.
+    """
+    cons = console or Console()
+    clean = prefix.strip("/")
+    if not clean or any(ch in clean for ch in "*?"):
+        # A bare bucket-wide grant is exactly what this function exists to avoid.
+        raise ValueError(
+            f"refusing a public-read grant on prefix {prefix!r}: it must name one "
+            "published prefix, with no wildcard"
+        )
+    try:
+        pab = s3.get_public_access_block(Bucket=bucket)[
+            "PublicAccessBlockConfiguration"
+        ]
+    except Exception as exc:
+        if "NoSuchPublicAccessBlockConfiguration" not in str(exc):
+            raise RuntimeError(
+                f"Could not read Block Public Access on {bucket!r} before granting "
+                f"public read on {clean}/: {exc}"
+            ) from exc
+        pab = {}
+    blocking = [k for k in ("BlockPublicPolicy", "RestrictPublicBuckets") if pab.get(k)]
+    outcome = (
+        f"The artifacts under {clean}/ are uploaded but not public; grant read "
+        "and publish again, or delete them."
+        if already_uploaded
+        else "Nothing was uploaded."
+    )
+    # A caller that uploads first (the host accelerator, through `idp-cli
+    # publish`) cannot be helped by a new --bucket-basename: that command creates
+    # the bucket with Block Public Access on. The default artifacts bucket, which
+    # --public sets up, is the alternative there.
+    elsewhere = (
+        "omit --bucket-basename to use this account's default artifacts bucket, "
+        "which --public sets up"
+        if already_uploaded
+        else "publish to a new --bucket-basename (created ready for --public)"
+    )
+    if blocking:
+        raise RuntimeError(
+            f"--public cannot make s3://{bucket}/{clean}/ readable: the bucket has "
+            f"{' and '.join(blocking)} on, and this tool does not change Block "
+            "Public Access on a bucket it did not create, since that would also "
+            "give effect to any other public statement in its policy. Turn "
+            f"{' and '.join(blocking)} off on {bucket} yourself (the grant this "
+            f"publish adds covers only {clean}/*), {elsewhere}, or publish "
+            f"without --public. {outcome}"
+        )
+    statement = {
+        "Sid": public_read_sid(clean),
+        "Effect": "Allow",
+        "Principal": "*",
+        "Action": "s3:GetObject",
+        "Resource": f"arn:{_partition_for_client(s3)}:s3:::{bucket}/{clean}/*",
+    }
+    try:
+        try:
+            existing = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+        except Exception as exc:
+            if "NoSuchBucketPolicy" not in str(exc):
+                raise
+            existing = None
+        statements = [
+            st
+            for st in _statement_list(existing)
+            if not (isinstance(st, dict) and st.get("Sid") == statement["Sid"])
+        ]
+        statements.append(statement)
+        merged = {
+            "Version": (existing or {}).get("Version", "2012-10-17"),
+            "Statement": statements,
+        }
+        if merged != existing:
+            s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(merged))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not grant public read on s3://{bucket}/{clean}/ through the "
+            f"bucket policy: {exc}. {outcome}"
+        ) from exc
+    cons.log(
+        f"[green]✓[/green] public read granted on s3://{bucket}/{clean}/* "
+        f"(statement {statement['Sid']})"
+    )
+
+
 def apply_public_artifacts_policy(
     s3: Any, bucket: str, *, console: Optional[Console] = None
 ) -> None:
-    """Relax BlockPublicPolicy/RestrictPublicBuckets and apply (or merge) the
-    ``extensions/*`` + ``host/*`` public-read bucket policy on ``bucket``.
+    """Relax BlockPublicPolicy/RestrictPublicBuckets on this account's default
+    artifacts bucket and add the ``host/*`` public-read statement.
 
-    Opt-in only — callers invoke this when the operator passed ``--public``.
-    It grants anonymous HTTPS read on the published-artifact prefixes so a
-    *deploying* account's CloudFormation + feature stack (which fetch the
-    wrapper/host/feature templates and Lambda code zips over plain HTTPS, not
-    SigV4) can read them during cross-account pack deploys. Same-account/
-    private flows never call this, so a bucket's Block Public Access settings
-    are left untouched.
+    Opt-in only: ``ensure_artifacts_bucket`` calls it for the default bucket
+    when the operator passed ``--public``, so the host accelerator that
+    ``publish_host_accelerator`` writes under ``host/`` can be fetched over plain
+    HTTPS by a deploying account. Each extension's artifacts get their own
+    prefix-scoped statement from the publish (:func:`grant_public_read_on_prefix`).
+    A ``PackPublicArtifactsRead`` statement the bucket already holds is kept as
+    it is, including one an earlier release wrote with ``extensions/*`` as well:
+    narrowing it here would withdraw read access from artifacts already
+    published and in use. Same-account/private flows never call this, so a
+    bucket's Block Public Access settings are left untouched.
 
     Raises ``RuntimeError`` with an actionable message if the public policy
     cannot be applied (e.g. account-level S3 Block Public Access).
@@ -1137,13 +1285,14 @@ def apply_public_artifacts_policy(
         # Normalize first — Statement may legally be a single object, and
         # iterating that would yield its keys rather than the statement.
         existing_stmts = _statement_list(existing)
-        # Drop any prior PackPublicArtifactsRead and append the fresh one.
-        merged_stmts = [
-            s
-            for s in existing_stmts
-            if not (isinstance(s, dict) and s.get("Sid") == "PackPublicArtifactsRead")
-        ]
-        merged_stmts.extend(desired["Statement"])
+        # A PackPublicArtifactsRead already there is kept as it is (see the
+        # docstring); otherwise the host/* statement is appended.
+        merged_stmts = list(existing_stmts)
+        if not any(
+            isinstance(st, dict) and st.get("Sid") == "PackPublicArtifactsRead"
+            for st in existing_stmts
+        ):
+            merged_stmts.extend(desired["Statement"])
         merged = {"Version": "2012-10-17", "Statement": merged_stmts}
         if merged != existing:
             s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(merged))
@@ -1159,6 +1308,12 @@ def apply_public_artifacts_policy(
         ) from exc
 
 
+#: How often, and how far apart, the host accelerator's anonymous read is tried
+#: after its prefix grant is written, for the policy to take effect.
+_ANONYMOUS_READ_ATTEMPTS = 7
+_ANONYMOUS_READ_PAUSE_SECONDS = 5
+
+
 def publish_host_accelerator(
     *,
     source_dir: Path,
@@ -1166,11 +1321,21 @@ def publish_host_accelerator(
     artifacts_prefix: str,
     region: str,
     console: Optional[Console] = None,
+    make_public: bool = False,
+    s3_client: Any = None,
+    anonymous_s3_client: Any = None,
+    sleep: Any = None,
 ) -> str:
     """Run `idp-cli publish` to (re)publish the IDP accelerator artifacts
-    under the given bucket/prefix, then make idp-main.yaml plus the version
-    directory public-read so cross-account pack deploys can fetch them.
-    Returns the public HTTPS URL of idp-main.yaml.
+    under the given bucket/prefix and return the HTTPS URL of idp-main.yaml.
+
+    With ``make_public`` (``deploy-pack --from-code --public``), the prefix is
+    then made readable without credentials with
+    :func:`grant_public_read_on_prefix` on ``artifacts_prefix`` itself, whatever
+    the bucket and prefix, and ``idp-main.yaml`` is requested unsigned to prove
+    it; either failing raises ``RuntimeError``. Cross-account pack deploys fetch
+    it over plain HTTPS. ``s3_client`` and ``anonymous_s3_client`` default to
+    clients for ``region``.
 
     The caller is expected to have boto3 credentials in the environment.
 
@@ -1219,11 +1384,55 @@ def publish_host_accelerator(
 
     # idp-cli publish wrote the main template to <bucket>/<prefix>/idp-main.yaml
     # plus a content-hashed version dir (e.g. 0.5.12.dev4/) holding nested
-    # templates + Lambda zips. Public read is granted by the bucket policy
-    # `host/*` prefix set up by ensure_artifacts_bucket — no per-object
-    # ACL calls needed (and ACLs would fail on BucketOwnerEnforced buckets
-    # anyway). Just compute and return the public URL.
-    main_key = f"{artifacts_prefix}/idp-main.yaml"
+    # templates + Lambda zips, all under the prefix. With --public that prefix
+    # gets its own bucket-policy grant: the default bucket's host/* statement
+    # covers neither a named bucket nor another --host-artifacts-prefix, and an
+    # object ACL would be refused by a BucketOwnerEnforced bucket (#2980).
+    main_key = f"{artifacts_prefix.strip('/')}/idp-main.yaml"
     url = _public_https_url(artifacts_bucket, region, main_key)
+    if make_public:
+        from .s3_owner import default_bucket_owner
+
+        s3 = s3_client or boto3.client("s3", region_name=region)
+        owner = default_bucket_owner(artifacts_bucket, region)
+        if owner:
+            bind_expected_bucket_owner(s3, artifacts_bucket, owner)
+        grant_public_read_on_prefix(
+            s3,
+            artifacts_bucket,
+            artifacts_prefix,
+            console=cons,
+            already_uploaded=True,
+        )
+        anon = anonymous_s3_client
+        if anon is None:
+            from botocore import UNSIGNED
+            from botocore.config import Config
+
+            anon = boto3.client(
+                "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+            )
+        # A bucket policy written a moment ago can take a little while to take
+        # effect, and nothing else separates the grant from this read on this
+        # path, so a refusal is read again for a bounded time before it counts.
+        pause = sleep or time.sleep
+        last: Optional[Exception] = None
+        for attempt in range(_ANONYMOUS_READ_ATTEMPTS):
+            try:
+                anon.head_object(Bucket=artifacts_bucket, Key=main_key)
+                last = None
+                break
+            except Exception as exc:  # noqa: BLE001 - read again, then reported
+                last = exc
+                if attempt + 1 < _ANONYMOUS_READ_ATTEMPTS:
+                    pause(_ANONYMOUS_READ_PAUSE_SECONDS)
+        if last is not None:
+            raise RuntimeError(
+                f"--public: {url} is not readable without credentials after "
+                f"{_ANONYMOUS_READ_ATTEMPTS} tries over about "
+                f"{(_ANONYMOUS_READ_ATTEMPTS - 1) * _ANONYMOUS_READ_PAUSE_SECONDS} s "
+                f"({last}). The bucket policy grant was written; the usual cause is "
+                "account-level S3 Block Public Access overriding it."
+            ) from last
     cons.log(f"[green]✓[/green] Host accelerator published: {url}")
     return url
