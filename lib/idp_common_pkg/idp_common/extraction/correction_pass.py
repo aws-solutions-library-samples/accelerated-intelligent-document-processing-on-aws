@@ -237,8 +237,9 @@ def _container(root: Any, tokens: list[str | int]) -> Any:
 class CorrectionOutcome:
     """What the pass did to one section, recorded in its metadata."""
 
-    status: str  # applied | no_corrections | discarded | skipped | failed
-    # discarded: the result failed schema validation; skipped: the pass did not
+    status: str  # applied | no_corrections | rejected | discarded | skipped | failed
+    # rejected: every proposed correction broke a rule; discarded: the result
+    # failed schema validation; skipped: the pass did not
     # finish (too little time, too large a prompt, or stopped by the time limit)
     reason: str = ""
     applied: list[dict[str, Any]] = field(default_factory=list)
@@ -308,6 +309,10 @@ def apply_corrections(
         outcome.applied.append({**record, "old": old})
         outcome.locations.append(tokens)
     if not outcome.applied:
+        if outcome.rejected:
+            # The agent proposed corrections and every one was refused: not the
+            # same signal as finding nothing to correct.
+            outcome.status = "rejected"
         return merged, outcome
     if data_model is not None:
         try:

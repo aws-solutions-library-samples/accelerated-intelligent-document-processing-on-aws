@@ -8576,6 +8576,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             enrich_assessment_with_thresholds,
         )
         from idp_common.assessment.service import AssessmentService
+
+        # The retry leaves the grounding reserve, so grounding and the save still
+        # have time after it (#2957); the correction pass reaches this rung.
+        from idp_common.assessment.ocr_grounding import grounding_deadline
         from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
         # Which list fields still have unscored rows?
@@ -8713,7 +8717,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 escalation_model=escalation_model if escalation_enabled else None,
                 escalation_batch_size=esc_batch,
                 max_escalation_rounds=confidence_cfg.max_escalation_rounds,
-                deadline_epoch=self._assessment_deadline_epoch,
+                deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
                 model_id=confidence_cfg.model,
             )
             split_stats["unrecoverable_rows"] += len(
@@ -8732,7 +8736,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 merged_metering={},
                 max_retries=2,
                 split_stats=split_stats,
-                deadline_epoch=self._assessment_deadline_epoch,
+                deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
             )
         )
         split_stats["unrecoverable_fields"] = len(

@@ -101,7 +101,7 @@ class TestApplyingCorrections:
             ],
             Report,
         )
-        assert outcome.status == "no_corrections"
+        assert outcome.status == "rejected"
         assert corrected is MERGED
         assert [r["error"] for r in outcome.rejected] == [
             "would remove a value",
@@ -154,7 +154,7 @@ class TestApplyingCorrections:
         )
         assert INSTANCE_PROBE_FIELD not in "".join(b["text"] for b in prompt["content"])
         _, outcome = apply_corrections(merged, [_c(INSTANCE_PROBE_FIELD, 3)], None)
-        assert outcome.status == "no_corrections"
+        assert outcome.status == "rejected"
 
     def test_a_result_the_schema_rejects_is_discarded_whole(self):
         corrected, outcome = apply_corrections(
