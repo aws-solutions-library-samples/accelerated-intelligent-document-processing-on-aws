@@ -637,6 +637,7 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   it, because they could not open it. The dialog lists every Annotator on the
   queue, so choosing one whose scope leaves the item out is refused with a message
   saying so.
+
   ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
   an item whose profile the new scope leaves out stays assigned to them, but they
   can no longer see or open it. Unassign those items (or assign them to someone

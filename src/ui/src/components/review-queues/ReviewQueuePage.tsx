@@ -497,6 +497,11 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   // its result, so an older, slower read cannot put the list back.
   const loadsInFlight = useRef(0);
   const loadSeq = useRef(0);
+  // Another queue starts from one page, and from no first page read yet.
+  useEffect(() => {
+    if (pagesShown.current.queue !== queueId) pagesShown.current = { queue: queueId, pages: 1 };
+    firstPageIds.current = new Set();
+  }, [queueId]);
 
   const savedDefinitions = useSavedQueueDefinitions();
   // The routing rules that name this queue: an Admin's to read, once per queue and on Refresh.
@@ -540,14 +545,17 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // Replace the first page and keep the later pages, and their token, as shown.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
-          // there, or if the first page is full: an item that sorts earlier (a moved or
-          // released item keeps its enqueue time) can push it onto page 2, which the poll
-          // does not read. That keeps a finished item until the next Refresh rather than
-          // dropping one still in the queue, and its selection with it.
+          // there, or if it now sorts after the last item of a full first page: an item
+          // that sorts earlier (a moved or released item keeps its enqueue time) can push
+          // it onto page 2, which the poll does not read. An old first-page item that
+          // would still sort within the first page and is missing from it has left the
+          // queue, so it is dropped.
           const firstFull = firstItems.length >= PAGE;
-          const stays = (id: string) => fresh.has(id) || !previousFirst.has(id) || firstFull;
-          setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i.id))]);
-          setSelected((prev) => prev.filter((sel) => stays(sel.id)));
+          const lastAt = firstItems.at(-1)?.enqueuedAt ?? null;
+          const pushedOff = (item: WorkItem) => firstFull && lastAt != null && item.enqueuedAt != null && item.enqueuedAt >= lastAt;
+          const stays = (item: WorkItem) => fresh.has(item.id) || !previousFirst.has(item.id) || pushedOff(item);
+          setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i))]);
+          setSelected((prev) => prev.filter((sel) => stays(sel)));
           setError(null);
           return;
         }
@@ -777,8 +785,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       setItems((prev) => [...(prev ?? []), ...page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'))]);
       setNextToken(page.nextToken ?? null);
     } catch (err) {
-      pagesShown.current = { queue: queueId, pages: shown };
+      // A Refresh that superseded this read has already counted the page it showed.
       if (seq !== loadSeq.current) return;
+      pagesShown.current = { queue: queueId, pages: shown };
       if (isRefusedPageToken(err)) {
         setTokenRefused(true);
         setNextToken(null);
