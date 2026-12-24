@@ -22,6 +22,7 @@ beyond a ``ProjectionExpression`` and a GSI equality query.
 import importlib.util
 import os
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import boto3
@@ -490,20 +491,27 @@ class TestReviewerOnATestSetDocument:
 
     def test_a_reviewer_is_refused_a_run_document_marked_by_its_folder(self, env):
         """A document under a run's folder, with no marker on its row, is a run's
-        when the run has a record."""
+        when the run has a record: processChanges's owner check judges the key it
+        is given."""
         key = "run-7/packet.pdf"
+        env.tracking.put_item(
+            Item={"PK": f"doc#{key}", "SK": "none", **_owned()},
+        )
         env.tracking.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
         with pytest.raises(
             PermissionError, match="^Unauthorized: test-set documents are worked"
         ):
-            env.mod._refuse_reviewer_on_test_set(
-                "process changes on", ["Reviewer"], key, {"HITLStatus": "InProgress"}
-            )
+            env.mod._assert_caller_may_process(event, key, document)
         # Without the run record the same key is production work.
         env.tracking.delete_item(Key={"PK": "testrun#run-7", "SK": "metadata"})
-        env.mod._refuse_reviewer_on_test_set(
-            "process changes on", ["Reviewer"], key, {"HITLStatus": "InProgress"}
-        )
+        env.mod._assert_caller_may_process(event, key, document)
 
     @pytest.mark.parametrize("extra", ["Author", "Annotator"])
     def test_a_reviewer_who_also_works_test_sets_is_not_refused_by_this_rule(

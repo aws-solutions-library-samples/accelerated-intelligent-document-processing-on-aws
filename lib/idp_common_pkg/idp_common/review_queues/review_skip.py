@@ -13,7 +13,7 @@ matches its mode: a live queue item through the queue's finalize path (the
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Literal, Mapping, Optional, Tuple
 
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT
@@ -53,15 +53,16 @@ class SkipDeps:
     review_service: Any  # ReviewQueueService
     store: Any  # ReviewStore
     resubmitter: Any = None  # DocumentResubmitter
-    _run_records: Any = field(default=None, init=False, repr=False)
 
     def run_exists(self) -> Callable[[str], bool]:
-        """This thread's memoised ``testrun#<id>`` lookup (:func:`is_test_studio`)."""
-        if self._run_records is None:
-            from idp_common.testrun_documents import RunRecordLookup
+        """A new ``testrun#<id>`` lookup (:func:`is_test_studio`) for one request.
 
-            self._run_records = RunRecordLookup(self.tracking_table)
-        return self._run_records
+        A new one per call, because a ``SkipDeps`` lives as long as its thread in
+        a warm function and a lookup's answers are meant for one request.
+        """
+        from idp_common.testrun_documents import RunRecordLookup
+
+        return RunRecordLookup(self.tracking_table)
 
 
 def _put_metric(outcome: BulkOutcome) -> None:

@@ -232,7 +232,7 @@ _tracking_table = None
 
 
 def _tracking_table_resource():
-    """The tracking table, for the scope check's `TestSetId` read."""
+    """The tracking table, for the scope and Test Studio run checks' reads."""
     global _tracking_table
     if _tracking_table is None:
         _tracking_table = boto3.resource("dynamodb").Table(

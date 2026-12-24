@@ -707,6 +707,31 @@ class TestAnnotatorObjectScope:
             )
         assert tracking.get_item_calls == 1
 
+    @pytest.mark.parametrize(
+        "field_name", ["updateDocumentSections", "getProcessChangesPlan"]
+    )
+    def test_a_reviewer_is_refused_a_run_document_marked_by_its_folder(
+        self, resolver, document, field_name
+    ):
+        """A document under a run's folder whose row carries no marker is a run's
+        when the run has a record: the fake answers every key, the run record's
+        included, with an empty item."""
+        event = _event(
+            object_key="run-7/packet.pdf",
+            sections=self._regroup(),
+            groups=("Reviewer",),
+        )
+        event["info"]["fieldName"] = field_name
+        tracking = _FakeTable(item={})
+        with pytest.raises(
+            resolver.ResourceAccessDenied,
+            match="^Unauthorized: test-set documents are worked by Annotators",
+        ):
+            _call_scoped(
+                resolver, document, event, tracking=tracking, users=_FakeTable()
+            )
+        assert tracking.get_item_calls == 2
+
     def test_a_reviewer_whose_document_cannot_be_read_is_refused(
         self, resolver, document
     ):

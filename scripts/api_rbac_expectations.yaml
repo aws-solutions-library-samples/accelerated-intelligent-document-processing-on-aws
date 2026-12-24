@@ -154,6 +154,9 @@ anchors:
   ddb_direct: &ddb nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
+  # Every review_queues_resolver operation that names an objectKey refuses a Test
+  # Studio run's document to a caller without Test Studio before the item is looked
+  # up (_refuse_hidden_test_run_document in the handler).
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
   bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
