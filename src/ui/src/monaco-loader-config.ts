@@ -15,7 +15,7 @@ export const MONACO_VERSION: string = __IDP_MONACO_VERSION__;
  * The editor's directory relative to this module's URL. The module is bundled into a
  * chunk under assets/, one level below index.html, and is served from src/ one level
  * below the dev server's root, so one level up is index.html's directory in both.
- * Built at run time so the bundler does not try to resolve it as an asset.
+ * Held in a variable so the bundler does not try to resolve it as an asset.
  */
 export const MONACO_VS_RELATIVE = `../monaco/${MONACO_VERSION}/vs`;
 

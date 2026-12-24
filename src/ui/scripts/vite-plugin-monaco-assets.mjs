@@ -70,7 +70,7 @@ export function monacoSource(root = process.cwd()) {
     }
   }
   const { version } = JSON.parse(readFileSync(manifest, 'utf8'));
-  monacoVersionDir(version);
+  monacoVersionDir(version); // throws unless the version makes a plain path segment
   return { packageDir, dir, version };
 }
 
