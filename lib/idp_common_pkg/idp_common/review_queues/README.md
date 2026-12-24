@@ -806,9 +806,11 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   recorded as a `released` result and in the `released` history event.
   `getReviewItem` returns the list as `releaseReasons`. `claim_next` (**Next item**)
   orders an item this caller released in the last `RECENT_RELEASE_MS` (fifteen
-  minutes) after every other candidate, and does not count such items towards its
-  peek, so releasing an item moves the caller on to the next one; the released item
-  is offered first again once the window lapses, and to anyone else at once.
+  minutes) after every other candidate in the same priority tier, and does not count
+  such items towards its peek, so releasing an item moves the caller on to the next
+  one of that tier; priority still wins, so a released item in a higher-priority queue
+  is offered before a lower-priority queue's work. The released item is offered first
+  again once the window lapses, and to anyone else at once.
 - An Annotator listed on a queue may open its items read-only (`getReviewItem`);
   saving, completing and rejecting need the claim. `getReviewItem` also returns
   `queueName`, the queue's display name, for the web UI's breadcrumbs. The holder keeps access to their

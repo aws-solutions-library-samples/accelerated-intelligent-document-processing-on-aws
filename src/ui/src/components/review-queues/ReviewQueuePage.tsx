@@ -550,11 +550,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         const firstItems = first.items.map(toWork);
         const previousFirst = firstPageIds.current;
         firstPageIds.current = new Set(firstItems.map((i) => i.id));
-        if (mode === 'poll' && pages > 1 && first.nextToken == null) {
-          // No token: the first page is the whole queue in the caller's scope now, so
-          // the later pages shown are gone and the list is just this page.
-          pagesShown.current = { queue: queueId, pages: 1 };
-        }
+        // A poll with no token falls through to the full read below: the first page is
+        // the whole queue in the caller's scope now, so the later pages shown are gone,
+        // the list is just this page, and the page count is reset to the one page read.
         if (mode === 'poll' && pages > 1 && first.nextToken != null) {
           // Replace the first page and keep the later pages, and their token, as shown.
           // A refused-token state (the Load from the start prompt) is left as it is too:
