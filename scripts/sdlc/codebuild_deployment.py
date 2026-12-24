@@ -5761,12 +5761,11 @@ TERRAFORM_REAP_MAX_ATTEMPTS = 3
 #: budget so a stuck destroy cannot take a build's own suite with it. A destroy
 #: that times out again after a first attempt is reported, not fatal.
 TERRAFORM_REAP_TIMEOUT_SECONDS = 30 * 60
-#: Added to that bound for a deployment whose functions are in a VPC: its
-#: module waits 20 minutes after deleting them before it deletes their roles,
-#: once in the nested modules and again in the root (``ENI_RELEASE_DURATION`` in
-#: terraform/translator/idp_tf/translate.py, issue 3044), so its destroy takes
-#: about 40 minutes longer, and a 30-minute bound would kill every attempt.
-TERRAFORM_REAP_VPC_EXTRA_SECONDS = 45 * 60
+#: Added to that bound for a deployment whose functions are in a VPC: its root
+#: module waits 25 minutes after deleting them before it deletes their roles
+#: (``ENI_RELEASE_DURATION`` in terraform/translator/idp_tf/translate.py, issue
+#: 3044), at the end of the destroy, so a 30-minute bound would kill every reap.
+TERRAFORM_REAP_VPC_EXTRA_SECONDS = 30 * 60
 _TFVARS_IN_VPC = re.compile(
     r'^\s*(deploy_in_vpc\s*=\s*"true"|api_gateway_visibility\s*=\s*"PRIVATE")\s*$',
     re.M,

@@ -1129,16 +1129,20 @@ def test_every_custom_resource_that_answers_no_echo_is_read_from_its_source():
 def test_every_vpc_function_keeps_its_role_through_the_eni_release_wait(
     variant, variant_trees
 ):
-    """Issue 3044: in every module of every variant, each function with a
-    ``vpc_config`` (the bridge included) depends on the module's
+    """Issue 3044: in the root module of every variant, each function with a
+    ``vpc_config`` (the bridge included) depends on
     ``time_sleep.lambda_eni_release``, and that wait depends on the function's
     role and its managed-policy attachments, so a destroy deletes the function,
     waits, and only then deletes the role Lambda deletes the network interface
-    with. A function outside the VPC does not wait."""
+    with. A function outside the VPC does not wait, and no nested module has a
+    wait: its roles go before the root's functions whatever it does."""
     root = variant_trees(variant)
     problems = []
     checked = 0
-    for module in _modules(root):
+    for module in _modules(root)[1:]:
+        if "lambda_eni_release" in _module_text(module):
+            problems.append(f"{module.name}: a nested module has a wait")
+    for module in _modules(root)[:1]:
         text = _module_text(module)
         blocks = re.split(r"\n(?=resource |data |module |output |variable )", text)
         sleep = next((b for b in blocks if b.startswith(_ENI_SLEEP_HEADER)), None)

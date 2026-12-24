@@ -1476,30 +1476,42 @@ delivered; empty it again and repeat.
 ### Deleting a deployment whose functions are in a VPC
 
 With `DeployInVPC` set to `true`, or with a private API whose functions use
-`LambdaSubnetIds`, a destroy takes longer: it deletes the functions, waits 20 minutes,
-and only then deletes their execution roles. Lambda deletes a function's network
-interface in the VPC some time after the function, up to 20 minutes later
-according to the Lambda Developer Guide, and it uses the permissions of the
-function's execution role to do it. If the role is deleted first, the interface is
-left behind as an orphaned interface: its description still starts with
-`AWS Lambda VPC ENI-`, its type is `interface` and its status `available`. It keeps
-an address in the subnet and keeps the subnet and the security group from being
-deleted, and nothing removes it. The wait is a `time_sleep` named
-`lambda_eni_release` in each module: every function with a `vpc_config` depends on
-it, and it depends on those functions' roles, their managed-policy attachments and
-the inline policies that allow `ec2:DeleteNetworkInterface`. The wait is in the
-module, so a destroy from your own root configuration gets it as well. When the
-functions are not in a VPC it is `0s` and costs nothing, and switching `DeployInVPC`
-updates it in place.
+`LambdaSubnetIds`, a destroy takes about 25 minutes longer: it deletes the root
+module's functions, waits 25 minutes, and only then deletes their execution roles.
 
-Each module of the tree has its own wait, and the root module's starts after the
-nested modules' have finished, because the nested modules depend on the root's
-image bootstrap and custom resources. A VPC destroy therefore takes about 40 minutes
-longer than one outside a VPC, of which about 20 run while the root module is still
-deleting other resources. While a wait sleeps it holds one of Terraform's
-`-parallelism` slots, so the other deletes run with one slot fewer. If a destroy is
-interrupted during a wait, run it again: the roles are still in state, and the
+Lambda gives the functions on the same subnets and security groups one shared
+network interface per subnet, and deletes it some time after the last of those
+functions is gone, up to 20 minutes later according to the Lambda Developer Guide.
+It deletes it with the permissions of the role of the function that created the
+interface, the one its description names (`AWS Lambda VPC ENI-<function>`). If that
+role is deleted first, the interface is left behind as an orphaned interface: type
+`interface`, status `available`. It keeps an address in the subnet and keeps the
+subnet and the security group from being deleted, and nothing removes it. In a
+destroy of the standard module with `DeployInVPC` (December 2026), Lambda started
+deleting the two interfaces 19 minutes after the last function was deleted, which
+is why the wait is 25 minutes rather than 20. In a test with two functions sharing an
+interface, deleting the creating function's role first left the interface orphaned,
+and deleting only the other function's role did not.
+
+The wait is a `time_sleep` named `lambda_eni_release` in the root module: every root
+function with a `vpc_config`, the custom-resource bridge included, depends on it,
+and it depends on those functions' roles, their managed-policy attachments and the
+inline policies that allow `ec2:DeleteNetworkInterface`. When no function is in a
+VPC it is `0s` and costs nothing, and switching `DeployInVPC` updates it in place.
+The wait is in the module, so a destroy from your own root configuration gets it as
+well. While it sleeps it holds one of Terraform's `-parallelism` slots. If a destroy
+is interrupted during the wait, run it again: the roles are still in state, and the
 second destroy waits again before deleting them.
+
+The nested modules have no wait. Everything in a nested module is destroyed before
+the root module's resources it depends on, so its roles are gone before the root's
+functions whichever way it is arranged, and the interfaces they share are released
+only after those, with the role of the root function that created them. In the
+standard module that is the image bootstrap function, the first function the module
+creates. One case is not covered: a nested module's function that creates an
+interface the root's functions also use, which can happen when the root and a nested
+module first use the same `EgressSubnetIds` at the same time. Such an interface is
+orphaned at the destroy, and is removed as described below.
 
 A deployment last applied with a module released before 0.7.1 has no wait, and its
 destroy runs with the module the deployment directory holds. Apply the current
@@ -1515,10 +1527,10 @@ aws ec2 describe-network-interfaces \
 ```
 
 and delete each with `aws ec2 delete-network-interface --network-interface-id <id>`
-once at least 20 minutes have passed since the destroy and the function its
+once at least 25 minutes have passed since the destroy and the function its
 description names no longer exists (`aws lambda get-function --function-name <name>`
 answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
-same type and status for a short time, which is why the 20 minutes matter.
+same type and status for a short time, which is why the wait matters.
 
 ## Upgrading
 

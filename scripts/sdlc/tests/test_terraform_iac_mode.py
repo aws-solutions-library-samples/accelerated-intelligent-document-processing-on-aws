@@ -1852,9 +1852,9 @@ def test_a_dead_run_is_destroyed_from_its_saved_configuration(cbd, monkeypatch):
 def test_a_dead_vpc_run_gets_time_for_the_eni_release_waits(
     cbd, monkeypatch, tfvars, extra
 ):
-    """Issue 3044: a VPC deployment's destroy waits 20 minutes in the nested
-    modules and 20 in the root before deleting the functions' roles, so the
-    30-minute bound would kill every reap of one."""
+    """Issue 3044: a VPC deployment's destroy waits 25 minutes at its end before
+    deleting the functions' roles, so the 30-minute bound would kill every reap
+    of one."""
     s3 = _FakeS3(
         {
             "terraform-runs/stk/main.tf": b"# main",
@@ -1879,8 +1879,8 @@ def test_a_dead_vpc_run_gets_time_for_the_eni_release_waits(
     cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
     base = cbd.TERRAFORM_REAP_TIMEOUT_SECONDS
     if extra:
-        assert seen["timeout"] >= base + 40 * 60
-        # Still bounded well under a build's budget.
+        assert seen["timeout"] >= base + 25 * 60
+        # Still bounded, well under a build's budget.
         assert seen["timeout"] <= 90 * 60
     else:
         assert seen["timeout"] == base

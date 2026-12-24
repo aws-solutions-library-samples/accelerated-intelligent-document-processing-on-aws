@@ -108,23 +108,29 @@ RULE_FUNCTIONS = (
 #: Prefix of the ``terraform_data`` resource each template rule becomes.
 RULE_RESOURCE_PREFIX = "cfn_rule_"
 CUSTOM_TYPES = ("Custom::", "AWS::CloudFormation::CustomResource")
-#: Label of the ``time_sleep`` each module's VPC-attached functions depend on,
+#: Label of the ``time_sleep`` a root module's VPC-attached functions depend on,
 #: and which itself depends on those functions' execution roles and the grants
 #: on them that let Lambda delete a network interface
 #: (``Translator.eni_release``). A destroy therefore deletes the functions,
 #: sleeps once, and only then deletes the roles.
 ENI_RELEASE_SLEEP = "lambda_eni_release"
-#: How long a destroy keeps the roles after the module's last VPC-attached
-#: function is gone. Lambda releases a function's Hyperplane network interface
-#: asynchronously, "up to 20 minutes" after the function leaves the VPC (Lambda
+#: How long a destroy keeps the roles after the root module's last VPC-attached
+#: function is gone. Lambda releases a Hyperplane network interface
+#: asynchronously once no function uses it, "up to 20 minutes" later (Lambda
 #: Developer Guide, "Understanding Hyperplane Elastic Network Interfaces"), with
-#: the permissions of the function's execution role; when the role is deleted
-#: first, the interface is orphaned (type ``interface``, status ``available``)
-#: and stays in the subnet until someone deletes it. One wait per module, not one
-#: per role: a ``time_sleep`` holds one of Terraform's ``-parallelism`` slots
-#: while it sleeps (measured: twelve 6 s destroy waits take 13 s at the default
-#: of 10), so a wait per role would serialise into hours.
-ENI_RELEASE_DURATION = "20m"
+#: the permissions of the role of the function that created the interface (the
+#: one its description names); when that role is deleted first, the interface is
+#: orphaned (type ``interface``, status ``available``) and stays in the subnet.
+#: Measured in December 2026: in a destroy of the standard module tree with
+#: DeployInVPC, Lambda started deleting the two interfaces 19 minutes after the
+#: last function was deleted, so 20 minutes left about one; 25 keeps a margin.
+#: With a probe of two functions sharing an interface, deleting the creating
+#: function's role first orphaned it, and deleting only the other one's did not.
+#: One wait per module tree, not one per role: a ``time_sleep`` holds one of
+#: Terraform's ``-parallelism`` slots while it sleeps (measured: twelve 6 s
+#: destroy waits take 13 s at the default of 10), so a wait per role would
+#: serialise into hours.
+ENI_RELEASE_DURATION = "25m"
 #: Actions a policy statement may name that let Lambda delete a function's
 #: network interface (compared case-insensitively, with IAM's wildcards).
 ENI_DELETE_ACTION = "ec2:deletenetworkinterface"
@@ -2326,8 +2332,9 @@ class Translator:
 
     # ------------------------------------------- network-interface release
     def eni_release(self) -> EniRelease | None:
-        """The destroy-time wait between this module's VPC-attached functions and
-        their execution roles, or None when no function here sets ``VpcConfig``.
+        """The destroy-time wait between this root module's VPC-attached
+        functions and their execution roles, or None when no function here sets
+        ``VpcConfig`` or the module is nested (see below).
 
         Terraform destroys a function before its role and nothing more, so the
         role, its ``AWSLambdaVPCAccessExecutionRole`` attachment and its inline
@@ -2342,8 +2349,9 @@ class Translator:
         whose functions are outside a VPC pays nothing, and turning the VPC on or
         off updates the wait in place. A network interface is shared by every
         function on the same subnets and security groups and is released only
-        when the last of them is gone, so every one of those roles is kept, not
-        only the role of the function the interface's description names.
+        when the last of them is gone, with the role of the function that
+        created it; which function that is depends on the order of creation, so
+        every one of those roles is kept.
 
         The roles must not wait for a function, or the wait is a dependency
         cycle: a held grant that reaches (through references or ``DependsOn``) a
@@ -2355,6 +2363,16 @@ class Translator:
         from .aws_mappers import _if_leaves
 
         self._eni_release: EniRelease | None = None
+        if not self.is_root:
+            # A nested module's resources are all destroyed before the parent's
+            # resources it depends on, and the parent's functions share its
+            # interfaces (same subnets and security groups), so Lambda releases
+            # those only after the root's functions are gone, with the role of
+            # the root function that created them. A wait here could not keep
+            # this module's roles that long (the root's wait cannot hold them
+            # either: the module depends on root resources that wait for it),
+            # and would only make the root's wait start 25 minutes later.
+            return None
         resources = self.t.get("Resources", {})
         functions: set[str] = set()
         guards: list[tuple[str | None, str]] = []
@@ -2527,7 +2545,11 @@ class Translator:
         """The bridge's role and its VPC access attachment, when this module has
         a bridge (it runs custom resources) attached to the VPC: the bridge is a
         VPC-attached function too, and the last one a destroy deletes."""
-        if self.custom_tokens and self.bridge_vpc_config() is not None:
+        if (
+            self.eni_release() is not None
+            and self.custom_tokens
+            and self.bridge_vpc_config() is not None
+        ):
             return [
                 "aws_iam_role.cfn_bridge",
                 "aws_iam_role_policy_attachment.cfn_bridge_vpc",

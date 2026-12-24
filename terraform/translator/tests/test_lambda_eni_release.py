@@ -5,9 +5,9 @@ Lambda deletes a function's Hyperplane network interface asynchronously, after
 the function is gone, with the permissions of the function's execution role.
 Terraform destroys a function before its role and nothing more, so the role went
 seconds after the function and the interface was orphaned. Every VPC-attached
-function now depends on one ``time_sleep`` per module, which depends on the roles
-and on the grants that let Lambda delete the interface; a destroy deletes the
-functions, sleeps once, and then deletes the roles.
+function of a root module now depends on one ``time_sleep``, which depends on the
+roles and on the grants that let Lambda delete the interface; a destroy deletes
+the functions, sleeps once, and then deletes the roles.
 """
 
 from __future__ import annotations
@@ -132,7 +132,9 @@ def test_a_vpc_function_waits_and_the_wait_holds_its_role_and_grants(schema):
 
 def test_the_wait_is_at_least_lambdas_documented_release_time():
     m = re.fullmatch(r"(\d+)m", ENI_RELEASE_DURATION)
-    assert m and int(m.group(1)) >= 20
+    # Lambda started deleting a live tree's interfaces 19 minutes after its
+    # last function: the documented bound, plus a margin.
+    assert m and int(m.group(1)) >= 25
 
 
 def test_an_unconditional_vpc_config_always_sleeps(schema):
@@ -264,3 +266,20 @@ def test_the_bridge_in_the_vpc_waits_and_is_held(schema):
     # Outside the VPC the bridge neither waits nor is held.
     outside = bridge_tf(None, vpc=None, eni_release=None)
     assert "lambda_eni_release" not in outside
+
+
+def test_a_nested_module_has_no_wait(schema):
+    """A nested module's resources go before the parent's resources it depends
+    on, so its roles cannot outlive the root's functions that share its
+    interfaces, and a wait there would only delay the root's."""
+    t = _template()
+    t["Resources"]["Check"] = {
+        "Type": "Custom::Check",
+        "Properties": {"ServiceToken": {"Fn::GetAtt": ["InVpcFn", "Arn"]}},
+    }
+    tr = Translator(t, schema)
+    tr.is_root = False
+    out = tr.render()["main.tf"]
+    assert "lambda_eni_release" not in out
+    assert tr.eni_release() is None
+    assert tr.bridge_eni_holds() == []
