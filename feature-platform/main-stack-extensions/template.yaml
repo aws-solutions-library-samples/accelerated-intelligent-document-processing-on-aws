@@ -345,6 +345,31 @@ Parameters:
       What deployed this host: cloudformation, or terraform, which only the
       Terraform module sets. Do not pass it.
 
+  # The client values (idp_feature_sdk.host_values.CLIENT_VALUE_NAMES) and the
+  # host value EvaluationBaselineBucketName: what idp-cli and the SDK need to address the host by name without CloudFormation
+  # (idp_sdk._core.stack_info.CONTRACT_RESOURCES), published under
+  # /idp/<MainStackName>/ from contract revision 2. Required, so the parent cannot
+  # leave one out and publish a partial set.
+  StateMachineArn:
+    Type: String
+    Description: ARN of the main stack's document processing state machine.
+
+  LookupFunctionName:
+    Type: String
+    Description: Name of the main stack's document status lookup function.
+
+  DocumentQueueUrl:
+    Type: String
+    Description: URL of the main stack's document queue.
+
+  HITLTableName:
+    Type: String
+    Description: Name of the main stack's review queue (HITL) table.
+
+  EvaluationBaselineBucketName:
+    Type: String
+    Description: Name of the main stack's evaluation baseline bucket.
+
   EnableExtensionTerraformRunner:
     Type: String
     Default: 'false'
@@ -2389,6 +2414,64 @@ Resources:
       Description: What deployed this host, cloudformation or terraform.
       Value: !Ref HostDeploymentTool
 
+  # Client values: what idp-cli and the SDK read to address this host by name
+  # through Parameter Store rather than CloudFormation (issue 2880). Not host
+  # values: an extension does not read them, and they have no export.
+  # /idp/<host>/ContractRevision says the set is published; a reader treats its
+  # absence as revision 1 (the 0.7.0 set) and resolves the host through
+  # CloudFormation. Revisions add names within contract version 1 and never
+  # remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
+  # any other version.
+  HostContractRevisionParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ContractRevision'
+      Type: String
+      Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
+      Value: '2'
+
+  HostClientStateMachineArnParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/StateMachineArn'
+      Type: String
+      Description: Client value StateMachineArn for idp-cli and the SDK.
+      Value: !Ref StateMachineArn
+
+  HostClientLookupFunctionNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/LookupFunctionName'
+      Type: String
+      Description: Client value LookupFunctionName for idp-cli and the SDK.
+      Value: !Ref LookupFunctionName
+
+  HostClientDocumentQueueUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/DocumentQueueUrl'
+      Type: String
+      Description: Client value DocumentQueueUrl for idp-cli and the SDK.
+      Value: !Ref DocumentQueueUrl
+
+  HostClientHITLTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/HITLTableName'
+      Type: String
+      Description: Client value HITLTableName for idp-cli and the SDK.
+      Value: !Ref HITLTableName
+
+  # A host value (with its export below) from contract revision 2, which idp-cli
+  # and the SDK also read; extensions that write evaluation baselines read it.
+  HostValueEvaluationBaselineBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/EvaluationBaselineBucketName'
+      Type: String
+      Description: Host value EvaluationBaselineBucketName for extensions (same value as the export).
+      Value: !Ref EvaluationBaselineBucketName
+
   # Where the extension Terraform runner keeps each extension's state
   # (idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME), so `idp-feature-cli
   # deploy --terraform --terraform-state runner` keeps an extension's state where
@@ -2851,6 +2934,13 @@ Outputs:
     Value: !Ref UsersTableArn
     Export:
       Name: !Sub '${MainStackName}-UsersTableArn'
+  EvaluationBaselineBucketName:
+    Description: >-
+      Re-export of the main stack's evaluation baseline bucket name, for
+      extensions that read or write evaluation baselines.
+    Value: !Ref EvaluationBaselineBucketName
+    Export:
+      Name: !Sub '${MainStackName}-EvaluationBaselineBucketName'
   TestSetBucketName:
     Condition: HasTestSetBucket
     Description: >-
