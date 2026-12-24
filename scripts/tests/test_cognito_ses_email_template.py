@@ -32,6 +32,8 @@ from typing import Any
 import pytest
 import yaml
 
+pytestmark = pytest.mark.unit
+
 REPO = Path(__file__).resolve().parents[2]
 MAIN_TEMPLATE = REPO / "template.yaml"
 

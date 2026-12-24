@@ -365,7 +365,7 @@ After deployment, check the Outputs tab in the CloudFormation console to find li
 The web UI's Cognito user pool emails users their invitation (the temporary password),
 email verification codes and password-reset codes. By default it uses Cognito's own
 email, which allows only a small number of emails a day per account; once that is used
-up, creating a user fails with `LimitExceededException` (the web UI's **Add user**
+up, creating a user fails with `LimitExceededException` (the web UI's **Create User**
 answers with an error) until the next day. To send them through an Amazon SES identity
 you own, with SES's sending quota, set two optional stack parameters:
 
@@ -411,8 +411,9 @@ Before you set it:
    in `iam-roles/` already allows service-linked roles. Once the role exists, later
    deployments need nothing more.
 
-A headless or GovCloud template (`idp-cli` `--headless`, `--govcloud`) has no user
-pool, and the transform removes both parameters.
+A headless template (`idp-cli --headless`) has no user pool, and the transform removes
+both parameters. A GovCloud template (`--govcloud`) keeps the user pool, and both
+parameters work there.
 
 The stack itself grants no SES permission, and needs no sending authorization policy on
 the identity: those policies are for Cognito's default email with a custom From address,
