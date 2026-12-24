@@ -1129,3 +1129,65 @@ def test_every_custom_resource_that_answers_no_echo_is_read_from_its_source():
             if _NO_ECHO_ANSWER.search(code):
                 answering.add(kind)
     assert answering == {kind for (kind, _) in NO_ECHO_CUSTOM_READS}, answering
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_every_vpc_function_keeps_its_role_through_the_eni_release_wait(
+    variant, variant_trees
+):
+    """Issue 3044: in the root module of every variant, each function with a
+    ``vpc_config`` (the bridge included) depends on
+    ``time_sleep.lambda_eni_release``, and that wait depends on the function's
+    role and its managed-policy attachments, so a destroy deletes the function,
+    waits, and only then deletes the role Lambda deletes the network interface
+    with. A function outside the VPC does not wait, and no nested module has a
+    wait: its roles go before the root's functions whatever it does."""
+    root = variant_trees(variant)
+    problems = []
+    checked = 0
+    for module in _modules(root)[1:]:
+        if "lambda_eni_release" in _module_text(module):
+            problems.append(f"{module.name}: a nested module has a wait")
+    for module in _modules(root)[:1]:
+        text = _module_text(module)
+        blocks = re.split(r"\n(?=resource |data |module |output |variable )", text)
+        sleep = next((b for b in blocks if b.startswith(_ENI_SLEEP_HEADER)), None)
+        holds = (
+            set(DEPENDS_ON.findall(sleep)[0].replace(",", " ").split())
+            if sleep
+            else set()
+        )
+        declared = {
+            f"{t}.{n}"
+            for kind, t, n in RESOURCE_BLOCK.findall(text)
+            if kind == "resource"
+        }
+        for b in blocks:
+            m = re.match(r'resource "aws_lambda_function" "([a-z0-9_]+)"', b)
+            if not m:
+                continue
+            deps = " ".join(DEPENDS_ON.findall(b))
+            waits = "time_sleep.lambda_eni_release" in deps
+            if "vpc_config" not in b:
+                if waits:
+                    problems.append(f"{module.name}/{m.group(1)}: waits outside a VPC")
+                continue
+            checked += 1
+            if not waits:
+                problems.append(f"{module.name}/{m.group(1)}: does not wait")
+            role = re.search(r"\brole\s+= (?:one\()?aws_iam_role\.([a-z0-9_]+)", b)
+            if role is None:
+                problems.append(f"{module.name}/{m.group(1)}: role not in module")
+                continue
+            for address in (
+                f"aws_iam_role.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}_vpc",
+            ):
+                if address in declared and address not in holds:
+                    problems.append(f"{module.name}: wait does not hold {address}")
+    assert checked, "no VPC-attached function found"
+    assert not problems, problems
+
+
+_ENI_SLEEP_HEADER = 'resource "time_sleep" "lambda_eni_release"'

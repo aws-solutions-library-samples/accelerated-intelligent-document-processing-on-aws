@@ -60,6 +60,7 @@ def bridge_tf(
     kms_key: str | None = None,
     access_log_bucket: str | None = None,
     vpc: tuple[str, str] | None = None,
+    eni_release: str | None = None,
     access_log_optional: bool = False,
 ) -> str:
     """Bridge Lambda, its role and its response bucket.
@@ -104,6 +105,11 @@ def bridge_tf(
     from SAM for a function with no ``Role``), so Lambda can create and delete
     the function's network interfaces. The function waits for the attachment:
     Lambda refuses a VPC function whose role cannot manage them.
+
+    ``eni_release`` is the address of the module's destroy-time wait for
+    Lambda's network interfaces (``Translator.eni_release``), which the bridge
+    function, when it is in the VPC, depends on like the template's functions,
+    so a destroy keeps its role until Lambda has released its interfaces.
     """
     role_lines = [f"name = {default_name('CfnBridge', 64, global_name=True)}"]
     if boundary_var:
@@ -176,6 +182,8 @@ resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{
 }}
 """
         function_deps.append("aws_iam_role_policy_attachment.cfn_bridge_vpc")
+        if eni_release:
+            function_deps.append(eni_release)
     else:
         vpc_config = ""
         vpc_access = ""

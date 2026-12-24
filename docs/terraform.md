@@ -42,7 +42,8 @@ The generated module uses these providers:
 
 - `hashicorp/aws`, version 6, for every resource;
 - `hashicorp/time`, for the short waits that let IAM changes propagate before they are
-  used;
+  used, and for the wait a destroy makes before it deletes the roles of functions in a
+  VPC (see [Deleting a deployment whose functions are in a VPC](#deleting-a-deployment-whose-functions-are-in-a-vpc));
 - `hashicorp/random`, version 3, which generates the value of the MCP caller signing
   secret when that secret is created (see
   [Secret values in plan and apply output](#secret-values-in-plan-and-apply-output)).
@@ -1481,6 +1482,65 @@ aws s3api delete-bucket --region us-west-2 --bucket <logging bucket name>
 
 If that also fails with `BucketNotEmpty`, logs for the last requests were still being
 delivered; empty it again and repeat.
+
+### Deleting a deployment whose functions are in a VPC
+
+With `DeployInVPC` set to `true`, or with a private API whose functions use
+`LambdaSubnetIds`, a destroy takes about 25 minutes longer: it deletes the root
+module's functions, waits 25 minutes, and only then deletes their execution roles.
+
+Lambda gives the functions on the same subnets and security groups one shared
+network interface per subnet, and deletes it some time after the last of those
+functions is gone, up to 20 minutes later according to the Lambda Developer Guide.
+It deletes it with the permissions of the role of the function that created the
+interface, the one its description names (`AWS Lambda VPC ENI-<function>`). If that
+role is deleted first, the interface is left behind as an orphaned interface: type
+`interface`, status `available`. It keeps an address in the subnet and keeps the
+subnet and the security group from being deleted, and nothing removes it. In a
+destroy of the standard module with `DeployInVPC` (December 2026), Lambda started
+deleting the two interfaces 19 minutes after the last function was deleted, which
+is why the wait is 25 minutes rather than 20. In a test with two functions sharing an
+interface, deleting the creating function's role first left the interface orphaned,
+and deleting only the other function's role did not.
+
+The wait is a `time_sleep` named `lambda_eni_release` in the root module: every root
+function with a `vpc_config`, the custom-resource bridge included, depends on it,
+and it depends on those functions' roles, their managed-policy attachments and the
+inline policies that allow `ec2:DeleteNetworkInterface`. When no function is in a
+VPC it is `0s` and costs nothing, and switching `DeployInVPC` updates it in place.
+The wait is in the module, so a destroy from your own root configuration gets it as
+well. While it sleeps it holds one of Terraform's `-parallelism` slots. If a destroy
+is interrupted during the wait, run it again: the roles are still in state, and the
+second destroy waits again before deleting them.
+
+The nested modules have no wait. Everything in a nested module is destroyed before
+the root module's resources it depends on, so its roles are gone before the root's
+functions whichever way it is arranged, and the interfaces they share are released
+only after those, with the role of the root function that created them. In the
+standard module that is the image bootstrap function, the first function the module
+creates. One case is not covered: a nested module's function that creates an
+interface the root's functions also use, which can happen when the root and a nested
+module first use the same `EgressSubnetIds` at the same time. Such an interface is
+orphaned at the destroy, and is removed as described below.
+
+A deployment last applied with a module released before 0.7.1 has no wait, and its
+destroy runs with the module the deployment directory holds. Apply the current
+release first, or after the destroy delete what was left: list the deployment's
+subnets' orphaned interfaces with
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=subnet-id,Values=<subnet-1>,<subnet-2> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-<stack_name>-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+and delete each with `aws ec2 delete-network-interface --network-interface-id <id>`
+once at least 25 minutes have passed since the destroy and the function its
+description names no longer exists (`aws lambda get-function --function-name <name>`
+answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
+same type and status for a short time, which is why the wait matters.
 
 ## Upgrading
 
