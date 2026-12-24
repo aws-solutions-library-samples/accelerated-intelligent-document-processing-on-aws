@@ -15137,14 +15137,17 @@ Resources:
           AttributeType: S
         - AttributeName: SweepSK
           AttributeType: S
+        - AttributeName: QueueProfilePK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
       GlobalSecondaryIndexes:
-        # Final from day one: DynamoDB rejects changes to an existing GSI's keys or
-        # projection on stack update. All four are sparse.
+        # Final once deployed: DynamoDB rejects changes to an existing GSI's keys or
+        # projection on stack update, and creates at most one GSI per table update,
+        # so an index is added one per release. All five are sparse.
         # QueueIndex: every OPEN or CLAIMED item of a queue, oldest first.
         - IndexName: QueueIndex
           KeySchema:
@@ -15178,6 +15181,17 @@ Resources:
             - AttributeName: SweepPK
               KeyType: HASH
             - AttributeName: SweepSK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # QueueProfileIndex: a queue's OPEN or CLAIMED items of one configuration
+        # profile, oldest first, so a caller scoped to some profiles reads only
+        # theirs. Added in 0.7.1, the only index that release adds to this table.
+        - IndexName: QueueProfileIndex
+          KeySchema:
+            - AttributeName: QueueProfilePK
+              KeyType: HASH
+            - AttributeName: QueueSK
               KeyType: RANGE
           Projection:
             ProjectionType: ALL

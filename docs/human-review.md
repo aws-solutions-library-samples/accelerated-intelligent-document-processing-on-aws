@@ -752,6 +752,14 @@ queued or running when the stack was upgraded to a release that records the
 requester's address for that re-check stops as **Failed** with `resubmit_required`;
 submit it again. Admins' jobs are not affected.
 
+A job also checks, before each page of documents, that its requester still has the
+role it runs with. When an Admin removes the requester from the Reviewer and Admin
+groups, disables or deletes their account, or takes Admin away from an Admin who
+submitted the job, the job stops at its next page as **Failed** with `role_revoked`,
+and the requester is told in their Inbox. The documents skipped before then stay
+skipped. If the role cannot be read three times in a row, the job stops with
+`role_check_failed` rather than carry on unchecked.
+
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test
 Studio excluded**, **Not finished processing**, **Resubmit failed** (the review was

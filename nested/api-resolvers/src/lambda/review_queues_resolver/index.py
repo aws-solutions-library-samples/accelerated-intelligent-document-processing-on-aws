@@ -39,13 +39,14 @@ from idp_common.review_queues import (
     ReviewValidationError,
     routing_step,
 )
-from idp_common.review_queues.annotators import annotator_emails
+from idp_common.review_queues.annotators import annotator_candidates, annotator_emails
 from idp_common.review_queues.api_models import (
     ClaimNextArgs,
     CompleteArgs,
     CreateQueueArgs,
     ItemCycleArgs,
     ItemKeyArgs,
+    ListAnnotatorsArgs,
     ListMyWorkArgs,
     ListQueueItemsArgs,
     ListQueuesArgs,
@@ -406,12 +407,24 @@ def _queue_view(d: QueueDefinition) -> dict:
 
 def _list_annotators(c, args):
     """The members of the Cognito Annotator group: who HITL work can be assigned to.
-    Reviewers are never assigned work; they claim it."""
-    NoArgs.model_validate(args)
+    Reviewers are never assigned work; they claim it.
+
+    With ``items`` (the Assign dialog's selection), only the Annotators every one of
+    them can be assigned to: listed on the item's queue, with a configuration scope
+    that admits the item's profile. ``reassignReviewItem`` decides the same way, and
+    still refuses anyone else with ``ASSIGNEE_NOT_ELIGIBLE``.
+    """
+    a = ListAnnotatorsArgs.model_validate(args)
     pool = os.environ.get("USER_POOL_ID", "")
     if not pool:
         raise ValueError("BAD_CONFIGURATION: USER_POOL_ID is not set")
-    return annotator_emails(pool)
+    if a.items is None:
+        return annotator_emails(pool)
+    return _SERVICE.eligible_assignees(
+        c,
+        [(i.object_key, i.cycle_id) for i in a.items],
+        annotator_candidates(pool),
+    )
 
 
 def _list_queues(c, args):
