@@ -739,6 +739,9 @@ const ActionsCell = ({ item, documentItem }: { item: SectionItem; documentItem: 
   );
 };
 
+/** The least width of the Status column, in pixels. */
+export const SECTION_STATUS_MIN_WIDTH = 140;
+
 /** The data columns a user may show or hide (⚙), in their order; each is named by its header's message. */
 const SECTION_COLUMNS = ['id', 'class', 'pageIds', 'confidenceAlerts', 'missingRequiredFields', 'status'] as const;
 
@@ -785,6 +788,9 @@ export const sectionColumnDefinitions = (
       id: 'status',
       header: labelOf(columnMessages.status, intl),
       cell: (item: SectionItem) => <StatusCell item={item} />,
+      // Room for the icon and the longest one-word status ("Degraded", "Incomplete"), which
+      // the even share of a six-column table split mid-word.
+      minWidth: SECTION_STATUS_MIN_WIDTH,
     },
     {
       id: 'actions',

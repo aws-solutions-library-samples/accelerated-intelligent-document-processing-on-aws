@@ -4,7 +4,7 @@
 // src/components/upload-document/UploadDocumentPanel.jsx
 import { ConsoleLogger } from 'aws-amplify/utils';
 import React, { useState, useEffect } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Button,
   Container,
@@ -20,6 +20,7 @@ import {
   Checkbox,
   Box,
   Textarea,
+  Link,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import yaml from 'js-yaml';
@@ -39,6 +40,7 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
+import { DOCUMENTS_PATH } from '../../routes/constants';
 
 const client = generateClient();
 
@@ -98,7 +100,7 @@ const messages = defineMessages<{
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
-  resultsObjectKey: { readonly key: string };
+  resultsObjectKey: { readonly key: string; readonly link: MessageTag };
   attributesLabel: NoMessageValues;
   attributesDescription: { readonly example: string };
   attributesInvalid: { readonly example: string };
@@ -321,8 +323,9 @@ const messages = defineMessages<{
   },
   resultsObjectKey: {
     id: 'documents.upload.results.objectKey',
-    defaultMessage: 'Object Key: {key}',
-    description: 'Line under a successful upload result. {key} is the S3 object key the file was stored under.',
+    defaultMessage: 'Object Key: <link>{key}</link>',
+    description:
+      "Line under a successful upload result. {key} is the S3 object key the file was stored under; <link> makes it a link to the document's page.",
   },
   attributesLabel: {
     id: 'documents.upload.attributes.label',
@@ -591,6 +594,10 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     setError(null);
 
     const newUploadStatus: UploadStatusItem[] = [];
+    // The files that reached the bucket. They leave the selection afterwards, so a
+    // second click on Upload does not upload them again; a file that failed stays
+    // selected, to be tried again.
+    const uploadedFiles: File[] = [];
 
     try {
       // Use array reduce to process files sequentially
@@ -658,6 +665,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           }
 
           logger.info(`Successfully uploaded ${file.name}`);
+          uploadedFiles.push(file);
           newUploadStatus.push({
             file: file.name,
             status: 'success',
@@ -679,6 +687,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       console.error('Error in overall upload process:', err);
       setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
     } finally {
+      if (uploadedFiles.length > 0) setSelectedFiles((files) => files.filter((f) => !uploadedFiles.includes(f)));
       setIsUploading(false);
     }
   };
@@ -716,6 +725,8 @@ const UploadDocumentPanel = (): React.JSX.Element => {
 
       if (result.success) {
         setUploadStatus(result.objectKeys.map((key) => ({ file: key, status: 'success' as const, objectKey: key })));
+        // As with local files: once uploaded, the sample is no longer selected.
+        setSelectedSample(null);
       } else {
         setUploadStatus([{ file: activeSample.name, status: 'error', error: result.error }]);
       }
@@ -959,7 +970,16 @@ const UploadDocumentPanel = (): React.JSX.Element => {
                     {item.status === 'success' && item.objectKey && (
                       <div>
                         <small>
-                          <FormattedMessage {...messages.resultsObjectKey} values={{ key: item.objectKey }} />
+                          <FormattedMessage
+                            {...messages.resultsObjectKey}
+                            values={{
+                              key: item.objectKey,
+                              // The document's page, as the Documents list links it.
+                              link: (chunks) => (
+                                <Link href={`#${DOCUMENTS_PATH}/${encodeURIComponent(item.objectKey as string)}`}>{chunks}</Link>
+                              ),
+                            }}
+                          />
                         </small>
                       </div>
                     )}

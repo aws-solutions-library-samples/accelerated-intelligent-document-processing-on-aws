@@ -7728,8 +7728,8 @@
     "sourceHash": "669e1f03cb95acc5"
   },
   "documents.upload.results.objectKey": {
-    "message": "객체 키: {key}",
-    "sourceHash": "2e7a46eff229d9f2"
+    "message": "객체 키: <link>{key}</link>",
+    "sourceHash": "756898aa8e1ae205"
   },
   "documents.upload.results.success": {
     "message": "업로드 성공",
@@ -17010,6 +17010,10 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "message": "보기 전용입니다. 나에게 할당되지 않았습니다.",
     "sourceHash": "a05d7c38951d9c25"
+  },
+  "testStudio.metrics.notScored": {
+    "message": "점수 없음",
+    "sourceHash": "8d57c61c502937a2"
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "message": "날짜와 시간은 UTC 기준입니다.",
