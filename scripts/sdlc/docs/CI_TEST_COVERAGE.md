@@ -1721,10 +1721,14 @@ review runs. The first role's credential values stay registered with the posting
 check. A session assumed from another role's session lasts an hour at most, so
 before each review the script renews it, from the job's own credentials, when it
 would end within that review's timeout plus a margin. A renewal STS refuses stops
-the reviews that remain, each listed with the reason, and the job exits 1. A
-renewal is signed with the job's own session, so it can only succeed while that
-session is valid: a run that outlasts the session the runner gives the job still
-stops there. The UX test jobs keep the
+the reviews that remain, each listed with the reason, and the job exits 1. The
+job's own session is role-chained too and ends an hour after the runner mints it,
+so the switch and every renewal first assume `idp-sdlc-GitLab` again from that
+session (the self-assume grant the integration-test monitor uses) and sign the
+review role's renewal with the new one. A run therefore keeps valid credentials
+for as long as it renews at least once an hour. If that assume is refused, the
+script prints so and keeps the job's first session, and a run that outlasts it
+stops at the next renewal, as it did before. The UX test jobs keep the
 integration-test role and its own Bedrock grant. GitHub's OIDC session already is
 the review role and takes no assume step.
 
@@ -2453,9 +2457,10 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach. A renewal is signed with the job's own session, which
-  expires too, so that session bounds how long the run can review; the job runs
-  `--concurrency 3` reviews at once so more of a run fits inside it.
+  each edge it did not reach. Each renewal first renews the job's own session, which
+  is role-chained and would otherwise end an hour after the runner minted it, so
+  the run's credentials last to its deadline. The job runs `--concurrency 3`
+  reviews at once.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews inside the job's 4-hour timeout, so the report names every edge it did not

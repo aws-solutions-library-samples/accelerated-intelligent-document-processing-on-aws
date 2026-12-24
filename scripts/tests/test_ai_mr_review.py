@@ -4081,7 +4081,7 @@ def test_a_file_session_is_switched_away_from_and_withheld(
     calls = _scripted_sts(mod, monkeypatch, "idp-sdlc-GitLab")
     environ = {"HOME": str(tmp_path)}
     assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
-    assert calls == ["GetCallerIdentity", "AssumeRole"]
+    assert calls == ["GetCallerIdentity", "RenewJobSession", "AssumeRole"]
     for key, value in _NEW.items():
         assert environ[key] == value
     assert environ["AWS_SHARED_CREDENTIALS_FILE"] == "/dev/null"
@@ -4151,25 +4151,47 @@ _SOURCES = {
     "AWS_ROLE_ARN": "arn:aws:iam::111122223333:role/x",
 }
 _ROLE_ARN = "arn:aws:iam::111122223333:role/idp-sdlc-GitLabReview"
+_JOB_ROLE_ARN = "arn:aws:iam::111122223333:role/idp-sdlc-GitLab"
+#: The job's own session after the switch renews it (``_renew_source``).
+_JOB_RENEWED = {
+    "AWS_ACCESS_KEY_ID": "ASIA" + "JOBKEY" * 2 + "EXAMPLE",
+    "AWS_SECRET_ACCESS_KEY": "job-secret-" + "j" * 20,
+    "AWS_SESSION_TOKEN": "job-token-" + "k" * 30,
+}
+
+
+def _issue(values: dict, expires: str = "") -> str:
+    return (
+        f"<AccessKeyId>{values['AWS_ACCESS_KEY_ID']}</AccessKeyId>"
+        f"<SecretAccessKey>{values['AWS_SECRET_ACCESS_KEY']}</SecretAccessKey>"
+        f"<SessionToken>{values['AWS_SESSION_TOKEN']}</SessionToken>"
+        + (f"<Expiration>{expires}</Expiration>" if expires else "")
+    )
+
+
+def _assumes(body: str, role_arn: str) -> bool:
+    # Parsed, not a substring: the job role's ARN is a prefix of the review role's.
+    return urllib.parse.parse_qs(body).get("RoleArn") == [role_arn]
 
 
 def _scripted_sts(mod, monkeypatch, caller: str, assume_fails: bool = False):
     """Answer GetCallerIdentity with ``caller`` until AssumeRole has run, and
-    record every action, so a test can see whether AssumeRole was called."""
+    record every action, so a test can see whether AssumeRole was called. The
+    job's own role assumed again (renewing its session) is recorded as
+    ``RenewJobSession`` and issues ``_JOB_RENEWED``."""
     calls: list[str] = []
 
     def answer(body: str, environ) -> str:
         action = body.split("&", 1)[0].removeprefix("Action=")
+        if action == "AssumeRole" and _assumes(body, _JOB_ROLE_ARN):
+            calls.append("RenewJobSession")
+            return _issue(_JOB_RENEWED)
         calls.append(action)
         if action == "AssumeRole":
-            assert "RoleArn=" + urllib.parse.quote(_ROLE_ARN, safe="") in body
+            assert _assumes(body, _ROLE_ARN)
             if assume_fails:
                 raise mod.Failure("STS AssumeRole failed (403): not authorized")
-            return (
-                f"<AccessKeyId>{_NEW['AWS_ACCESS_KEY_ID']}</AccessKeyId>"
-                f"<SecretAccessKey>{_NEW['AWS_SECRET_ACCESS_KEY']}</SecretAccessKey>"
-                f"<SessionToken>{_NEW['AWS_SESSION_TOKEN']}</SessionToken>"
-            )
+            return _issue(_NEW)
         role = (
             "idp-sdlc-GitLabReview"
             if environ.get("AWS_ACCESS_KEY_ID") == _NEW["AWS_ACCESS_KEY_ID"]
@@ -4188,7 +4210,7 @@ def test_a_different_identity_assumes_the_review_role(mod, monkeypatch) -> None:
     calls = _scripted_sts(mod, monkeypatch, "idp-sdlc-GitLab")
     environ = {**_OLD, **_SOURCES, "AWS_REGION": "us-east-1"}
     assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
-    assert calls == ["GetCallerIdentity", "AssumeRole"]
+    assert calls == ["GetCallerIdentity", "RenewJobSession", "AssumeRole"]
     for key, value in _NEW.items():
         assert environ[key] == value
     for key in _SOURCES:
@@ -4269,83 +4291,166 @@ def test_a_failed_switch_refuses_the_run(
 
 # --- renewing the review role's session ---------------------------------------
 
-_NEWER = {
-    "AWS_ACCESS_KEY_ID": "ASIA" + "NEWERKEY" * 1 + "XEXAMPLE",
-    "AWS_SECRET_ACCESS_KEY": "newer-secret-" + "w" * 20,
-    "AWS_SESSION_TOKEN": "newer-token-" + "v" * 30,
-}
+
+# --- renewing the review role's session ---------------------------------------
+
+_T0 = datetime.datetime(2026, 12, 3, 1, 0, tzinfo=datetime.timezone.utc)
+_HOUR = datetime.timedelta(seconds=3600)
 
 
-def _renewing_sts(mod, monkeypatch, renewal_fails: bool = False):
-    """STS that issues ``_NEW`` first and ``_NEWER`` on the next AssumeRole, and
-    records which access key signed each AssumeRole."""
-    signed: list[str] = []
-    issued = [_NEW, _NEWER]
+def _minted(kind: str, n: int) -> dict[str, str]:
+    """The ``n``th session of ``kind`` (``job`` or ``rev``), in the documented
+    placeholder shape."""
+    return {
+        "AWS_ACCESS_KEY_ID": f"ASIA{kind.upper()}{n:03d}KEYEXAMPLE",
+        "AWS_SECRET_ACCESS_KEY": f"{kind}-secret-{n:03d}-" + "z" * 16,
+        "AWS_SESSION_TOKEN": f"{kind}-token-{n:03d}-" + "y" * 24,
+    }
 
-    def answer(body: str, environ) -> str:
+
+class _ClockedSts:
+    """STS as the GitLab job sees it, on a clock the test moves.
+
+    The job's first session (``_OLD``) was minted by the runner five minutes
+    before the clock starts and, being role-chained, ends an hour after that.
+    Every session AssumeRole issues lasts an hour from the clock, and a request
+    signed with a session that has ended is refused as STS refuses it. Each
+    AssumeRole is recorded as ``(target, signing access key)``.
+    """
+
+    def __init__(
+        self,
+        mod,
+        *,
+        job_renewal_refused: bool = False,
+        review_renewal_fails: bool = False,
+    ) -> None:
+        self.mod = mod
+        self.now = _T0
+        self.job_renewal_refused = job_renewal_refused
+        self.review_renewal_fails = review_renewal_fails
+        self.sessions = {
+            _OLD["AWS_ACCESS_KEY_ID"]: ("idp-sdlc-GitLab", _T0 - _HOUR / 12 + _HOUR)
+        }
+        self.assumed: list[tuple[str, str]] = []
+        self.issued: list[dict[str, str]] = []
+
+    def answer(self, body: str, environ) -> str:
         action = body.split("&", 1)[0].removeprefix("Action=")
-        if action == "AssumeRole":
-            signed.append(mod.job_credentials(environ).get("AWS_ACCESS_KEY_ID", ""))
-            if renewal_fails and len(signed) > 1:
-                raise mod.Failure("STS AssumeRole failed (403): ExpiredToken")
-            values = issued[len(signed) - 1]
-            return (
-                f"<AccessKeyId>{values['AWS_ACCESS_KEY_ID']}</AccessKeyId>"
-                f"<SecretAccessKey>{values['AWS_SECRET_ACCESS_KEY']}</SecretAccessKey>"
-                f"<SessionToken>{values['AWS_SESSION_TOKEN']}</SessionToken>"
-                "<Expiration>2026-12-03T02:00:00Z</Expiration>"
+        signer = self.mod.job_credentials(environ).get("AWS_ACCESS_KEY_ID", "")
+        role, ends = self.sessions.get(signer, ("", _T0))
+        if not role or ends <= self.now:
+            raise self.mod.Failure(
+                f"STS {action} failed (403): The security token included in the "
+                f"request is expired"
             )
-        key = environ.get("AWS_ACCESS_KEY_ID")
-        role = (
-            "idp-sdlc-GitLabReview"
-            if key in (_NEW["AWS_ACCESS_KEY_ID"], _NEWER["AWS_ACCESS_KEY_ID"])
-            else "idp-sdlc-GitLab"
+        if action != "AssumeRole":
+            return f"<Arn>arn:aws:sts::111122223333:assumed-role/{role}/s</Arn>"
+        target = "job" if _assumes(body, _JOB_ROLE_ARN) else "rev"
+        assert target == "job" or _assumes(body, _ROLE_ARN)
+        self.assumed.append((target, signer))
+        if target == "job" and self.job_renewal_refused:
+            raise self.mod.Failure("STS AssumeRole failed (403): not authorized")
+        reviews = [t for t, _ in self.assumed if t == "rev"]
+        if target == "rev" and self.review_renewal_fails and len(reviews) > 1:
+            raise self.mod.Failure("STS AssumeRole failed (403): ExpiredToken")
+        values = _minted(target, len(self.assumed))
+        self.issued.append(values)
+        self.sessions[values["AWS_ACCESS_KEY_ID"]] = (
+            "idp-sdlc-GitLab" if target == "job" else "idp-sdlc-GitLabReview",
+            self.now + _HOUR,
         )
-        return f"<Arn>arn:aws:sts::111122223333:assumed-role/{role}/s</Arn>"
+        return _issue(values, (self.now + _HOUR).isoformat().replace("+00:00", "Z"))
 
-    monkeypatch.setattr(mod, "_sts", answer)
+
+def _clocked_sts(mod, monkeypatch, **options) -> _ClockedSts:
+    sts = _ClockedSts(mod, **options)
+    monkeypatch.setattr(mod, "_sts", sts.answer)
     monkeypatch.setattr(mod, "_RETIRED_CREDENTIALS", [])
     monkeypatch.setattr(mod, "_ASSUMED_SESSION", None)
-    return signed
-
-
-_EXPIRES = datetime.datetime(2026, 12, 3, 2, 0, tzinfo=datetime.timezone.utc)
+    return sts
 
 
 @pytest.mark.unit
-def test_a_session_near_its_end_is_renewed_from_the_job_s_own_credentials(
+def test_a_session_near_its_end_is_renewed_from_a_renewed_job_session(
     mod, monkeypatch, capsys
 ) -> None:
-    """The renewal is signed with the job's first session, not the expiring one,
-    and the next ``claude`` inherits the new session."""
-    signed = _renewing_sts(mod, monkeypatch)
+    """Each renewal first assumes the job's own role again from its current
+    session, then signs the review role's renewal with that new session; the next
+    ``claude`` inherits only the new review session, and no value is printed."""
+    sts = _clocked_sts(mod, monkeypatch)
     for key, value in {**_OLD, "AWS_REGION": "us-east-1"}.items():
         monkeypatch.setenv(key, value)
     assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN)
-    assert mod._ASSUMED_SESSION.expires == _EXPIRES
-    soon = _EXPIRES - datetime.timedelta(seconds=900)
-    assert mod.renew_review_role(900, now=soon)
-    assert signed == [_OLD["AWS_ACCESS_KEY_ID"], _OLD["AWS_ACCESS_KEY_ID"]]
+    assert mod._ASSUMED_SESSION.expires == _T0 + _HOUR
+    sts.now = _T0 + _HOUR - datetime.timedelta(seconds=900)
+    assert mod.renew_review_role(900, now=sts.now)
+    job1, rev2, job3, rev4 = sts.issued
+    assert sts.assumed == [
+        ("job", _OLD["AWS_ACCESS_KEY_ID"]),
+        ("rev", job1["AWS_ACCESS_KEY_ID"]),
+        ("job", job1["AWS_ACCESS_KEY_ID"]),
+        ("rev", job3["AWS_ACCESS_KEY_ID"]),
+    ]
     child = mod.child_env(mod.DEFAULT_MODEL)
-    for key, value in _NEWER.items():
+    for key, value in rev4.items():
         assert child[key] == value
-    quoted = f"{_PLAIN}the session was {_NEW['AWS_SECRET_ACCESS_KEY']}"
-    assert "a credential or token" in mod.posting_refusals(quoted, environ=child)
+    for earlier in (_OLD, job1, rev2, job3):
+        quoted = f"{_PLAIN}the session was {earlier['AWS_SECRET_ACCESS_KEY']}"
+        assert "a credential or token" in mod.posting_refusals(quoted, environ=child)
     printed = capsys.readouterr().out + repr(mod._ASSUMED_SESSION)
-    for value in (*_OLD.values(), *_NEW.values(), *_NEWER.values()):
-        assert value not in printed
+    for values in (_OLD, *sts.issued):
+        for value in values.values():
+            assert value not in printed
+
+
+@pytest.mark.unit
+def test_the_reviews_outlast_the_session_the_runner_gave_the_job(
+    mod, monkeypatch
+) -> None:
+    """The edge sweep's whole deadline, 225 minutes, plus the review that may
+    still be running at it, with a renewal check every five minutes. The job's
+    first session ends 55 minutes in; signing every renewal with it, as before,
+    stopped a nightly sweep about 90 minutes in with exactly this refusal."""
+    sts = _clocked_sts(mod, monkeypatch)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    renewals = 0
+    for minute in range(0, 241, 5):
+        sts.now = _T0 + datetime.timedelta(minutes=minute)
+        renewals += mod.renew_review_role(900, environ, now=sts.now)
+        role, ends = sts.sessions[environ["AWS_ACCESS_KEY_ID"]]
+        assert role == "idp-sdlc-GitLabReview"
+        assert ends - sts.now >= datetime.timedelta(seconds=900)
+    assert renewals >= 5
+
+
+@pytest.mark.unit
+def test_a_refused_job_renewal_keeps_the_job_s_session(
+    mod, monkeypatch, capsys
+) -> None:
+    """Without the self-assume grant the switch and the renewals still work,
+    signed with the session the job was given, as they did before."""
+    sts = _clocked_sts(mod, monkeypatch, job_renewal_refused=True)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    sts.now = _T0 + datetime.timedelta(minutes=45)
+    assert mod.renew_review_role(900, environ, now=sts.now)
+    old = _OLD["AWS_ACCESS_KEY_ID"]
+    assert sts.assumed == [("job", old), ("rev", old), ("job", old), ("rev", old)]
+    assert "Kept the job's own session" in capsys.readouterr().out
 
 
 @pytest.mark.unit
 def test_a_session_with_time_left_is_not_renewed(mod, monkeypatch) -> None:
-    signed = _renewing_sts(mod, monkeypatch)
+    sts = _clocked_sts(mod, monkeypatch)
     environ = {**_OLD, "AWS_REGION": "us-east-1"}
     assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
     margin = mod.SESSION_RENEWAL_MARGIN_SECONDS
-    early = _EXPIRES - datetime.timedelta(seconds=900 + margin + 1)
-    assert not mod.renew_review_role(900, environ, now=early)
-    assert len(signed) == 1
-    assert environ["AWS_ACCESS_KEY_ID"] == _NEW["AWS_ACCESS_KEY_ID"]
+    sts.now = _T0 + _HOUR - datetime.timedelta(seconds=900 + margin + 1)
+    assert not mod.renew_review_role(900, environ, now=sts.now)
+    assert len(sts.assumed) == 2
+    assert environ["AWS_ACCESS_KEY_ID"] == sts.issued[1]["AWS_ACCESS_KEY_ID"]
 
 
 @pytest.mark.unit
@@ -4353,19 +4458,43 @@ def test_nothing_is_renewed_when_the_job_already_held_the_role(
     mod, monkeypatch
 ) -> None:
     """GitHub's OIDC session is the review role; this process assumed nothing."""
-    signed = _renewing_sts(mod, monkeypatch)
+    sts = _clocked_sts(mod, monkeypatch)
     assert mod._ASSUMED_SESSION is None
-    assert not mod.renew_review_role(900, {}, now=_EXPIRES)
-    assert signed == []
+    assert not mod.renew_review_role(900, {}, now=_T0 + _HOUR)
+    assert sts.assumed == []
 
 
 @pytest.mark.unit
 def test_a_session_that_cannot_be_renewed_is_a_failure(mod, monkeypatch) -> None:
-    _renewing_sts(mod, monkeypatch, renewal_fails=True)
+    sts = _clocked_sts(mod, monkeypatch, review_renewal_fails=True)
     environ = {**_OLD, "AWS_REGION": "us-east-1"}
     assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    sts.now = _T0 + datetime.timedelta(minutes=50)
     with pytest.raises(mod.Failure, match="ExpiredToken"):
-        mod.renew_review_role(900, environ, now=_EXPIRES)
+        mod.renew_review_role(900, environ, now=sts.now)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("arn", "role_arn"),
+    [
+        (
+            "arn:aws:sts::111122223333:assumed-role/idp-sdlc-GitLab/runner-1",
+            "arn:aws:iam::111122223333:role/idp-sdlc-GitLab",
+        ),
+        (
+            "arn:aws-us-gov:sts::111122223333:assumed-role/r/s",
+            "arn:aws-us-gov:iam::111122223333:role/r",
+        ),
+        ("arn:aws:iam::111122223333:user/someone", ""),
+        ("arn:aws:iam::111122223333:root", ""),
+        ("not an arn", ""),
+    ],
+)
+def test_the_job_s_role_is_read_from_its_session_arn(
+    mod, arn: str, role_arn: str
+) -> None:
+    assert mod._role_arn_of_session(arn) == role_arn
 
 
 @pytest.mark.unit
