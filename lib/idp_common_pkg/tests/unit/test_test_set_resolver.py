@@ -3633,22 +3633,33 @@ class TestTestSetResolver:
         for doc in page["documents"]:
             assert doc["minConfidence"] == pytest.approx(0.1), doc["objectKey"]
 
-    def test_sampling_budget_expires_inside_the_dispatcher_bound(self):
-        """The budget has to run out while the dispatcher is still waiting.
+    def test_every_resolver_budget_expires_inside_the_dispatcher_bound(self):
+        """Every time budget a resolver spends has to run out while the dispatcher
+        is still waiting.
 
-        The dispatcher stops waiting for this resolver at
-        ``_RESOLVER_READ_TIMEOUT_SECONDS`` and answers 504. A 25s budget against its
-        20s made every sample that used its budget a 504 however narrow it became
-        (#1473). What remains of the 20s pays for a cold start (up to ~1.7s
-        measured), the reads before and after sampling, and the section reads still
-        in flight when the budget runs out.
+        The dispatcher stops waiting for a resolver at
+        ``_RESOLVER_READ_TIMEOUT_SECONDS`` and answers 504. A 25s sampling budget
+        against its 20s made every sample that used its budget a 504 however narrow
+        it became (#1473), and the labeling-job progress poll's 20s harvest budget
+        did the same to a poll that used all of it. What remains of the 20s pays
+        for a cold start (up to ~1.7s measured), the reads before and after the
+        budgeted work, and the read still in flight when the budget runs out.
 
-        The annotation queue's label-job harvest is spent from the same budget, so
-        its share has to leave the queue's own reads the larger part of it.
+        Every module-level ``*_BUDGET_SECONDS`` constant under
+        ``nested/api-resolvers/src/lambda`` is checked, read from source, so a new
+        budget is held to the same bound without being listed here. Each of those
+        functions is reached through the dispatcher. Co-located test modules are
+        skipped, and a budget local to one function (``_OVERALL_BUDGET_SECONDS`` in
+        the test-results resolver's comparison) is outside this scan on purpose: it
+        carries its own reasoning beside it.
+
+        The annotation queue's label-job harvest is spent from the sampling budget,
+        so its share has to leave the queue's own reads the larger part of it.
         """
-        dispatcher = pathlib.Path(__file__).resolve().parents[4] / (
-            "nested/api-resolvers/src/lambda/http_api_dispatcher/index.py"
+        lambdas = pathlib.Path(__file__).resolve().parents[4] / (
+            "nested/api-resolvers/src/lambda"
         )
+        dispatcher = lambdas / "http_api_dispatcher/index.py"
         assert dispatcher.exists(), f"dispatcher source not at {dispatcher}"
         match = re.search(
             r"^_RESOLVER_READ_TIMEOUT_SECONDS = (\d+)$",
@@ -3657,10 +3668,50 @@ class TestTestSetResolver:
         )
         assert match, "dispatcher read timeout not found"
         read_timeout = int(match.group(1))
-        headroom = read_timeout - test_set_index.SAMPLING_TIME_BUDGET_SECONDS
-        assert headroom >= 5, (
-            f"sampling budget leaves {headroom}s of the dispatcher's {read_timeout}s"
+
+        budgets = {}
+        sources = [
+            path
+            for path in sorted(lambdas.glob("*/*.py"))
+            if not path.name.startswith("test_") and path.name != "conftest.py"
+        ]
+        declared = set()
+        for source in sources:
+            text = source.read_text(encoding="utf-8")
+            declared.update(
+                f"{source.parent.name}.{name}"
+                for name in re.findall(
+                    r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*[:=]", text, re.MULTILINE
+                )
+            )
+            for name, value in re.findall(
+                r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*=\s*(\d+(?:\.\d+)?)\s*(?:#.*)?$",
+                text,
+                re.MULTILINE,
+            ):
+                budgets[f"{source.parent.name}.{name}"] = float(value)
+        # A budget assigned anything but a number literal cannot be read here, and
+        # would otherwise be skipped while this passed.
+        assert declared == set(budgets), (
+            f"budgets this scan cannot read: {sorted(declared - set(budgets))}"
         )
+        # Non-vacuous: the budgets this test exists for are among those found.
+        for expected in (
+            "test_set_resolver.SAMPLING_TIME_BUDGET_SECONDS",
+            "test_set_resolver.HARVEST_TIME_BUDGET_SECONDS",
+            "test_set_resolver.QUEUE_HARVEST_TIME_BUDGET_SECONDS",
+        ):
+            assert expected in budgets, (expected, sorted(budgets))
+        assert budgets["test_set_resolver.HARVEST_TIME_BUDGET_SECONDS"] == (
+            test_set_index.HARVEST_TIME_BUDGET_SECONDS
+        ), "the source scan read a different value from the one the module holds"
+        short = {
+            name: f"{read_timeout - value:g}s of the dispatcher's {read_timeout}s"
+            for name, value in budgets.items()
+            if read_timeout - value < 5
+        }
+        assert not short, f"budgets leaving under 5s of headroom: {short}"
+
         harvest = test_set_index.QUEUE_HARVEST_TIME_BUDGET_SECONDS
         assert harvest <= test_set_index.SAMPLING_TIME_BUDGET_SECONDS / 2, (
             f"the queue's {harvest}s harvest share leaves its reads less than half "
