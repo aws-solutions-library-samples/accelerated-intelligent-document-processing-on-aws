@@ -4366,7 +4366,16 @@ MAX_SECTIONS_FOR_FIELD_SAMPLE = 40
 # Shared by every labeling job a single request harvests. Copying results is
 # several S3 calls per section, so a large set cannot finish in one pass; stopping
 # short leaves the job RUNNING and the next poll continues.
-HARVEST_TIME_BUDGET_SECONDS = 20
+#
+# Like SAMPLING_TIME_BUDGET_SECONDS it has to expire inside the dispatcher's 20s
+# (_RESOLVER_READ_TIMEOUT_SECONDS): the progress poll that spends it is reached
+# through the dispatcher, and a harvest that used all of it answered 504 at the
+# same moment it would have returned its progress. The deadline is checked
+# between documents, so the rest pays for a cold start, the job and run reads
+# before the harvest, the document whose copy is in flight when the deadline
+# passes, and the progress write after it. A shorter pass costs nothing: the job
+# stays RUNNING and the next poll resumes where this one stopped.
+HARVEST_TIME_BUDGET_SECONDS = 12
 
 # The annotation queue's harvest share of its own request. Kept well under
 # SAMPLING_TIME_BUDGET_SECONDS, which the queue measures from before the harvest, so
