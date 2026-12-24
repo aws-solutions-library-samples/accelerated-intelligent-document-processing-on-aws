@@ -5041,7 +5041,7 @@
   },
   "documents.formField.addFieldAriaLabel": {
     "defaultMessage": "Add a field to {label}",
-    "description": "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's name as the document holds it, or Document Data for the open section's own fields."
+    "description": "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's path in the results (such as Vendor, or LineItems[1] for a list row), shown as is, or Document Data for the open section's own fields."
   },
   "documents.formField.addItem": {
     "defaultMessage": "Add item",
