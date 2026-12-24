@@ -3433,7 +3433,8 @@ signals make both loud without changing what is extracted:
   preflight's image figure uses Claude's image math and overstated a 7,750-token Nova
   request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
-  characters) for each of four runs without the stop; the seventh re-emitted its list
+  characters) for each of four further runs at temperature 0 without the stop; the
+  seventh re-emitted its list
   out of order (219 rows, 82 distinct) and ended on its own, a shape neither the watch
   nor the trim detects. A 400-row and an 800-row statement were read to their end.
   The watch applies to every model on the Simple path, and is a no-op for a Lambda

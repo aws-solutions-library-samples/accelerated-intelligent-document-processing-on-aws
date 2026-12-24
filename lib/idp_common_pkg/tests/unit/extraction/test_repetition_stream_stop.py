@@ -140,8 +140,8 @@ class TestRepetitionStreamWatch:
     )
     def test_a_ceiling_of_identical_rows_is_read_in_linear_time(self, rows):
         """A run of identical rows can never qualify, so it must not pay for a
-        periodicity search on every row: that was quadratic, minutes of CPU at
-        these sizes inside the call the watch exists to shorten."""
+        periodicity search on every row, which would be quadratic: minutes of
+        CPU at these sizes, inside the call the watch exists to shorten."""
         text = json.dumps({"L": rows}, indent=2)
         watch = RepetitionStreamWatch()
         started = time.monotonic()
@@ -382,3 +382,31 @@ class TestExtraction:
         assert found[0].details["stopped_on_repetition"] == (
             result.stopped_on_repetition
         )
+
+    def test_a_stopped_reply_the_repair_cannot_read_is_still_reported_truncated(
+        self,
+    ):
+        """With no parsed rows nothing was trimmed, so the fragment keeps the
+        truncation signal, and the warning does not claim rows were kept."""
+        with patch(
+            "idp_common.extraction.service.repair_truncated_json",
+            return_value=(None, {"was_truncated": True}),
+        ):
+            svc, result = _streaming_invoke(
+                _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 37)
+            )
+        assert result.stopped_on_repetition is not None
+        assert result.parsing_succeeded is False
+        assert result.output_truncated is True
+        issues = svc._build_extraction_issues(
+            extracted_fields={},
+            metadata={
+                "output_truncated": True,
+                "stopped_on_repetition": result.stopped_on_repetition,
+            },
+            section_id="1",
+        )
+        found = [i for i in issues if i.code == svc.REPEATED_ROWS_CODE]
+        assert len(found) == 1
+        assert "kept once" not in found[0].message
+        assert svc.OUTPUT_TRUNCATED_CODE in [i.code for i in issues]

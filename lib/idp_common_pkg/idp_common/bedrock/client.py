@@ -4628,6 +4628,8 @@ Args:
     tool_choice: Optional Converse toolChoice dict (see BedrockClient.invoke_model)
     output_config: Optional Converse outputConfig dict (see BedrockClient.invoke_model)
     stream: Call converse_stream and assemble the reply (see BedrockClient.invoke_model)
+    stream_watch: With stream, a factory for a watch that can stop the reply early
+        (see BedrockClient.invoke_model)
 
 Returns:
     Bedrock response object with metering information

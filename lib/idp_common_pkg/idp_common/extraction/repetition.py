@@ -28,7 +28,8 @@ repeating block at the end, is not detected.
 :class:`RepetitionStreamWatch` reads the same rows while the reply streams, and
 stops it once the loop is certain, so the call does not spend the rest of its output
 budget on it (#3083). On the invoice above it stopped six of seven runs after 29,000
-to 37,000 characters, where each run without it spent 64,000 tokens.
+to 37,000 characters, where each of four further runs without it, at temperature 0,
+spent 64,000 tokens.
 """
 
 from __future__ import annotations
@@ -292,10 +293,11 @@ class RepetitionStreamWatch:
             return False
         # A qualifying region covers at least the last STOP_MIN_LOOP_ROWS rows,
         # and its block holds STOP_MIN_PERIOD distinct rows. A block no longer
-        # than that window lies inside it, so the window holds them too; a
-        # longer block brings them into the window within one more period, so
-        # skipping here delays a stop by at most one block. This check is what
-        # keeps a long run of identical rows, which can never qualify, from
+        # than that window lies inside it, so the window holds them too. A
+        # longer block need not: one whose distinct rows sit further apart than
+        # the window (40 "a" rows, 40 "b", 40 "c") never passes this check, so
+        # such a loop is not stopped, which is the safe direction. This check is
+        # what keeps a long run of identical rows, which can never qualify, from
         # paying for a periodicity search on every row.
         if len(set(keys[-STOP_MIN_LOOP_ROWS:])) < STOP_MIN_PERIOD:
             return False

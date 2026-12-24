@@ -3336,18 +3336,22 @@ would have written next. On the same invoice, measured on 2026-12-24, six of sev
 with the stop were stopped after 29,000 to 37,000 characters, about 10,000 to 12,000
 output tokens, in 33 to 46 seconds, and kept 90 to 117 rows (80 to 95 distinct, against
 80 in the document). The seventh ended on its own after 13,777 tokens with 219 rows, 82
-distinct, re-emitted out of order, which neither the stop nor the trim detects. Without
-the stop, all four runs at temperature 0 ran to the ceiling, each spending 64,000 tokens
-in about 190 to 210 seconds. Raising the temperature does not
+distinct, re-emitted out of order, which neither the stop nor the trim detects. Four
+further runs at temperature 0 without the stop, on the same day, all ran to the
+ceiling, each spending 64,000 tokens in about 190 to 210 seconds. Raising the temperature does not
 avoid the loop: at 0.2 three runs of four still ran to the ceiling, and at 0.5 one of
 four did while the others returned 21 to 72 of the 80 rows. Nova does not offer a
 repetition penalty on Bedrock. A 400-row and an 800-row statement were extracted in
 full with the stop on (400 and 800 rows, 15,739 and 31,381 output tokens, the same as
 without it), and none of the 75 RealKIE ground-truth documents (4,237 rows, the longest
-list 1,490 rows) would have been stopped. The section's warning then says extraction
+list 1,490 rows) would have been stopped. A wrong stop costs more than a wrong trim,
+because every row and field the model had not yet written is lost, which is why the stop
+asks for more evidence; a document whose list really repeats the same block of three or
+more distinct rows four times over would be cut there. The section's warning then says extraction
 stopped the response, and its `details.stopped_on_repetition` records the evidence.
-Bedrock reports no token usage for a stopped stream, and its CloudWatch token metrics
-and invocation log record such a call with 0 tokens, so the solution meters it with
+Bedrock reports no token usage for a stopped stream: its `AWS/Bedrock` CloudWatch token
+metrics counted nothing for such a call, and its invocation log recorded 0 input and 0
+output tokens. The solution therefore meters the call with
 estimates: the characters received at 3 per token (Nova 2 Lite's measured ratio on
 these replies), and the prompt's text tokens, a lower bound that leaves out the page
 images. Whether Bedrock bills the tokens generated before the stop could not be

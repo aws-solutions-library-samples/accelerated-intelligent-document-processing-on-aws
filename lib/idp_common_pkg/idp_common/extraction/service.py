@@ -4950,13 +4950,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                             else "several times before it stopped"
                         )
                         + (
-                            f", and the repeated rows were removed ({counts})."
+                            f", and the repeated rows were removed ({counts}). "
+                            "Every row the response held is kept once; rows that "
+                            "were genuinely identical inside that block are kept "
+                            "once too."
                             if counts
                             else "."
                         )
-                        + " Every row the response held is kept once; rows that "
-                        "were genuinely identical inside that block are kept once "
-                        "too."
                     ),
                     root_cause=(
                         "repetition loop in the model "
@@ -8290,8 +8290,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # output ceiling: its tail is the loop, which is reported as such
             # (REPEATED_ROWS_CODE) rather than as a truncation whose remedy is
             # a bigger budget or Advanced mode. The JSON repair above read the
-            # cut as a truncation, so that flag is cleared here.
-            if stopped_on_repetition is not None:
+            # cut as a truncation, so that flag is cleared here, but only when
+            # the reply parsed: a stopped reply the repair could not read is an
+            # unterminated fragment, and the truncation warning is its signal.
+            if stopped_on_repetition is not None and parsing_succeeded:
                 output_truncated = False
             if parsing_succeeded and isinstance(extracted_fields, dict):
                 extracted_fields, repeated_rows_removed = collapse_repetition_loops(
