@@ -164,8 +164,9 @@ The analytics agent has access to four specialized tools:
 ### 4. Python Execution Tool
 
 - **Purpose**: Generates visualizations and tables from query data
-- **Libraries**: Pandas, NumPy, Matplotlib, SciPy, seaborn and standard-library
-  computation modules. Before the code runs, it is checked against a list of what
+- **Libraries**: Pandas, NumPy, Matplotlib and standard-library computation
+  modules; the check also accepts SciPy and seaborn, which run only if the session
+  provides them. Before the code runs, it is checked against a list of what
   analysis needs: it may import only those modules and a listed set of their
   submodules (such as `matplotlib.pyplot`, `numpy.random` and `scipy.stats`), and may
   reach into a module only through a listed path, so a module's internals and the

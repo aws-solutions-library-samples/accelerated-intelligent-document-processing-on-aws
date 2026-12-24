@@ -73,7 +73,8 @@ attributes and submodules reachable from each importable module in the libraries
 the tests have installed, and fails on any module the check accepts as a value and
 on any route it accepts to a process, native, import, lookup, deserialisation or
 file function. The walk follows modules, not classes or instances, and runs
-against the library versions the ``[test]`` extra pins. A library version in the sandbox that
+against the library versions the ``[test]`` extra installs. A library version in the
+sandbox that
 adds a route under a new name is not covered until that name is added, and the
 standard-library half of :data:`REFUSED_MODULE_NAMES` follows the interpreter that
 runs this check, which need not be the session's.

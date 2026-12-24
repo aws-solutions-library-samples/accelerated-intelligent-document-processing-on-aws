@@ -27,6 +27,17 @@ from idp_common.agents.analytics.sandbox_code_checks import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _keep_the_recursion_limit():
+    """The module walk imports every submodule of the analytics libraries, and one
+    of those imports (jedi, pulled in by seaborn) raises the interpreter's recursion
+    limit for the whole process. Restore it, so a test that later runs in the same
+    worker sees the limit it was written against."""
+    limit = sys.getrecursionlimit()
+    yield
+    sys.setrecursionlimit(limit)
+
+
 def _prompt_examples():
     blocks = re.findall(
         r"```python\n(.*?)```", load_python_plot_generation_examples(), re.S
@@ -1061,6 +1072,9 @@ def _submodule_cases() -> list[Any]:
     """Every public submodule of an importable package or listed namespace that is
     not itself listed, as (parent path, leaf name), from the installed libraries."""
     cases = []
+    # Runs at collection, before any fixture: keep the recursion limit the imports
+    # below would raise (see _keep_the_recursion_limit).
+    limit = sys.getrecursionlimit()
     for parent in sorted(
         sandbox_code_checks.IMPORTABLE_MODULES | sandbox_code_checks.MODULE_NAMESPACES
     ):
@@ -1075,6 +1089,7 @@ def _submodule_cases() -> list[Any]:
             ):
                 continue
             cases.append(pytest.param(parent, info.name, id=child))
+    sys.setrecursionlimit(limit)
     return cases
 
 

@@ -537,12 +537,13 @@ data are bounded in code rather than by the prompt:
   walks the module attributes and submodules reachable from each importable module
   and fails on any module the check accepts as a value and on any route it accepts to
   a process, native, import, lookup, deserialisation or file function;
-  `test_every_submodule_of_an_importable_package_is_refused_as_a_value` holds
-  `SUBMODULE_NAMES` to the installed packages, and `TestEveryListEntryIsEnforced`
+  `test_every_submodule_of_an_importable_package_is_refused_as_a_value` requires
+  every submodule of the installed packages that the namespace lists do not name to
+  be refused as a value and unnavigable, and `TestEveryListEntryIsEnforced`
   checks each list member on its own. The walk follows modules, not classes or
   instances, and covers the library versions the tests install: the standard
   library and the pandas, numpy, SciPy, matplotlib and seaborn versions the `[test]`
-  extra pins. A library version in the
+  extra installs. A library version in the
   sandbox that adds a route under a new name is covered only once that name is added.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
