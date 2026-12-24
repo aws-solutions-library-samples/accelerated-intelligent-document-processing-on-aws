@@ -700,7 +700,9 @@ class StackOperation:
             plan_path.unlink(missing_ok=True)
         tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
-        tf.finish_leftovers(runner, directory)
+        leftovers_note = tf.finish_leftovers(runner, directory)
+        if leftovers_note:
+            notes.append(leftovers_note)
         tf.record_effective_parameters(directory, manifest, values, defaults)
         # The module before the upgrade, not the one a refused attempt installed.
         upgraded_from = before_upgrade or previous_manifest
