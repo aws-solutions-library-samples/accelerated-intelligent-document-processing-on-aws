@@ -118,8 +118,10 @@ benchmarks at once, each with `--concurrency` Test Studio runs.
 - **Latency.** A benchmark whose registry `metrics` name `p50_seconds`,
   `p95_seconds`, `pages_per_minute` or `docs_per_minute` gets them from each
   document's Step Functions history (to the start of Test Studio's evaluation step).
-  TU-06 measures them for the baseline setup; run it with `--concurrency 1` on a stack
-  running nothing else, or its throughput measures the other runs too.
+  TU-06 measures them for the baseline setup. Its registry entry sets
+  `concurrency: 1`, so its runs go one at a time; run it on its own
+  (`GUIDANCE_ONLY=TU-06`) with nothing else on the stack, before or after the other
+  benchmarks, or its times and throughput measure the other runs too.
 - **Blueprint mode.** A value with `sync_blueprints: true` (EX-16) creates its
   profile's Blueprint mode project after the upload. Each run's profile gets its own
   Bedrock Data Automation or Textract Insights project and blueprints, which live

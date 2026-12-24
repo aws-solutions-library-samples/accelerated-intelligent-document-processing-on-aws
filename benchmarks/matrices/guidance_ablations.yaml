@@ -93,6 +93,10 @@
 #             (default: the value without the parts it shares with the other)
 #   transform optional: per value, the name of a function in
 #             benchmarks/harness/profile_transforms.py applied to the profile last
+#   concurrency
+#             optional: how many Test Studio runs of this ablation run at once in a
+#             release re-measure (guidance_release.py), in place of the command's
+#             `--concurrency`, for an ablation whose method needs it
 #   sync_blueprints
 #             optional: per value, true to create the profile's Blueprint mode
 #             project (`idp-cli config-sync-blueprints --direction idp-to-bda`)
@@ -784,6 +788,7 @@ ablations:
     runs: 3
     metrics: [p50_seconds, p95_seconds, pages_per_minute, docs_per_minute]
     plot: p95_seconds
+    concurrency: 1
   - id: TU-05
     page: token-use
     question: "How many tokens does each extraction model use for the same document?"

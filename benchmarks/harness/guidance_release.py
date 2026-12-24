@@ -216,7 +216,9 @@ def run_one(args: argparse.Namespace, ab: dict[str, Any], reg: dict[str, Any]) -
             "--workdir",
             str(args.workdir),
             "--concurrency",
-            str(args.concurrency),
+            # A benchmark whose method needs it names its own (TU-06 times one run at
+            # a time); the rest take the command's.
+            str(ab.get("concurrency") or args.concurrency),
         ]
         if args.runs:
             cmd += ["--runs", str(args.runs)]

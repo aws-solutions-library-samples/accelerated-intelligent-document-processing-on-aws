@@ -6,17 +6,17 @@
   "embedding_model": "us.cohere.embed-v4:0",
   "analysis_model": "us.anthropic.claude-sonnet-4-6",
   "min_cluster_size": 2,
-  "seconds": 186.4,
+  "seconds": 194.3,
   "tokens": {
     "us.anthropic.claude-sonnet-4-6": {
-      "inputTokens": 176043,
-      "outputTokens": 38077,
+      "inputTokens": 175002,
+      "outputTokens": 37038,
       "cacheReadInputTokens": 0,
       "cacheWriteInputTokens": 0
     }
   },
   "embedding_calls": 44,
-  "cost_usd": 1.2092,
+  "cost_usd": 1.1886,
   "cost_unpriced": [],
   "pricing_note": "Bedrock tokens of the agent and the reflection, priced with config_library/pricing.yaml; embedding calls are counted, not priced",
   "classes_true": 11,
@@ -32,7 +32,7 @@
   "split_classes": 1,
   "merged_clusters": 0,
   "names_agree": 10,
-  "mean_field_recall": 0.6759,
+  "mean_field_recall": 0.767,
   "per_class": [
     {
       "class": "BANK_CHECK",
@@ -60,7 +60,7 @@
       "cluster": 3,
       "proposed_name": "CaliforniaCommercialLeaseAgreement",
       "name_agrees": true,
-      "proposed_fields": 26,
+      "proposed_fields": 25,
       "preset_fields": 16,
       "field_recall": 0.75,
       "documents_in_cluster": 4,
@@ -76,7 +76,7 @@
       "cluster": 2,
       "proposed_name": "BankStatement",
       "name_agrees": false,
-      "proposed_fields": 14,
+      "proposed_fields": 15,
       "preset_fields": 8,
       "field_recall": 1.0,
       "documents_in_cluster": 4,
@@ -92,7 +92,7 @@
       "cluster": 10,
       "proposed_name": "DeliveryNote",
       "name_agrees": true,
-      "proposed_fields": 32,
+      "proposed_fields": 33,
       "preset_fields": 28,
       "field_recall": 0.6842,
       "documents_in_cluster": 4,
@@ -108,9 +108,9 @@
       "cluster": 0,
       "proposed_name": "MedicalEquipmentInspectionChecklist",
       "name_agrees": true,
-      "proposed_fields": 10,
+      "proposed_fields": 16,
       "preset_fields": 10,
-      "field_recall": 0.6,
+      "field_recall": 0.8,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -125,9 +125,9 @@
       "cluster": 9,
       "proposed_name": "InvestmentGlossary",
       "name_agrees": true,
-      "proposed_fields": 6,
+      "proposed_fields": 7,
       "preset_fields": 4,
-      "field_recall": 0.5,
+      "field_recall": 0.75,
       "documents_in_cluster": 2,
       "cluster_size": 2
     },
@@ -141,9 +141,9 @@
       "cluster": 7,
       "proposed_name": "BroadcastAdvertisingInvoice",
       "name_agrees": true,
-      "proposed_fields": 107,
-      "preset_fields": 7,
-      "field_recall": 0.8571,
+      "proposed_fields": 102,
+      "preset_fields": 11,
+      "field_recall": 0.9091,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -173,7 +173,7 @@
       "cluster": 4,
       "proposed_name": "RealEstateTransactionReport",
       "name_agrees": true,
-      "proposed_fields": 27,
+      "proposed_fields": 20,
       "preset_fields": 6,
       "field_recall": 0.4,
       "documents_in_cluster": 4,
@@ -189,9 +189,9 @@
       "cluster": 6,
       "proposed_name": "StaffShiftSchedule",
       "name_agrees": true,
-      "proposed_fields": 6,
+      "proposed_fields": 10,
       "preset_fields": 8,
-      "field_recall": 0.25,
+      "field_recall": 0.75,
       "documents_in_cluster": 4,
       "cluster_size": 4
     },
@@ -205,7 +205,7 @@
       "cluster": 1,
       "proposed_name": "W2",
       "name_agrees": true,
-      "proposed_fields": 43,
+      "proposed_fields": 42,
       "preset_fields": 44,
       "field_recall": 0.6364,
       "documents_in_cluster": 4,
@@ -291,35 +291,35 @@
       "cluster_id": 0,
       "classification": "MedicalEquipmentInspectionChecklist",
       "document_count": 4,
-      "fields": 10,
+      "fields": 16,
       "error": null
     },
     {
       "cluster_id": 1,
       "classification": "W2",
       "document_count": 4,
-      "fields": 43,
+      "fields": 42,
       "error": null
     },
     {
       "cluster_id": 2,
       "classification": "BankStatement",
       "document_count": 4,
-      "fields": 14,
+      "fields": 15,
       "error": null
     },
     {
       "cluster_id": 3,
       "classification": "CaliforniaCommercialLeaseAgreement",
       "document_count": 4,
-      "fields": 26,
+      "fields": 25,
       "error": null
     },
     {
       "cluster_id": 4,
       "classification": "RealEstateTransactionReport",
       "document_count": 4,
-      "fields": 27,
+      "fields": 20,
       "error": null
     },
     {
@@ -333,35 +333,35 @@
       "cluster_id": 6,
       "classification": "StaffShiftSchedule",
       "document_count": 4,
-      "fields": 6,
+      "fields": 10,
       "error": null
     },
     {
       "cluster_id": 7,
       "classification": "BroadcastAdvertisingInvoice",
       "document_count": 4,
-      "fields": 107,
+      "fields": 102,
       "error": null
     },
     {
       "cluster_id": 8,
       "classification": "Glossary",
       "document_count": 2,
-      "fields": 5,
+      "fields": 8,
       "error": null
     },
     {
       "cluster_id": 9,
       "classification": "InvestmentGlossary",
       "document_count": 2,
-      "fields": 6,
+      "fields": 7,
       "error": null
     },
     {
       "cluster_id": 10,
       "classification": "DeliveryNote",
       "document_count": 4,
-      "fields": 32,
+      "fields": 33,
       "error": null
     },
     {

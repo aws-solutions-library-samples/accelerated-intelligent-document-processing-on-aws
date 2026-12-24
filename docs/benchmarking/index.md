@@ -729,27 +729,30 @@ and the reflection, `min_cluster_size` 2), and scores discovery's own output:
   class and `BankStatement` does not agree with the credit-card statement class.
 - **Fields:** for each recovered class, the share of the preset schema's leaf fields
   whose normalized name equals, contains or is contained in a proposed leaf field name
-  (four characters or more). This is a lexical lower bound: a field the agent named with
-  a synonym does not count.
+  (four characters or more). Leaf fields are found by following nested properties,
+  array items and `$ref` references into the schema's `$defs`, on both sides. This is a
+  lexical lower bound: a field the agent named with a synonym does not count.
 - **Cost and time:** the agent's and the reflection's Bedrock tokens, priced from
   `config_library/pricing.yaml`, and the wall-clock time of the run. The 44 embedding
   calls are counted but not priced.
 
-**Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2, one
-run; `benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery proposed 12
+**Result** (0.7.1.dev1 development build at `a78e7ec`, December 2026, us-west-2;
+`benchmarks/results/v0.7.1.dev1/discovery/summary.json`). Discovery ran twice on the same
+collection and clustered and named it the same way both times; the figures are from
+the second run, the one the field match above was applied to. Discovery proposed 12
 classes for the 11 true ones and recovered all 11, with purity 1.0 (no cluster mixed two
 classes), an adjusted Rand index of 0.97 and no noise documents. The one difference from
 the true set is a split: the four glossaries became two clusters of two, `Glossary` and
 `InvestmentGlossary`. Ten of the 11 recovered classes had a name that agrees; the
-credit-card statements were named `BankStatement`. The lexical field match found 68% of
-the preset schemas' leaf fields on average, from 25% on the shift schedules to 100% on
-the credit-card statements. The run took 186 seconds and $1.21 of Claude Sonnet 4.6
-(176,043 input and 38,077 output tokens).
+credit-card statements were named `BankStatement`. The lexical field match found 77% of
+the preset schemas' leaf fields on average, from 40% on the real-estate reports to 100%
+on the credit-card statements. The run took 194 seconds and $1.19 of Claude Sonnet 4.6
+(175,002 input and 37,038 output tokens).
 
 **What it does not show.** These 11 classes look different from one another, so the
-result says little about classes that look alike, such as two kinds of bank form; one
-run of four documents per class cannot give a spread; and the field figure counts names,
-not whether the proposed fields extract the right values. Run it on your own collection
+result says little about classes that look alike, such as two kinds of bank form; two
+runs of four documents per class cannot give a spread; and the field figure counts
+names, not whether the proposed fields extract the right values. Run it on your own collection
 before you rely on discovered classes, and review every proposed schema.
 
 ## Configurations measured for GitHub issue #1842

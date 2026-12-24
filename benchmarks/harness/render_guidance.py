@@ -781,7 +781,8 @@ def axis_title(key: str, metrics: dict[str, Any]) -> str:
     """A y axis in plain words, with its unit and the direction that is better."""
     m = metrics[key]
     text = m.get("axis") or (f"{m['name']} (%)" if key in SHARE_METRICS else m["name"])
-    return f"{text} {'↓' if key in LOWER_IS_BETTER else '↑'}"
+    # The columns' set, so a chart and its table agree on which way is better.
+    return f"{text} {'↓' if key in LOWER_BETTER_COLUMNS else '↑'}"
 
 
 def n_chart(entry: tuple[str, str, int]) -> str:

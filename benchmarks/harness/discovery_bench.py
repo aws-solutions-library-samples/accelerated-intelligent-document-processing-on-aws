@@ -62,7 +62,9 @@ import hashlib
 import json
 import re
 import sys
+import threading
 import time
+import weakref
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -165,20 +167,35 @@ def cmd_build(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- score
 
 
-def leaves(schema: Any, prefix: str = "") -> list[str]:
-    """Leaf field names of a JSON Schema (properties, items and $defs references are
-    followed one level at a time; the leaf's own name is kept)."""
+def leaves(
+    schema: Any, root: Any = None, seen: frozenset[str] = frozenset()
+) -> list[str]:
+    """Leaf field names of a JSON Schema: `properties` and array `items` are followed,
+    and so is a local `$ref` (`#/$defs/<name>` or `#/definitions/<name>`) into the
+    schema's own definitions, so a line item defined once under `$defs` counts its own
+    fields. A field with no fields of its own is a leaf, kept by its own name; a
+    reference that cannot be resolved, or that refers back to a definition already
+    being followed, is a leaf too."""
+    root = schema if root is None else root
     out: list[str] = []
     if not isinstance(schema, dict):
+        return out
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/") and ref not in seen:
+        target: Any = root
+        for part in ref[2:].split("/"):
+            target = target.get(part) if isinstance(target, dict) else None
+        if isinstance(target, dict):
+            return leaves(target, root, seen | {ref})
         return out
     props = schema.get("properties")
     if isinstance(props, dict):
         for name, sub in props.items():
-            inner = leaves(sub, name)
+            inner = leaves(sub, root, seen)
             out += inner or [name]
     items = schema.get("items")
     if isinstance(items, dict):
-        out += leaves(items, prefix)
+        out += leaves(items, root, seen)
     return out
 
 
@@ -307,14 +324,17 @@ class Usage:
     def __init__(self) -> None:
         self.by_model: dict[str, Counter[str]] = {}
         self.embedding_calls = 0
+        # Discovery analyses clusters on several threads at once.
+        self.lock = threading.Lock()
 
     def add(self, model: str, usage: dict[str, Any]) -> None:
-        tally = self.by_model.setdefault(model, Counter())
-        for key in ("inputTokens", "outputTokens", "cacheReadInputTokens"):
-            tally[key] += int(usage.get(key) or 0)
-        tally["cacheWriteInputTokens"] += int(
-            usage.get("cacheWriteInputTokens") or usage.get("cacheWriteTokens") or 0
-        )
+        with self.lock:
+            tally = self.by_model.setdefault(model, Counter())
+            for key in ("inputTokens", "outputTokens", "cacheReadInputTokens"):
+                tally[key] += int(usage.get(key) or 0)
+            tally["cacheWriteInputTokens"] += int(
+                usage.get("cacheWriteInputTokens") or usage.get("cacheWriteTokens") or 0
+            )
 
     def priced(self) -> tuple[float, list[str]]:
         prices = {
@@ -350,8 +370,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     original_call = strands.Agent.__call__
 
     # An agent's `accumulated_usage` is cumulative over its lifetime, so each call
-    # books only what it added since the agent's previous call.
-    booked: dict[int, dict[str, int]] = {}
+    # books only what it added since the agent's previous call. What was booked is
+    # kept on the agent itself: an id() can be reused once an agent is collected.
+    booked: weakref.WeakKeyDictionary[Any, dict[str, int]] = weakref.WeakKeyDictionary()
 
     def counted_call(self: Any, *a: Any, **kw: Any) -> Any:
         result = original_call(self, *a, **kw)
@@ -361,9 +382,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             for k, v in dict(getattr(metrics, "accumulated_usage", None) or {}).items()
             if isinstance(v, (int, float))
         }
-        before = booked.get(id(self), {})
+        before = booked.get(self, {})
         usage.add(analysis_model, {k: v - before.get(k, 0) for k, v in acc.items()})
-        booked[id(self)] = acc
+        booked[self] = acc
         return result
 
     strands.Agent.__call__ = counted_call  # type: ignore[method-assign]
