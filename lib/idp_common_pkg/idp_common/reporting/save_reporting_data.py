@@ -185,7 +185,8 @@ class SaveReportingData:
         in its metadata; one written by an earlier release is read instead.
         Rows of more than one document return ``_MIXED``, and an object S3
         refuses to return (for example one encrypted with a key this function
-        cannot use) returns ``_UNREADABLE``.
+        cannot use) returns ``_UNREADABLE``, as does a ``HeadObject`` that fails
+        other than with a 404.
         """
         try:
             head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
@@ -193,7 +194,10 @@ class SaveReportingData:
             code = str(error.response.get("Error", {}).get("Code", ""))
             if code in ("404", "NoSuchKey", "NotFound"):
                 return _ABSENT
-            raise
+            # Whether an object is there is unknown, so this one write is
+            # refused; the document's other writes go ahead.
+            logger.warning(f"Could not check {s3_key} before writing it: {error}")
+            return _UNREADABLE
         metadata = head.get("Metadata") if isinstance(head, dict) else None
         if isinstance(metadata, dict):
             stored = metadata.get(_OWNER_METADATA_KEY)

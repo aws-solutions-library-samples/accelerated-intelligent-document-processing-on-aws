@@ -316,6 +316,22 @@ class TestOtherObjects:
 
         assert _keys(s3, "metering/") == [key]
 
+    def test_a_failed_existence_check_refuses_only_that_write(self, aws):
+        s3, _ = aws
+        doc = _document("acme/W2.pdf")
+        doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        saver = _saver(s3)
+        throttled = ClientError(
+            {"Error": {"Code": "SlowDown", "Message": "slow"}}, "HeadObject"
+        )
+        with (
+            patch.object(s3, "head_object", side_effect=throttled),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            result = saver.save_metering_data(doc)
+        assert result["statusCode"] == 409
+        assert _keys(s3, "metering/") == []
+
     def test_a_refused_metering_write_is_reported_as_not_saved(self, aws):
         s3, _ = aws
         doc = _document("acme/W2.pdf")
