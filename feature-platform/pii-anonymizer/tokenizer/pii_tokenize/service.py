@@ -521,29 +521,15 @@ _PAGE_ARTIFACT_FIELDS = (
 )
 
 
-def _delete_every_version(s3: Any, bucket: str, key: str) -> int:
-    """Delete every version and delete marker of ``key``; return how many."""
-    deleted = 0
-    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": key}
-    while True:
-        page = s3.list_object_versions(**kwargs)
-        for entry in [
-            *(page.get("Versions") or []),
-            *(page.get("DeleteMarkers") or []),
-        ]:
-            if entry.get("Key") != key:
-                continue
-            s3.delete_object(Bucket=bucket, Key=key, VersionId=entry["VersionId"])
-            deleted += 1
-        if not page.get("IsTruncated"):
-            return deleted
-        kwargs["KeyMarker"] = page.get("NextKeyMarker")
-        kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+#: The most keys one ``DeleteObjects`` call takes.
+_DELETE_BATCH = 1000
+#: Where the host stores a compressed document: ``compressed_documents/<id>/<file>``.
+_COMPRESSED_KEY = re.compile(r"^compressed_documents/(?P<id>.+)/[^/]+$")
 
 
-def _version_keys(s3: Any, bucket: str, prefix: str) -> List[str]:
-    """Every key under ``prefix`` with a version or delete marker."""
-    keys: List[str] = []
+def _versions_under(s3: Any, bucket: str, prefix: str) -> List[Dict[str, str]]:
+    """Every version and delete marker under ``prefix``, as ``Key``/``VersionId``."""
+    found: List[Dict[str, str]] = []
     kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
     while True:
         page = s3.list_object_versions(**kwargs)
@@ -551,10 +537,9 @@ def _version_keys(s3: Any, bucket: str, prefix: str) -> List[str]:
             *(page.get("Versions") or []),
             *(page.get("DeleteMarkers") or []),
         ]:
-            if entry["Key"] not in keys:
-                keys.append(entry["Key"])
+            found.append({"Key": entry["Key"], "VersionId": entry["VersionId"]})
         if not page.get("IsTruncated"):
-            return keys
+            return found
         kwargs["KeyMarker"] = page.get("NextKeyMarker")
         kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
 
@@ -584,41 +569,82 @@ def page_artifact_keys(document: Dict[str, Any], output_bucket: str) -> List[str
 
 
 def remove_page_artifacts(
-    s3: Any, buckets: Buckets, document: Dict[str, Any]
+    s3: Any,
+    buckets: Buckets,
+    document: Optional[Dict[str, Any]],
+    input_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Delete every version of a failed document's page artifacts in Output.
 
-    The keys are the page artifacts the document names (``page_artifact_keys``)
-    and every key under ``<input key>/pages/``. Called when tokenizing fails, so no untokenized page text or image of the
-    document stays readable in the shared Output bucket. Nothing is kept, because
-    nothing is needed to retry: reprocessing the document runs OCR again from its
-    input file, and the tokenizer then runs on fresh artifacts. Never raises: a
-    key that cannot be deleted is logged and counted, and the caller re-raises
-    the failure that stopped the tokenizer.
+    The objects are every version and delete marker under ``<input key>/pages/``,
+    which is where the OCR step writes every page artifact, and of each page
+    artifact the document names elsewhere under a ``pages/`` path
+    (``page_artifact_keys``). The pages are listed with one paged
+    ``ListObjectVersions`` and deleted with ``DeleteObjects``, a thousand at a time,
+    so a long document costs a few calls rather than several per page. Called when
+    tokenizing fails, so no untokenized page text or image of the document stays in
+    the shared Output bucket. Nothing is kept, because nothing is needed to retry:
+    reprocessing the document runs OCR again from its input file, and the tokenizer
+    then runs on fresh artifacts. Never raises: what cannot be listed or deleted is
+    logged and returned, and the caller re-raises the failure that stopped the
+    tokenizer.
     """
-    removed = 0
+    document = document or {}
+    input_key = input_key or str(document.get("input_key") or document.get("id") or "")
+    prefix = f"{input_key}/pages/" if input_key else ""
     failed: List[str] = []
-    keys = page_artifact_keys(document, buckets.output)
-    # And anything else under the document's pages in Output (the OCR step writes
-    # every page artifact under <input key>/pages/), named by the document or not.
-    input_key = str(document.get("input_key") or document.get("id") or "")
-    if input_key:
+    targets: List[Dict[str, str]] = []
+    seen: set = set()
+
+    def collect(list_prefix: str, exact: Optional[str] = None) -> None:
         try:
-            keys += [
-                k
-                for k in _version_keys(s3, buckets.output, f"{input_key}/pages/")
-                if k not in keys
-            ]
-        except Exception as exc:  # noqa: BLE001 - the named keys still go
-            logger.error("Could not list the page artifacts of %s: %s", input_key, exc)
-            failed.append(f"{input_key}/pages/")
-    for key in keys:
+            for entry in _versions_under(s3, buckets.output, list_prefix):
+                ident = (entry["Key"], entry["VersionId"])
+                if (exact is None or entry["Key"] == exact) and ident not in seen:
+                    seen.add(ident)
+                    targets.append(entry)
+        except Exception as exc:  # noqa: BLE001 - the other keys are still removed
+            logger.error("Could not list %s for removal: %s", list_prefix, exc)
+            failed.append(list_prefix)
+
+    if prefix:
+        collect(prefix)
+    for key in page_artifact_keys(document, buckets.output):
+        if not prefix or not key.startswith(prefix):
+            collect(key, exact=key)
+    removed = 0
+    for index in range(0, len(targets), _DELETE_BATCH):
+        batch = targets[index : index + _DELETE_BATCH]
         try:
-            removed += _delete_every_version(s3, buckets.output, key)
-        except Exception as exc:  # noqa: BLE001 - every key is attempted
-            logger.error("Could not remove page artifact %s: %s", key, exc)
-            failed.append(key)
+            response = s3.delete_objects(
+                Bucket=buckets.output, Delete={"Objects": batch, "Quiet": True}
+            )
+        except Exception as exc:  # noqa: BLE001 - the other batches are still sent
+            logger.error(
+                "Could not remove %d page artifact versions: %s", len(batch), exc
+            )
+            failed.extend(sorted({entry["Key"] for entry in batch}))
+            continue
+        errors = response.get("Errors") or []
+        for error in errors:
+            logger.error(
+                "Could not remove page artifact %s (%s): %s",
+                error.get("Key"),
+                error.get("VersionId"),
+                error.get("Code"),
+            )
+        failed.extend(sorted({str(e.get("Key")) for e in errors} - set(failed)))
+        removed += len(batch) - len(errors)
     return {"removedVersions": removed, "failedKeys": failed}
+
+
+def _input_key_from_reference(raw: Any) -> str:
+    """The document id a compressed reference's key names, or an empty string."""
+    if not isinstance(raw, dict):
+        return ""
+    _bucket, key = _split(str(raw.get("s3_uri") or ""))
+    match = _COMPRESSED_KEY.match(key)
+    return match.group("id") if match else ""
 
 
 def run_post_ocr(
@@ -632,18 +658,25 @@ def run_post_ocr(
 
     ``remaining_ms`` is the Lambda context's ``get_remaining_time_in_millis``: the
     tokenizer stops ``CLEANUP_RESERVE_MS`` before the timeout, so a document too
-    slow to tokenize is cleaned up rather than left untokenized by a timeout.
+    slow to tokenize is cleaned up rather than left untokenized by a timeout. When
+    the document itself cannot be read, its pages are found from the id in the
+    compressed reference's key (``compressed_documents/<id>/...``).
     """
-    document = load_document(clients.s3, event.get("document"))
+    document: Optional[Dict[str, Any]] = None
     try:
+        document = load_document(clients.s3, event.get("document"))
         return _tokenize_document(event, document, clients, buckets, now, remaining_ms)
     except Exception as exc:
-        outcome = remove_page_artifacts(clients.s3, buckets, document)
+        input_key = None
+        if document is None:
+            input_key = _input_key_from_reference(event.get("document"))
+        outcome = remove_page_artifacts(clients.s3, buckets, document, input_key)
+        name = (document or {}).get("id") or (document or {}).get("input_key")
         logger.error(
             "Tokenizing %s failed (%s: %s); removed %d version(s) of its page "
             "artifacts from the Output bucket%s. Reprocess the document to run OCR "
             "and the tokenizer again.",
-            document.get("id") or document.get("input_key"),
+            name or input_key or "a document that could not be read",
             type(exc).__name__,
             exc,
             outcome["removedVersions"],
@@ -703,6 +736,7 @@ def _tokenize_document(
         check_time(f"detecting on page {pid}")
         spans[pid] = detect_page(art["raw_text"], detectors)
     for pid, art in loaded.items():
+        check_time(f"recording the values of page {pid}")
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
     if settings.detect_on_parsed_text:
         # Values the detectors find on Textract's markdown, which keeps a table row
@@ -741,6 +775,7 @@ def _tokenize_document(
         # After every page's names are in the vault, so a misreading on one page is
         # matched against a name another page (or the parsed text) found.
         for pid, art in loaded.items():
+            check_time(f"matching misread names on page {pid}")
             for variant in misread_name_variants(art["raw_text"], vault):
                 vault.token_for(variant, "NAME", pid)
     # Saved before any page is rewritten, and again before each page's artifacts are

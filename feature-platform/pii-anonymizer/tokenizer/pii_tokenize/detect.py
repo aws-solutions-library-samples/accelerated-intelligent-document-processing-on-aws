@@ -234,7 +234,9 @@ def is_implausible_phone(text: str, start: int, end: int) -> bool:
 
 #: Words that make a letters-only value an address rather than a name: street
 #: types (the USPS street suffixes, and the words street generators write in
-#: full), unit words, and the words of a PO box.
+#: full), unit words, and the words of a PO box. Some are also surnames or common
+#: words ("Brooks", "Green", "Hill", "Is"); a name holding one keeps its
+#: ``ADDRESS`` type, which is the old behaviour and still tokenizes it.
 _STREET_WORDS = frozenset(
     (
         "alley allee aly ally anex annex anx arcade arc avenue av ave aven avenu avn "

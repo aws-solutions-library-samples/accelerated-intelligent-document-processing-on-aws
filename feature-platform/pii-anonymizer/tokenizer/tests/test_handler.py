@@ -59,7 +59,10 @@ def test_each_hook_point_reaches_its_service_function(
     if point == "postOcr":
         # The tokenizer reads the time left, so it can stop and clean up before
         # the Lambda timeout.
+        assert list(seen["kwargs"]) == ["remaining_ms"]
         assert seen["kwargs"]["remaining_ms"]() == 600_000
+    else:
+        assert seen["kwargs"] == {}
 
 
 def test_an_unknown_hook_point_raises(handler):

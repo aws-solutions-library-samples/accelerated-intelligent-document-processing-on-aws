@@ -256,7 +256,7 @@ def test_the_tokenizer_stops_before_the_lambda_timeout_and_cleans_up(aws):
     import pii_tokenize.service as service
 
     # Time runs out once page 1 is rewritten.
-    left = iter([600_000] * 5 + [service.CLEANUP_RESERVE_MS - 1] * 50)
+    left = iter([600_000] * 7 + [service.CLEANUP_RESERVE_MS - 1] * 50)
     with pytest.raises(service.TokenizerOutOfTime, match="rewriting page 2"):
         run_post_ocr(
             {"document": ref, "argsMap": {}},
@@ -312,7 +312,9 @@ def test_cleanup_touches_only_page_artifacts_in_the_output_bucket(aws, monkeypat
     assert s3.get_object(Bucket=OUTPUT, Key=f"{DOC}/sections/1/result.json")
 
 
-def test_a_cleanup_failure_does_not_hide_the_tokenizer_failure(aws, monkeypatch):
+def test_a_cleanup_failure_does_not_hide_the_tokenizer_failure(
+    aws, monkeypatch, caplog
+):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
     import pii_tokenize.service as service
@@ -321,25 +323,84 @@ def test_a_cleanup_failure_does_not_hide_the_tokenizer_failure(aws, monkeypatch)
         raise RuntimeError("page rewrite failed")
 
     monkeypatch.setattr(service, "tokenize_page", fail)
-    real_delete = s3.delete_object
-    attempted = []
+    real_delete = s3.delete_objects
 
     def deny_raw_text(**kwargs):
-        attempted.append(kwargs["Key"])
-        if kwargs["Key"].endswith("rawText.json"):
-            raise RuntimeError("AccessDenied")
-        return real_delete(**kwargs)
+        objects = kwargs["Delete"]["Objects"]
+        denied = [o for o in objects if o["Key"].endswith("rawText.json")]
+        kwargs["Delete"]["Objects"] = [o for o in objects if o not in denied]
+        response = real_delete(**kwargs)
+        response["Errors"] = [
+            {"Key": o["Key"], "VersionId": o["VersionId"], "Code": "AccessDenied"}
+            for o in denied
+        ]
+        return response
 
-    monkeypatch.setattr(s3, "delete_object", deny_raw_text)
+    monkeypatch.setattr(s3, "delete_objects", deny_raw_text)
     with pytest.raises(RuntimeError, match="page rewrite failed"):
         run_post_ocr(
             {"document": ref, "argsMap": {}},
             _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
             BUCKETS,
         )
-    # Every other artifact was still removed.
+    # Every other artifact was still removed, and the one left is named.
     assert _page_versions(s3) == [f"{DOC}/pages/1/rawText.json"]
-    assert len(set(attempted)) == len(PAGE_FILES)
+    assert f"could not remove {DOC}/pages/1/rawText.json" in caplog.text
+
+
+def test_a_long_document_is_cleaned_up_in_a_few_calls(aws, monkeypatch):
+    """One paged listing of the pages and batched deletes, not calls per artifact."""
+    s3, vault, _ = aws
+    ref = _seed_document(
+        s3, {str(n): [f"Page {n} for Alex Jones"] for n in range(1, 41)}
+    )
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    calls = {"list_object_versions": 0, "delete_objects": 0, "delete_object": 0}
+    for name in calls:
+        real = getattr(s3, name)
+
+        def counted(_real=real, _name=name, **kwargs):
+            calls[_name] += 1
+            return _real(**kwargs)
+
+        monkeypatch.setattr(s3, name, counted)
+    monkeypatch.setattr(service, "_DELETE_BATCH", 150)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    # 40 pages x 5 artifacts = 200 objects: two batches, no single deletes.
+    assert calls == {"list_object_versions": 1, "delete_objects": 2, "delete_object": 0}
+    assert _page_versions(s3) == []
+
+
+def test_a_document_that_cannot_be_read_is_cleaned_up_from_its_reference(aws):
+    s3, vault, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    # The host's reference to a compressed document that is not there.
+    ref = {
+        "compressed": True,
+        "s3_uri": f"s3://{WORKING}/compressed_documents/{DOC}/1700000000000_ocr_state.json",
+    }
+    with pytest.raises(Exception, match="NoSuchKey"):
+        run_post_ocr({"document": ref, "argsMap": {}}, _clients(s3, vault), BUCKETS)
+    assert _page_versions(s3) == []
+
+
+def test_an_unreadable_reference_of_another_shape_removes_nothing(aws):
+    s3, vault, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    ref = {"compressed": True, "s3_uri": f"s3://{WORKING}/somewhere/else.json"}
+    with pytest.raises(Exception, match="NoSuchKey"):
+        run_post_ocr({"document": ref, "argsMap": {}}, _clients(s3, vault), BUCKETS)
+    assert len(_page_versions(s3)) == len(PAGE_FILES)
 
 
 def test_the_vault_is_saved_before_any_page_is_rewritten(aws, monkeypatch):

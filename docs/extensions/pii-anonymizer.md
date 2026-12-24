@@ -144,20 +144,25 @@ fails at one of these points, the document fails as well (see
 
 **When tokenizing fails.** The OCR step writes each page's artifacts (the four
 files above and the page image) to the host's Output bucket before the tokenizer
-runs. When `postOcr` fails
-for any reason it can catch (a residual value, a detector or S3 error, a refused
-setting), the tokenizer deletes every version of every artifact under the
-document's `pages/` path in the Output bucket, tokenized pages included, and then
-fails the document, so no untokenized page artifact stays there. It also stops 90 seconds before the Lambda timeout, so a
-document too large to finish is cleaned up instead of left behind by the timeout.
-Nothing is kept for a retry because none is needed: reprocessing the document runs
-OCR and the tokenizer again from the uploaded file. The original page images of
-pages already protected stay in the extension's restricted bucket until
-`TokenizeRetentionDays`, as they do for a document that succeeds. Two failures happen
-outside the tokenizer and leave the artifacts in place: the hook dispatcher failing
-to invoke it at all, and the tokenizer's process ending before it can run its
-cleanup (out of memory, for instance). The document fails in both cases, and the
-page viewer shows no pages for it.
+runs. When `postOcr` fails for any reason it can catch (a residual value, a detector
+or S3 error, a refused setting), the tokenizer deletes every version of every
+artifact under the document's `pages/` path in the Output bucket, tokenized pages
+included, and then fails the document, so no untokenized page artifact stays there.
+The cleanup lists the document's pages once and deletes them a thousand objects per
+call. The tokenizer also stops 90 seconds before its Lambda timeout, so a document
+too large to finish in time is cleaned up instead of being left by the timeout. If
+the document passed to the hook cannot be read, its pages are found from the document
+id in the reference the host passed.
+
+Nothing is kept for a retry because none is needed: reprocessing the document from
+the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer
+again from the uploaded file, and starting it at a later step is refused because its
+pages have no text. The original page images of pages already protected stay in the
+extension's restricted bucket until `TokenizeRetentionDays`, as they do for a document
+that succeeds. Two failures happen outside the tokenizer and leave the artifacts in
+place: the hook dispatcher failing to invoke it at all, and the tokenizer's process
+ending before it can run its cleanup (out of memory, for instance). The document fails
+in both cases.
 
 ### Tokens
 
@@ -498,9 +503,11 @@ value_protection:
 - **The original file is kept in the Input bucket**, where host operations that read
   the Input bucket can reach it.
 - **A document is tokenized in one invocation** of the tokenizer function, which has
-  870 seconds and 2 GB. Its time grows with the number of pages and with the number of
-  distinct PII values, because every page is checked against every value found in the
-  document; with `onError: fail`, a document that runs out of either fails. No supported
+  870 seconds and 2 GB, of which the last 90 seconds are kept for removing the page
+  artifacts of a document that fails (see **When tokenizing fails**). Its time grows
+  with the number of pages and with the number of distinct PII values, because every
+  page is checked against every value found in the document; with `onError: fail`, a
+  document that runs out of either fails. No supported
   page count has been measured yet, so try the mode on your longest documents first.
 
 ## Use cases
