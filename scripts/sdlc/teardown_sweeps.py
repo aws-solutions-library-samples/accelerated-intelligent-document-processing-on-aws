@@ -199,6 +199,8 @@ def _is_tolerated_stop_error(exc: BaseException) -> bool:
     return any(c in str(exc) for c in CRAWLER_NOTHING_TO_STOP_CODES)
 
 
+# The product copy of this logic, with the same bounds and tolerated answers, is
+# idp_sdk/_core/glue_crawlers.py, which idp-cli delete uses (#2774); fix both together.
 def stop_crawlers(
     glue: Any,
     crawlers: List[str],

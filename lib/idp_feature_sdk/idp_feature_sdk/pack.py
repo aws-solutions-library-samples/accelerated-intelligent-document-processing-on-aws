@@ -951,8 +951,9 @@ def ensure_artifacts_bucket(
       * Either way the ``EnforceSSLOnly`` bucket-policy statement (deny all
         S3 actions when ``aws:SecureTransport`` is false) is applied — it is
         purely additive hardening, so unlike BPA it's also applied to a
-        pre-existing bucket (best-effort there, since the operator may own
-        the bucket policy).
+        pre-existing default bucket (best-effort there, since the operator may
+        own the bucket policy). A pre-existing explicit ``bucket`` is the
+        exception: it is used as it is, with no policy change.
       * With ``make_public=True`` (opt-in, e.g. ``--make-public``), the
         bucket's ``BlockPublicPolicy``/``RestrictPublicBuckets`` flags are
         relaxed and a bucket policy granting public read on the

@@ -79,7 +79,8 @@ def _state(glue: Any, name: str) -> Optional[str]:
         if _is_code(exc, ("EntityNotFoundException",)):
             return None
         raise
-    return str(crawler.get("State") or "")
+    # A crawler with no State reported is not one there is anything to wait for.
+    return str(crawler.get("State") or "READY")
 
 
 def stop_crawlers(

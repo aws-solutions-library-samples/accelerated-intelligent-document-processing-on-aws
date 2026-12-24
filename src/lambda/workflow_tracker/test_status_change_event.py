@@ -191,3 +191,22 @@ def test_a_long_cause_is_cut_to_the_limit(m):
         stack_name=None,
     )
     assert len(detail["cause"]) == m.status_event.MAX_CAUSE_CHARS
+
+
+def test_a_timed_out_execution_is_announced_after_its_timeout_is_recorded(m):
+    order = MagicMock()
+    table = m.dynamodb.Table.return_value
+    order.attach_mock(table.update_item, "timeout")
+    order.attach_mock(m.events.put_events, "publish")
+    m.update_document_completion("a/doc.pdf", "TIMED_OUT", None)
+    assert [c[0] for c in order.mock_calls] == ["timeout", "publish"]
+
+
+def test_a_superseded_original_publishes_nothing(m, monkeypatch):
+    monkeypatch.setattr(m, "_delete_superseded_original", MagicMock())
+    m.Document.load_document.return_value.status = _Status.REDACTED_SUPERSEDED
+    m.update_document_completion(
+        "a/doc.pdf", "SUCCEEDED", {"document": {"status": "REDACTED_SUPERSEDED"}}
+    )
+    m._delete_superseded_original.assert_called_once_with("a/doc.pdf")
+    m.events.put_events.assert_not_called()

@@ -666,7 +666,11 @@ def update_document_completion(
             raise
         updated_doc = _write_terminal_status_alone(object_key, document, e)
 
-    # The final status is written: announce it (#2437). After the write, so a
+    if workflow_status == "TIMED_OUT":
+        _record_workflow_timeout(object_key)
+
+    # The final status is written, and for a timed-out execution its TIMED_OUT
+    # WorkflowStatus too: announce it (#2437). After the write, so a
     # consumer that reads the tracking record on this event reads the final one;
     # never fails the tracker.
     status_event.publish(
@@ -683,8 +687,6 @@ def update_document_completion(
         remaining_ms=remaining_ms,
         emit_metric=_emit_event_metric,
     )
-    if workflow_status == "TIMED_OUT":
-        _record_workflow_timeout(object_key)
 
     # Every run reports only its own usage (``metering``). The earlier runs'
     # usage travels in ``metering_baseline`` (moved there at run start, and for a
@@ -1197,9 +1199,11 @@ def _read_counter_value() -> Optional[int]:
 
 
 def _emit_event_metric(metric_name: str) -> None:
-    """Publish a single count for an exceptional concurrency event.
+    """Publish a single count for an exceptional event.
 
-    These are the only signal an operator gets for an underflow or a suppressed
+    Used for the concurrency events and for ``DocumentStatusEventPublishFailed``
+    (a status event that could not be published, status_event.py). The concurrency
+    ones are the only signal an operator gets for an underflow or a suppressed
     duplicate — both are invisible in every other metric, because the counter and
     the document both end up in a correct state. Never allowed to affect the
     decrement it reports on.

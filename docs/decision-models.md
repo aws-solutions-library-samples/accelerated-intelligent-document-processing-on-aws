@@ -115,6 +115,9 @@ looks like, each one telling its class apart from the others: on DocSplit sectio
 label accuracy rose from 0.77 with the `docsplit` preset's descriptions to 0.90 with
 one-line visual ones (study SC-12 in
 [Splitting and classification](benchmark-guidance/splitting-and-classification.md)).
+In that study the short descriptions replaced the class descriptions for both the
+splitter and the decision model, and boundary accuracy barely moved, so the gain is
+the decision model's.
 To give the decision model that wording without changing what the LLM prompt, the
 boundary step and the reporting tables read, set the class's
 `x-aws-idp-decision-model-description` (**Decision Model Description** in the

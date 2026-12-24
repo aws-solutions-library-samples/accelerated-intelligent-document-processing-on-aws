@@ -151,6 +151,16 @@ def test_an_answer_that_carries_its_code_only_in_the_message_is_read():
     assert stop_crawlers(Finished({"c": "RUNNING"}), ["c"], sleep=_no_sleep) == []
 
 
+def test_a_crawler_reported_without_a_state_is_not_waited_for():
+    class NoState(FakeGlue):
+        def get_crawler(self, Name: str):  # noqa: N803
+            return {"Crawler": {"Name": Name}}
+
+    slept = []
+    assert stop_crawlers(NoState({}), ["c"], sleep=slept.append) == []
+    assert slept == []
+
+
 def test_delete_stack_stops_crawlers_before_the_delete_call(monkeypatch):
     """Ordering through the real ``delete_stack``: the stop happens, and finishes,
     before ``DeleteStack`` is sent, and a failure to stop does not prevent it."""
