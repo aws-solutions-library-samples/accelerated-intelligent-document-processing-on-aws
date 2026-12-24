@@ -8575,11 +8575,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             compute_token_aware_batch_size,
             enrich_assessment_with_thresholds,
         )
-        from idp_common.assessment.service import AssessmentService
 
         # The retry leaves the grounding reserve, so grounding and the save still
         # have time after it (#2957); the correction pass reaches this rung.
         from idp_common.assessment.ocr_grounding import grounding_deadline
+        from idp_common.assessment.service import AssessmentService
         from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
         # Which list fields still have unscored rows?
