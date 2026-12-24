@@ -1358,6 +1358,14 @@ For test runs to appear properly in the Test Studio UI, use either:
 
 Other options (`--dir`, `--s3-uri`) are for general document processing but won't integrate with test studio tracking.
 
+With `--test-set ... --monitor`, and with `status --batch-id <test run id>`, the run
+is read from its record in the stack's tracking table, which needs
+`dynamodb:GetItem` on that table. Until the run reaches a terminal status
+(`COMPLETE`, `PARTIAL_COMPLETE`, `ABORTED` or `FAILED`), a document it has not
+copied yet is shown as queued, so the monitor keeps waiting while the run is in
+progress; press Ctrl+C to stop watching, and the run continues. See
+[batch.get_status()](./idp-sdk.md#batchget_status).
+
 **Examples:**
 
 ```bash
@@ -1594,6 +1602,12 @@ The `--batch-id` option performs a PK substring search in the DynamoDB tracking 
 - You can search for exact batch IDs: `cli-batch-20251015-143000-7f3a9c1e`
 - You can search for partial matches: `batch-123` finds all documents with "batch-123" in their path
 - You can search across multiple batches: `invoice` finds all documents with "invoice" in their name
+
+When the search finds no document and neither `--object-status` nor `--get-time` is
+given, the command asks the SDK whether the id is a batch or a test run it knows,
+and reports that batch's status, with its documents queued, instead of "No documents
+found". That is the state of a test run whose files are not copied yet, or a batch
+submitted moments ago.
 
 **Examples:**
 
