@@ -1362,7 +1362,9 @@ class ReviewQueueService:
             at = datetime.fromisoformat(str(latest.reviewed_at).replace("Z", "+00:00"))
         except (TypeError, ValueError):
             return False
-        return now_ms - _ms(at) < RECENT_RELEASE_MS
+        # A release stamped ahead of this clock (skew between writer and reader)
+        # does not count as recent for ever.
+        return 0 <= now_ms - _ms(at) < RECENT_RELEASE_MS
 
     def _owned_live(
         self, caller: CallerContext, object_key: str, cycle_id: str

@@ -559,9 +559,10 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           // compute, so keeping the item until the next Refresh is the recoverable choice.
           // The server's token, not the page's length, says whether there is a page 2:
           // a scoped caller's page can be short, or empty, and still have one.
-          const firstFull = first.nextToken != null;
+          // (This branch runs only when there is one.) An empty first page with a token
+          // says nothing about the items shown, so they all stay.
           const lastAt = firstItems.at(-1)?.enqueuedAt ?? null;
-          const pushedOff = (item: WorkItem) => firstFull && lastAt != null && item.enqueuedAt != null && item.enqueuedAt >= lastAt;
+          const pushedOff = (item: WorkItem) => lastAt == null || (item.enqueuedAt != null && item.enqueuedAt >= lastAt);
           const stays = (item: WorkItem) => fresh.has(item.id) || !previousFirst.has(item.id) || pushedOff(item);
           setItems((prev) => [...firstItems, ...(prev ?? []).filter((i) => !fresh.has(i.id) && stays(i))]);
           setSelected((prev) => prev.filter((sel) => stays(sel)));

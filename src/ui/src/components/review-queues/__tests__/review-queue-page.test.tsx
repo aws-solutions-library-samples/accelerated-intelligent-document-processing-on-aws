@@ -577,6 +577,17 @@ describe('Load more', () => {
     expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(false);
   });
 
+  it('keeps the rows shown when a poll gets an empty first page with a token', async () => {
+    await loadTwoPages();
+    // Every item the server read was outside the caller's scope: nothing to show, but a next page.
+    fetchQueueItems.mockResolvedValue({ items: [], nextToken: 'pt1' });
+    await act(async () => {
+      await poll.tick();
+    });
+
+    expect(itemsTable().findRows()).toHaveLength(2);
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();
