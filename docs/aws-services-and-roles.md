@@ -244,7 +244,13 @@ Key role scopes include:
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem` (tracking & configuration tables)
   * `cloudwatch:PutMetricData`
   * `logs:*`
+  * `s3vectors:PutVectors`, `QueryVectors`, `GetVectors`, `DeleteVectors` on the section vector index, only when `SectionVectorSearch` is `ENABLED` (stores each section's embedding; see **Section search roles** below)
   * (Optional custom classification model invoked via Lambda hook / custom model ARN; no SageMaker endpoint is used.)
+
+* **Section search roles** (only when `SectionVectorSearch` is `ENABLED`; see [Section Search](section-search.md#encryption-and-permissions)). Every grant names the one section vector index, and each role also gets `kms:Decrypt` on the stack's key, which every S3 Vectors call on an encrypted index needs:
+  * the document delete resolver (`DeleteDocumentResolverFunction`) and the workflow tracker: `s3vectors:QueryVectors`, `GetVectors`, `DeleteVectors`, to delete a document's vectors with it
+  * the agent chat processor, the chat stream processor, the agent processor and the MCP handler: `s3vectors:QueryVectors`, `GetVectors`, for the Analytics agent's `search_document_sections` tool
+  * the daily sweep (`SectionVectorSweepFunction`, a role of its own): `s3vectors:ListVectors`, `GetVectors`, `DeleteVectors`, and `logs:CreateLogGroup` denied on its log group
 
 * **Extraction Role**:
   * `bedrock:InvokeModel`

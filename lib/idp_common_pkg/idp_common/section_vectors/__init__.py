@@ -33,9 +33,10 @@ the model it was embedded with, so a vector written under another model is never
 compared with it. The cross-Region profiles of one model (``us.``, ``eu.``,
 ``global.``) produce the same vectors and share one identity.
 
-**Lifecycle.** :func:`write_document_sections` deletes the document's existing
-vectors before writing the new ones, so a reprocessed document is replaced rather
-than added to. :func:`delete_document_vectors` is called by
+**Lifecycle.** :func:`write_document_sections` writes the new vectors first and
+then deletes only the keys the document's previous processing had and this one
+does not, so a reprocessed document is replaced rather than added to, and a failed
+embedding or write leaves the old vectors in place. :func:`delete_document_vectors` is called by
 ``idp_common.delete_documents.delete_single_document``, which is the delete path of
 the web UI, the CLI and the SDK. A document that expires under
 ``DataRetentionInDays`` is never returned by a search after ``expires_at``, and its
