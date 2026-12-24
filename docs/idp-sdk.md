@@ -2095,7 +2095,7 @@ Generate an IDP configuration template.
 
 **Parameters:**
 - `features` (str, optional): Feature set to include — `"min"`, `"core"`, `"all"`, or one or more section names, comma-separated or as a list (default: `"min"`). A single section name is read the same way as a list, and blank segments are dropped. `"min"` switches summarization and evaluation off and leaves confidence scoring (`extraction.confidence`) on. No template carries a `classes` section: the system defaults have no document classes, and an empty list uploaded over a profile would replace its classes with none. `"all"` is every section except `hitl`, `chat`, `rule_validation` and `routing`. Uploaded, the template is merged over the stack's preset or the profile's current configuration, so every setting it writes is reset to its default there (`summarization` and `evaluation` switch back on where a preset turned them off; prompts left out keep their own values); those are left out so the reset does not also switch human review, the chat companion or rule validation on or off, or replace a profile's review routing rules with the built-in table. Name them to include them
-- `pattern` (str, optional): Pattern to use — `"pattern-1"` or `"pattern-2"` (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to use — `"pattern-1"` or `"pattern-2"` (default: `"pattern-2"`). A `"pattern-1"` (Blueprint mode) template also writes `use_aws_blueprints: true`, so it uploads and deploys as Blueprint mode; a `"pattern-2"` template leaves the flag out, so uploaded over a Blueprint-mode profile it keeps that profile's mode
 - `output` (str, optional): Output file path
 - `include_prompts` (bool, optional): Include prompt templates (default: False). When False, the long `system_prompt`, `task_prompt` and `user_prompt` values are left out of the template, so they take whatever value the configuration is merged over
 - `include_comments` (bool, optional): Include explanatory comments (default: True)
@@ -2122,7 +2122,7 @@ Validate a configuration file against system defaults.
 
 **Parameters:**
 - `config_file` (str, required): Path to the configuration file
-- `pattern` (str, optional): Pattern to validate against (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to validate against, `"pattern-1"` (Blueprint mode) or `"pattern-2"` (Pipeline mode). Defaults to the one the file's own `use_aws_blueprints` selects, so a Blueprint-mode file is checked against the Blueprint-mode defaults
 - `show_merged` (bool, optional): Include merged configuration in result (default: False)
 - `strict` (bool, optional): Report deprecated/unknown fields as errors (default: False)
 - `region` (str, optional): The Region of the stack the file is for. When given, a model ID the file names whose cross-Region inference-profile prefix that Region cannot call (an `eu.` profile for `us-east-1`) is an error. It is not taken from the client or the environment, because validation names no stack. `config.upload()` passes the Region it finds the stack in
@@ -2195,7 +2195,7 @@ Upload configuration to a deployed stack.
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to upload to (e.g., `"default"`, `"lending"`, `"production"`). If the profile doesn't exist, it will be created automatically.
 - `stack_name` (str, optional): Stack name override
 - `validate` (bool, optional): Validate configuration before uploading (default: `True`)
-- `pattern` (str, optional): Pattern to validate against (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to validate against; defaults to the one the file's own `use_aws_blueprints` selects, as for `config.validate()`
 - `description` (str, optional): Description for the configuration profile (overwritten by every save)
 - `created_by` (str, optional): Recorded as the revision's author and shown as **By** in the revision history. The Web UI derives this from the caller's Cognito identity; an SDK caller has none, so it defaults to `system` — set it to something that identifies your automation if you want its saves attributable.
 - `revision_notes` (str, optional): What this upload changed, recorded on the revision and shown as **Notes** in the revision history. Distinct from `description`, which belongs to the profile and is overwritten by every save.
@@ -2302,6 +2302,12 @@ print(result.yaml_content)
 # Retrieve exactly what an earlier run used
 earlier = client.config.download(config_profile="lending", config_revision=7)
 ```
+
+`format="minimal"` returns only what differs from the system defaults of the profile's
+processing mode, and always includes `use_aws_blueprints` (and, in Blueprint mode,
+`blueprint_service`) so the file uploads back to the same mode, and `notes`, which the
+two modes' defaults hold differently. Every other value equal to the defaults takes the value of the configuration it is uploaded over; use
+`format="full"` for an exact copy.
 
 ### config.list()
 
