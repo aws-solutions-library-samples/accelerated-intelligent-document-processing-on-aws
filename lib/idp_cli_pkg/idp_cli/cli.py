@@ -5246,9 +5246,12 @@ def _print_test_set_progress(event: str, details: dict) -> None:
             "[yellow]Warning: TestSetResolverFunction not found, skipping auto-detection[/yellow]"
         )
     elif event == "resolver_started":
-        console.print(
-            f"[bold blue]Auto-detecting test set: {escape(str(details['test_set']))}[/bold blue]"
-        )
+        if details.get("test_set"):
+            console.print(
+                f"[bold blue]Auto-detecting test set: {escape(str(details['test_set']))}[/bold blue]"
+            )
+        else:
+            console.print("[bold blue]Auto-detecting test sets[/bold blue]")
     elif event == "resolver_completed":
         console.print("[green]✓ Test set auto-detection completed[/green]")
     elif event == "resolver_failed":
@@ -5294,9 +5297,14 @@ def _invoke_test_set_resolver(
     """
     from idp_sdk import IDPClient
 
-    IDPClient(stack_name=stack_name, region=region).batch.detect_test_sets(
-        test_set_name, progress=_print_test_set_progress
-    )
+    try:
+        IDPClient(stack_name=stack_name, region=region).batch.detect_test_sets(
+            test_set_name, progress=_print_test_set_progress
+        )
+    except Exception as e:
+        console.print(
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(e))}[/yellow]"
+        )
 
 
 #: The most keys one `DeleteObjects` request may carry. A request over this limit is

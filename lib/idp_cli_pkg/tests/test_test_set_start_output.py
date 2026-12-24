@@ -259,3 +259,24 @@ def test_reported_text_is_printed_literally_not_as_markup():
     assert "Warning: Test set resolver failed (KeyError): bad [bold]key[/bold]" in (
         result.output
     )
+
+
+@pytest.mark.unit
+def test_the_resolver_wrapper_never_raises(capsys):
+    """It runs after generate-manifest has uploaded the files, so a failure before
+    the resolver is even reached (a client that cannot be built) is a warning too."""
+    from idp_cli.cli import _invoke_test_set_resolver
+
+    with patch("idp_sdk.IDPClient", side_effect=RuntimeError("no region")):
+        assert _invoke_test_set_resolver(STACK, "set1", None) is None
+    assert (
+        "Warning: Could not auto-detect test set: no region" in capsys.readouterr().out
+    )
+
+
+@pytest.mark.unit
+def test_a_resolver_run_for_no_named_test_set_names_none(capsys):
+    from idp_cli.cli import _print_test_set_progress
+
+    _print_test_set_progress("resolver_started", {"test_set": None})
+    assert capsys.readouterr().out == "Auto-detecting test sets\n"
