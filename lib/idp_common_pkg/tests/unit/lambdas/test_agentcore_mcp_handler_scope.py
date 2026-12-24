@@ -217,6 +217,30 @@ class FakeBatch:
             "count": len(self.ids),
         }
 
+    def get_documents_status(self, document_ids):
+        """The SDK's read of named documents: one queued, the rest completed."""
+        self.calls.append(("get_documents_status", list(document_ids)))
+        docs = [
+            SimpleNamespace(
+                document_id=i,
+                status=SimpleNamespace(value="QUEUED" if n == 0 else "COMPLETED"),
+                duration_seconds=1,
+                review_status=None,
+                bucket=SimpleNamespace(value="queued" if n == 0 else "completed"),
+            )
+            for n, i in enumerate(document_ids)
+        ]
+        return SimpleNamespace(
+            documents=docs,
+            total=len(docs),
+            completed=len(docs) - 1,
+            in_progress=0,
+            failed=0,
+            queued=1,
+            awaiting_review=0,
+            all_complete=False,
+        )
+
     def get_status(self, batch_id):
         self.calls.append(("get_status", batch_id))
         if batch_id == "missing":
@@ -766,6 +790,154 @@ def test_reprocess_sends_many_documents_in_bounded_requests_each_for_the_caller(
     ]
     assert all(e["actingCaller"] == AUTHOR.to_payload() for e in resolver.events)
     assert all("identity" not in e for e in resolver.events)
+
+
+# --- following a reprocess by document id (#3013) -----------------------------------
+#
+# A reprocess creates no batch. Its answer names the documents it queued, and the
+# status tool reads those documents through the SDK's get_documents_status rather
+# than as a batch id, which answered "Batch not found: rerun".
+
+
+def test_reprocess_by_document_id_returns_the_queued_documents_and_no_batch_id(
+    sdk, lookup, resolver
+):
+    resolver.refuse = {"b.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf,b.pdf", caller=AUTHOR
+    )
+
+    assert out["success"] is True
+    assert out["batch_id"] is None
+    # A refused document keeps its previous run's status: it is not one to watch.
+    assert out["document_ids"] == ["a.pdf"]
+    assert "rerun" not in json.dumps(out)
+    assert "status tool" in out["message"] and "document_ids" in out["message"]
+
+
+def test_reprocess_of_a_batch_names_the_batch_and_the_queued_documents(
+    sdk, lookup, resolver
+):
+    resolver.refuse = {"g.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(step="extraction", batch_id="x", caller=AUTHOR)
+
+    assert out["batch_id"] == "x"
+    assert out["document_ids"] == ["a.pdf", "b.pdf"]
+
+
+def test_reprocess_that_queues_nothing_points_at_no_status_check(sdk, lookup, resolver):
+    resolver.refuse = {"a.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf", caller=AUTHOR
+    )
+
+    assert out["document_ids"] == []
+    assert "status tool" not in out["message"]
+
+
+def test_status_follows_a_reprocess_by_document_id(sdk, lookup, resolver):
+    queued = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf,b.pdf", caller=AUTHOR
+    )
+
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(
+            document_ids=",".join(queued["document_ids"]),
+            options={"detailed": True},
+            caller=AUTHOR,
+        )
+    )
+
+    assert out["success"] is True
+    assert sdk.calls[-1] == ("get_documents_status", ["a.pdf", "b.pdf"])
+    # Never read as a batch id.
+    assert not [c for c in sdk.calls if c[0] == "get_status"]
+    assert out["batch_id"] is None and out["document_ids"] == ["a.pdf", "b.pdf"]
+    assert out["status"]["total"] == 2 and out["status"]["queued"] == 1
+    assert out["all_complete"] is False
+    assert [d["document_id"] for d in out["documents"]] == ["a.pdf", "b.pdf"]
+
+
+@pytest.mark.parametrize("document_ids", [" a.pdf , b.pdf ", ["a.pdf", "b.pdf"]])
+def test_status_takes_document_ids_as_a_list_or_comma_separated(
+    sdk, lookup, document_ids
+):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids=document_ids, caller=caller())
+    )
+
+    assert out["success"] is True
+    assert sdk.calls == [("get_documents_status", ["a.pdf", "b.pdf"])]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, {"batch_id": "x", "document_ids": "a.pdf"}, {"document_ids": " , "}],
+)
+def test_status_needs_a_batch_or_documents_and_not_both(sdk, lookup, arguments):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(caller=caller(), **arguments)
+    )
+
+    assert out["success"] is False and out["error"] == "missing_identifier"
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_refuses_one_outside_scope(sdk, lookup):
+    tool = tool_module("batch_status").BatchStatusTool()
+
+    outside = tool.execute(document_ids="a.pdf,g.pdf", caller=SCOPED)
+    missing = tool.execute(document_ids="a.pdf,nope.pdf", caller=SCOPED)
+
+    assert outside["success"] is False and "Unauthorized" in outside["error"]
+    # A document outside the scope and one that does not exist read the same.
+    assert outside["error"] == missing["error"]
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_in_scope_is_served(sdk, lookup):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,b.pdf", caller=SCOPED)
+    )
+
+    assert out["success"] is True
+    assert sdk.calls == [("get_documents_status", ["a.pdf", "b.pdf"])]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_of_named_documents_refuses_a_test_run_document(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,b.pdf", caller=who)
+    )
+
+    assert out["success"] is False and "Unauthorized" in out["error"]
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_reads_each_row_once(sdk, lookup):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,g.pdf", caller=SCOPED_VIEWER)
+    )
+
+    assert out["success"] is True
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1}
 
 
 def test_reprocess_reads_no_sdk_reprocess():
