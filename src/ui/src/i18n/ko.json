@@ -3343,10 +3343,6 @@
     "message": "이 문서는 샘플로 보입니다",
     "sourceHash": "6dc97bc2bb8be0cc"
   },
-  "discovery.writableProfiles.noneWritable": {
-    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. default 프로필과 스택 관리 프로필은 관리자만 변경할 수 있으며, 프로필 생성도 관리자만 할 수 있습니다. 관리자에게 프로필 생성을 요청하세요.",
-    "sourceHash": "ce731bbc40362ac9"
-  },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "저장할 수 있는 구성 프로필 없음",
     "sourceHash": "54039b515f12c716"
