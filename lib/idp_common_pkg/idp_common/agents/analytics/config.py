@@ -107,7 +107,8 @@ def load_python_plot_generation_examples() -> str:
 
 When generating Python code for visualization, you can use the following libraries:
 - `json`: For JSON serialization
-- `pandas`: For data manipulation
+- `pandas` and `numpy`: For data manipulation
+- `matplotlib`, `scipy` and `seaborn`: For charts and statistics
 - Standard Python libraries (math, datetime, etc.)
 
 ### Example Python Code for Table Generation

@@ -164,11 +164,25 @@ The analytics agent has access to four specialized tools:
 ### 4. Python Execution Tool
 
 - **Purpose**: Generates visualizations and tables from query data
-- **Libraries**: Pandas, NumPy, Matplotlib and standard-library computation modules.
-  Code that imports anything else, evaluates code dynamically, reaches module
-  internals, contains a URL, or reads or writes a path other than a literal file name
-  in the working directory is returned to the agent with an error instead of being run.
-  This is a check on the code's text, not a sandbox boundary
+- **Libraries**: Pandas, NumPy, Matplotlib, SciPy, seaborn and standard-library
+  computation modules. Before the code runs, it is checked against a list of what
+  analysis needs: it may import only those modules and a listed set of their
+  submodules (such as `matplotlib.pyplot`, `numpy.random` and `scipy.stats`), and may
+  reach into a module only through a listed path, so a module's internals and the
+  modules it imported are refused
+  however they are spelled. It may read and write only literal file names in the
+  working directory with a data or image suffix (`.csv`, `.json`, `.png`, ...), and
+  pandas' `agg`, `apply`, `transform` and `aggfunc=` take a function or a name such
+  as `'sum'`. Code that loads native libraries, imports or evaluates code by a
+  computed name, deserialises with pickle (`read_pickle`, `allow_pickle=True`), runs
+  a process, reaches frames or double-underscore attributes, contains a URL, or
+  changes a pandas or matplotlib setting that loads code by name is returned to the
+  agent with an error instead of being run
+- **What the check is**: a check on the code's text, not a sandbox boundary. A
+  construction it does not recognise still runs, and what running code can reach is
+  set by the Code Interpreter session (see
+  [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)).
+  The session holds only the result of the caller's own query
 - **Output**: JSON-formatted charts and tables for web display
 
 ## Using Agent Analysis
