@@ -2169,9 +2169,9 @@ async def _finish_unfinished_lists(
     unfinished at the end is recorded in ``agent.state["unfinished_lists"]``,
     which the caller turns into a processing issue.
 
-    An integrated confidence assessment the agent did not redo after a kept
-    follow-up no longer matches the rows, so it is cleared and the Assessment
-    step scores the section.
+    After a kept follow-up the rows have changed, so any integrated confidence
+    assessment in state, the earlier one or a partial one the agent re-emitted,
+    is cleared and the Assessment step scores the section.
     """
     from idp_common.extraction.validation import (
         _populated_leaves,  # noqa: PLC2701 - the same value count escalation uses
@@ -2262,10 +2262,11 @@ async def _finish_unfinished_lists(
             # better. Asking again would cost a turn for the same answer.
             _restore()
             break
-        if (
-            saved_assessment is not None
-            and agent.state.get("field_assessment") == saved_assessment
-        ):
+        # A kept turn changed the rows, so any inline assessment, the earlier one
+        # or a partial one the agent re-emitted for some rows, no longer lines up
+        # with them; reconciliation pads only at the tail. Clear it so the
+        # Assessment step scores the section rather than misplacing confidence.
+        if agent.state.get("field_assessment") is not None:
             agent.state.set("field_assessment", None)
         best_result, best_data, best_valid = new_result, new_dump, new_valid
         response = new_response

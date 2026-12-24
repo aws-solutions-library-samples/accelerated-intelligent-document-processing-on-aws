@@ -304,6 +304,21 @@ class TestTheFollowUpLoop:
         assert len(sent) == 1
         assert agent.state.get("unfinished_lists")["findings"]
 
+    def test_a_kept_follow_up_clears_a_partial_reemitted_assessment(self):
+        """The agent re-scored only the rows it added: index-aligned from row 0,
+        that confidence would land on the wrong rows."""
+        agent = _Agent(dict(UNFINISHED))
+        agent.state.set("field_assessment", {"Claims": [{}, {}]})
+
+        async def _invoke(agent, input):
+            if input and input[0].get("text"):
+                agent.state.set("current_extraction", dict(FINISHED))
+                agent.state.set("field_assessment", {"Adjustments": [{"a": {}}]})
+            return _Done()
+
+        _run(agent, _invoke)
+        assert agent.state.get("field_assessment") is None
+
     def test_a_kept_follow_up_clears_a_stale_inline_assessment(self):
         agent = _Agent(dict(UNFINISHED))
         agent.state.set("field_assessment", {"Claims": [{}, {}]})
