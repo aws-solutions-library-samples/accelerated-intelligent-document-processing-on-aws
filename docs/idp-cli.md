@@ -3657,8 +3657,11 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 3. Prints what happened to the project and its blueprints, worded as the Web UI reports
    it; anything that could not be read or deleted is left in place and printed as a warning
 
-This runs the Web UI's delete (`idp_common.blueprints.profile_delete`) with your AWS
-credentials. For full details on configuration profiles, see
+The project and blueprint handling is the Web UI's (`idp_common.blueprints.profile_delete`),
+run with your AWS credentials. Two of the Web UI's refusals are not applied here: a
+stack-managed profile is deleted after a warning, and a profile that a configuration
+prefix mapping or attribute mapping still names is not refused, so delete or repoint
+such a mapping first. For full details on configuration profiles, see
 [configuration-profiles.md](configuration-profiles.md).
 
 ---

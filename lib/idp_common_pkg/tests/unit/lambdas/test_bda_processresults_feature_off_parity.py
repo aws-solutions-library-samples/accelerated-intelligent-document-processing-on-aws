@@ -260,10 +260,11 @@ def test_the_rows_ingest_issue_survives_the_rebuilt_document():
 def test_a_test_studio_document_stays_one_through_blueprint_results(markers):
     """A Blueprint mode Test Studio document must reach review routing as one.
 
-    This handler builds a fresh Document, and review routing decides from that
-    document's markers that a Test Studio document is never placed in a queue.
-    Without the markers carried from the row, every document of a Blueprint mode
-    Test Studio run read as production work and, with review on, was held.
+    This handler builds a fresh Document, and review routing recognises a Test
+    Studio document first from that document's markers (its later check reads the
+    run's folder). Before that second check existed, a Blueprint mode Test Studio
+    document without the markers read as production work and, with review on, was
+    held (#3029); the markers also keep the rebuilt document a test-run one.
     """
     from idp_common.review_queues import routing_step
 

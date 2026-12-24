@@ -1734,12 +1734,13 @@ def handler(event, context):
     # Set config version on the new document object
     document.config_version = input_config_version
     document.config_revision = input_config_revision
-    # Carry the test-run markers from the row as well.
-    # They decide whether this is a Test Studio document, which review routing
-    # never places in a queue (idp_common.review_queues.routing_step.decide).
-    # Pipeline mode's document keeps them from intake; this one is built fresh,
-    # so without them every Test Studio document of a Blueprint run read as
-    # production work and, with review on, was held for review.
+    # Carry the test-run markers from the row as well. Review routing never
+    # places a Test Studio document in a queue, and these markers are how it
+    # recognises one first (idp_common.review_queues.routing_step.decide); the
+    # run's folder is its second, later check. Pipeline mode's document keeps
+    # them from intake. This one is built fresh, and before the folder check
+    # existed, a Blueprint mode Test Studio document without them read as
+    # production work and, with review on, was held for review (#3029).
     if existing_document:
         document.submission_source = existing_document.submission_source
         document.test_set_id = existing_document.test_set_id
