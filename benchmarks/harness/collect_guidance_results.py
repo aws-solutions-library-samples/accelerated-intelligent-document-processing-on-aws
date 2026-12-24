@@ -16,6 +16,8 @@ A run manifest names the runs:
       "release": "0.6.15.dev1",
       "measured": "November 2026",
       "verdict": "...",
+      "finding": {"release": "0.6.15.dev1", "measured": "November 2026",
+                  "data": "sha256:..."},
       "cache_isolated": ["RealKIE-FCC-Verified-20261113-173220", ...],
       "runs": {
         "realkie": {
@@ -34,6 +36,15 @@ Metrics (cell keys `dataset|value|metric`, each a mean and standard error):
     median_seconds      median workflow time per document, per run; SE across runs.
                         For a SEQ-scored list, up to the start of Test Studio's
                         evaluation step (WorkflowTimes)
+    p50_seconds, p95_seconds
+                        the median and 95th percentile of the run's per-document
+                        times, to the start of Test Studio's evaluation step, per
+                        run; SE across runs. Only for an ablation whose registry
+                        `metrics` name one of LATENCY_METRICS
+    pages_per_minute, docs_per_minute
+                        the run's pages (or documents) over the span from its first
+                        document's start to its last one's end, per run; SE across
+                        runs. The same opt-in
     all_fields_right    share of documents scoring 1.0, per run; SE across runs
     auroc               field-confidence AUROC, per run; SE across runs
     calibration_error   field-confidence ECE, per run; SE across runs
@@ -305,7 +316,13 @@ TRACKING_FIELDS = (
 #: lowest confidence first, as Test Studio keys it under error_capture_at_budget.
 REVIEW_BUDGET = "0.30"
 #: Cost-breakdown services kept as usage, and units that carry no price of their own.
-PRICED_SERVICES = ("bedrock/", "textract/", "bda/", "decision_model/")
+PRICED_SERVICES = (
+    "bedrock/",
+    "textract/",
+    "textract-insights/",
+    "bda/",
+    "decision_model/",
+)
 UNPRICED_UNITS = ("requests", "totalTokens")
 #: Display names by model ID, without a region prefix or a long-context suffix. A
 #: model that is not listed keeps its raw ID: a wrong name is worse than an ugly one.
@@ -385,6 +402,55 @@ TOKEN_UNITS = (*PROMPT_UNITS, "outputTokens")
 #: The classification service's packet window when a configuration leaves it unset.
 WINDOW_PAGES = 20
 OVERLAP_PAGES = 2
+
+
+#: Latency and throughput metrics, computed only for an ablation that lists one of
+#: them in its registry `metrics`, because they read each document's Step Functions
+#: execution history (WorkflowTimes), which the other benchmarks do not need.
+LATENCY_METRICS = ("p50_seconds", "p95_seconds", "pages_per_minute", "docs_per_minute")
+
+
+def percentile(values: list[float], share: float) -> float:
+    """The `share` percentile of `values`, interpolated between the nearest ranks
+    (the "inclusive" method: the 50th of 1..20 is 10.5, the 95th is 19.05)."""
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    at = share * (len(ordered) - 1)
+    low = math.floor(at)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
+
+
+def run_latency(
+    seconds: dict[str, float], starts: dict[str, str], n_pages: int
+) -> dict[str, float]:
+    """One run's latency and throughput, from its documents' processing seconds.
+
+    `seconds` is each document's time from its workflow's start to the start of Test
+    Studio's evaluation step (WorkflowTimes), so the evaluation is not counted.
+    `starts` is each document's WorkflowStartTime. Throughput is the run's pages, and
+    documents, over the span from the first document's start to the last one's end,
+    so it is a figure for the whole run at the concurrency its documents ran at.
+    The start comes from the tracking table and the seconds from the execution's own
+    start, two timestamps the workflow's starter writes moments apart; that skew is in
+    the span, and is small against a span of minutes.
+    """
+    docs = [d for d in seconds if d in starts]
+    if not docs:
+        return {}
+    begin = {d: datetime.fromisoformat(starts[d].replace("Z", "+00:00")) for d in docs}
+    first = min(begin.values())
+    span = max((begin[d] - first).total_seconds() + seconds[d] for d in docs)
+    out = {
+        "p50_seconds": percentile([seconds[d] for d in docs], 0.50),
+        "p95_seconds": percentile([seconds[d] for d in docs], 0.95),
+    }
+    if span > 0:
+        out["docs_per_minute"] = 60 * len(docs) / span
+        if n_pages:
+            out["pages_per_minute"] = 60 * n_pages / span
+    return out
 
 
 def mean_se(values: list[float]) -> dict[str, float]:
@@ -871,6 +937,54 @@ def document_pages(
         ),
         default=0,
     )
+
+
+#: The cost-breakdown step a Blueprint mode run bills its pages under, per service.
+BLUEPRINT_STEPS = {
+    "bedrock-data-automation": "BDAProject",
+    "textract-insights": "TextractInsights",
+}
+
+
+#: The cost-breakdown steps Blueprint mode does in the managed service instead.
+BLUEPRINT_REPLACES = frozenset({"OCR", "Classification", "Extraction"})
+
+
+def blueprint_path_error(result: dict[str, Any], cfg: dict[str, Any]) -> str | None:
+    """Why a run asked to run Blueprint mode did not, or None when it did (or was
+    not asked to).
+
+    The product falls back to Pipeline mode, with no error, when a profile has no
+    Blueprint mode project linked, so a run's own billing is the evidence: a Blueprint
+    mode run bills pages to its service's step and makes no Bedrock call of its own.
+    """
+    if not cfg.get("use_aws_blueprints"):
+        return None
+    service = str(cfg.get("blueprint_service") or "bedrock-data-automation")
+    step = BLUEPRINT_STEPS.get(service)
+    if step is None:
+        return f"its blueprint_service {service!r} is not one this check knows"
+    breakdown = result.get("costBreakdown") or {}
+    if not breakdown:
+        return "it has no cost breakdown to tell which path it took"
+    pages = sum(
+        float(item.get("value") or 0)
+        for key, item in (breakdown.get(step) or {}).items()
+        if isinstance(item, dict) and item.get("unit") == "pages"
+    )
+    if not pages:
+        return f"it billed no {service} pages (step {step})"
+    # Only the steps Blueprint mode replaces: the shared tail (summarization, say)
+    # may call Bedrock in either mode.
+    bedrock = sorted(
+        s
+        for s, items in breakdown.items()
+        if s in BLUEPRINT_REPLACES
+        and any(str(k).startswith("bedrock/") for k in (items or {}))
+    )
+    if bedrock:
+        return f"it made Bedrock calls in {', '.join(bedrock)}, as Pipeline mode does"
+    return None
 
 
 def registry_config(ablation: str, value: str) -> dict[str, Any]:
@@ -1522,6 +1636,33 @@ def tracking_table(resources: dict[str, str], stack: str) -> str:
     return name
 
 
+def keep_pin(out: dict[str, Any], path: Path) -> dict[str, Any]:
+    """`out` with the Finding's pin the results file at `path` carries, when the
+    manifest gave none.
+
+    A manifest written before Findings were pinned has no `finding`, and writing the
+    results without one would unpin a published Finding. Such a manifest's `verdict`
+    can also be older than the published one, which was edited in the results file,
+    so the results file's verdict is kept with its pin. The pin keeps naming the data
+    it was written for, so after a re-run the page says the Finding is not yet
+    re-confirmed. The pin goes straight after `verdict`.
+    """
+    if "finding" in out or not path.exists():
+        return out
+    published = json.loads(path.read_text(encoding="utf-8"))
+    previous = published.get("finding")
+    if not previous:
+        return out
+    if published.get("verdict"):
+        out = {**out, "verdict": published["verdict"]}
+    keys = list(out)
+    at = keys.index("verdict") + 1 if "verdict" in keys else len(keys)
+    ordered = {k: out[k] for k in keys[:at]}
+    ordered["finding"] = previous
+    ordered.update({k: out[k] for k in keys[at:]})
+    return ordered
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("manifest", type=Path)
@@ -1585,6 +1726,7 @@ def main() -> int:
         if ablation.get("cost_metric") in STEP_COSTS
         else ""
     )
+    wants_latency = any(m in LATENCY_METRICS for m in ablation.get("metrics") or [])
     not_sent: dict[str, dict[str, Any]] = {}
     times = WorkflowTimes(
         tracking_table(resources, man["stack"]), man["region"], args.tracking_cache
@@ -1647,6 +1789,7 @@ def main() -> int:
             per_doc: dict[str, list[float]] = {}
             tokens: dict[str, list[float]] = {k: [] for k in [*STEP_METRICS, "total"]}
             medians: list[float] = []
+            latency: dict[str, list[float]] = {}
             per_run: dict[str, list[float]] = {}
             runs_usage: list[dict[str, float]] = []
             coldest: list[tuple[float, str, str, int]] = []
@@ -1704,6 +1847,13 @@ def main() -> int:
                 ):
                     raise SystemExit(
                         f"{run_id}: not a clean run ({result.get('status')})"
+                    )
+                wrong_path = blueprint_path_error(
+                    result, registry_config(str(man["ablation"]), value)
+                )
+                if wrong_path:
+                    raise SystemExit(
+                        f"{run_id} ({value}): asked for Blueprint mode, but {wrong_path}"
                     )
                 failed_total += failed
                 run_ids.append(run_id)
@@ -1874,6 +2024,35 @@ def main() -> int:
                 )
                 if secs:
                     medians.append(statistics.median(secs))
+                if wants_latency:
+                    # Over the documents the run scored (or finished, for a SEQ list),
+                    # with the pages Test Studio counted for the whole run.
+                    lat_docs = list(items)
+                    lat_secs = times.seconds(run_id, lat_docs)
+                    lat_starts = {
+                        d: str(items[d]["WorkflowStartTime"])
+                        for d in lat_docs
+                        if items[d].get("WorkflowStartTime")
+                    }
+                    timed = [d for d in lat_secs if d in lat_starts]
+                    # Percentiles and throughput over some of a run's documents read
+                    # faster than the run was, and its page count covers them all, so
+                    # a run with any document failed, unscored or untimed adds none.
+                    run_size = (
+                        len(run_docs)
+                        if seq_run
+                        else int(result.get("filesCount") or 0)
+                        or scored_docs(result) + failed
+                    )
+                    if len(timed) == len(names) == run_size:
+                        run_lat = run_latency(lat_secs, lat_starts, n_pages)
+                        for metric, v in run_lat.items():
+                            latency.setdefault(metric, []).append(v)
+                    else:
+                        print(
+                            f"  {run_id}: latency left out, {len(timed)} of "
+                            f"{run_size} documents timed"
+                        )
             cell = f"{ds_key}|{value}|"
             if common[ds_key]:
                 per_doc = {k: v for k, v in per_doc.items() if k in common[ds_key]}
@@ -1888,6 +2067,10 @@ def main() -> int:
                 cells[cell + "total_tokens"] = mean_se(tokens["total"])
             if medians:
                 cells[cell + "median_seconds"] = mean_se(medians)
+            # As the per-run packet metrics below: every run but one, and at least two.
+            for metric, vals in latency.items():
+                if len(vals) >= max(2, len(ids) - 1):
+                    cells[cell + metric] = mean_se(vals)
             # Test Studio sometimes leaves a run's packet metrics empty; two runs are
             # enough for a mean and an SE, so a cell needs all its runs but one.
             for metric, vals in per_run.items():
@@ -2055,6 +2238,10 @@ def main() -> int:
             else ""
         ),
         "verdict": man["verdict"],
+        # The Finding's pin (finding_pin.py) travels with the verdict. A re-run keeps
+        # the old pin, so the page says the Finding is not yet re-confirmed on the new
+        # results until guidance_release.py confirm re-pins it.
+        **({"finding": man["finding"]} if man.get("finding") else {}),
         "cells": cells,
         "sample": sample,
         "models": models,
@@ -2076,6 +2263,7 @@ def main() -> int:
             if counts
         }
     path = args.out or OUT / f"{man['ablation']}.json"
+    out = keep_pin(out, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {path.relative_to(REPO) if path.is_relative_to(REPO) else path}")

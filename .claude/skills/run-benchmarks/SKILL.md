@@ -76,6 +76,64 @@ Figures: `aggregate.py --figures` writes to `benchmarks/paper/figures/` (scratch
 the ones you cite into `images/benchmark-<release>-<name>.png`. Docs reference them as
 `../../images/...` (from `docs/benchmarking/`) or `../../../images/...` (from `releases/`).
 
+## Benchmarks by Problem Set — the release re-measure
+
+The pages under `docs/benchmark-guidance/` are built from
+`benchmarks/results/guidance/<ID>.json`, one file per benchmark of
+`benchmarks/matrices/guidance_ablations.yaml`, each run as Test Studio runs by
+`run_guidance_ablation.py`. One command re-measures them on a stack:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<release> MEASURED="<Month YYYY>" [GUIDANCE_ONLY=EX-02,digitization]
+```
+
+which runs `benchmarks/harness/guidance_release.py run`. Without `GUIDANCE_CONFIRM=1`
+it only prints each selected benchmark's estimated spend, priced from its committed
+results, and the total; add `GUIDANCE_CONFIRM=1` to run. Per benchmark it saves the
+current results file as the "previous" side (`~/bench-work/guidance-runs/previous/`),
+starts a fresh manifest for the release that carries the Finding and its pin, runs and
+collects (a second attempt starts any run that was lost or failed its failure limit),
+and runs the benchmark's follow-on analysis (`FOLLOW_ON`: SC-11, SC-13, SC-14); then it
+renders both renderers and prints the `compare` report. `--parallel` runs that many
+benchmarks at once, each with `--concurrency` Test Studio runs.
+
+- **Estimate first.** Each results file holds its billed usage, so the cost of a re-run
+  is its cost per 1,000 documents times the documents it ran; price the files before
+  launching and state the total. Count values the registry gained since the results
+  were collected (a new model in EX-02 is runs nobody has priced yet).
+- **What it needs on the stack.** The test sets the registry's datasets name. The
+  pre-deployed ones come with every stack; `synth-statements-*`, `realkie-fcc-long`,
+  `docsplit-sameclass` and `docsplit-long` and the `bench-synth-statements` profile do
+  not, so a benchmark using them (EX-07, EX-08, SC-04, SC-13, SC-14) needs them built
+  first or is left out and reported as not re-run. `${DECIDER_ENDPOINT}` must be set
+  for the decision-model benchmarks (SC-12, SC-13, CF-08).
+- **Findings.** Each Finding is pinned (`finding_pin.py`) to the release, month and a
+  fingerprint of the results it was written against; the page shows the pin. After a
+  re-run the page says the Finding is not yet re-confirmed until you re-read it against
+  the new numbers and run `guidance_release.py confirm <ID>`, with
+  `--verdict "<text>"` when it needs rewriting. `guidance_release.py compare` lists,
+  per benchmark, the figures the Finding quotes and every pair of values whose
+  measurable-difference verdict changed. It is a report and exits 0; the release
+  validation record carries it (`release-validation` skill, tier F5). Keep a Finding's
+  numbers to ones the page's tables show, so the report's figure list can be checked
+  against the page.
+- **Latency.** A benchmark whose registry `metrics` name `p50_seconds`,
+  `p95_seconds`, `pages_per_minute` or `docs_per_minute` gets them from each
+  document's Step Functions history (to the start of Test Studio's evaluation step).
+  TU-06 measures them for the baseline setup. Its registry entry sets
+  `concurrency: 1`, so its runs go one at a time; run it on its own
+  (`GUIDANCE_ONLY=TU-06`) with nothing else on the stack, before or after the other
+  benchmarks, or its times and throughput measure the other runs too.
+- **Blueprint mode.** A value with `sync_blueprints: true` (EX-16) creates its
+  profile's Blueprint mode project after the upload. Each run's profile gets its own
+  Bedrock Data Automation or Textract Insights project and blueprints, which live
+  outside the stack, so deleting the stack leaves them. `idp-cli config-delete` of the
+  `bench-ex-16-*` profiles did not delete them when measured on the 0.7.1 development
+  build: record each profile's `BdaProjectArn` from the configuration table first,
+  then delete the projects, then each blueprint's versions and the blueprint. Leave
+  `hitl.enabled: false` in the values: with review on, Blueprint mode held every
+  Test Studio document for review and the run never finished.
+
 ## Release-cycle audit trail — "prev published release vs current develop"
 
 This is the once-per-release deliverable and the reason the harness is version-agnostic.
