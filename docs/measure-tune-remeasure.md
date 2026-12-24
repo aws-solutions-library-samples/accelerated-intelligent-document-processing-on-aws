@@ -136,8 +136,10 @@ once.
 [Wilson score interval](test-studio.md#why-the-margin-matters): how far that field's
 accuracy could move on a different sample of the same size. When two runs' intervals
 for a field do not overlap, the difference is larger than that sampling uncertainty.
-When they overlap, the test set is too small to tell, and adding documents is the way
-to find out; repeating runs does not help, because it reruns the same documents. The
+When they overlap, the runs do not show a difference for that field: the change may
+make little or no difference, or the test set may be too small to resolve one, and only
+a larger test set tells the two apart. Repeating runs does not help, because it reruns
+the same documents. The
 margin does not cover wrong labels, documents unlike production, or rows that repeat
 within one document, which make it read tighter than it should
 ([What the margin does not cover](test-studio.md#why-the-margin-matters)).

@@ -1072,7 +1072,7 @@ def _target_branch_link(target_branch: str, relative: str) -> str | None:
     if len(fields) < 4 or fields[0] != "120000":
         return None
     link = _run(["git", "cat-file", "blob", fields[2]], cwd=REPO_ROOT)
-    return link.stdout if link.returncode == 0 else None
+    return link.stdout.strip() if link.returncode == 0 else None
 
 
 def _head_entry(worktree: Path, relative: str) -> tuple[str, str | None] | None:
