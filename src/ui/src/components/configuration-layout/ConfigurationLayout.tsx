@@ -1211,7 +1211,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // Track URL tab param to prevent mergedConfig useEffect from overriding it
   const urlTabParamRef = useRef<string | null>(null);
 
-  // Compute whether there are unsaved changes by comparing formValues with mergedConfig
   // The schema the form renders: every setting but the document classes, which the
   // Document Schema tab edits. Memoised so the form's translation of it (issue #3061)
   // runs when the schema changes, not on every render of this page.
@@ -1223,6 +1222,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
     [schema],
   );
 
+  // Compute whether there are unsaved changes by comparing formValues with mergedConfig
   const hasUnsavedChanges = useMemo(() => {
     if (!mergedConfig || !formValues || Object.keys(formValues).length === 0) {
       return false;
