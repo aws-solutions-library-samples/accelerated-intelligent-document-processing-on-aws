@@ -241,6 +241,27 @@ class _FakeAws:
             )
         return {"Stacks": [{"StackName": StackName, "StackStatus": status}]}
 
+    def get_object(self, Bucket, Key):  # noqa: N803 - boto3 casing
+        """An S3 object's body, from `contents["objects"]` ({key: bytes})."""
+        self._check("get_object")
+        return {"Body": io.BytesIO(self.contents.get("objects", {})[Key])}
+
+    def describe_network_interfaces(self, NetworkInterfaceIds):  # noqa: N803
+        """EC2's answer by id, from `contents["enis"]` ({id: interface})."""
+        self._check("describe_network_interfaces")
+        found = [
+            self.contents.get("enis", {})[i]
+            for i in NetworkInterfaceIds
+            if i in self.contents.get("enis", {})
+        ]
+        if not found:
+            raise _client_error(
+                "InvalidNetworkInterfaceID.NotFound",
+                f"The networkInterface ID '{NetworkInterfaceIds[0]}' does not exist",
+                "DescribeNetworkInterfaces",
+            )
+        return {"NetworkInterfaces": found}
+
     # --- per-item actions -------------------------------------------------
     def _delete(self, api, name):
         if self.breaking == api:
@@ -286,6 +307,9 @@ class _FakeAws:
     def schedule_key_deletion(self, KeyId, PendingWindowInDays):  # noqa: N803
         assert PendingWindowInDays == 7, PendingWindowInDays
         self._delete("schedule_key_deletion", KeyId)
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        self._delete("delete_network_interface", NetworkInterfaceId)
 
 
 class _FakeS3Resource:
@@ -497,6 +521,33 @@ def _contents(cbd, sweep, with_target):
         )
         return {"list_objects_v2": [{"Contents": objects}]}
 
+    if sweep == "cleanup_stale_lambda_enis":
+        key = f"{cbd.LAMBDA_ENI_RECORD_S3_PREFIX}/{DEAD_RUN}.json"
+        description = f"AWS Lambda VPC ENI-{DEAD_RUN}-ImageBootstrapFunction-fd0618dd"
+        if not with_target:
+            return {"list_objects_v2": [{"Contents": []}]}
+        return {
+            "list_objects_v2": [{"Contents": [{"Key": key, "LastModified": old}]}],
+            "objects": {
+                key: json.dumps(
+                    {
+                        "stack_name": DEAD_RUN,
+                        "region": "us-east-1",
+                        "recorded_at": old.isoformat(),
+                        "enis": [{"id": "eni-1", "description": description}],
+                    }
+                ).encode()
+            },
+            "enis": {
+                "eni-1": {
+                    "NetworkInterfaceId": "eni-1",
+                    "Status": "available",
+                    "InterfaceType": "interface",
+                    "Description": description,
+                }
+            },
+        }
+
     raise AssertionError(f"no account contents written for {sweep}")
 
 
@@ -608,6 +659,14 @@ _SWEEP_SPECS = {
         # written in the last 30 days is inside it on every run.
         "age_gate": {"field": "LastModified", "young_line": None},
     },
+    "cleanup_stale_lambda_enis": {
+        "enumerations": ("list_objects_v2",),
+        "per_item": "delete_network_interface",
+        "quiet_line": "✅ No Lambda ENIs recorded by an earlier run",
+        # Nothing to age: a recorded interface is deleted once it is detached,
+        # whenever that is, and kept until then.
+        "age_gate": None,
+    },
 }
 
 
@@ -636,10 +695,10 @@ def _install(
     # The BDA sweep paces its deletes; nothing here is waiting on AWS.
     monkeypatch.setattr(cbd.time, "sleep", lambda *_a, **_k: None)
 
-    # Only the diagnostics sweep reads SOURCE_BUCKET as its target store. For the
-    # stack sweep an unset value keeps the retention-marker read out of the way,
-    # which is a separate handler and a separate claim.
-    if sweep == "cleanup_stale_ci_diagnostics":
+    # Only the diagnostics and Lambda ENI sweeps read SOURCE_BUCKET as their
+    # target store. For the stack sweep an unset value keeps the retention-marker
+    # read out of the way, which is a separate handler and a separate claim.
+    if sweep in ("cleanup_stale_ci_diagnostics", "cleanup_stale_lambda_enis"):
         monkeypatch.setenv("SOURCE_BUCKET", "a-bucket")
     else:
         monkeypatch.delenv("SOURCE_BUCKET", raising=False)
@@ -2174,6 +2233,11 @@ def _sweeps_that_never_read_the_set():
         "cleanup_stale_ci_diagnostics": (
             "expires evidence bundles in the source bucket after their 30-day "
             "window, which a build writes about a failed run and no stack owns"
+        ),
+        "cleanup_stale_lambda_enis": (
+            "deletes only the network interfaces a run's own teardown recorded "
+            "by id, after deleting that run's stack, and a long-lived stack is "
+            "never torn down by a run"
         ),
         "cleanup_stale_terraform_deployments": (
             "destroys only deployments whose state a Terraform run wrote under "
@@ -3719,7 +3783,10 @@ MIN_RETRY_ATTEMPTS = 5
 #: the run tears its own stack down, and the evidence the retention exists to
 #: preserve is gone. There is no call edge from a sweep to find it by — the
 #: sweeps read what this writes — so the root is stated.
-RETENTION_WRITE_ROOTS = ("retain_failed_stack",)
+#: `record_lambda_enis_for_later` is the same shape for cleanup_stale_lambda_enis:
+#: a throttled `put_object` there turns an interface Lambda is still releasing
+#: into a teardown finding.
+RETENTION_WRITE_ROOTS = ("retain_failed_stack", "record_lambda_enis_for_later")
 
 
 def _top_level_functions(tree):
@@ -3841,6 +3908,9 @@ CLIENT_SITES_FLOOR = frozenset(
         ("cleanup_stale_idp_stacks", "client", "cloudformation"),
         ("delete_apigw_test_vpc", "client", "cloudformation"),
         ("retain_failed_stack", "client", "s3"),
+        ("cleanup_stale_lambda_enis", "client", "s3"),
+        ("_sweep_recorded_lambda_enis", "client", "ec2"),
+        ("record_lambda_enis_for_later", "client", "s3"),
     }
 )
 
