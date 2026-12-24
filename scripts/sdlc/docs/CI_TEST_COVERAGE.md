@@ -105,8 +105,8 @@ payload-robustness corpus covers that goal directly. See
 ## Web UI internationalization (i18n) and localization (L10N)
 
 The web UI's text goes through react-intl, with the English catalog in
-`src/ui/src/i18n/en.json` and one catalog per further locale beside it (`fr-CA.json`
-today); see [`src/ui/src/i18n/README.md`](../../../src/ui/src/i18n/README.md). What CI
+`src/ui/src/i18n/en.json` and one catalog per further locale beside it (`fr-CA.json` and
+`ko.json` today); see [`src/ui/src/i18n/README.md`](../../../src/ui/src/i18n/README.md). What CI
 checks about that is static and unit-level. Nothing that deploys a stack or drives a
 browser runs in a language other than English.
 
@@ -114,7 +114,7 @@ browser runs in a language other than English.
 |-------|------------------|---------------|
 | `make check-ui-i18n-catalog` | `en.json` differs from a fresh extraction of the messages declared in `src/ui/src`; a translation catalog the UI build would reject (an argument, plural, select or tag that does not match the English, a malformed entry, an id `en.json` no longer has) | `make lint-cicd`: `static_checks` on GitLab, "Static Checks (lint, types, scans)" on GitHub |
 | `make check-ui-string-debt` | A UI file gains a user-facing string written straight into the code instead of a message, or a file not listed in `scripts/ui_string_debt.json` carries any | `make lint-cicd`, as above |
-| UI unit tests (vitest) | Screen tests that render in `fr-CA` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
+| UI unit tests (vitest) | Screen tests that render in `fr-CA`, `ko` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
 | Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `unit_tests` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
 
 Three things are deliberately **not** gated, and nothing else covers them:
@@ -135,7 +135,8 @@ The translation tools are developer-only and run with the developer's own AWS
 credentials; no CI job calls any of them. `make ui-i18n-translate` drafts missing and
 stale entries with Amazon Translate, `make ui-i18n-review` and `make ui-i18n-revise`
 review, correct and refresh a catalog with a Bedrock model, and `make ai-ux-translation-review`
-looks at the signed-in UI in `fr-CA` and `en-XA` in the UX runner's confined browser.
+looks at the signed-in UI in `fr-CA` and `en-XA`, and in `ko` when named, in the UX runner's
+confined browser.
 Run them before a release, or after a batch of English changes, rather than expecting
 CI to report what they find.
 
@@ -1228,10 +1229,12 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
   history's last task failure, because the workflow's catch-all `FailState` replaces
   the error on the execution itself, and judged with
   `idp_common.utils.transient_errors` plus the Step Functions error names
-  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure whose
-  cause cannot be read, or a Map-run tolerance failure whose child cause is not
-  visible from the parent, is **unclassified** and fails the run too, because it
-  cannot be shown to be non-transient;
+  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure that
+  ended in a Distributed Map's Map Run is classified by the failed child execution's
+  own last task failure, read through `idp_common.stepfunctions_history`. A failure
+  whose cause cannot be read, including one whose child execution cannot be read, is
+  **unclassified** and fails the run too, because it cannot be shown to be
+  non-transient;
 - every document settled before the deadline;
 - in every arm whose configuration asks for confidence, every section that
   extracted at least one value carries at least one confidence score.
@@ -1239,9 +1242,10 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
 Documents failed for a deterministic cause are listed in the report but do not fail
 the run. **Step-level retries are reported, never asserted**: per state and per
 error name, from the same histories, as a `TREND` line in the job log and in
-`report.json`. Read them across runs; one run's figure is not a verdict. Retries
-inside one Lambda invocation (the Bedrock client's own backoff) and failures inside a
-distributed Map run's child executions are not visible to it.
+`report.json`. Read them across runs; one run's figure is not a verdict. The count
+covers the child executions of every Distributed Map run in the history as well as the
+document's own. Retries inside one Lambda invocation (the Bedrock client's own
+backoff) are not visible to it.
 
 **Caps.** The defaults are deliberately conservative, and every one is a driver
 option: 8 documents per arm, a hard cap of 40 documents (`--max-documents`), a $25

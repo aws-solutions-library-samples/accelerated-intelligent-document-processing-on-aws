@@ -65,6 +65,12 @@ export interface CatalogFeature {
    * Null or absent from an older host, which installs with CloudFormation.
    */
   installTool?: FeatureDeploymentTool | null;
+  /**
+   * On a Terraform host: why this release cannot be installed there (it publishes
+   * no Terraform module, because it reads the host's CloudFormation exports). The
+   * page then offers no install. Null elsewhere, and from an older host.
+   */
+  terraformUnavailable?: string | null;
 }
 
 export interface InstalledFeature {
@@ -175,6 +181,13 @@ export interface FeatureLaunchUrl {
   deploymentTool?: FeatureDeploymentTool | null;
   /** True on a Terraform host whose extension Terraform runner is on. */
   terraformRunnerEnabled?: boolean | null;
+  /** On a Terraform host: why this release cannot be installed there, or null. */
+  terraformUnavailable?: string | null;
+  /**
+   * The `idp-feature-cli deploy` command that installs or updates the extension,
+   * with every value given. Null from an older host.
+   */
+  cliCommand?: string | null;
 }
 
 /** What an extension Terraform configuration or run does to the extension. */
@@ -324,8 +337,8 @@ export interface FeatureContext {
    */
   entitlementVerified: boolean;
   /**
-   * The web UI's language: one of the enabled locales (`en`; `fr-CA` once its catalog
-   * ships; `en-XA` on pseudo-locale builds), exactly as `LocaleProvider` resolved it,
+   * The web UI's language: one of the enabled locales (`en`, `fr-CA`, `ko`; `en-XA` on
+   * pseudo-locale builds), exactly as `LocaleProvider` resolved it,
    * never a raw stored or browser value. A language switch re-renders the feature's
    * component with the new value; it does not remount it. Extensions declare it
    * optional (`locale?: string`): hosts older than this field do not pass it.

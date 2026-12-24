@@ -308,13 +308,22 @@ class TestRewriteDependencies:
         out, op = self._invoke(runner, tmp_path)
         assert out.exit_code == 0, out.output
         op.assert_called_once_with(
-            str(tmp_path), terraform_bin="terraform", apply=False, awscc_adopted=False
+            str(tmp_path),
+            terraform_bin="terraform",
+            apply=False,
+            awscc_adopted=False,
+            clear_declared=False,
         )
 
     def test_apply_is_passed_through(self, runner, tmp_path):
         out, op = self._invoke(runner, tmp_path, "--apply")
         assert out.exit_code == 0, out.output
         assert op.call_args.kwargs["apply"] is True
+
+    def test_clear_declared_is_passed_through(self, runner, tmp_path):
+        out, op = self._invoke(runner, tmp_path, "--clear-declared", "--apply")
+        assert out.exit_code == 0, out.output
+        assert op.call_args.kwargs["clear_declared"] is True
 
     def test_awscc_adopted_is_passed_through(self, runner, tmp_path):
         out, op = self._invoke(runner, tmp_path, "--awscc-adopted")
