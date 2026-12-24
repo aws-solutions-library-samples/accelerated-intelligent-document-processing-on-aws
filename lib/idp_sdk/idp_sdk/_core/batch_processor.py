@@ -15,12 +15,14 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_common.testrun_documents import run_record_key
 from idp_sdk._core import document_attributes as doc_attributes
 from idp_sdk._core.ids import generate_timestamped_id
 from idp_sdk._core.manifest_parser import parse_manifest
 from idp_sdk._core.stack_info import StackInfo, tracking_table_name
+from idp_sdk.exceptions import IDPProcessingError, IDPResourceNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -903,7 +905,14 @@ class BatchProcessor:
             batch_id: Batch identifier
 
         Returns:
-            Batch metadata dictionary or None if not found
+            Batch metadata dictionary, a test run's (see
+            ``get_test_run_batch_info``) when no batch has the id, or None if
+            neither is found
+
+        Raises:
+            IDPProcessingError: No batch has the id and the tracking table could not
+                be read for a reason other than a missing table (access denied,
+                throttling)
         """
         output_bucket = self.resources["OutputBucket"]
         metadata_key = f"cli-batches/{batch_id}/metadata.json"
@@ -913,11 +922,78 @@ class BatchProcessor:
             metadata = json.loads(response["Body"].read())
             return metadata
         except self.s3.exceptions.NoSuchKey:
-            logger.warning(f"Batch metadata not found: {batch_id}")
-            return None
+            # A test run is a batch the stack's test runner started, so it has no
+            # metadata here; its documents are on its own tracking-table record.
+            test_run = self.get_test_run_batch_info(batch_id)
+            if test_run is None:
+                logger.warning(f"Batch metadata not found: {batch_id}")
+            return test_run
         except Exception as e:
             logger.error(f"Error retrieving batch metadata: {e}")
             return None
+
+    def get_test_run_batch_info(self, test_run_id: str) -> Optional[Dict]:
+        """
+        A test run's documents, in the shape ``get_batch_info`` returns for a batch
+
+        ``process --test-set`` and Test Studio start a run through the test runner,
+        which records it as ``testrun#<id>`` in the tracking table; the file copier
+        then writes the run's ``Files`` and copies each one to
+        ``<test run id>/<file>`` in the input bucket, which is its document id. The
+        record also carries the run's ``Status``, which ``batch.get_status`` reads
+        to tell a run still copying its files from one that has ended. The caller
+        needs ``dynamodb:GetItem`` on the stack's tracking table.
+
+        Args:
+            test_run_id: Test run identifier (the batch id ``process`` printed)
+
+        Returns:
+            The batch metadata, with ``test_run_status`` and ``test_run_error``, or
+            None when no such run exists or the stack has no tracking table
+
+        Raises:
+            IDPProcessingError: The tracking table could not be read (access denied,
+                throttling, a connection failure), which is not the same answer as
+                "no such batch"
+        """
+        try:
+            table_name = tracking_table_name(self.resources, self.stack_name)
+        except IDPResourceNotFoundError:
+            return None
+        try:
+            # Consistent: `process --test-set --monitor` reads the record moments
+            # after the test runner wrote it, and a stale read would answer "no
+            # such batch".
+            item = (
+                self.dynamodb.Table(table_name)
+                .get_item(Key=run_record_key(test_run_id), ConsistentRead=True)
+                .get("Item")
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                return None
+            raise IDPProcessingError(
+                f"Could not read test run {test_run_id} from tracking table "
+                f"{table_name}: {e}"
+            ) from e
+        except BotoCoreError as e:
+            raise IDPProcessingError(
+                f"Could not read test run {test_run_id} from tracking table "
+                f"{table_name}: {e}"
+            ) from e
+        if not item:
+            return None
+        files = [str(f) for f in item.get("Files") or []]
+        return {
+            "batch_id": test_run_id,
+            "document_ids": [f"{test_run_id}/{f}" for f in files],
+            "queued": int(item.get("FilesCount") or len(files)),
+            "timestamp": item.get("CreatedAt"),
+            "source": f"test-set:{item.get('TestSetId') or ''}",
+            "test_run": True,
+            "test_run_status": str(item.get("Status") or ""),
+            "test_run_error": item.get("Error"),
+        }
 
     def list_batches(self, limit: int = 10, next_token: Optional[str] = None):
         """
