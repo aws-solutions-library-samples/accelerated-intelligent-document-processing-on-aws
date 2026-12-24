@@ -206,6 +206,12 @@ const issueCodeMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when populated fields of a section carry no confidence score. English is the code itself; translate it as a short readable label.",
   },
+  assessment_geometry_deadline_reached: {
+    id: 'documents.processingIssue.code.assessmentGeometryDeadlineReached',
+    defaultMessage: 'assessment_geometry_deadline_reached',
+    description:
+      "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when locating the bounding boxes of extracted values stopped to stay within the Lambda time limit, so some values have no box; the values and their confidence scores are complete. English is the code itself; translate it as a short readable label.",
+  },
   assessment_geometry_incomplete: {
     id: 'documents.processingIssue.code.assessmentGeometryIncomplete',
     defaultMessage: 'assessment_geometry_incomplete',
