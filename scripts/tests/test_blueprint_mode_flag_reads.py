@@ -87,6 +87,8 @@ def _conditions(tree: ast.AST):
             yield from node.values
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             yield node.operand
+        elif isinstance(node, ast.comprehension):
+            yield from node.ifs
 
 
 def truthiness_reads(source: str) -> list[int]:
@@ -113,6 +115,7 @@ def truthiness_reads(source: str) -> list[int]:
         'if cfg["use_bda"]:\n    pass',
         'if not getattr(cfg, "use_aws_blueprints", False):\n    pass',
         'ok = x and d.get("use_bda")',
+        'keep = [c for c in configs if c.get("use_bda")]',
     ],
 )
 def test_the_scanner_finds_each_shape(snippet):
