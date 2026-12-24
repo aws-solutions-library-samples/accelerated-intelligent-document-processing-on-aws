@@ -1243,7 +1243,12 @@ stack's template into the bucket and CloudFormation reads that template with the
 same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
-`cfn_bridge_access_log_bucket`). At the root the stack's key waits on
+`cfn_bridge_access_log_bucket`). An extension module (`--extension`) whose
+template's buckets log nowhere declares `cfn_bridge_access_log_bucket` at its root
+instead, default null, for the host's logging bucket (the host value
+`LoggingBucketName`), which the installers pass when the host publishes it; the
+bridge's `aws_s3_bucket_logging` then has a `count`, so a null or empty value leaves
+the bucket unlogged. At the root the stack's key waits on
 `ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,

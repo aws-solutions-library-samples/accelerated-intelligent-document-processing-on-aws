@@ -858,9 +858,20 @@ Resources:
   # BootstrapQueue. Host Quick Start does not call it: it sends jobs to
   # BootstrapQueue directly.
   ###########################################################################
+  # The FeatureApi stage's access log: one line per request, never a body.
+  FeatureApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/apigateway/FeatureApi'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+
   FeatureApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      AccessLogSettings:
+        DestinationArn: !GetAtt FeatureApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","path":"$context.path","status":"$context.status","responseLength":"$context.responseLength","responseLatency":"$context.responseLatency","integrationStatus":"$context.integrationStatus","integrationError":"$context.integrationErrorMessage","errorMessage":"$context.error.message","authorizerError":"$context.authorizer.error","userAgent":"$context.identity.userAgent"}'
       CorsConfiguration:
         AllowOrigins: ['*']
         AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
@@ -1279,6 +1290,7 @@ Resources:
       - BootstrapTrackingTable
       - ECRRepository
       - FeatureApi
+      - FeatureApiAccessLogGroup
       - FeatureApiFunction
       - FeatureApiFunctionLogGroup
       - ImageBootstrap

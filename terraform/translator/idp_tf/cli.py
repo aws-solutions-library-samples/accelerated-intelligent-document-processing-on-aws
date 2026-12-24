@@ -183,6 +183,7 @@ def write_module(
             eni_release=(
                 f"time_sleep.{ENI_RELEASE_SLEEP}" if tr.bridge_eni_holds() else None
             ),
+            access_log_optional=tr.bridge_access_log_optional(),
         )
     out.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
@@ -698,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
         tr.directory_readers = args.label_template is not None
         if args.extension:
             tr.stack_name_max_length = EXTENSION_STACK_NAME_MAX_LENGTH
+            tr.extension = True
         suppression_source = args.suppressions_source or (
             args.template if args.offline else None
         )
@@ -835,6 +837,10 @@ def main(argv: list[str] | None = None) -> int:
                     # idp-feature-cli deploys beside a host; the main module has
                     # false.
                     "extension": bool(args.extension),
+                    # The root variable an installer sets to the host's logging
+                    # bucket (the host value LoggingBucketName) for the bridge
+                    # bucket's access logs, or null when the module reads none.
+                    "bridgeAccessLogBucketVariable": tr.bridge_access_log_variable(),
                     # The root module's outputs, by their CloudFormation names;
                     # idp-feature-cli passes them through its root configuration.
                     "outputs": sorted(tr.t.get("Outputs") or {}),

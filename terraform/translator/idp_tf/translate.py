@@ -560,6 +560,10 @@ class Translator:
         # The root's stack_name length limit (EXTENSION_STACK_NAME_MAX_LENGTH for
         # an extension module).
         self.stack_name_max_length = STACK_NAME_MAX_LENGTH
+        # A feature-platform extension module (``--extension``), set by the CLI on
+        # the root. Its bridge bucket logs to the host's logging bucket when the
+        # installer passes it (``bridge_access_log_optional``).
+        self.extension = False
         # Parameter Store references read as data sources: rendered parameter
         # name (HCL) -> data source label. Filled while rendering.
         self.ssm_parameters: dict[str, str] = {}
@@ -1879,6 +1883,25 @@ class Translator:
             )
         ]
         out.append(self._tags_variable())
+        if self.bridge_access_log_variable() is not None:
+            out.append(
+                hcl.block(
+                    f'variable "{BRIDGE_LOG_BUCKET_VAR}"',
+                    [
+                        "type = string",
+                        "default = null",
+                        "description = "
+                        + hcl.string(
+                            "The host's access-log bucket (its host value "
+                            "LoggingBucketName), where the custom-resource bridge "
+                            "bucket's server access logs go. idp-feature-cli and the "
+                            "host set it when the host publishes the value (contract "
+                            "revision 4 or later); null or empty: no access logging "
+                            "on the bridge bucket."
+                        ),
+                    ],
+                )
+            )
         if not self.is_root:
             # Required, so nothing scanning this module alone reads a null
             # default as the value; the parent always passes both.
@@ -2260,11 +2283,46 @@ class Translator:
             )
             if own is not None:
                 self._bridge_log_bucket: str | None = own[0]
-            elif self.parent is None or self.parent.bridge_access_log_bucket() is None:
+            elif self.parent is None:
+                # An extension root whose template's buckets log nowhere: the
+                # host's logging bucket, which the installer passes when the host
+                # publishes it (bridge_access_log_optional).
+                self._bridge_log_bucket = (
+                    f"var.{BRIDGE_LOG_BUCKET_VAR}" if self.extension else None
+                )
+            elif self.parent.bridge_access_log_bucket() is None:
                 self._bridge_log_bucket = None
             else:
                 self._bridge_log_bucket = f"var.{BRIDGE_LOG_BUCKET_VAR}"
         return self._bridge_log_bucket
+
+    def bridge_access_log_optional(self) -> bool:
+        """Whether the bridge bucket's access logging depends on a value that may
+        be null: in an extension module whose template's buckets log nowhere, the
+        host's logging bucket (``BRIDGE_LOG_BUCKET_VAR`` at the root, default
+        null), which a host of an earlier contract revision does not publish. The
+        logging resource then has a ``count`` on it, which is known at plan time
+        because the value is a root variable (or passed down from one)."""
+        inherited = (
+            self.parent.bridge_access_log_optional()
+            if self.parent is not None
+            else self.extension
+        )
+        return inherited and self.bridge_access_log_bucket() == (
+            f"var.{BRIDGE_LOG_BUCKET_VAR}"
+        )
+
+    def bridge_access_log_variable(self) -> str | None:
+        """The root variable an installer sets to the host's logging bucket, or
+        None when the module's bridge bucket does not read one (the manifest's
+        ``bridgeAccessLogBucketVariable``)."""
+        if (
+            self.parent is None
+            and self.custom_tokens
+            and self.bridge_access_log_optional()
+        ):
+            return BRIDGE_LOG_BUCKET_VAR
+        return None
 
     def bridge_vpc_config(self) -> tuple[str, str] | None:
         """``(vpc_config HCL, guard)`` for the bridge function, or None.

@@ -835,9 +835,20 @@ Resources:
   # (enforced in the handler) - an ingest moves up to 32.71 GB and the delete
   # is destructive.
   ###########################################################################
+  # The FeatureApi stage's access log: one line per request, never a body.
+  FeatureApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/apigateway/FeatureApi'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+
   FeatureApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      AccessLogSettings:
+        DestinationArn: !GetAtt FeatureApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","path":"$context.path","status":"$context.status","responseLength":"$context.responseLength","responseLatency":"$context.responseLatency","integrationStatus":"$context.integrationStatus","integrationError":"$context.integrationErrorMessage","errorMessage":"$context.error.message","authorizerError":"$context.authorizer.error","userAgent":"$context.identity.userAgent"}'
       # CORS is served by API Gateway's built-in preflight handler. Without this
       # block OPTIONS preflight hits the JWT authorizer, which rejects it (no
       # Authorization header on preflight) and the browser reports "Failed to
@@ -1294,6 +1305,7 @@ Resources:
       - FailFunction
       - FailFunctionLogGroup
       - FeatureApi
+      - FeatureApiAccessLogGroup
       - FeatureApiFunction
       - FeatureApiFunctionLogGroup
       - FinalizeFunction

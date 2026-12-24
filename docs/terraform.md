@@ -1362,10 +1362,11 @@ custom resource, which the resource's delete needs, and `terraform destroy` empt
 them itself after the custom resources are deleted. It then removes from Terraform state every
 resource whose CloudFormation `DeletionPolicy` keeps it (`Retain` or
 `RetainExceptOnCreate`), and then runs `terraform destroy`. Before emptying the
-buckets it disables the knowledge base's ingestion schedules and stops any running
-ingestion job, waiting up to 15 minutes, because Bedrock refuses to delete a data
-source while a job runs (see [Knowledge base ingestion](./idp-cli.md#delete)). Like the
-bucket emptying, that runs with the command's own credentials, not the role
+buckets it stops any running Glue crawler in the state, waiting up to ten minutes,
+because a running crawler cannot be destroyed, and disables the knowledge base's
+ingestion schedules and stops any running ingestion job, waiting up to 15 minutes,
+because Bedrock refuses to delete a data source while a job runs (see [Knowledge base
+ingestion](./idp-cli.md#delete)). Like the bucket emptying, those run with the command's own credentials, not the role
 `--terraform-assume-role-arn` names for the providers, so those credentials need the
 permissions listed there. Removing a resource from
 state means Terraform forgets it without deleting it, so the resources CloudFormation

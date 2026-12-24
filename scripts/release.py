@@ -359,7 +359,18 @@ def fetch(url: str) -> str:
 
 
 def verify_artifacts(version: str) -> list[str]:
-    """Unauthenticated checks from section 5 of docs/release-runbook.md. Returns problems."""
+    """Unauthenticated checks from section 5 of docs/release-runbook.md, each of
+    :data:`ARTIFACT_CHECKS` in turn. Returns problems."""
+    problems = []
+    for _, name in ARTIFACT_CHECKS:
+        problems.extend(globals()[name](version))
+    return problems
+
+
+def template_problems(version: str) -> list[str]:
+    """Each Region's versioned and floating main template must be anonymously
+    readable, its ``idp-main-latest.json`` must name ``version``, and the
+    versioned template's Description must end with ``(v<version>)``."""
     problems = []
     for region, basename, prefix in publish_targets():
         b = base_url(region, basename, prefix)
@@ -389,8 +400,6 @@ def verify_artifacts(version: str) -> list[str]:
         say(
             f"  {region}: {'ok' if not any(p.startswith(region) for p in problems) else 'PROBLEM'}"
         )
-    problems.extend(images_manifest_problems(version))
-    problems.extend(terraform_module_problems(version))
     return problems
 
 
@@ -477,6 +486,31 @@ def images_manifest_problems(version: str) -> list[str]:
     elif hashes:
         say(f"  images.json: identical in {len(hashes)} Regions")
     return problems
+
+
+#: What :func:`verify_artifacts` checks, in order: a description, which the dry run
+#: prints, and the name of the function in this module that makes the check.
+ARTIFACT_CHECKS = (
+    (
+        "every Region's versioned and floating template, latest pointer and "
+        "Description",
+        "template_problems",
+    ),
+    (
+        "every Region serves the same images.json and its content-addressed manifest",
+        "images_manifest_problems",
+    ),
+    (
+        "every Region's standard and headless Terraform module pointer, module zip "
+        "and versions index",
+        "terraform_module_problems",
+    ),
+)
+
+
+def dry_run_verify_lines() -> list[str]:
+    """What the dry run prints in place of :func:`verify_artifacts`."""
+    return [f"  (dry run: would check {text})" for text, _ in ARTIFACT_CHECKS]
 
 
 HEARTBEAT_SECONDS = 60
@@ -645,9 +679,8 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
 
     say("Verify (no credentials)")
     if DRY_RUN:
-        say(
-            "  (dry run: would check every Region's versioned and floating template, latest pointer and Description)"
-        )
+        for line in dry_run_verify_lines():
+            say(line)
     else:
         problems = verify_artifacts(version)
         if problems:

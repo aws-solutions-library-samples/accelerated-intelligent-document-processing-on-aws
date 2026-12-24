@@ -29,12 +29,11 @@ the delete removes it.
 and its nested stacks, :func:`state_targets` those of a Terraform state
 (``terraform show -json``).
 
-Two other places stop running jobs, neither depending on this package: the
-knowledge base stack's own custom resource, on its Delete
-(``nested/bedrockkb/src/start_ingestion_job_custom_resource/handler.py``), and the
-integration-test harness before its deletes (``cancel_bedrock_ingestion_jobs`` in
-``scripts/sdlc/codebuild_deployment.py``). A change to how jobs are stopped belongs
-in all three.
+The knowledge base stack's own custom resource also stops running jobs, on its
+Delete (``nested/bedrockkb/src/start_ingestion_job_custom_resource/handler.py``),
+without depending on this package, so a change to how jobs are stopped belongs there
+too. The integration-test harness calls :func:`quiesce_stack` before its stack
+deletes (``cancel_bedrock_ingestion_jobs`` in ``scripts/sdlc/codebuild_deployment.py``).
 """
 
 from __future__ import annotations

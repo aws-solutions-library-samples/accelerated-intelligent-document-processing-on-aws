@@ -61,6 +61,7 @@ def bridge_tf(
     access_log_bucket: str | None = None,
     vpc: tuple[str, str] | None = None,
     eni_release: str | None = None,
+    access_log_optional: bool = False,
 ) -> str:
     """Bridge Lambda, its role and its response bucket.
 
@@ -91,7 +92,10 @@ def bridge_tf(
     actions; a deployer able to create the key has them. With a bucket, the
     bridge bucket's server access logs go to it under
     ``cfn-bridge-logs/<stack_name>/``. None leaves that setting off: without a
-    key the bucket is SSE-S3.
+    key the bucket is SSE-S3. ``access_log_optional`` (an extension module, whose
+    bucket is the host's logging bucket, a root variable that is null on a host
+    that does not publish it) puts a ``count`` on the logging resource, so a null
+    or empty value leaves the bridge bucket unlogged.
 
     ``vpc`` is ``Translator.bridge_vpc_config``: the ``vpc_config`` the
     template's own functions carry, and the guard it renders under. With it the
@@ -137,9 +141,15 @@ def bridge_tf(
       sse_algorithm = "AES256"
     }"""
         bucket_key_grant = ""
+    log_count = (
+        "\n  # The host's logging bucket, when the installer passed it."
+        f'\n  count = {access_log_bucket} == null ? 0 : ({access_log_bucket} == "" ? 0 : 1)'
+        if access_log_bucket and access_log_optional
+        else ""
+    )
     access_logging = (
         f"""
-resource "aws_s3_bucket_logging" "cfn_bridge" {{
+resource "aws_s3_bucket_logging" "cfn_bridge" {{{log_count}
   bucket        = aws_s3_bucket.cfn_bridge.id
   target_bucket = {access_log_bucket}
   target_prefix = "cfn-bridge-logs/${{var.{STACK_NAME_VAR}}}/"

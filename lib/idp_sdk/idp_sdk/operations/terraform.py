@@ -150,6 +150,7 @@ class TerraformOperation:
         terraform_use_lockfile: bool = False,
         terraform_bin: str = "terraform",
         allow_replace_stateful: bool = False,
+        access_log_bucket: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Install or update an extension's Terraform module in its own root
         configuration (``idp_sdk/_core/extension_terraform.py``). Calls no
@@ -189,6 +190,10 @@ class TerraformOperation:
             terraform_bin: ``terraform`` or ``tofu``.
             allow_replace_stateful: Apply a plan that deletes or replaces a
                 resource holding data.
+            access_log_bucket: The host's logging bucket (its host value
+                ``LoggingBucketName``), where the module's custom-resource bridge
+                bucket logs its access when the module reads one. None, for a host
+                that does not publish it, leaves the bridge bucket unlogged.
 
         Every parameter of the module not given here keeps the value the
         directory's previous deploy gave it (``idp-cli-parameters.json``, or
@@ -262,7 +267,9 @@ class TerraformOperation:
                     terraform_use_lockfile,
                 ),
             )
-        manifest = deployment.write(data, url, values)
+        manifest = deployment.write(
+            data, url, values, access_log_bucket=access_log_bucket
+        )
         deployment.apply(manifest, allow_replace_stateful=allow_replace_stateful)
         if runner_state is not None:
             runner_state.record_module(data, manifest, values)
@@ -484,6 +491,7 @@ class TerraformOperation:
         permissions_boundary_arn: Optional[str] = None,
         runner_state_bucket: Optional[str] = None,
         runner_state_kms_key_id: Optional[str] = None,
+        access_log_bucket: Optional[str] = None,
     ) -> Dict[str, Any]:
         """The root configuration and commands that install, update or uninstall
         ``module`` from a pipeline of the customer's own (the same files
@@ -491,7 +499,9 @@ class TerraformOperation:
         source and its sha256 checked by ``terraform init``). With
         ``runner_state_bucket`` (the host's runner is on) the backend, the tag and
         the ``idp-feature-cli`` command use the runner's state location, so an
-        extension installed any of the three ways can be managed by the others."""
+        extension installed any of the three ways can be managed by the others.
+        ``access_log_bucket`` is the host's logging bucket, for the module's
+        bridge bucket (:meth:`deploy_extension`)."""
         from idp_sdk._core import extension_terraform_host as eth
 
         return eth.generate_configuration(
@@ -504,6 +514,7 @@ class TerraformOperation:
                 if runner_state_bucket
                 else None
             ),
+            access_log_bucket=access_log_bucket,
         )
 
     @staticmethod
@@ -550,12 +561,15 @@ class TerraformOperation:
         previous_module: Optional[bytes] = None,
         permissions_boundary_arn: Optional[str] = None,
         terraform_bin: str = "terraform",
+        access_log_bucket: Optional[str] = None,
     ) -> Dict[str, str]:
         """Install or update ``module`` (a ``VerifiedModule``) in a fresh root
         configuration with its state in ``state_bucket`` (S3-native locking):
         the extension Terraform runner's apply. ``previous_module`` is the zip
         the last apply installed, so the plan guard protects what that release
-        holds. Returns the parameter values applied."""
+        holds. ``access_log_bucket`` is the host's logging bucket, for the
+        module's bridge bucket (:meth:`deploy_extension`). Returns the parameter
+        values applied."""
         from idp_sdk._core import extension_terraform_host as eth
         from idp_sdk._core import terraform_deploy as tf
 
@@ -570,7 +584,12 @@ class TerraformOperation:
         if previous_module is not None:
             tf.install_module(deployment.directory, previous_module)
         values = eth.module_parameters(module, host, permissions_boundary_arn)
-        manifest = deployment.write(module.data, module.module_url, values)
+        manifest = deployment.write(
+            module.data,
+            module.module_url,
+            values,
+            access_log_bucket=access_log_bucket,
+        )
         deployment.apply(manifest, allow_replace_stateful=False)
         return values
 
