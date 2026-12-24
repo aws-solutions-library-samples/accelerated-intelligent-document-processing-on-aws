@@ -123,8 +123,9 @@ SHARED_GATES = [
     "make terraform-check",
     # The workflows DMN engine's Maven build and JUnit suite, which the workflows
     # stack's CodeBuild project otherwise runs for the first time during a
-    # deployment, where a failure rolls the stack back. Its own job on both sides,
-    # in a JDK 21 Maven image.
+    # deployment, where a failure rolls the stack back. Its own job on both sides:
+    # in a JDK 21 Maven image on GitLab, and with actions/setup-java and the
+    # runner's Maven on GitHub.
     "make dmn-engine-test",
     # The publish-time image build with real tools: one arm64 image per recipe,
     # built twice and compared byte for byte, and every Python image's bytecode

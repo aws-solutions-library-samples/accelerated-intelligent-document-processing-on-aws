@@ -540,6 +540,14 @@ jobs:
   # (one Jackson module moved without the others) merged green. No path filter, so
   # Dependabot's Maven pull requests run it and the context is always produced.
   # Mirrors GitLab's `dmn_engine_checks`.
+  #
+  # It runs on the runner with Amazon Corretto 21 from actions/setup-java and the
+  # runner's own Maven, not in the `maven:3-amazoncorretto-21` container GitLab
+  # uses. That container came from Amazon ECR Public, which allows an
+  # unauthenticated client 500 GB a month, and the shared GitHub-hosted runner
+  # addresses run out of it, so the job failed before its first step with
+  # "Data limit exceeded" (#2939). The JDK is the same distribution and major
+  # version; setup-java downloads it from Corretto's own download site.
   dmn_engine_checks:
     name: DMN Engine Build and Tests
     runs-on: ubuntu-latest
@@ -548,17 +556,21 @@ jobs:
     permissions:
       contents: read
 
-    container:
-      image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
-
     steps:
-      # First: the Amazon Linux image ships neither make nor git, and
-      # actions/checkout needs git for a real clone.
-      - name: Install make and git
-        run: dnf install -y make git
-
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Set up Amazon Corretto 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: corretto
+          java-version: "21"
+
+      # `make dmn-engine-test` falls back to building in a Maven container when no
+      # `mvn` is on the path, which would bring the ECR Public pull back. Fail here
+      # instead if the runner image ever stops shipping Maven.
+      - name: Check that Maven is on the path
+        run: mvn -B -v
 
       - name: Cache the Maven repository
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -581,6 +593,10 @@ jobs:
   # <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS (PREFIX=REPLACEMENT, comma-
   # separated) point the build at a mirror instead, to stay clear of Docker Hub's
   # anonymous pull limits. Unset, they are empty and the pins apply.
+  # The arm64 Lambda base images come from Amazon ECR Public, which refuses an
+  # anonymous runner address that has used its monthly allowance with "Data
+  # limit exceeded"; rerun-registry-limited-jobs.yml reruns the job on a new
+  # runner when that is the run's only failure (#2939).
   # Mirrors GitLab's `images_smoke`.
   images_smoke:
     name: Image Build Smoke

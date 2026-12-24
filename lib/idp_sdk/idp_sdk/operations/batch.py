@@ -1262,6 +1262,11 @@ class BatchOperation:
 
         Returns:
             BatchDownloadResult with download statistics
+
+        Raises:
+            ValueError: The run has no manifest, which S3 reports as NoSuchKey, or
+                as AccessDenied to a caller that may read the bucket's objects but
+                not list them. Any other S3 error is raised as it is.
         """
         from idp_sdk._core.batch_processor import BatchProcessor
 
