@@ -1656,6 +1656,15 @@ print(f"Output Bucket: {resources.output_bucket}")
 print(f"Queue URL: {resources.document_queue_url}")
 ```
 
+The values come from the deployment's Parameter Store contract
+(`/idp/<stack name>/*`, read with `ssm:GetParameters`) when the deployment
+publishes contract version 1 revision 2 or later, which a deployment of 0.7.1 or
+later with the Feature Platform does, and from the stack's CloudFormation outputs
+and resources otherwise. One call uses one source, never a mix of the two. So a
+Terraform deployment without its label stack can be addressed, and a caller needs
+no `cloudformation:` permission for it. See
+[How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
+
 ### stack.exists()
 
 Check whether a CloudFormation stack exists.

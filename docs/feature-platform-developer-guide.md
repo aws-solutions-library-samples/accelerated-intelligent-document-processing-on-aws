@@ -320,6 +320,36 @@ set with the previous release's. The previous release, 0.6.18, published none, s
 until a release that publishes the set has been tagged that comparison has nothing
 to compare against and passes by construction.
 
+#### Contract revisions and the client values
+
+Within contract version 1 the contract grows by **revisions**. A revision adds
+names and never removes or renames one, so it leaves `ContractVersion` at `1`: an
+`idp-feature-cli` refuses a host whose `ContractVersion` is not the one it reads,
+so raising it would stop every earlier `idp-feature-cli` from installing on the
+host. A host publishes its revision as `/idp/<MainStackName>/ContractRevision`, and
+a host that does not publish it is revision 1.
+
+| Revision | Published by | Adds |
+| --- | --- | --- |
+| 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
+| 2 | 0.7.1 | `ContractRevision`, and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl`, `HITLTableName` and `EvaluationBaselineBucketName` |
+
+The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
+the SDK need, together with five of the host values, to address a host by its name
+without CloudFormation. They are published unconditionally on every host with the
+Feature Platform, by the CloudFormation template and the Terraform module alike.
+They are not host values: they have no export, so an extension template cannot read
+them through the pair, and `idp-feature-cli validate` refuses a template that names
+one. See [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)
+for how they are read.
+
+Compatibility rule: a reader that needs a name added in revision *N* checks that
+`ContractRevision` is *N* or later, reads the names it needs, and treats an older
+revision, another `ContractVersion`, or any missing name as "this host does not
+publish what I need", falling back whole to the source it used before the revision
+existed. A host of an earlier release therefore keeps working with a later client,
+and a later host with an earlier client, which ignores names it does not know.
+
 ### When a host update changes a host value
 
 An export another stack imports cannot change value, so CloudFormation refused a
