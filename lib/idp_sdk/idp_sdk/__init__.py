@@ -175,6 +175,7 @@ from .models import (
     UseAsBaselineResult,
     classify_document_state,
 )
+from .operations.batch import TEST_SET_PROGRESS_EVENTS
 
 __version__ = "0.7.1.dev1"
 
@@ -189,6 +190,8 @@ __all__ = [
     # adaptive retry configuration for clients used against a busy account
     "api_resolver_function",
     "ADAPTIVE_RETRIES",
+    # The events client.batch.process_test_set reports, with their detail keys
+    "TEST_SET_PROGRESS_EVENTS",
     # Exceptions
     "IDPError",
     "IDPConfigurationError",
