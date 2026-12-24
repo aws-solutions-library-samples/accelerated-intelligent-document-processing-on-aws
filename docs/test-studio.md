@@ -1256,8 +1256,8 @@ required fields, which the **JSON Editor** tab can still do, and name the first 
 problems with a count of the rest; problems the labels already had when you opened them
 do not block a save. The server applies the same rule when a section's labels are saved
 as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
-`saveTestSetDocumentSection`), against the stored labels (and, for a draft, the
-section's current draft) and the class schema of the profile stamped on the stored
+`saveTestSetDocumentSection`), against the stored labels and the section's
+current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
 labels, else the set's profile, else the active one, so labels sent by another client or
 through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
 not checked where the class schema or the stored labels cannot be read, or where that
