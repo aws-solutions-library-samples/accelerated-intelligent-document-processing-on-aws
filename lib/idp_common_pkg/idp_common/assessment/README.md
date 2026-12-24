@@ -341,8 +341,11 @@ the latest cut that parses, so a reply of any length costs a few dozen parse
 attempts. The reply was being written in its last top-level entry when it was
 cut, so that entry can hold a row or group with only some fields scored, or a
 leaf the cut landed inside. `_drop_the_entry_the_cut_fell_in` drops it (the last
-row of a list, or the whole field otherwise): reconciliation then pads that row
-with a null placeholder, which the missing-row retry and escalation re-score.
+row of a list, or the whole field otherwise), and reconciliation pads it with a
+null placeholder. A dropped row is re-scored by the missing-row retry and
+escalation; a dropped field by the scalar rung (`_retry_missing_scalars`), on the
+same model and without escalation, which reports what it cannot score in
+`split_stats["unrecoverable_fields"]`.
 Kept, the row would read as scored, because `_row_confidence_missing` judges
 only the fields a row carries, and its missing fields would never get a
 confidence. The cost is re-asking for at most one top-level entry per truncated

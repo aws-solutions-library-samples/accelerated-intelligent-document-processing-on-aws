@@ -360,6 +360,7 @@ class TestAssessmentService:
         assert isinstance(tx, list)
         # The complete rows keep their real scores, not the 0.5 default. The last
         # row the salvage kept is dropped, because the cut may have left it partial.
+        assert len(tx) == 300  # 301 rows recovered, the last dropped
         assert [r["date"]["confidence"] for r in tx[:299]] == [0.97] * 299
         assert tx[298]["amount"]["confidence"] == 0.95
 
@@ -434,6 +435,8 @@ class TestAssessmentService:
         assert _drop_the_entry_the_cut_fell_in({"invoice_total": leaf}) == {
             "invoice_total": leaf
         }
+        # A lone list keeps its key with one row fewer, so it is still a salvage.
+        assert _drop_the_entry_the_cut_fell_in({"rows": [leaf]}) == {"rows": []}
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")

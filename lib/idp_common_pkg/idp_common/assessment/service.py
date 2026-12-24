@@ -226,15 +226,20 @@ def _drop_the_entry_the_cut_fell_in(salvaged: Dict[str, Any]) -> Dict[str, Any]:
     entry, so that entry can hold a row or group with only some of its fields
     scored. Kept, such a row reads as scored (``batching._row_confidence_missing``
     judges only the fields a row carries) and its missing fields are never retried.
-    Dropping it instead leaves a row that reconciliation pads with a null
-    placeholder, which the missing-row retry and escalation re-score: the last row
-    of a list, or the whole last field when it is not a list. The cost is re-asking
+    Dropping it instead leaves an entry that reconciliation pads with a null
+    placeholder: the last row of a list, which the missing-row retry and
+    escalation re-score, or the whole last field when it is not a list, which the
+    scalar rung (``batching._retry_missing_scalars``) re-asks for on the same model,
+    without escalation, reporting what is left in
+    ``split_stats["unrecoverable_fields"]``. The cost is re-asking
     for at most one top-level entry (a field, a group with everything nested in
     it, or one row), which may already have been complete.
 
-    When that entry is the only one, it is kept: dropping it would leave nothing
-    salvaged, and the call would then fill every field with the 0.5 default, which
-    no recovery rung re-scores, in place of the score the model did return.
+    When that entry is the only one and is not a list, it is kept: dropping it
+    would leave nothing salvaged, and the call would then fill every field with the
+    0.5 default, which no recovery rung re-scores, in place of the score the model
+    did return. A lone list keeps its key with one row fewer, which is still a
+    salvage, so the result is never empty.
     """
     out = dict(salvaged)
     last = next(reversed(out))
@@ -1368,7 +1373,6 @@ class AssessmentService:
                     repaired, repair_info = repair_truncated_json(assessment_text)
                     if isinstance(repaired, dict) and repaired:
                         salvaged = _drop_the_entry_the_cut_fell_in(repaired)
-                    if salvaged:
                         logger.warning(
                             "Assessment output TRUNCATED at max output tokens; "
                             "salvaged %d top-level field(s) from the valid prefix "
