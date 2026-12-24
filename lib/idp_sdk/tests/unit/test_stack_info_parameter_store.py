@@ -320,3 +320,57 @@ def test_a_later_revision_still_resolves_through_the_contract(aws):
     """Revisions only add names, so a later one still carries this set."""
     publish(revision="7")
     assert StackInfo(HOST, REGION).get_resources() == SSM_ANSWER
+
+
+def test_a_contract_host_with_no_stack_listed_is_valid(aws):
+    publish()
+    info = StackInfo(HOST, REGION)
+    info.cfn = MagicMock()
+    info.cfn.describe_stacks.return_value = {"Stacks": []}
+    assert info.validate_stack() is True
+
+
+def test_any_other_stack_read_failure_does_not_validate_the_host(aws):
+    """Only a refusal or "does not exist" lets the contract stand in for the status."""
+    publish()
+    info = StackInfo(HOST, REGION)
+    info.cfn = MagicMock()
+    info.cfn.describe_stacks.side_effect = ClientError(
+        {"Error": {"Code": "Throttling", "Message": "slow down"}}, "DescribeStacks"
+    )
+    assert info.validate_stack() is False
+
+
+def test_a_contract_read_failing_without_an_error_code_uses_cloudformation(aws, caplog):
+    publish()
+    create_stack()
+    info = StackInfo(HOST, REGION)
+    info.ssm = MagicMock()
+    info.ssm.get_parameters.side_effect = RuntimeError("no endpoint")
+    with caplog.at_level(logging.INFO, logger=si.__name__):
+        assert info.get_resources() == CFN_ANSWER
+    assert "RuntimeError" in caplog.text
+
+
+def test_malformed_parameter_entries_are_ignored(aws):
+    """Entries without a string name and value are not values; the set is then
+    incomplete and CloudFormation answers."""
+    create_stack()
+    info = StackInfo(HOST, REGION)
+    info.ssm = MagicMock()
+    info.ssm.get_parameters.return_value = {
+        "Parameters": [
+            "not-a-dict",
+            {"Name": f"/idp/{HOST}/ContractVersion", "Value": 1},
+        ]
+    }
+    assert info.get_resources() == CFN_ANSWER
+
+
+def test_api_resolver_function_without_a_nested_stack_id_is_none():
+    """A nested-stack entry with no physical id yet (still being created) names no
+    function, so the second lookup is not made."""
+    cfn = MagicMock()
+    cfn.describe_stack_resource.return_value = {"StackResourceDetail": {}}
+    assert si.api_resolver_function(cfn, HOST, "TestRunnerFunction") is None
+    assert cfn.describe_stack_resource.call_count == 1
