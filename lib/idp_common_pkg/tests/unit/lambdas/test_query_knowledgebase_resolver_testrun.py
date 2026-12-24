@@ -20,12 +20,16 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from tests.unit.lambdas._lambda_loader import load_lambda
+from tests.unit.lambdas._users_table import (
+    create_users_table,
+)
 
 pytestmark = pytest.mark.unit
 
 REGION = "us-east-1"
 OWNERS = "owners"
 TRACKING = "tracking"
+USERS = "users"
 RUN_ID = "fake-w2-run-20261201"
 RUN_URI = f"s3://out/{RUN_ID}/w2.pdf/pages/1/result.json"
 CUSTOMER_URI = "s3://out/invoices/march.pdf/sections/1/result.json"
@@ -57,7 +61,14 @@ def _event(groups, session_id=None, sub="user-1"):
         arguments["sessionId"] = session_id
     return {
         "arguments": arguments,
-        "identity": {"sub": sub, "claims": {"sub": sub, "cognito:groups": groups}},
+        "identity": {
+            "sub": sub,
+            "claims": {
+                "sub": sub,
+                "email": f"{sub}@example.com",
+                "cognito:groups": groups,
+            },
+        },
     }
 
 
@@ -73,6 +84,7 @@ def resolver(monkeypatch):
     monkeypatch.setenv("MODEL_ID", "m")
     monkeypatch.setenv("CHAT_SESSION_OWNERS_TABLE", OWNERS)
     monkeypatch.setenv("TRACKING_TABLE", TRACKING)
+    monkeypatch.setenv("USERS_TABLE_NAME", USERS)
     monkeypatch.setenv("TENANT_ISOLATION_MODE", "Off")
     with mock_aws():
         dynamodb = boto3.resource("dynamodb", region_name=REGION)
@@ -94,6 +106,8 @@ def resolver(monkeypatch):
             ],
             BillingMode="PAY_PER_REQUEST",
         )
+        # Every caller here is unscoped: no row names them.
+        create_users_table(dynamodb, USERS)
         # The test runner's record for the run; the run's document row predates
         # the row markers, so only the run record identifies it.
         tracking.put_item(Item={"PK": f"testrun#{RUN_ID}", "SK": "metadata"})

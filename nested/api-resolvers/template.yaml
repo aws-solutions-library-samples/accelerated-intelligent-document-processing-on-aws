@@ -3656,8 +3656,12 @@ Resources:
           # Records which user each knowledge base session belongs to.
           CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
-          # Read to tell whether a cited document was submitted by a Test Studio run.
+          # Read for each cited document's configuration profile and to tell
+          # whether a Test Studio run submitted it.
           TRACKING_TABLE: !Ref TrackingTableName
+          # The caller's allowedConfigVersions, which decides the cited documents
+          # an answer may draw on.
+          USERS_TABLE_NAME: !Ref UsersTableName
           # Read to tell whether the active profile is hook-only, which turns the
           # query off (model_routing.require_lambda_hook).
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
@@ -3670,6 +3674,17 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref QueryKnowledgeBaseResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which decides the cited documents an answer may draw on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         # Read only: the active profile, for model_routing.require_lambda_hook.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName

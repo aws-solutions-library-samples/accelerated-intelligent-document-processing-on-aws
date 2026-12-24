@@ -599,8 +599,10 @@ On the table:
 
 **Only Admins can change routing rules.** Authors and Viewers see the table
 read-only, and can open a routing rule to read it. An Author's save that would
-change the `routing` section is refused, and the same Author can still save every
-other section. A configuration uploaded with the CLI or the SDK is not
+change the `routing` section is refused, and so is one that would change the `hitl`
+section or another Admin-only setting (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings));
+the same Author can still save every other section. A configuration uploaded with the CLI or the SDK is not
 role-checked; it is authorised by the caller's AWS credentials, as every upload is.
 
 The checks that run on save are the same on every path: the table's

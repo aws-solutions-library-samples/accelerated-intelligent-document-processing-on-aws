@@ -543,10 +543,14 @@ def embedding_metering_key(
 def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
     """``lambda_arn`` when it names a function a hook call may invoke.
 
+    Every form Lambda accepts as an invocation target is checked: a full ARN,
+    an ARN with an alias or version, a bare function name and a bare
+    ``name:alias``. The function name must start with ``GENAIIDP-``, the prefix
+    the stack's invoke grants are scoped to.
+
     Raises:
-        ValueError: When it is empty, or is an ARN whose function name does not
-            start with ``GENAIIDP-`` (the prefix the stack's invoke grants are
-            scoped to). A bare function name is not checked, as before.
+        ValueError: When it is empty, or its function name does not start with
+            ``GENAIIDP-``.
     """
     from .lambda_hook_protocol import LambdaHookConfigurationError
 
@@ -557,16 +561,13 @@ def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
         )
     # The ARN -> function-name parse is lambda_hook_metering_name's, not a
     # second copy of it: two copies of one rule is how the UI's copy of the
-    # pricing lookup drifted from the backend's (see PR #952). The
-    # ':function:' guard is kept so this validation's scope is unchanged — a
-    # bare function name is still not checked here.
-    if ":function:" in lambda_arn:
-        func_name = lambda_hook_metering_name(lambda_arn)
-        if not func_name.startswith("GENAIIDP-"):
-            raise LambdaHookConfigurationError(
-                f"Lambda function name must start with 'GENAIIDP-'. "
-                f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
-            )
+    # pricing lookup drifted from the backend's (see PR #952).
+    func_name = lambda_hook_metering_name(lambda_arn)
+    if not func_name.startswith("GENAIIDP-"):
+        raise LambdaHookConfigurationError(
+            f"Lambda function name must start with 'GENAIIDP-'. "
+            f"Got function name: '{func_name}' from '{lambda_arn}'"
+        )
     return lambda_arn
 
 
