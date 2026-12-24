@@ -222,7 +222,16 @@ def test_delete_stack_stops_crawlers_before_the_delete_call(monkeypatch):
     monkeypatch.setattr(
         stack_mod.boto3,
         "client",
-        lambda service, **kw: glue if service == "glue" else pytest.fail(service),
+        # The knowledge base quiesce (kb_ingestion) gets clients it never calls:
+        # this tree has no schedule and no data source.
+        lambda service, **kw: (
+            {
+                "glue": glue,
+                "scheduler": object(),
+                "bedrock-agent": object(),
+            }.get(service)
+            or pytest.fail(service)
+        ),
     )
     monkeypatch.setattr(glue_crawlers.time, "sleep", _no_sleep)
 

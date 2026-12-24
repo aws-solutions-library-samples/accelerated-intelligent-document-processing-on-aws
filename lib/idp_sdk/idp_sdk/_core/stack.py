@@ -1094,6 +1094,19 @@ class StackDeployer:
             self.cfn, boto3.client("glue", region_name=self.region), stack_name
         )
 
+        # Bedrock cannot delete a knowledge base data source while an ingestion
+        # job runs, and the stack's schedule starts one every 30 minutes, so the
+        # schedules are disabled and running jobs stopped first. Never raises.
+        from idp_sdk._core.kb_ingestion import quiesce_stack
+
+        try:
+            scheduler = boto3.client("scheduler", region_name=self.region)
+            agent = boto3.client("bedrock-agent", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - an old botocore; the delete goes ahead
+            logger.warning(f"Knowledge base ingestion not quiesced: {e}")
+        else:
+            quiesce_stack(self.cfn, scheduler, agent, stack_name)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
