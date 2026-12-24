@@ -95,6 +95,7 @@ client.stack.get_bucket_info()
 
 # Batch operations (multiple documents)
 client.batch.process(...)
+client.batch.process_test_set(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
 client.batch.get_document_ids(...)
@@ -710,6 +711,52 @@ result = client.batch.process(
 
 print(f"Batch ID: {result.batch_id}")
 print(f"Documents queued: {result.queued}")
+```
+
+### batch.process_test_set()
+
+Start a test run of a stored test set. This is the run `process(test_set=...)`
+starts, and the one `idp-cli process --test-set` starts; it raises the SDK's own
+errors rather than wrapping them in `Batch processing failed: ...`, and reports what
+it is doing through `progress`.
+
+**Parameters:**
+- `test_set` (str, required): The test set's id, its folder in the test set bucket
+- `context` (str, optional, keyword-only): A description stored with the run
+- `number_of_files` (int, optional, keyword-only): Process only this many of the
+  test set's files. `0` is sent to the test runner as given
+- `config_profile` (alias: `config_version`) (str, optional, keyword-only):
+  Configuration profile to run under
+- `config_revision` (int, optional, keyword-only): Revision of that profile to pin
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`, called
+  as the run starts. `idp_sdk.TEST_SET_PROGRESS_EVENTS` lists every event with the
+  keys of its `details`
+
+**Returns:** `BatchProcessResult` whose `batch_id` is the test run id. Its
+`document_ids` are `<test run id>/<file>` for every file under the test set's
+`input/` folder, however many there are, cut to the runner's `filesCount` when
+`number_of_files` was given.
+
+The stack's test-set resolver is invoked first, so a test set folder uploaded since
+the last listing is registered. It is optional: a resolver that is missing, cannot be
+looked up, or fails is reported through `progress` (and logged as a warning) and the
+run still starts. The test runner is required. A stack without one raises
+`IDPResourceNotFoundError`; a runner that answers an error, or a status other than
+200, raises `IDPProcessingError`. Once the run has started, a test set listing that
+fails is reported as `document_ids_failed` and the run is still returned, with no
+document ids; `get_status` reads its documents from the run's record.
+
+```python
+from idp_sdk import TEST_SET_PROGRESS_EVENTS
+
+def show(event, details):
+    print(event, details)
+
+run = client.batch.process_test_set(
+    "fcc-example-test", number_of_files=10, config_profile="v2", progress=show
+)
+status = client.batch.get_status(run.batch_id)
 ```
 
 ### batch.get_status()
