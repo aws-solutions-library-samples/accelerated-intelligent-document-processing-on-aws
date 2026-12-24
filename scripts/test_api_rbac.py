@@ -601,10 +601,15 @@ def seed_matrix_scopes(ctx):
     principal of :func:`matrix_scope_principals` gets a UsersTable row the way
     ``user_management`` writes one, with a ``SUB#`` pointer as
     :func:`_seed_scoped_user` writes it, and ``ctx["matrix_scope"]`` is set once
-    every row is written. Teardown removes the rows (``_SEEDED_USER_ROWS``, and the
-    sweep by address). A row that could not be written leaves
-    ``ctx["matrix_scope"]`` unset, so the cells the scope check refuses are
-    reported as skipped rather than judged.
+    every row is written. The Annotator is scoped on its test-set row
+    (:func:`_seed_annotator_scope`, which runs first); when that row was not written
+    (no test-set id in play) it gets a row of its own here. Teardown removes the
+    rows (``_SEEDED_USER_ROWS``, and the sweep by address).
+
+    A write that fails raises, which ends the run before the first request
+    (teardown still runs), so no cell is judged with a user left unscoped. With no
+    UsersTable the users stay unscoped and ``ctx["matrix_scope"]`` is unset, so
+    the cells the scope check refuses are reported as skipped rather than judged.
     """
     ctx["matrix_scope"] = None
     if not ctx.get("unscoped_denied"):
@@ -612,13 +617,17 @@ def seed_matrix_scopes(ctx):
     if not ctx.get("users_table"):
         print("WARN: UsersTable not found - the matrix users are left unscoped.")
         return
-    for principal in matrix_scope_principals():
+    principals = matrix_scope_principals()
+    if not ctx.get("_annotator_scope_keys"):
+        principals.append(ANNOTATOR_ROLE)
+    for principal in principals:
         persona = principal if principal in ROLES else "Author"
         _seed_scope_row(ctx, test_email(principal), persona)
     ctx["matrix_scope"] = list(MATRIX_SCOPE)
+    annotator = "" if ANNOTATOR_ROLE in principals else ", and the Annotator"
     print(
         f"  {ctx['unscoped_denied']}: matrix users scoped to {MATRIX_SCOPE} "
-        f"({', '.join(matrix_scope_principals())}, and the Annotator)"
+        f"({', '.join(principals)}{annotator})"
     )
 
 

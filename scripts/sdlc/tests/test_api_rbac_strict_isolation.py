@@ -300,7 +300,9 @@ def _scopes(puts):
 def test_every_non_admin_principal_is_scoped_on_a_strict_stack(monkeypatch):
     fake = _FakeAws()
     monkeypatch.setattr(h, "aws", fake)
-    ctx = _ctx(unscoped_denied="Strict isolation")
+    # The Annotator's test-set row was written, and carries the scope.
+    annotator_row = [{"PK": {"S": "USER#a"}, "SK": {"S": "USER#a"}}]
+    ctx = _ctx(unscoped_denied="Strict isolation", _annotator_scope_keys=annotator_row)
 
     h.seed_matrix_scopes(ctx)
 
@@ -316,6 +318,19 @@ def test_every_non_admin_principal_is_scoped_on_a_strict_stack(monkeypatch):
     # One row and one sub pointer per principal, every key recorded for teardown.
     assert len(ctx["_matrix_scope_keys"]) == len(fake.puts) == 2 * len(expected)
     assert ("_matrix_scope_keys", None) in h._SEEDED_USER_ROWS
+
+
+def test_an_annotator_with_no_test_set_row_gets_a_scope_row(monkeypatch):
+    """With no test-set id in play no Annotator row is written, so the Annotator
+    would be left unscoped while its cells are judged."""
+    fake = _FakeAws()
+    monkeypatch.setattr(h, "aws", fake)
+    ctx = _ctx(unscoped_denied="Strict isolation")
+
+    h.seed_matrix_scopes(ctx)
+
+    assert _scopes(fake.puts)[h.test_email(h.ANNOTATOR_ROLE)] == h.MATRIX_SCOPE
+    assert ctx["matrix_scope"] == h.MATRIX_SCOPE
 
 
 def test_the_scope_matches_every_profile_name():

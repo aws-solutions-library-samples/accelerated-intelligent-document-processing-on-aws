@@ -222,17 +222,17 @@ def merge_corrections(base: Any, draft: Any, new: Any) -> MergedCorrections:
     extraction.
 
     List rows are matched by content, as every edit history matches them
-    (:func:`idp_common.field_diff.row_gaps`). A row the reviewer removed or added
+    (:func:`idp_common.field_diff.row_gaps_capped`). A row the reviewer removed or added
     is one unapplied path naming the row: it is neither removed from nor inserted
     into the new extraction, and the rows after it keep their own values. A row the
     reviewer changed is set on the row of the new result at the same position in
     the base, which the new result has when it holds as many rows as the base.
     When a list's rows cannot be matched that way (the reviewer removed or added
     rows and changed others between the same two unchanged rows, the list has too
-    many changed rows to align (``field_diff.MAX_ALIGNMENT_CELLS``), or the new
-    result holds a different number of rows), its corrections are set by position, leaf by
-    leaf, as they were before rows were matched, and the list's path is returned
-    in ``positional``.
+    many changed rows to align (``field_diff.MAX_ALIGNMENT_CELLS``), or the reviewer
+    changed a row and the new result holds a different number of rows), its
+    corrections are set by position, leaf by leaf, as they were before rows were
+    matched, and the list's path is returned in ``positional``.
 
     The same three inputs give the same result, and so does a ``new`` the
     corrections were already set on: setting a value changes no list's length.
