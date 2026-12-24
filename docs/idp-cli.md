@@ -3702,7 +3702,7 @@ idp-cli test-result [OPTIONS]
 The summary names the **Test Set Version** the run was scored against, or `current
 labels (not pinned)` for a run started without one, so two runs can be checked for the
 same version before they are compared (see `--test-set-version` on
-[`process`](#process)).
+[`process`](#process--run-inference)).
 
 **Examples:**
 ```bash
