@@ -120,7 +120,7 @@ def test_a_run_with_any_other_failure_is_not_rerun():
     assert not api.reran
 
 
-# Abridged from the Image Build Smoke log of job 159574791940 (#3039).
+# Abridged from a real Image Build Smoke log refused this way (#3039).
 RATE_REFUSAL = (
     b"#6 ERROR: failed to copy: httpReadSeeker: failed open: unexpected status "
     b"from GET request to https://public.ecr.aws/v2/awsguru/aws-lambda-adapter/"
