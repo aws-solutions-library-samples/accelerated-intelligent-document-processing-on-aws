@@ -1112,7 +1112,10 @@ def pin_instructions_to_target_branch(
 
     * ``modified`` — the MR changes this file and the target-branch copy was used
       instead. Legitimate (it is how the criteria improve) and worth a reader's
-      attention on the MR that does it.
+      attention on the MR that does it. A file the MR **deletes** is listed too,
+      annotated as deleted (:func:`_absent_at_head_note`): the target copy is
+      restored, so the review is safe, but a pull request that removes the
+      instructions every later review reads must say so in its review.
     * ``unpinnable`` — **no target-branch copy exists**, so the MR's own version
       is in force. This is reported, and reported as the weaker state it is: the
       case where the control cannot work must not also be the case where nobody is
@@ -1144,6 +1147,10 @@ def pin_instructions_to_target_branch(
         target = ("link", target_link) if target_link else ("file", pinned.stdout)
         if head is not None and head != target:
             modified.append(relative)
+        elif head is None:
+            note = _absent_at_head_note(worktree, target_branch, relative)
+            if note:
+                modified.append(note)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(pinned.stdout)
     return modified, unpinnable
@@ -1276,6 +1283,51 @@ def neutralise_agent_config(
             if not with_kept and not any(Path(current).iterdir()):
                 Path(current).rmdir()
     return sorted(removed)
+
+
+def _merge_base_has(worktree: Path, target_branch: str, relative: str) -> bool | None:
+    """Whether the merge base of the MR head and the target branch has ``relative``.
+
+    ``None`` when it cannot be told: ``worktree`` is not the top of a git checkout
+    (git would otherwise answer about whatever repository encloses it), or there is
+    no merge base.
+    """
+    top = _run(["git", "rev-parse", "--show-toplevel"], cwd=worktree)
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != worktree.resolve():
+        return None
+    ref = f"refs/ai-review/target-{target_branch}"
+    base = _run(["git", "merge-base", "HEAD", ref], cwd=worktree)
+    if base.returncode != 0 or not base.stdout.strip():
+        return None
+    entry = _run(["git", "ls-tree", base.stdout.strip(), "--", relative], cwd=worktree)
+    if entry.returncode != 0:
+        return None
+    return bool(entry.stdout.strip())
+
+
+def _absent_at_head_note(
+    worktree: Path, target_branch: str, relative: str
+) -> str | None:
+    """How to report a pinned file the target branch has and the MR head does not.
+
+    The pin step has already restored the target copy. The file was **deleted by the
+    MR** when the merge base has it, and is reported so. When the merge base lacks it
+    too, the target branch gained it after the MR branched, which is no change of the
+    MR's, so nothing is reported. When the merge base cannot be read, the entry says
+    the file is absent at the head without claiming who removed it.
+    """
+    at_base = _merge_base_has(worktree, target_branch, relative)
+    if at_base is False:
+        return None
+    if at_base:
+        return (
+            f"{relative} (deleted by this MR; the {target_branch} copy was restored "
+            f"for this review)"
+        )
+    return (
+        f"{relative} (absent at this MR's head; the {target_branch} copy was "
+        f"restored for this review)"
+    )
 
 
 def prepare_review_worktree(
@@ -1444,10 +1496,24 @@ def build_prompt(
         if truncated
         else ""
     )
+    annotated = any(" (" in entry for entry in skills_modified or [])
     skills_note = (
-        "\n⚠️ This MR modifies the pinned instruction file(s) "
+        (
+            "\n⚠️ This MR modifies or deletes the pinned instruction file(s) "
+            if annotated
+            else "\n⚠️ This MR modifies the pinned instruction file(s) "
+        )
         + ", ".join(skills_modified or [])
-        + ". The copies in the worktree have been reset to the target branch's "
+        + "."
+        + (
+            " An entry marked deleted is a file the MR removes, and one marked "
+            "absent is a file its head does not carry; for those, the change to "
+            "read in the diff is the removal."
+            if annotated
+            else ""
+        )
+        + " The copies in the "
+        "worktree have been reset to the target branch's "
         "version, so you are reviewing against the CURRENT criteria — read the "
         "MR's proposed change to them as part of the diff, and say in the review "
         "what it would change about future reviews.\n"

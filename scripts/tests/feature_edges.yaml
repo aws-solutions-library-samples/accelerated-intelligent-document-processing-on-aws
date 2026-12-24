@@ -997,21 +997,30 @@ edges:
       - kind: http-api
         detail: the test runner API resolver, invoked directly, which the SDK's
           process_test_set alone calls for every client (idp-cli included) - the input keys
-          testSetId, context, numberOfFiles, configVersion and configRevision, and a
-          testRunId and filesCount, or an errorMessage, in the answer
+          testSetId, context, numberOfFiles, configVersion, configRevision and
+          testSetVersion (built by build_test_run_input), and a testRunId and
+          filesCount, or an errorMessage, in the answer
+      - kind: http-api
+        detail: the test set resolver's getTestSetVersions, invoked directly by
+          process_test_set when a run pins a test set version - the version and
+          hasStoredLabels of each published version, which decide whether the caller
+          is told the run will score the current labels
     sides:
       sdk-batch-status:
         - lib/idp_sdk/idp_sdk/_core/batch_processor.py
+        - lib/idp_sdk/idp_sdk/_core/run_request.py
         - lib/idp_sdk/idp_sdk/operations/batch.py
       test-studio:
         - lib/idp_common_pkg/idp_common/testrun_documents.py
         - lib/idp_common_pkg/idp_common/testrun_status.py
         - nested/api-resolvers/src/lambda/test_runner/index.py
+        - nested/api-resolvers/src/lambda/test_set_resolver/index.py
         - src/lambda/test_file_copier/index.py
     docs:
       - docs/idp-sdk.md#batchget_status
     tests:
       - lib/idp_sdk/tests/unit/test_batch_processor_status.py
+      - lib/idp_sdk/tests/unit/test_run_request.py
       - lib/idp_sdk/tests/unit/test_batch_operations_extended.py
       - lib/idp_sdk/tests/unit/test_process_test_set.py
 

@@ -788,7 +788,8 @@ way records `testSetDraftVersion` when a transition was open, so its result can 
 "current labels, draft toward v2" rather than nothing.
 
 To score exactly the labels a published version preserved, pick that version under
-**Test set version** on the run form. The run records it as `testSetVersion`, and the
+**Test set version** on the run form, or pass `--test-set-version` to `idp-cli process
+--test-set` (`test_set_version=` to the SDK's `batch.process`). The run records it as `testSetVersion`, and the
 file copier stages that version's snapshot (`{testSetId}/versions/{n}/baseline/`)
 rather than the live baselines. This is the counterpart of pinning a configuration
 revision, and for the same reason: two runs are comparable only when both name what
