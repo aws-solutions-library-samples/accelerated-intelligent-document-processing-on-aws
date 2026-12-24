@@ -542,3 +542,50 @@ class TestEarlierDeadline:
             with lambda_deadline.earlier_deadline(500.0):
                 raise RuntimeError("boom")
         assert lambda_deadline.get_lambda_deadline_epoch() is None
+
+
+def test_the_rescore_retry_runs_for_real_and_its_usage_is_metered():
+    """The re-score a correction triggers spends Bedrock tokens; they reach the
+    section's metering instead of being dropped (they were, on this rung)."""
+    from idp_common.assessment.service import AssessmentCoreResult
+
+    svc = _service()
+    svc._class_schema = {
+        "type": "object",
+        "properties": {"total": {"type": "number"}, "well": {"type": "string"}},
+    }
+    svc._document_text = "t"
+    svc._page_images = []
+    info = SectionInfo(
+        class_label="Report",
+        sorted_page_ids=["1"],
+        page_indices=[0],
+        output_bucket="out",
+        output_key="k",
+        output_uri="s3://out/k",
+        start_page=1,
+        end_page=1,
+    )
+    scored = AssessmentCoreResult(
+        enhanced_assessment={"total": {"confidence": 0.8, "confidence_reason": "r"}},
+        confidence_threshold_alerts=[],
+        metering={"Assessment/bedrock/m": {"inputTokens": 11, "outputTokens": 2}},
+        parsing_succeeded=True,
+        duration_seconds=0.1,
+        truncated=False,
+    )
+    with patch(
+        "idp_common.assessment.service.AssessmentService.assess_results",
+        return_value=scored,
+    ) as call:
+        merged, _alerts, _stats = svc._retry_missing_integrated_rows(
+            merged_assessment={
+                "total": {"confidence": None, "confidence_reason": "r"},
+                "well": {"confidence": 0.9, "confidence_reason": "r"},
+            },
+            extracted_fields={"total": 30.0, "well": "A-1"},
+            section_info=info,
+        )
+    assert call.called
+    assert merged["total"]["confidence"] == 0.8
+    assert svc._retry_metering["Assessment/bedrock/m"]["inputTokens"] == 11

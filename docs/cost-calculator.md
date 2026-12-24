@@ -178,6 +178,7 @@ opt-in [correction pass](extraction-and-confidence.md) are metered under the
 context `ExtractionCorrection`, on the model it ran on
 (`extraction.agentic.correction_pass.model_id`, or the extraction model when that
 is empty), so its cost appears beside the Extraction row rather than inside it.
+The confidence re-score of the values it changed is metered under `Assessment`.
 
 #### Editing the pricing table
 

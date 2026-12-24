@@ -1627,6 +1627,9 @@ class ExtractionService:
         self._grounding_outcome = None
         # What the #2876 correction pass did to this section, or None.
         self._correction_outcome = None
+        # Usage of the missing-row and missing-field retry, folded into the
+        # section's metering by _save_results.
+        self._retry_metering = None
         # Top-level fields the simple-extraction schema-compliance filter dropped
         # because the class schema does not define them (off-schema/hallucinated).
         # Set by _filter_extracted_to_schema, surfaced by _build_extraction_issues.
@@ -8655,6 +8658,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
             escalation_one_call = _escalation_call
 
+        retry_metering: dict[str, Any] = {}
         for field, _missing in targets.items():
             rows = extracted_fields[field]
             # 1.1 Token-aware first-pass size for this field's confidence model.
@@ -8704,22 +8708,27 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             )
             # Reuse the shared self-healing ladder: same-model retry rounds, then
             # model escalation for whatever still truncates.
-            merged_assessment, _field_alerts, _metering, _dur = _retry_missing_rows(
-                _one_call,
-                extraction_results=retry_scope,
-                big_field=field,
-                merged_assessment=merged_assessment,
-                merged_alerts=new_alerts,
-                merged_metering={},
-                batch_size=batch_size,
-                max_retries=2,
-                split_stats=split_stats,
-                escalation_one_call=escalation_one_call,
-                escalation_model=escalation_model if escalation_enabled else None,
-                escalation_batch_size=esc_batch,
-                max_escalation_rounds=confidence_cfg.max_escalation_rounds,
-                deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
-                model_id=confidence_cfg.model,
+            merged_assessment, _field_alerts, field_metering, _dur = (
+                _retry_missing_rows(
+                    _one_call,
+                    extraction_results=retry_scope,
+                    big_field=field,
+                    merged_assessment=merged_assessment,
+                    merged_alerts=new_alerts,
+                    merged_metering={},
+                    batch_size=batch_size,
+                    max_retries=2,
+                    split_stats=split_stats,
+                    escalation_one_call=escalation_one_call,
+                    escalation_model=escalation_model if escalation_enabled else None,
+                    escalation_batch_size=esc_batch,
+                    max_escalation_rounds=confidence_cfg.max_escalation_rounds,
+                    deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
+                    model_id=confidence_cfg.model,
+                )
+            )
+            retry_metering = utils.merge_metering_data(
+                retry_metering, field_metering or {}
             )
             split_stats["unrecoverable_rows"] += len(
                 _missing_row_indices(merged_assessment.get(field), rows)
@@ -8740,6 +8749,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
             )
         )
+        retry_metering = utils.merge_metering_data(
+            retry_metering, _scalar_metering or {}
+        )
+        # These calls are the section's spend too: _save_results folds them into
+        # the section's metering. They used to be dropped here, unmetered.
+        self._retry_metering = retry_metering
         split_stats["unrecoverable_fields"] = len(
             _missing_scalar_fields(merged_assessment, extracted_fields)
         )
@@ -9175,6 +9190,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 section_info=section_info,
                 alert_rows_shard_local=alert_rows_shard_local,
             )
+            retry_metering = getattr(self, "_retry_metering", None)
+            if retry_metering:
+                result.metering = utils.merge_metering_data(
+                    result.metering or {}, retry_metering
+                )
+                self._retry_metering = None
 
         # Structured issues (1.4) + completeness gate (1.3): translate the
         # in-shard assessment's split_stats + a coverage audit of the grounded
