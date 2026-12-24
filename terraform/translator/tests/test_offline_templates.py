@@ -694,6 +694,12 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
 RULE_PATTERN_SAMPLES = {
     "CognitoEmailSesIdentityArn": "arn:aws:ses:us-east-1:123456789012:identity/example.com",
     "CognitoEmailFromAddress": "idp@example.com",
+    "FeaturePlatformSimulatorControlEndpoint": (
+        "https://abc123def456.lambda-url.us-east-1.on.aws/"
+    ),
+    "FeaturePlatformSimulatorControlFunctionArn": (
+        "arn:aws:lambda:us-east-1:123456789012:function:simulator-control"
+    ),
 }
 
 

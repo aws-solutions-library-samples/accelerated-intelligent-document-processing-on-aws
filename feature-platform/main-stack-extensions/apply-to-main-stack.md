@@ -50,6 +50,18 @@ Parameters:
     Description: (Optional) Override for marketplace-entitlement. Leave blank
       to use the real AWS Marketplace endpoint.
 
+  # (Optional) A simulator's IAM-authorized control endpoint (a Lambda function
+  # URL) and the function behind it. Both or neither: template.yaml's rules
+  # refuse one without the other, and its AllowedPatterns admit only a function
+  # URL and a function ARN.
+  FeaturePlatformSimulatorControlEndpoint:
+    Type: String
+    Default: ''
+
+  FeaturePlatformSimulatorControlFunctionArn:
+    Type: String
+    Default: ''
+
   FeaturePlatformDefaultCustomerIdentifier:
     Type: String
     Default: ''
@@ -82,6 +94,8 @@ Resources:
         FeatureBucketName: !Ref FeaturePlatformFeatureBucket
         FeatureBucketRegion: !Ref FeaturePlatformFeatureBucketRegion
         SimulatorEntitlementEndpoint: !Ref FeaturePlatformSimulatorEndpoint
+        SimulatorControlEndpoint: !Ref FeaturePlatformSimulatorControlEndpoint
+        SimulatorControlFunctionArn: !Ref FeaturePlatformSimulatorControlFunctionArn
         DefaultCustomerIdentifier: !Ref FeaturePlatformDefaultCustomerIdentifier
         AdminGroupName: 'Admin'
         LogLevel: !Ref LogLevel

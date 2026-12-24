@@ -1022,9 +1022,16 @@ class FeaturePublisher:
         """POST to the local marketplace-simulator's /admin to create a product
         + (optionally) a public offer. No-op if the simulator doesn't respond —
         we don't want publish to fail because the simulator is offline.
+
+        ``simulator_url`` may be a deployed simulator's IAM-authorized control
+        endpoint (a Lambda function URL with AuthType AWS_IAM); the request is then
+        SigV4-signed for service ``lambda`` with the caller's AWS credentials. Any
+        other URL (a local simulator) is called unsigned. See ``simulator_auth``.
         """
         import urllib.error
         import urllib.request
+
+        from . import simulator_auth
 
         body = json.dumps(
             {
@@ -1040,12 +1047,19 @@ class FeaturePublisher:
             method="POST",
         )
         try:
+            region = simulator_auth.function_url_region(simulator_url)
+            if region:
+                simulator_auth.sign(req, region)
             with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - operator-supplied simulator URL in a publish-time CLI, not request input
                 resp.read()
             self.console.log(
                 f"[green]✓[/green] Registered product [bold]{product_code}[/bold] with simulator"
             )
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            simulator_auth.SimulatorAuthError,
+        ) as exc:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )

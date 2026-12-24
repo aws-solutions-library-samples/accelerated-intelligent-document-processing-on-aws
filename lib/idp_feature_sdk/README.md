@@ -82,6 +82,12 @@ idp-feature-cli publish ./my-feature \
     --region us-east-1 \
     --register-with-simulator http://127.0.0.1:8080 \
     --simulator-product-code prod-docs-by-status
+# A deployed simulator whose /admin routes are served only by an IAM-authorized
+# control endpoint (a Lambda function URL): pass that URL instead, and the call
+# is SigV4-signed for service `lambda` with your AWS credentials
+# (idp_feature_sdk.simulator_auth). `deploy --from-code` reads the same endpoint
+# from IDP_SIMULATOR_CONTROL_ENDPOINT, else from the host's
+# FeaturePlatformSimulatorControlEndpoint parameter.
 
 # Install one feature into a RUNNING host stack (per-extension analogue of
 # `idp-cli deploy`). Two modes, mirroring `idp-cli deploy`:

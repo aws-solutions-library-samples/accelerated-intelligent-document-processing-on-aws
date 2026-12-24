@@ -1388,6 +1388,31 @@ Parameters:
       buyer-side Agreement API ('marketplace-live') or the seller-side
       Entitlement API ('marketplace').
 
+  FeaturePlatformSimulatorControlEndpoint:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+\.lambda-url\.[a-z0-9-]+\.on\.aws/?$'
+    ConstraintDescription: must be empty or an https Lambda function URL.
+    Description: >-
+      (Optional) The marketplace simulator's IAM-authorized control endpoint, a
+      Lambda function URL with AuthType AWS_IAM, for a simulator that serves its
+      control routes only there. When set, the unsubscribe call goes to it,
+      SigV4-signed, and idp-feature-cli signs its simulator calls for it. Needs
+      FeaturePlatformSimulatorControlFunctionArn. Leave blank (default) to call
+      FeaturePlatformSimulatorEndpoint unsigned.
+
+  FeaturePlatformSimulatorControlFunctionArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[a-zA-Z0-9_-]{1,64}(:[a-zA-Z0-9_$-]{1,128})?$'
+    ConstraintDescription: must be empty or a Lambda function ARN.
+    Description: >-
+      (Optional) ARN of the function behind
+      FeaturePlatformSimulatorControlEndpoint, with its alias qualifier when the
+      URL is on an alias. The Feature Platform resolver role is granted
+      lambda:InvokeFunctionUrl and lambda:InvokeFunction on this ARN only.
+      Required with FeaturePlatformSimulatorControlEndpoint.
+
   FeaturePlatformSubscriptionMode:
     Type: String
     Default: 'marketplace-live'
@@ -1570,6 +1595,18 @@ Rules:
   # name carries the AWS-assigned random suffix (e.g. vpce-XXX-abcdef12.s3...)
   # which cannot be derived from the id alone, so without it presigned URLs
   # would target a non-existent host and browser uploads would NXDOMAIN.
+  SimulatorControlEndpointNeedsFunctionArn:
+    RuleCondition: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlEndpoint, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlFunctionArn, "" ] ]
+        AssertDescription: "FeaturePlatformSimulatorControlFunctionArn is required when FeaturePlatformSimulatorControlEndpoint is set."
+
+  SimulatorControlFunctionArnNeedsEndpoint:
+    RuleCondition: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlFunctionArn, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlEndpoint, "" ] ]
+        AssertDescription: "FeaturePlatformSimulatorControlEndpoint is required when FeaturePlatformSimulatorControlFunctionArn is set."
+
   S3VpcEndpointOverridePairing:
     RuleCondition: !Not [ !Equals [ !Ref S3VpcEndpointIdOverride, "" ] ]
     Assertions:
@@ -2036,6 +2073,8 @@ Metadata:
         Parameters:
           - EnableFeaturePlatform
           - FeaturePlatformSimulatorEndpoint
+          - FeaturePlatformSimulatorControlEndpoint
+          - FeaturePlatformSimulatorControlFunctionArn
           - FeaturePlatformSubscriptionMode
           - FeaturePlatformDefaultCustomerIdentifier
           - DefaultFeatureId
@@ -2086,6 +2125,10 @@ Metadata:
         default: "Enable Feature Platform"
       FeaturePlatformSimulatorEndpoint:
         default: "Marketplace/Simulator Endpoint (optional - auto-subscribe if blank)"
+      FeaturePlatformSimulatorControlEndpoint:
+        default: "Simulator Control Endpoint (optional - IAM-authorized function URL)"
+      FeaturePlatformSimulatorControlFunctionArn:
+        default: "Simulator Control Function ARN (required with the control endpoint)"
       FeaturePlatformSubscriptionMode:
         default: "Marketplace Subscription Check (live Agreement API, or skip)"
       FeaturePlatformDefaultCustomerIdentifier:
@@ -4758,6 +4801,11 @@ Resources:
         # Simulator base URL: the buyer-console redirect target AND the endpoint
         # override for the emulated AWS Marketplace APIs. Blank = real AWS.
         SimulatorEntitlementEndpoint: !Ref FeaturePlatformSimulatorEndpoint
+        # The simulator's IAM-authorized control endpoint and its function: the
+        # unsubscribe call is signed for it, and the resolver role may invoke
+        # that one function. Blank = the unsigned call above.
+        SimulatorControlEndpoint: !Ref FeaturePlatformSimulatorControlEndpoint
+        SimulatorControlFunctionArn: !Ref FeaturePlatformSimulatorControlFunctionArn
         # The mode is passed through verbatim - it is NOT inferred from whether
         # an endpoint is set. Inferring it made the production path
         # ('marketplace-live') unreachable whenever a simulator endpoint was
