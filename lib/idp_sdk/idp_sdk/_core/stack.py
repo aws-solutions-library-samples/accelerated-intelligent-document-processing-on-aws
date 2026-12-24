@@ -1137,9 +1137,10 @@ class StackDeployer:
         # the record of which network interfaces are its own: Lambda releases a
         # VPC function's interface after the delete, with a role the delete has
         # already removed, and the interface is then left behind (#3071). A
-        # stack outside a VPC has none, so nothing is read for it.
+        # stack outside a VPC has none, and a delete not waited for does not use
+        # them, so nothing is read for either.
         functions: List[str] = []
-        if in_vpc is not False:
+        if wait and in_vpc is not False:
             from idp_sdk._core import lambda_enis
 
             functions, function_findings = lambda_enis.stack_functions(
