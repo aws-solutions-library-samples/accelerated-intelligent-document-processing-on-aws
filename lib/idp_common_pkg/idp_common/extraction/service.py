@@ -4980,7 +4980,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "the Lambda time limit in "
                         + ", ".join(
                             f"'{s.get('field')}' ({s.get('rows_checked')} of "
-                            f"{s.get('rows_to_check')} row(s) checked)"
+                            f"{s.get('rows_to_check')} comparable row(s) checked)"
                             for s in stopped
                         )
                         + ". The rows are unchanged, but duplicates among the rows "
@@ -7447,7 +7447,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # ``idp_common/config/models.py``), so ``or None`` turns it into
             # ``None``, which ``_limit_content_images`` reads as "no cap". An
             # ``image_limit`` of ``0`` reaching ``_limit_content_images`` comes
-            # only from lazy images suppressing the images, and drops them all.
+            # only from ``send_images`` being False (the prompt wants no images,
+            # or lazy images suppressed them), and drops them all.
             cap = self.config.extraction.agentic.max_images_per_agent or None
             image_limit = 0 if not send_images else cap
             if isinstance(message_prompt, dict):

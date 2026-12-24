@@ -7,8 +7,9 @@ Only ``assessment_recovered_with_retries`` reports a repair; every other
 ``info``-severity ``ProcessingIssue`` code reports something **missing** —
 ``extraction_sparse`` ("possible silent extraction loss"),
 ``extraction_off_schema_fields`` (fields dropped before assessment),
-``extraction_row_count_unverified`` (no OCR evidence to check a row count against)
-and ``assessment_geometry_incomplete`` (scored fields with no bounding box). This
+``extraction_row_count_unverified`` (no OCR evidence to check a row count against),
+``extraction_duplicate_check_incomplete`` (rows the suspected-duplicate check did not
+reach) and ``assessment_geometry_incomplete`` (scored fields with no bounding box). This
 file owns the enumeration, so no count is written in prose. Rendering them all as
 "Auto-recovered" told an operator the opposite of what happened, on the notes most
 worth reading
@@ -324,9 +325,9 @@ def test_both_sides_are_derived_at_full_strength() -> None:
     naming the code that stopped being emitted.
     """
     backend = _backend_info_codes()
-    assert len(backend) >= 5, (
+    assert len(backend) >= 6, (
         f"derived only {len(backend)} backend info codes ({sorted(backend)}); the "
-        "tree has at least 5, so the walk is missing some and every closure "
+        "tree has at least 6, so the walk is missing some and every closure "
         "assertion here is weaker than it looks"
     )
     assert len(_ui_recovery_codes()) >= 1, "the UI lists no recovery codes"

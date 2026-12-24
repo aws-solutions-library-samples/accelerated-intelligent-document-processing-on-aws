@@ -31,7 +31,9 @@ describe('the schema editor follows the shared row-key rule', () => {
   it.each(cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
     const errors = c.classes.flatMap((cls) => validateIdpClassExtensions(cls, c.classes));
     if (c.refused) {
-      expect(errors.length).toBeGreaterThan(0);
+      // A row-key error, as the configuration's side requires, not any error.
+      const rowKey = errors.filter((e) => /row key/i.test(e.message));
+      expect(rowKey.length).toBeGreaterThan(0);
     } else {
       expect(errors).toEqual([]);
     }

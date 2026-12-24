@@ -1,5 +1,5 @@
 {
-  "description": "The x-aws-idp-row-key rule, as cases both validators read: IDPConfig.validate_row_keys (tests/unit/config/test_row_key_rule_cases.py) and the schema editor's save check (src/ui/src/utils/__tests__/rowKeyRuleCases.test.ts). Each case is one configuration's classes; 'subject' is the class the editor validates, and 'refused' says whether both must refuse it.",
+  "description": "The x-aws-idp-row-key rule, as cases both validators read: IDPConfig.validate_row_keys (tests/unit/config/test_row_key_rule_cases.py) and the schema editor's save check (src/ui/src/utils/__tests__/rowKeyRuleCases.test.ts). Each case is one configuration's classes; both sides validate every class in it, and 'refused' says whether both must refuse it with a row-key error.",
   "cases": [
     {
       "name": "a key on a top-level list of a document class",

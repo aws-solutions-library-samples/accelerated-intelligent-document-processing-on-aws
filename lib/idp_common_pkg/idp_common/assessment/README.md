@@ -25,7 +25,9 @@ standalone step auto-skips.
 > the list's shape says which field each entry is for: objects keyed by the group's
 > own fields (no key repeated, which covers a one-element list holding the whole
 > group), one entry per field in the schema's order where each entry has that
-> field's shape, or a one-element list holding a single leaf. A list it cannot read
+> field's shape and no two fields share a shape (so `bha_1` to `bha_4`, all
+> `{vibration_feet}`, are not read by position), or a one-element list holding a
+> single leaf. A list it cannot read
 > becomes a null-confidence leaf (`UNREADABLE_LIST_REASON`), which
 > `_missing_scalar_fields` reports and the missing-field retry re-scores, instead of
 > the default 0.5 it used to get, which counted as scored and so was never retried.

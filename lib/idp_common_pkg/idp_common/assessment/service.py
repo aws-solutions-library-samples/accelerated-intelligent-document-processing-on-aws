@@ -239,6 +239,15 @@ def _group_children(
     }
 
 
+def _field_shape(schema: Dict[str, Any], root: Dict[str, Any]) -> Any:
+    """What an assessment of a field of ``schema`` looks like, for comparing fields."""
+    if schema.get(SCHEMA_TYPE) == TYPE_ARRAY:
+        return "list"
+    if schema.get(SCHEMA_TYPE) == TYPE_OBJECT:
+        return frozenset(_group_children(schema, root))
+    return "leaf"
+
+
 def _fits_field(node: Any, schema: Dict[str, Any], root: Dict[str, Any]) -> bool:
     """Whether ``node`` has the shape of an assessment of a field of ``schema``."""
     if _is_confidence_leaf(node):
@@ -263,7 +272,10 @@ def normalise_group_assessment(
     - objects whose keys are the group's own fields, no key repeated, are merged
       into one object (this covers a one-element list holding the whole group);
     - one entry per field of the group, in the schema's order, where each entry
-      has the shape of its field's assessment, is read positionally.
+      has the shape of its field's assessment, is read positionally, but only when
+      no two fields have the same shape. Where they do (``bha_1`` to ``bha_4``,
+      each ``{vibration_feet}``), an entry out of order would put its score on the
+      wrong field, so such a list is not read.
 
     Groups nested in the group are read the same way. A nested group that cannot
     be read gets a null-confidence leaf. Returns None when ``node`` itself cannot
@@ -271,20 +283,30 @@ def normalise_group_assessment(
     """
     children = _group_children(schema, root)
     if isinstance(node, list):
-        if not node or not all(isinstance(entry, dict) and entry for entry in node):
+        if not node or not all(
+            isinstance(entry, (dict, list)) and entry for entry in node
+        ):
             return None
         if len(node) == 1 and _is_confidence_leaf(node[0]):
             return node[0]
         names = set(children)
         keyed = all(
-            not _is_confidence_leaf(entry) and set(entry) <= names for entry in node
+            isinstance(entry, dict)
+            and not _is_confidence_leaf(entry)
+            and set(entry) <= names
+            for entry in node
         )
-        keys = [key for entry in node for key in entry]
+        keys = [key for entry in node if isinstance(entry, dict) for key in entry]
         if keyed and len(keys) == len(set(keys)):
             node = {key: value for entry in node for key, value in entry.items()}
-        elif len(node) == len(children) and all(
-            _fits_field(entry, child, root)
-            for entry, child in zip(node, children.values(), strict=True)
+        elif (
+            len(node) == len(children)
+            and len({_field_shape(child, root) for child in children.values()})
+            == len(children)
+            and all(
+                _fits_field(entry, child, root)
+                for entry, child in zip(node, children.values(), strict=True)
+            )
         ):
             node = dict(zip(children, node, strict=True))
         else:

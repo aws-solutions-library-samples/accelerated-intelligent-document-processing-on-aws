@@ -10,8 +10,10 @@ leaf of 0.5, which counts as scored, so the missing-field retry never re-asked
 and the re-score after a correction-pass change failed the same way. The raw
 replies were not kept, so the fixtures below are the list shapes a list answer
 for that group can take: entries keyed by the group's fields, the whole group
-wrapped in a one-element list, and one entry per field in schema order. A list
-that cannot be read is left unscored (null), which the retry re-scores.
+wrapped in a one-element list, and one entry per field in schema order. The last
+is read only for a group whose fields differ in shape: for ``assemblies`` every
+entry fits every field, so an entry out of order would score the wrong field,
+and such a list is left unscored (null), which the retry re-scores.
 """
 
 from __future__ import annotations
@@ -106,9 +108,7 @@ def _assess(*replies: dict[str, Any], extraction: dict[str, Any] | None = None):
         )
 
 
-@pytest.mark.parametrize(
-    "shape", [KEYED, WRAPPED, POSITIONAL], ids=["keyed", "wrapped", "positional"]
-)
+@pytest.mark.parametrize("shape", [KEYED, WRAPPED], ids=["keyed", "wrapped"])
 def test_a_group_given_as_a_list_is_read_as_the_group(shape):
     result = _assess(_reply(shape, _leaf(0.99)))
     assemblies = result.enhanced_assessment["assemblies"]
@@ -118,6 +118,37 @@ def test_a_group_given_as_a_list_is_read_as_the_group(shape):
         assert leaf["confidence"] == pytest.approx(0.9 + n / 100)
         assert "confidence_threshold" in leaf
     assert _missing_scalar_fields(result.enhanced_assessment, EXTRACTION) == []
+
+
+def test_a_positional_list_is_not_read_when_the_fields_look_alike():
+    """``bha_1`` to ``bha_4`` have one shape, so position is all that would say
+    which entry is which; a reordered reply would score the wrong assembly."""
+    result = _assess(_reply(POSITIONAL, _leaf(0.99)))
+    assert result.enhanced_assessment["assemblies"]["confidence"] is None
+    assert _missing_scalar_fields(result.enhanced_assessment, EXTRACTION) == [
+        "assemblies"
+    ]
+
+
+def test_a_positional_list_is_read_when_each_field_has_its_own_shape():
+    from idp_common.assessment.service import normalise_group_assessment
+
+    group = {
+        "type": "object",
+        "properties": {
+            "operator": {"type": "string"},
+            "rig": {"type": "object", "properties": {"name": {"type": "string"}}},
+            "crew": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+    read = normalise_group_assessment(
+        [_leaf(0.91), {"name": _leaf(0.92)}, [_leaf(0.93)]], group, group
+    )
+    assert read == {
+        "operator": _leaf(0.91),
+        "rig": {"name": _leaf(0.92)},
+        "crew": [_leaf(0.93)],
+    }
 
 
 def test_a_nested_group_given_as_a_list_is_read_too():
