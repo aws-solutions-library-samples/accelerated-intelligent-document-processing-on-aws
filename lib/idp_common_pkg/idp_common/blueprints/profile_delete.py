@@ -174,11 +174,17 @@ def _delete_blueprints(service: Any, plan: _Plan, result: ProfileDeleteResult) -
     if prefix:
         try:
             listed = service.blueprint_creator.list_all_blueprints_with_prefix(
-                f"{prefix}-"
+                f"{prefix}-", strict=True
             )
             ours = {bp.get("blueprintArn") for bp in listed or [] if bp}
         except Exception as e:  # noqa: BLE001 - fail closed: keep the blueprints
             logger.warning(f"Could not list this stack's blueprints: {e}")
+            result.blueprints_kept = sorted(candidates)
+            result.message += (
+                " Warning: could not list this stack's blueprints, so the "
+                "project's blueprints were left in place."
+            )
+            return
     failed: List[str] = []
     for arn, bp_version in sorted(candidates.items()):
         if arn not in ours or arn in plan.in_use_elsewhere:

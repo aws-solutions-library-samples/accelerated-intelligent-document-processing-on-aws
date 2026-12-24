@@ -55,7 +55,7 @@ class FakeCreator:
             ]
         }
 
-    def list_all_blueprints_with_prefix(self, prefix: str):
+    def list_all_blueprints_with_prefix(self, prefix: str, strict: bool = False):
         return [
             {"blueprintArn": arn, "blueprintName": name}
             for arn, name in self.world.names.items()
@@ -314,3 +314,61 @@ def test_the_default_service_is_built_for_the_project(stack, monkeypatch):
 
     assert result.project_deleted is True
     assert (ARN_A, "eu-west-1") in built
+
+
+def test_a_failed_listing_of_this_stacks_blueprints_keeps_them(stack, monkeypatch):
+    """ "Could not list" is not "none of them are ours", and is reported as such."""
+    manager, _, world = stack
+
+    def unreadable(self, prefix, strict=False):
+        raise RuntimeError("AccessDenied")
+
+    monkeypatch.setattr(FakeCreator, "list_all_blueprints_with_prefix", unreadable)
+
+    result = _delete(manager, world, "a")
+
+    assert result.project_deleted is True
+    assert world.deleted_blueprints == []
+    assert sorted(result.blueprints_kept) == [_bp("own-1"), _bp("own-2")]
+    assert "could not list this stack's blueprints" in result.message
+
+
+def test_the_bda_listing_sends_a_request_bedrock_accepts(monkeypatch):
+    """ListBlueprints has `blueprintStageFilter`, not `blueprintStage`.
+
+    botocore refused the misnamed parameter before sending anything, and the
+    listing swallowed the refusal, so it answered no blueprints on every call and
+    a deleted project's BDA blueprints were never recognised as this stack's.
+    The Stubber validates the request against the real service model.
+    """
+    from botocore.stub import Stubber
+
+    from idp_common.blueprints.bda_backend import BDABlueprintCreator
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    creator = BDABlueprintCreator(region=REGION)
+    stub = Stubber(creator.bedrock_client)
+    stub.add_response(
+        "list_blueprints",
+        {
+            "blueprints": [
+                {
+                    "blueprintArn": _bp("own-1"),
+                    "blueprintName": f"{PREFIX}-Invoice-1a2b3c4d",
+                    "creationTime": "2026-12-24T00:00:00Z",
+                    "lastModifiedTime": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "blueprintArn": _bp("other"),
+                    "blueprintName": "someone-else",
+                    "creationTime": "2026-12-24T00:00:00Z",
+                    "lastModifiedTime": "2026-12-24T00:00:00Z",
+                },
+            ]
+        },
+        {"blueprintStageFilter": "LIVE"},
+    )
+    with stub:
+        found = creator.list_all_blueprints_with_prefix(f"{PREFIX}-", strict=True)
+    assert [bp["blueprintArn"] for bp in found] == [_bp("own-1")]

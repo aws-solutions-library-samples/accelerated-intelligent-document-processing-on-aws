@@ -2556,7 +2556,7 @@ class TestDelete:
             def list_blueprints(self, project_arn, stage="LIVE"):
                 return {"blueprints": [{"blueprintArn": blueprint}]}
 
-            def list_all_blueprints_with_prefix(self, prefix):
+            def list_all_blueprints_with_prefix(self, prefix, strict=False):
                 calls.append(("prefix", prefix))
                 return [{"blueprintArn": blueprint, "blueprintName": f"{STACK}-W2-1"}]
 

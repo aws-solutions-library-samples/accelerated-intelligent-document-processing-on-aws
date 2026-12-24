@@ -92,7 +92,7 @@ def bda_client(monkeypatch):
         def list_blueprints(self, projectArn, projectStage="LIVE"):
             return client.list_blueprints(projectArn, projectStage)
 
-        def list_all_blueprints_with_prefix(self, prefix):
+        def list_all_blueprints_with_prefix(self, prefix, strict=False):
             return [
                 bp
                 for bp in client.list_all_blueprints_with_prefix.return_value

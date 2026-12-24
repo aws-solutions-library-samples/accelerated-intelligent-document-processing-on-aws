@@ -2200,7 +2200,7 @@ def test_delete_removes_the_profiles_own_project_and_says_so(monkeypatch):
         def list_blueprints(self, project_arn, stage="LIVE"):
             return {"blueprints": [{"blueprintArn": blueprint}]}
 
-        def list_all_blueprints_with_prefix(self, prefix):
+        def list_all_blueprints_with_prefix(self, prefix, strict=False):
             return [{"blueprintArn": blueprint, "blueprintName": f"{prefix}W2-1"}]
 
         def delete_blueprint(self, arn, version=None):

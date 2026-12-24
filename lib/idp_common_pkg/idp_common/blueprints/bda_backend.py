@@ -578,13 +578,15 @@ class BDABlueprintCreator:
             logger.error(f"Failed to delete base blueprint {blueprint_arn}: {e}")
             return False
 
-    def list_all_blueprints_with_prefix(self, prefix: str):
+    def list_all_blueprints_with_prefix(self, prefix: str, *, strict: bool = False):
         """
         List all custom blueprints that start with the given prefix.
         Uses pagination to get all blueprints.
 
         Args:
             prefix: Blueprint name prefix to filter by
+            strict: Raise a failed listing instead of answering an empty list,
+                for a caller that must tell "none" from "could not tell".
 
         Returns:
             list: List of blueprint dicts with blueprintArn, blueprintName, blueprintVersion
@@ -592,7 +594,10 @@ class BDABlueprintCreator:
         blueprints = []
         try:
             paginator = self.bedrock_client.get_paginator("list_blueprints")
-            for page in paginator.paginate(blueprintStage="LIVE"):
+            # `blueprintStageFilter`: ListBlueprints has no `blueprintStage`
+            # parameter, and botocore refused the call before it was sent, so this
+            # listing answered an empty list on every call (#3030).
+            for page in paginator.paginate(blueprintStageFilter="LIVE"):
                 for blueprint in page.get("blueprints", []):
                     blueprint_name = blueprint.get("blueprintName", "")
                     # Skip AWS standard blueprints
@@ -604,4 +609,6 @@ class BDABlueprintCreator:
             logger.info(f"Found {len(blueprints)} blueprints with prefix '{prefix}'")
         except Exception as e:
             logger.error(f"Error listing blueprints with prefix '{prefix}': {e}")
+            if strict:
+                raise
         return blueprints
