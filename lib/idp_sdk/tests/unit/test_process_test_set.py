@@ -259,6 +259,28 @@ def test_a_pinned_version_is_sent_and_one_with_no_stored_labels_is_reported(
 
 
 @pytest.mark.unit
+def test_a_failed_resolver_lookup_leaves_the_pinned_run_unwarned_and_started(aws):
+    """The stored-labels probe is advisory: when the resolver cannot be looked up
+    the run still starts, pinned, and nothing claims the version has no labels."""
+
+    class ResolverLookupFails(FakeCloudFormation):
+        def describe_stack_resource(self, StackName, LogicalResourceId):  # noqa: N803
+            if LogicalResourceId == "TestSetResolverFunction":
+                raise client_error("Throttling", "Rate exceeded")
+            return super().describe_stack_resource(StackName, LogicalResourceId)
+
+    fake = aws["install"](cfn=ResolverLookupFails([RESOLVER, RUNNER]))
+    put_inputs(aws["s3"], "a.pdf")
+
+    result, events = start(test_set_version=3)
+
+    assert result.batch_id == "run-1"
+    assert fake.payload_for(RUNNER)["arguments"]["input"]["testSetVersion"] == 3
+    assert [name for name, _ in fake.invocations] == [RUNNER]
+    assert "no_stored_labels" not in [e for e, _ in events]
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("value", [0, True, "3"])
 def test_a_version_that_cannot_exist_is_refused_before_any_call(aws, value):
     from idp_sdk.exceptions import IDPConfigurationError

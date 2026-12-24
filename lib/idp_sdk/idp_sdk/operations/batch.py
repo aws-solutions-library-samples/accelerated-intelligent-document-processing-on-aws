@@ -654,8 +654,7 @@ class BatchOperation:
                 f"TestRunnerFunction not found for stack {stack_name}"
             )
 
-        # Step 2: the TestRunnerFunction payload, built by the one function every
-        # caller uses. An optional field is left out rather than sent as null, which
+        # Step 2: the TestRunnerFunction payload (see run_request). An optional field is left out rather than sent as null, which
         # the runner would read as a value, and a limit of 0 is sent as given.
         # Pinning must reach the run, or the caller believes they scored r7 (or test
         # set version 3) while the run actually used whatever the profile or the
@@ -688,6 +687,10 @@ class BatchOperation:
                     cfn, stack_name, "TestSetResolverFunction"
                 )
             except Exception:  # noqa: BLE001 - advisory read; the run decides
+                logger.debug(
+                    "TestSetResolverFunction lookup failed for the stored-labels probe",
+                    exc_info=True,
+                )
                 resolver_function = None
             if (
                 version_has_stored_labels(

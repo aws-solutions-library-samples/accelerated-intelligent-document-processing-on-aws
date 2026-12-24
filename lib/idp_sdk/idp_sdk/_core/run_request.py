@@ -3,9 +3,10 @@
 
 """The input a test set run sends to the stack's test runner.
 
-Used by ``IDPClient.batch.process(test_set=...)`` and by ``idp-cli process
---test-set``, so the two cannot disagree about what a run pins. The field names are
-the ones the web UI's ``startTestRun`` sends.
+Holds the shape of the test runner's ``arguments.input`` for its one caller,
+``BatchOperation._process_test_set``, which is how both the SDK and ``idp-cli process
+--test-set`` start a run. The field names are the ones the web UI's ``startTestRun``
+sends.
 """
 
 import json
