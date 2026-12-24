@@ -6359,6 +6359,10 @@
     "message": "구성되지 않은 클래스",
     "sourceHash": "169db143524d7d62"
   },
+  "documents.processingIssue.code.extractionDuplicateCheckIncomplete": {
+    "message": "중복 검사 미완료",
+    "sourceHash": "0258a1dda5f27945"
+  },
   "documents.processingIssue.code.extractionFailed": {
     "message": "추출 실패",
     "sourceHash": "9e45a16f005eab3f"

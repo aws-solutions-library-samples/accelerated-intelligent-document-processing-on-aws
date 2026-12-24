@@ -271,6 +271,9 @@ export const rowFields = (
  * Why each `x-aws-idp-row-key` on this class would be rejected, mirroring
  * `IDPConfig.validate_row_keys` (#2857). Lenient where the backend could not judge
  * from what is here either: rows whose fields cannot be resolved are not reported.
+ * Both are tested against one case table,
+ * `lib/idp_common_pkg/tests/unit/config/fixtures/row_key_rule_cases.json`; add a
+ * case there when the rule changes.
  */
 const rowKeyErrors = (cls: Record<string, unknown>, classes: readonly unknown[], intl: IntlShape): SchemaValidationError[] => {
   const errors: SchemaValidationError[] = [];
