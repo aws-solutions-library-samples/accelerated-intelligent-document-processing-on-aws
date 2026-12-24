@@ -223,7 +223,8 @@ def merge_corrections(base: Any, draft: Any, new: Any) -> MergedCorrections:
 
     List rows are matched by content, as every edit history matches them
     (:func:`idp_common.field_diff.row_gaps_capped`). A row the reviewer removed or added
-    is one unapplied path naming the row: it is neither removed from nor inserted
+    is one unapplied path naming the row, a removed row by its index in the base and
+    an added row by its index in the draft: it is neither removed from nor inserted
     into the new extraction, and the rows after it keep their own values. A row the
     reviewer changed is set on the row of the new result at the same position in
     the base, which the new result has when it holds as many rows as the base.

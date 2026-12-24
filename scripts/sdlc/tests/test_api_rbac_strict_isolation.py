@@ -498,3 +498,10 @@ def test_an_unrecorded_object_cell_names_a_bogus_object():
         if cfg["strict_refusal"] != "unrecorded_object":
             continue
         assert "__" in json.dumps(cfg.get("args") or {}), field
+
+
+def test_no_declaration_is_on_an_operation_whose_admitted_cells_are_not_called():
+    """A skip_allowed operation's admitted cells are never called, so a
+    strict_refusal there could never change a verdict and would read as coverage."""
+    inert = [f for f, cfg in _declared().items() if cfg.get("skip_allowed")]
+    assert inert == []

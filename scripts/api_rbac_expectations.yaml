@@ -156,6 +156,8 @@
 #                                       URI, test run or job that does not
 #                                       exist, on an op that checks the scope
 #                                       of what it names.
+#                  Not declared on a skip_allowed op, whose admitted cells are
+#                  never called, so a declaration there would change nothing.
 #   known_gap:     GAP-NN — enforcement intentionally weaker than ideal or a
 #                  tracked deficiency. Mismatches become WARN, not FAIL. Every
 #                  id must exist in the known_gaps register at the bottom;
@@ -1643,7 +1645,6 @@ operations:
       to delete, and a state-changing operation is the wrong place to rely on the
       reachable set being empty.
   sendAgentChatMessage:
-    strict_refusal: admin_only
     groups: [Admin, Author, Viewer]
     kind: mutation
     ownership: true
@@ -1680,7 +1681,6 @@ operations:
       id is registered to, or checked against, its owner in
       ChatSessionOwnersTable before the processor is invoked.
   queryKnowledgeBase:
-    strict_refusal: admin_only
     groups: ANY_GROUP
     kind: read
     skip_allowed: true

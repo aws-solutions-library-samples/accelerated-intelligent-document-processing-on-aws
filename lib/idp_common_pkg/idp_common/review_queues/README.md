@@ -643,7 +643,9 @@ longer resolves (a list row the new extraction does not have), and a value the
 reviewer removed, which is not removed from a new extraction.
 
 List rows are matched by content (`idp_common.field_diff.row_gaps`). A row the
-reviewer removed or added is one unapplied path naming the row, and is neither
+reviewer removed or added is one unapplied path naming the row (a removed row by its
+index in the base, an added row by its index in the draft, so the two can name the
+same index and are then one entry), and is neither
 removed from nor inserted into the new result, so the rows after it keep their own
 values. A row the reviewer changed is set on the row at the same position **in the
 base**, which the new result has when it holds as many rows as the base. A list

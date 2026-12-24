@@ -38,6 +38,9 @@ complementary layers that share one source of truth:
 > not run (no UsersTable) falls back to skipping every such refusal, as before. A
 > mode the harness cannot read judges every cell as on an unrestricted stack. Run
 > against a stack in `Off` with `Manual` grants to evaluate the declared cells.
+> ⚠️ The scope rows carry no expiry, so a run killed before teardown leaves users
+> scoped to every profile on that stack: run the harness with `--teardown-only`
+> to remove them.
 
 > The dynamic harness has already caught a real, shipping vulnerability
 > (config-version scope silently failing open because a resolver was missing a

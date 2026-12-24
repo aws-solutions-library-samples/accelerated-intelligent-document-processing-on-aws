@@ -576,6 +576,11 @@ def _seed_annotator_scope(ctx, ops):
 #: every profile, as an unscoped user does where isolation is off, while the scope
 #: check reads them as scoped. The cells then reach the control they test instead
 #: of being refused by the scope check first (#3043).
+#:
+#: ⚠️ The rows carry no expiry (the UsersTable has no TTL), so a run killed before
+#: its teardown leaves users scoped to every profile on that stack, with a
+#: password nobody knows (it is random per run). ``--teardown-only`` removes them:
+#: it sweeps every address the harness owns, with their ``SUB#`` pointers.
 MATRIX_SCOPE = ["*"]
 
 
