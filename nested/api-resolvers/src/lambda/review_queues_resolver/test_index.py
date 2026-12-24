@@ -206,6 +206,69 @@ class TestGroupGate:
             module.handler(_event("getReviewQueuesOverview"), None)
 
 
+class _Tracking:
+    """A tracking table holding ``rows`` (keyed by PK); records each read."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.reads = []
+
+    def get_item(self, Key, **_kwargs):
+        self.reads.append(Key["PK"])
+        row = self.rows.get(Key["PK"])
+        return {"Item": row} if row is not None else {}
+
+
+#: A Test Studio run's document, by each of the three markers that recognise one.
+_RUN_DOCUMENTS = {
+    "test-set-id": ("a.pdf", {"doc#a.pdf": {"TestSetId": "ts-1"}}),
+    "submission-source": ("a.pdf", {"doc#a.pdf": {"SubmissionSource": "test-studio"}}),
+    "run-folder": ("run-7/a.pdf", {"testrun#run-7": {"PK": "testrun#run-7"}}),
+}
+
+
+def _reviewer(groups=("Reviewer",)):
+    return MagicMock(is_admin=False, groups=frozenset(groups))
+
+
+@pytest.mark.unit
+class TestTestStudioRunDocuments:
+    """An operation naming a Test Studio run's document is refused to a caller
+    without Test Studio, as the document reads refuse it, before the service runs."""
+
+    @pytest.mark.parametrize("marker", sorted(_RUN_DOCUMENTS))
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_reviewer_is_refused(self, module, field, marker):
+        key, rows = _RUN_DOCUMENTS[marker]
+        module._tracking_table = lambda: _Tracking(rows)
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(PermissionError, match="^Unauthorized: you are not"),
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+        assert module._SERVICE.mock_calls == []
+
+    @pytest.mark.parametrize("groups", [("Annotator",), ("Reviewer", "Annotator")])
+    def test_a_test_studio_role_is_answered_with_no_read(self, module, groups):
+        tracking = _Tracking(_RUN_DOCUMENTS["submission-source"][1])
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "a.pdf"})
+        with patch.object(module, "_caller_context", return_value=_reviewer(groups)):
+            module.handler(
+                _event("getReviewItem", {"objectKey": "a.pdf"}, groups=groups), None
+            )
+        module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
+    def test_a_production_document_reaches_the_service(self, module):
+        module._tracking_table = lambda: _Tracking({"doc#inbox/a.pdf": {}})
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "x"})
+        with patch.object(module, "_caller_context", return_value=_reviewer()):
+            module.handler(_event("getReviewItem", {"objectKey": "inbox/a.pdf"}), None)
+        module._SERVICE.get_item_detail.assert_called_once()
+
+
 @pytest.mark.unit
 class TestCaller:
     def test_admin_is_unscoped_and_never_looks_up_scope(self, module):

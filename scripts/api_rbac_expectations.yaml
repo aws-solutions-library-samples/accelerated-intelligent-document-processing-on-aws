@@ -154,6 +154,9 @@ anchors:
   ddb_direct: &ddb nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
+  # Every review_queues_resolver operation that names an objectKey refuses a Test
+  # Studio run's document to a caller without Test Studio before the item is looked
+  # up (_refuse_hidden_test_run_document in the handler).
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
   bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
@@ -1401,7 +1404,9 @@ operations:
       by-profile request is refused unless the profile is in the caller's
       allowedConfigVersions, before any document is read (_enforce_scope); a
       selected-documents request reports an out-of-scope or unknown key as the
-      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows). The matrix
+      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows), and a Test
+      Studio run's document, recognised by document_scope.is_test_run_document_key,
+      as TEST_STUDIO_EXCLUDED for every role. The matrix
       args are a dry run of a nonexistent key, which writes nothing.
   sendToReview:
     groups: [Admin, Reviewer]
@@ -1415,7 +1420,9 @@ operations:
       queue, the work Reviewers do, so it is limited to Admin and Reviewer. Each
       document is checked against the caller's allowedConfigVersions by its own
       profile; an out-of-scope or unknown key is the in-band outcome NOT_PERMITTED,
-      so the matrix's nonexistent key writes nothing.
+      so the matrix's nonexistent key writes nothing. A Test Studio run's document
+      (document_scope.is_test_run_document_key) is TEST_STUDIO_EXCLUDED for every
+      role.
   getBulkReviewJob:
     groups: [Admin, Reviewer]
     kind: read
@@ -1766,7 +1773,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__" }
     note: >-
-      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404.
+      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404. Before the item is looked up, a caller without Test Studio is refused a Test Studio run's document (_refuse_hidden_test_run_document in the handler), as on every operation of this resolver that names a document.
   getReviewCompletionPlan:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1827,7 +1834,9 @@ operations:
       Returns protected values (PII tokens restored) for the review screen. On top
       of the group floor above, the resolver requires the PiiRevealer group, which
       is a capability group and therefore never part of any group floor, then the
-      document in the caller's scope, then a profile with value_protection
+      document in the caller's scope and, for a caller without Test Studio, not a
+      Test Studio run's (document_scope.assert_not_hidden_test_run_document), then a
+      profile with value_protection
       enabled. The provider it invokes must be tagged idp:feature-id and records
       every call.
   protectReviewEdits:

@@ -49,7 +49,9 @@ whose fields otherwise show tokens such as `[PII_NAME_0001]`.
   `Metadata: idp:group-kind: capability`, and the RBAC manifest generator leaves capability
   groups out of the "any role" floor, so holding it admits no operation by itself.
 - **Every reveal is checked and recorded.** The resolver checks the document against the
-  caller's configuration-profile scope and requires the document's profile to name a
+  caller's configuration-profile scope, refuses a Test Studio run's document to a
+  caller without Test Studio (see [Test Studio run documents](#test-studio-run-documents)),
+  and requires the document's profile to name a
   value-protection provider (`value_protection` in the configuration). The provider
   records each reveal and each edit conversion, with the caller's Cognito `sub` and no
   values.
@@ -106,8 +108,10 @@ it came from, and an Annotator attempting a document with no `TestSetId` (a prod
 document) is refused outright. An Annotator works production review through the
 review-queue operations instead. The reverse holds for a Reviewer who is not also an
 Admin, Author or Annotator: `claimReview`, `releaseReview`, `skipAllSectionsReview`,
-`saveSectionReviewEdits`, `completeSectionReview`, `processChanges` and
-`updateDocumentSections` refuse them a document that carries a `TestSetId`.
+`saveSectionReviewEdits`, `completeSectionReview`, `processChanges`,
+`getProcessChangesPlan` and `updateDocumentSections` refuse them a document a Test
+Studio run submitted, recognised by any of the three markers described in
+[Test Studio run documents](#test-studio-run-documents), not by `TestSetId` alone.
 
 **Where membership and scope come from.** The `Annotator` group itself can be
 assigned in User Management or from an external IdP group claim, by setting
@@ -246,7 +250,10 @@ the Annotator role.
   every role, Admins included, skips a production review-queue item only when it is
   waiting or is the caller's own claim (any claim for an Admin), refuses a review
   another reviewer holds for a caller who is not an Admin (**Held by another
-  reviewer**), and never skips a Test Studio document.
+  reviewer**), and never skips a Test Studio document. Bulk Skip All Reviews and
+  `sendToReview` recognise one as the document reads do (see
+  [Test Studio run documents](#test-studio-run-documents)) and report it as
+  **Test Studio excluded**, for every role.
   On a production document `completeSectionReview` refuses a finished review
   (`REVIEW_FINISHED`) for every role, and for a caller who is not an Admin requires
   owning the review, as `saveSectionReviewEdits` does. A Test Studio review copy is
@@ -320,6 +327,14 @@ For a caller without Test Studio:
   exist. The MCP `status` tool and `get_results` for a batch leave them out of
   their counts and pages, and a batch holding nothing else reads as one that does
   not exist.
+- **Review operations refuse them.** A Reviewer who holds none of Admin, Author
+  and Annotator is refused one by the legacy review operations, `processChanges`,
+  `getProcessChangesPlan` and `updateDocumentSections` (see
+  [The Annotator Role](#the-annotator-role)). Every review-queue operation that
+  names a document refuses one, before the item is looked up, to a caller without
+  Test Studio, with the refusal an out-of-scope document gets, and so do
+  `revealProtectedValues` and `protectReviewEdits`. Bulk Skip All Reviews and
+  `sendToReview` leave one out for every role.
 - **Chat answers as for a document that does not exist.** A chat turn on one
   (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
   transcript and the model check a key that tracks nothing gets, so the chat does
