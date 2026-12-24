@@ -420,6 +420,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         strands.Agent.__call__ = original_call  # type: ignore[method-assign]
         BedrockClient.invoke_model = original_invoke  # type: ignore[method-assign]
     seconds = time.time() - started
+    for stage in ("embeddings_complete", "clustering_complete"):
+        if stage not in seen:
+            raise SystemExit(f"discovery reported no {stage} step; nothing to score")
     valid = [Path(k).name for k in seen["embeddings_complete"]["valid_keys"]]
     labels = [int(x) for x in seen["clustering_complete"]["cluster_labels"]]
     assignment = dict(zip(valid, labels, strict=True))

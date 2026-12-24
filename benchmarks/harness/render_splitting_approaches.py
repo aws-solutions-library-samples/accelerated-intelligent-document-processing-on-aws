@@ -2321,8 +2321,10 @@ def section(data: Data) -> tuple[list[str], dict[str, str]]:
         return out + ["**Finding:** Not yet measured.", ""], charts
     ds = data.datasets[0]
     pk = picks(data.points(ds))
-    # This Finding is written from the data on every render, so its pin is always the
-    # data the page shows (finding_pin.py); a hand-written Finding keeps its own pin.
+    # SC-13's Finding is not hand-written: answer() writes it from the data on every
+    # render, so it always describes the data the page shows and is pinned to that
+    # data here. (The hand-written Findings render_guidance.py prints keep the pin
+    # stored in their results file, which a re-run leaves stale until confirmed.)
     current = {**data.results, "finding": pin_for(data.results)}
     out += [f"{finding_heading(current)} {answer(data)}", ""]
     econ = render_econ(data.ab, data.reg, data.results, data.cells)

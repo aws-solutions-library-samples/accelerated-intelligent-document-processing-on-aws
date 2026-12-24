@@ -339,3 +339,11 @@ def test_a_serial_benchmark_runs_alone_after_the_parallel_ones(monkeypatch):
     tu = events.index(("start", "TU-06"))
     assert all(events.index(("end", i)) < tu for i in ("EX-02", "EX-03", "DG-01"))
     assert events[-1] == ("end", "TU-06")
+
+
+def test_an_unknown_blueprint_service_is_refused_not_skipped():
+    reason = cgr.blueprint_path_error(
+        page_breakdown("BDAProject", 81),
+        {"use_aws_blueprints": True, "blueprint_service": "something-else"},
+    )
+    assert reason and "'something-else' is not one this check knows" in reason

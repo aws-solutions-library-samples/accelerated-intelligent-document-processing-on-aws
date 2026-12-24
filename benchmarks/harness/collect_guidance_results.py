@@ -958,12 +958,14 @@ def blueprint_path_error(result: dict[str, Any], cfg: dict[str, Any]) -> str | N
         return None
     service = str(cfg.get("blueprint_service") or "bedrock-data-automation")
     step = BLUEPRINT_STEPS.get(service)
+    if step is None:
+        return f"its blueprint_service {service!r} is not one this check knows"
     breakdown = result.get("costBreakdown") or {}
     if not breakdown:
         return "it has no cost breakdown to tell which path it took"
     pages = sum(
         float(item.get("value") or 0)
-        for key, item in (breakdown.get(step or "") or {}).items()
+        for key, item in (breakdown.get(step) or {}).items()
         if isinstance(item, dict) and item.get("unit") == "pages"
     )
     if not pages:
