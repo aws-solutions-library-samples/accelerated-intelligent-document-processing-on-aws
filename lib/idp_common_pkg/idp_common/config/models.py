@@ -4817,9 +4817,11 @@ class ModelLimitEntry(BaseModel):
         """
         if not v or not v.strip():
             raise ValueError("pattern must be a non-empty string")
+        from idp_common.config.stored_patterns import COMPILE_ERRORS
+
         try:
             re.compile(v)
-        except re.error as e:
+        except COMPILE_ERRORS as e:
             raise ValueError(f"pattern is not a valid regular expression: {e}") from e
         return v
 

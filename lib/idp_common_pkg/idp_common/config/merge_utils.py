@@ -1200,6 +1200,7 @@ def validate_config(
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
     _validate_multi_doc_analysis_not_hook(merged, result)
+    _validate_stored_patterns(config, result)
     _validate_pipeline_hook_reachability(merged, result)
     _validate_hook_only(validated, result)
 
@@ -1946,6 +1947,21 @@ def _validate_multi_doc_discovery_forced_tool(
             "intermittently rather than consistently. Choose another Anthropic or Nova "
             "model."
         )
+
+
+def _validate_stored_patterns(config: Any, result: Dict[str, Any]) -> None:
+    """Error for each document name or page-content pattern in ``config`` that is
+    too long or does not compile.
+
+    The same rule refuses a profile save (``ConfigurationManager``); see
+    ``stored_patterns.pattern_refusals``.
+    """
+    from idp_common.config.stored_patterns import pattern_refusals
+
+    refusals = pattern_refusals(config)
+    if refusals:
+        result["valid"] = False
+        result["errors"].extend(f"Invalid pattern: {r}" for r in refusals)
 
 
 def _validate_multi_doc_analysis_not_hook(

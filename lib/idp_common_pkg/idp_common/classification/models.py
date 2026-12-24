@@ -45,38 +45,25 @@ class DocumentType:
     """Compiled regex pattern for page content matching."""
 
     def __post_init__(self):
-        """Compile regex patterns after initialization."""
-        import logging
+        """Compile regex patterns after initialization.
 
-        logger = logging.getLogger(__name__)
+        A pattern that does not compile is ignored and logged as an error, so the class
+        is classified as if it had none (see
+        :func:`idp_common.config.stored_patterns.compile_stored_pattern`).
+        """
+        from idp_common.config.stored_patterns import compile_stored_pattern
 
-        # Compile document name regex
-        if self.document_name_regex:
-            try:
-                self._compiled_name_regex = re.compile(self.document_name_regex)
-                logger.debug(
-                    f"Compiled document name regex for class '{self.type_name}': {self.document_name_regex}"
-                )
-            except re.error as e:
-                logger.error(
-                    f"Invalid document name regex pattern for class '{self.type_name}': {self.document_name_regex} - Error: {e}"
-                )
-                self._compiled_name_regex = None
-
-        # Compile document page content regex
-        if self.document_page_content_regex:
-            try:
-                self._compiled_content_regex = re.compile(
-                    self.document_page_content_regex
-                )
-                logger.debug(
-                    f"Compiled page content regex for class '{self.type_name}': {self.document_page_content_regex}"
-                )
-            except re.error as e:
-                logger.error(
-                    f"Invalid page content regex pattern for class '{self.type_name}': {self.document_page_content_regex} - Error: {e}"
-                )
-                self._compiled_content_regex = None
+        owner = f"class '{self.type_name}'"
+        self._compiled_name_regex = compile_stored_pattern(
+            self.document_name_regex,
+            owner=owner,
+            key="document name regex",
+        )
+        self._compiled_content_regex = compile_stored_pattern(
+            self.document_page_content_regex,
+            owner=owner,
+            key="page content regex",
+        )
 
 
 @dataclass

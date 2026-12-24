@@ -30,6 +30,7 @@ from idp_common.config.configuration_manager import (
 from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
+from idp_common.config.stored_patterns import drop_invalid_patterns
 from idp_common.discovery.discovered_text import clean_schema_text
 from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.save_lease import discovery_save_lease
@@ -849,6 +850,19 @@ class ClassesDiscovery:
                 carry_forward_authored_settings(existing_class, new_class, synthesized)
 
             classes_by_id[new_class_id] = new_class
+
+        # A document name or page-content pattern on the class being written
+        # that the save would refuse is dropped from it, so the run keeps its
+        # class rather than failing over one setting. Done after the existing
+        # class's authored settings are carried across, because a class whose id
+        # was normalized this run is a new entry to the save, so a pattern
+        # carried from its old spelling counts as new. Only a pattern that does
+        # not compile is dropped, and such a pattern was already ignored when
+        # documents were processed; a long pattern that compiles is kept.
+        for dropped in drop_invalid_patterns(new_class):
+            logger.warning(
+                "Discovered class %r: dropped %s", new_class.get("$id"), dropped
+            )
 
         # Convert back to list
         merged_classes = list(classes_by_id.values())
