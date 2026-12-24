@@ -860,6 +860,39 @@ def test_monitoring_instructions_print_commands_that_can_be_pasted(
 
 
 @pytest.mark.unit
+def test_document_monitoring_instructions_name_each_document(pinned_display_console):
+    """Documents watched without a batch are checked with ``--document-id``:
+    ``--batch-id <document id>`` answers "Batch not found" (#3008)."""
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", ["b/a.pdf"])
+    rendered = capture.get()
+
+    assert "idp-cli status --stack-name my-stack --document-id b/a.pdf" in rendered
+    assert "--batch-id" not in rendered
+
+
+@pytest.mark.unit
+def test_document_monitoring_instructions_are_bounded(pinned_display_console):
+    ids = [f"b/{n}.pdf" for n in range(display.MAX_DOCUMENT_HINTS + 3)]
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", ids)
+    rendered = capture.get()
+
+    assert rendered.count("--document-id") == display.MAX_DOCUMENT_HINTS
+    assert "... and 3 more" in rendered
+
+
+@pytest.mark.unit
+def test_monitoring_header_names_documents_when_there_is_no_batch(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_header("2 documents", kind="Documents")
+
+    assert "Monitoring Documents: 2 documents" in capture.get()
+
+
+@pytest.mark.unit
 def test_monitoring_header_names_the_batch_and_how_to_stop(pinned_display_console):
     with pinned_display_console.capture() as capture:
         display.show_monitoring_header("batch-9")
