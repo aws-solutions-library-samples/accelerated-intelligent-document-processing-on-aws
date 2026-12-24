@@ -38,6 +38,10 @@ import page_tokens  # noqa: E402
 # config_scope; lib/idp_common_pkg/tests/unit/test_testrun_documents.py fails if
 # the copy drifts.
 import testrun_documents  # noqa: E402
+
+# Byte-identical copy of idp_common/cognito_groups.py, the one group-claim parser;
+# scripts/tests/test_cognito_groups_vendored.py fails if the copy drifts.
+from cognito_groups import groups_from_claim  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -433,16 +437,13 @@ def _get_caller_identity(event):
     """
     identity = event.get("identity", {})
     claims = identity.get("claims", {})
-    groups = claims.get("cognito:groups", [])
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username", "") or claims.get("sub", "")
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.
     # It is not a fallback for the email: the two go to disjoint key spaces on the
     # UsersTable. See caller_sub_from_claims.
     caller_sub = caller_sub_from_claims(claims)
-
-    if isinstance(groups, str):
-        groups = [groups]
 
     return {
         "groups": groups,

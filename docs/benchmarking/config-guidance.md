@@ -1378,10 +1378,11 @@ The comparator is Opus 5 rather than the shipped default because the claim under
 5: cheaper input and output ($4/$20 per 1M against $5/$25), a cache read at 0.05× input where
 every other model here is 0.1×, and fewer tokens for the same task. Those three compound, and the
 rate card predicts about −20%. Those are the `global.` rates, which both models' `us.` rows
-carried when this study ran, so its figures compare the two at one band. Since
-[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812)
-the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00) while the Opus 5 `us.` row still
-carries $5.00/$25.00, so a new run is priced at 0.88× and the rate card predicts about −12%.
+carried when this study ran, so its figures compare the two at one band. Both `us.` rows now carry
+the regional band, 1.1× the global one
+([#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+[#2852](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2852)),
+so a new run keeps the 0.8× ratio and its absolute costs are 10% higher.
 The suite is **two documents** — `small_narrow` (3 pp / 100 rows)
 and `med_narrow` (9 pp / 400 rows) — × two modes × two models × 5 repeats. The two larger
 documents `astravalue` uses are deliberately absent: Opus 5 and Opus 5.5 share one window and one

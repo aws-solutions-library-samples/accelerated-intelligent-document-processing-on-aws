@@ -2639,6 +2639,22 @@
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "« {name} » fait partie de votre périmètre par son nom exact, ce qui ne vous permet pas de le créer. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "Vous pouvez créer des profils nommés {patterns}.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "rendre ce profil de configuration actif",
     "sourceHash": "1372e66e224e14da"
@@ -3344,8 +3360,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
@@ -6342,6 +6358,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "message": "Extraction clairsemée",
     "sourceHash": "18a1fd596267647e"
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "Lignes possiblement en double",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "Délai d’extraction atteint",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "Listes d’extraction inachevées",
+    "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "échec de la validation de l’extraction",
@@ -13807,6 +13835,10 @@
     "message": "Motifs d’acceptation",
     "sourceHash": "61ec0167e1cccd8c"
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "message": "Ajouter des annotateurs",
+    "sourceHash": "46bf8a11293c577c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "Aucun utilisateur annotateur. Ajoutez-en un dans Gestion des utilisateurs.",
     "sourceHash": "bb213baf6f350657"
@@ -13827,9 +13859,13 @@
     "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent toutes les files d’attente de production sans y être inscrits et réclament leurs propres éléments.",
     "sourceHash": "ef683b9bf9fe1546"
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "message": "Retirer {email}",
+    "sourceHash": "560a98e82618ee86"
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent chaque jeu de tests admis par la portée de leur profil de configuration sans y être inscrits et réclament leurs propres éléments.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Seuls les annotateurs inscrits ici traitent une file d’attente de Test Studio; les réviseurs ne traitent que les files d’attente de production.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "Annuler",
@@ -13948,8 +13984,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "Un nombre entier. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "Un nombre entier de 0 à 100. À titre indicatif : détermine l’ordre des files d’attente et d’Élément suivant.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "Les nombres les plus élevés sont traités en premier.",
@@ -13960,8 +13996,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "Entrez un nombre entier.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "Entrez un nombre entier de 0 à 100.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "Le questionnaire n’a pas été enregistré : {reason}",
@@ -14236,8 +14272,8 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; aucun document n’est donc retenu pour révision. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
-    "sourceHash": "dc481ed3f228330e"
+    "message": "L’acheminement des révisions est désactivé dans le profil de configuration actif; les documents traités avec ce profil ne sont donc pas retenus pour révision. Ceux des autres profils où il est activé le sont toujours. Activez-le dans les paramètres de traitement du profil, à la page <link>Configuration</link>.",
+    "sourceHash": "46e115f4496fff25"
   },
   "reviewQueues.queuesPage.rowActions": {
     "message": "Actions pour {name}",
@@ -14418,6 +14454,18 @@
   "reviewQueues.references.revisionColumn": {
     "message": "Révision",
     "sourceHash": "2e516d68f42f3e35"
+  },
+  "reviewQueues.references.routingColumn": {
+    "message": "Acheminement des révisions",
+    "sourceHash": "667356267cbd69cd"
+  },
+  "reviewQueues.references.routingOff": {
+    "message": "Désactivé : non évaluée",
+    "sourceHash": "fe7afd89c6230fd8"
+  },
+  "reviewQueues.references.routingOn": {
+    "message": "Activé",
+    "sourceHash": "130011756125313c"
   },
   "reviewQueues.references.ruleColumn": {
     "message": "Règle d’acheminement",
@@ -16311,9 +16359,61 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "Description pour le modèle de décision (facultative)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "Clé de ligne (facultatif)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "Aucune clé de ligne",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
+    "sourceHash": "1f21d922fff60d89"
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "Une clé de ligne ne peut pas être combinée avec les sections multi-instance : celles-ci placent la classe dans une liste d’instances, de sorte que ses listes ne sont plus de premier niveau et que la clé de ligne serait ignorée.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "Une clé de ligne est définie à l’intérieur de « {field} ». Une clé de ligne n’est lue que sur une liste de premier niveau d’une classe de document; sur une liste imbriquée, elle serait ignorée. Déplacez-la ou retirez-la.",
+    "sourceHash": "004c2b51af870455"
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "La clé de ligne est définie sur « {field} », qui n’est pas une liste. Une clé de ligne nomme le champ qui identifie une ligne d’une liste.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "La clé de ligne de « {field} » doit être un nom de champ ou une liste de noms de champs.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "La clé de ligne est définie sur « {field} », dont les lignes ne sont pas des objets avec des champs. Retirez la clé de ligne ou faites de chaque ligne un objet.",
+    "sourceHash": "dccea071f9031c14"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
+    "sourceHash": "b9f19fdae68c7555"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",
@@ -17046,6 +17146,46 @@
   "topNavigation.user.withRole": {
     "message": "{user} ({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.delete.ariaLabel": {
+    "message": "Supprimer {email}",
+    "sourceHash": "058a32c42077013a"
+  },
+  "userManagement.delete.body": {
+    "message": "Supprimer le compte {email}? Cette personne ne pourra plus se connecter. Cette action est irréversible.",
+    "sourceHash": "832ed38065c102cf"
+  },
+  "userManagement.delete.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "userManagement.delete.confirm": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.title": {
+    "message": "Supprimer l’utilisateur",
+    "sourceHash": "58363fd94240d677"
+  },
+  "userManagement.removeToken": {
+    "message": "Retirer {name}",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "message": "Choisir d’autres profils",
+    "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "Modifier la portée",
+    "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.testSets.createDescription": {
     "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",

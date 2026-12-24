@@ -31,8 +31,8 @@ Entries may be exact names (``lending``) or glob patterns (``lending-*``,
 ``uc?-prod``). Patterns exist because deployments predating revision history
 encode lineage in the *name* (``usecaseA_v1``, ``usecaseA_v2``, …), so scoping a
 user to a use case otherwise means re-granting on every iteration. Only an admin
-can set a scope entry and only an admin can create a profile, so a pattern
-cannot be used to widen one's own access.
+can set a scope entry, and a profile created by anyone else must match one of the
+creator's own pattern entries, so a pattern widens no one's access.
 
 Matching is only half of the rule. The other half is *whose* scope is being
 matched, and that is :func:`resolve_allowed_config_versions` — the fail-closed

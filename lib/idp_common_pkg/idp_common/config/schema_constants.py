@@ -40,6 +40,14 @@ X_AWS_IDP_EXCLUDE_FROM_PROCESSING = "x-aws-idp-exclude-from-processing"
 # evaluation report annotations.
 X_AWS_IDP_EXCLUSION_REASON = "x-aws-idp-exclusion-reason"
 
+# Optional class description for the decision-model section labeler
+# (``section_classification.method: decision_model``), used in place of the class
+# ``description`` when set. A decision model scores a section against each class's
+# criterion directly and does best with short, visual wording, which the LLM
+# prompt, the boundary step and the Glue table description, the other readers of
+# ``description``, need not share (#2040).
+X_AWS_IDP_DECISION_MODEL_DESCRIPTION = "x-aws-idp-decision-model-description"
+
 # The class label classification assigns when it determined no class: a page with
 # no text and no image, a page whose classification failed, an out-of-vocabulary
 # prediction after ``maxValidationRetries`` (the default
@@ -100,6 +108,16 @@ X_AWS_IDP_SOURCE_PAGE_TYPES = "x-aws-idp-source-page-types"
 #
 # Must name an existing top-level property whose type is an array of objects.
 X_AWS_IDP_INSTANCE_ARRAY = "x-aws-idp-instance-array"
+
+# On a top-level ARRAY property: the item field (or a list of item fields) that
+# identifies one row. When Advanced extraction shards a section, rows that
+# several shards each extracted for the same record are merged into one, field
+# by field, with the rule nested objects use: the first non-null value wins and a
+# different non-null value is recorded as a conflict (#2857). Rows with an empty
+# key are never merged. Without it, rows the shards seem to have extracted twice
+# are reported as an extraction_suspected_duplicate_rows issue and left as they
+# are. Read by idp_common.extraction.runtime.row_keys_from_schema.
+X_AWS_IDP_ROW_KEY = "x-aws-idp-row-key"
 
 # On a class modelled as ONE record (the normal case): replace its EFFECTIVE
 # schema with a List-of-Class wrapper

@@ -205,7 +205,7 @@ def task_reminder(item: ReviewItemRecord) -> None:
         title=f"{_title(item)}: still to complete",
         body=(
             f"**{_title(item)}** in queue **{item.queue}** was assigned to "
-            f"you and is still open. {action} it from My Work › Tasks."
+            f"you and is still open. {action} it from Home › Tasks."
         ),
         link=_link(item),
         users=[item.owner_email],

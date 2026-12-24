@@ -50,6 +50,16 @@ const messages = defineMessages<{
   testSetsPlaceholder: NoMessageValues;
   testSetsEmpty: NoMessageValues;
   testSetsNoneCell: NoMessageValues;
+  scopeChoosePlaceholder: NoMessageValues;
+  deleteTitle: NoMessageValues;
+  deleteBody: { readonly email: string };
+  deleteCancel: NoMessageValues;
+  deleteConfirm: NoMessageValues;
+  deleteRow: NoMessageValues;
+  deleteAriaLabel: { readonly email: string };
+  removeToken: { readonly name: string };
+  actionsColumn: NoMessageValues;
+  editScope: NoMessageValues;
 }>({
   testSetsLabel: {
     id: 'userManagement.testSets.label',
@@ -96,6 +106,59 @@ const messages = defineMessages<{
     defaultMessage: 'None (Production queues only)',
     description:
       'Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them.',
+  },
+  scopeChoosePlaceholder: {
+    id: 'userManagement.scope.choosePlaceholder',
+    defaultMessage: 'Choose more profiles',
+    description:
+      'Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field.',
+  },
+  deleteTitle: {
+    id: 'userManagement.delete.title',
+    defaultMessage: 'Delete user',
+    description: 'Title of the dialog that confirms deleting a user in User Management.',
+  },
+  deleteBody: {
+    id: 'userManagement.delete.body',
+    defaultMessage: 'Delete the user {email}? They can no longer sign in. This cannot be undone.',
+    description: "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address.",
+  },
+  deleteCancel: {
+    id: 'userManagement.delete.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Delete user dialog that closes it without deleting.',
+  },
+  deleteConfirm: {
+    id: 'userManagement.delete.confirm',
+    defaultMessage: 'Delete',
+    description: 'Button of the Delete user dialog that deletes the user.',
+  },
+  deleteRow: {
+    id: 'userManagement.delete.row',
+    defaultMessage: 'Delete',
+    description: 'Button in a row of the users table that opens the Delete user dialog for that user.',
+  },
+  deleteAriaLabel: {
+    id: 'userManagement.delete.ariaLabel',
+    defaultMessage: 'Delete {email}',
+    description: "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address.",
+  },
+  removeToken: {
+    id: 'userManagement.removeToken',
+    defaultMessage: 'Remove {name}',
+    description:
+      'Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name.',
+  },
+  actionsColumn: {
+    id: 'userManagement.table.actionsColumn',
+    defaultMessage: 'Actions',
+    description: 'Header of the users table column that holds the Edit scope and Delete buttons of each user.',
+  },
+  editScope: {
+    id: 'userManagement.table.editScope',
+    defaultMessage: 'Edit scope',
+    description:
+      "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets.",
   },
 });
 
@@ -161,6 +224,10 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditScopeModal, setShowEditScopeModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  // The user the Delete dialog asks about; null while it is closed.
+  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
+  const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
   const [persona, setPersona] = useState('Reviewer');
   const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
@@ -396,16 +463,14 @@ const UserManagementLayout = (): React.JSX.Element => {
   };
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
-    if (!window.confirm(`Are you sure you want to delete user ${userEmail}?`)) {
-      return;
-    }
-
     if (!awsConfig) {
+      setDeletingUser(null);
       setError('Configuration not ready');
       return;
     }
 
     setLoading(true);
+    setDeleting(true);
     setError('');
     setSuccess('');
 
@@ -425,6 +490,9 @@ const UserManagementLayout = (): React.JSX.Element => {
       setError(`Failed to delete user: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
+      setDeleting(false);
+      // Closed once the call settles, so its Delete button shows the call running.
+      setDeletingUser(null);
     }
   };
 
@@ -592,16 +660,24 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'actions',
-      header: 'Actions',
+      header: intl.formatMessage(messages.actionsColumn),
+      // Wide enough for both buttons on one line; narrower, the column wrapped its
+      // header and buttons one letter per line.
+      minWidth: 240,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
           {item.persona !== 'Admin' && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
-              Edit scope
+              {intl.formatMessage(messages.editScope)}
             </Button>
           )}
-          <Button variant="link" onClick={() => deleteUser(item.userId, item.email)} disabled={loading || refreshing}>
-            Delete
+          <Button
+            variant="link"
+            onClick={() => setDeletingUser(item)}
+            disabled={loading || refreshing}
+            ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
+          >
+            {intl.formatMessage(messages.deleteRow)}
           </Button>
         </SpaceBetween>
       ),
@@ -722,9 +798,10 @@ const UserManagementLayout = (): React.JSX.Element => {
                   selectedOptions={selectedConfigVersions}
                   onChange={({ detail }) => setSelectedConfigVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={selectedConfigVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
               {/* Optional: an annotator with no test set opens no test set and works
@@ -742,12 +819,39 @@ const UserManagementLayout = (): React.JSX.Element => {
                     placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                     empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}
             </SpaceBetween>
           </Form>
+        </Modal>
+
+        <Modal
+          visible={deletingUser != null}
+          onDismiss={() => {
+            if (!deleting) setDeletingUser(null);
+          }}
+          header={intl.formatMessage(messages.deleteTitle)}
+          footer={
+            <Box float="right">
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
+                  {intl.formatMessage(messages.deleteCancel)}
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={deleting}
+                  onClick={() => deletingUser && void deleteUser(deletingUser.userId, deletingUser.email)}
+                >
+                  {intl.formatMessage(messages.deleteConfirm)}
+                </Button>
+              </SpaceBetween>
+            </Box>
+          }
+        >
+          {deletingUser && intl.formatMessage(messages.deleteBody, { email: deletingUser.email })}
         </Modal>
 
         {/* Edit Scope Modal */}
@@ -783,9 +887,10 @@ const UserManagementLayout = (): React.JSX.Element => {
                   selectedOptions={editScopeVersions}
                   onChange={({ detail }) => setEditScopeVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={editScopeVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
               {/* Shown to anyone holding Annotator; the no-test-set note below stays
@@ -808,6 +913,7 @@ const UserManagementLayout = (): React.JSX.Element => {
                     placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                     empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>

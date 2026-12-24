@@ -2639,6 +2639,22 @@
     "message": "저장하지 않은 구성 변경 사항이 있습니다. 이 페이지를 나가시겠습니까?",
     "sourceHash": "1d028d4716694c1d"
   },
+  "configuration.profileCreate.exactScopeReason": {
+    "message": "구성 범위에 프로필 이름이 정확히 지정되어 있어 새 프로필을 만들 수 없습니다. 관리자에게 프로필을 만들어 달라고 하거나, 해당 이름을 포함하는 범위 패턴을 부여해 달라고 요청하세요.",
+    "sourceHash": "d6da9f33b21f085a"
+  },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "\"{name}\"은(는) 정확한 이름으로 내 범위에 포함되어 있어 만들 수 없습니다. 관리자에게 프로필을 만들어 달라고 하거나, 해당 이름을 포함하는 범위 패턴을 부여해 달라고 요청하세요.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
+  "configuration.profileCreate.nameOutsideScope": {
+    "message": "\"{name}\"은(는) 내 범위({patterns})를 벗어납니다. 관리자에게 이 이름을 포함하는 범위 항목을 추가해 달라고 요청하세요.",
+    "sourceHash": "9ae72cd8a04ce784"
+  },
+  "configuration.profileCreate.patternsHint": {
+    "message": "{patterns} 이름의 프로필을 만들 수 있습니다.",
+    "sourceHash": "f5890de1521d988f"
+  },
   "configuration.profiles.activateAction": {
     "message": "이 구성 프로필 활성화",
     "sourceHash": "1372e66e224e14da"
@@ -3344,8 +3360,8 @@
     "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
-    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. default 프로필과 스택 관리 프로필은 관리자만 변경할 수 있으며, 프로필 생성도 관리자만 할 수 있습니다. 관리자에게 프로필 생성을 요청하세요.",
-    "sourceHash": "ce731bbc40362ac9"
+    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. 기본 프로필과 스택 관리 프로필은 관리자만 변경할 수 있습니다. 구성 범위가 허용하면 Create profile로 프로필을 만들거나, 관리자에게 프로필을 만들어 달라고 요청하세요.",
+    "sourceHash": "31a8a55aec665a81"
   },
   "discovery.writableProfiles.noneWritableHeader": {
     "message": "저장할 수 있는 구성 프로필 없음",
@@ -6342,6 +6358,18 @@
   "documents.processingIssue.code.extractionSparse": {
     "message": "추출 데이터 희소",
     "sourceHash": "18a1fd596267647e"
+  },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "중복 의심 행",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "추출 시간 제한 도달",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "미완료 추출 목록",
+    "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "추출 검증 실패",
@@ -13807,6 +13835,10 @@
     "message": "승인 이유",
     "sourceHash": "61ec0167e1cccd8c"
   },
+  "reviewQueues.queueSettings.annotators.addPlaceholder": {
+    "message": "주석 작성자 추가",
+    "sourceHash": "46bf8a11293c577c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "주석 작성자 사용자가 없습니다. 사용자 관리에서 추가하세요.",
     "sourceHash": "bb213baf6f350657"
@@ -13827,9 +13859,13 @@
     "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 모든 프로덕션 대기열을 작업하며 자신의 항목을 직접 담당합니다.",
     "sourceHash": "ef683b9bf9fe1546"
   },
+  "reviewQueues.queueSettings.annotators.remove": {
+    "message": "{email} 제거",
+    "sourceHash": "560a98e82618ee86"
+  },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 구성 프로필 범위가 허용하는 모든 테스트 세트를 작업하며 자신의 항목을 직접 담당합니다.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 테스트 스튜디오 대기열은 여기에 나열된 주석 작성자만 작업하며, 검토자는 프로덕션 대기열만 작업합니다.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "취소",
@@ -13948,8 +13984,8 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "정수입니다. 참고용: 대기열 순서와 다음 항목 순서를 정합니다.",
-    "sourceHash": "d6677985c71bf29e"
+    "message": "0에서 100 사이의 정수입니다. 참고용: 대기열 순서와 다음 항목 순서를 정합니다.",
+    "sourceHash": "5135d335c672a532"
   },
   "reviewQueues.queueSettings.priority.description": {
     "message": "숫자가 높을수록 먼저 작업됩니다.",
@@ -13960,8 +13996,8 @@
     "sourceHash": "d60dbba079223254"
   },
   "reviewQueues.queueSettings.priorityWhole": {
-    "message": "정수를 입력하세요.",
-    "sourceHash": "b0a800d6ab5e582d"
+    "message": "0에서 100 사이의 정수를 입력하세요.",
+    "sourceHash": "0d1ba8d8b77b7375"
   },
   "reviewQueues.queueSettings.questionnaireRefused": {
     "message": "질문지가 저장되지 않았습니다: {reason}",
@@ -14236,8 +14272,8 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.queuesPage.reviewRoutingOff": {
-    "message": "활성 구성 프로필에서 검토 라우팅이 꺼져 있어 검토를 위해 보류되는 문서가 없습니다. <link>구성</link> 페이지에서 프로필의 Processing Settings에서 켜세요.",
-    "sourceHash": "dc481ed3f228330e"
+    "message": "활성 구성 프로필에서 검토 라우팅이 꺼져 있어 해당 프로필로 처리된 문서는 검토를 위해 보류되지 않습니다. 검토 라우팅이 켜진 다른 프로필의 문서는 계속 보류됩니다. <link>구성</link> 페이지의 프로필 처리 설정에서 켜세요.",
+    "sourceHash": "46e115f4496fff25"
   },
   "reviewQueues.queuesPage.rowActions": {
     "message": "{name}에 대한 작업",
@@ -14418,6 +14454,18 @@
   "reviewQueues.references.revisionColumn": {
     "message": "리비전",
     "sourceHash": "2e516d68f42f3e35"
+  },
+  "reviewQueues.references.routingColumn": {
+    "message": "검토 라우팅",
+    "sourceHash": "667356267cbd69cd"
+  },
+  "reviewQueues.references.routingOff": {
+    "message": "꺼짐: 평가되지 않음",
+    "sourceHash": "fe7afd89c6230fd8"
+  },
+  "reviewQueues.references.routingOn": {
+    "message": "켜짐",
+    "sourceHash": "130011756125313c"
   },
   "reviewQueues.references.ruleColumn": {
     "message": "라우팅 규칙",
@@ -16311,9 +16359,61 @@
     "message": "구성 파일 {file}의 {field} 값은 {expected, select, boolean {true 또는 false} url {절대 http 또는 https URL} other {텍스트}}(이)어야 합니다.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.inspector.decisionModelDescription.help": {
+    "message": "의사 결정 모델이 섹션의 이름을 정할 때 클래스 설명 대신 사용합니다. 첫 페이지의 모양을 이 클래스를 다른 클래스와 구분하는 짧은 구절로 설명하세요.",
+    "sourceHash": "476e4ceeaa062e72"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.label": {
+    "message": "의사 결정 모델 설명(선택 사항)",
+    "sourceHash": "15ded223615e5261"
+  },
+  "schemaBuilder.inspector.decisionModelDescription.placeholder": {
+    "message": "예: 인사말과 서명이 있는 타이핑된 공식 서신",
+    "sourceHash": "6562cc421c357c77"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "선택하면 이 클래스로 분류된 섹션은 다운스트림 단계(추출, 신뢰도 평가, 요약, 정책 규칙 검증, 평가)에서 건너뜁니다. 추출할 데이터가 없는 정적 상용구 페이지(안내, 법적 고지, 표지)에 사용하세요.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "행 하나를 식별하는 필드입니다(예: 수여 번호). Advanced 추출이 긴 섹션을 샤드로 나누면 여러 샤드가 같은 레코드에 대해 각각 추출한 행을 하나로 병합하며, 필드마다 처음 찾은 값을 유지합니다. 행 키가 없으면 행을 그대로 유지하고, 반복된 것처럼 보이는 행은 처리 문제로 보고합니다.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "행 키(선택 사항)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "행 키 없음",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "이 목록의 행에 없는 필드 {count, plural, other {#개}}: {fields}. 제거하지 않으면 구성을 저장할 수 없습니다.",
+    "sourceHash": "1f21d922fff60d89"
+  },
+  "schemaBuilder.rowKey.validation.multiInstance": {
+    "message": "행 키는 다중 인스턴스 섹션과 함께 사용할 수 없습니다. 다중 인스턴스 섹션은 클래스를 인스턴스 목록으로 감싸므로 목록이 더 이상 최상위가 아니게 되어 행 키가 무시됩니다.",
+    "sourceHash": "6be40d687646cc67"
+  },
+  "schemaBuilder.rowKey.validation.nested": {
+    "message": "\"{field}\" 안에 행 키가 설정되어 있습니다. 행 키는 문서 클래스의 최상위 목록에서만 읽으므로 중첩된 목록에서는 무시됩니다. 행 키를 옮기거나 제거하세요.",
+    "sourceHash": "004c2b51af870455"
+  },
+  "schemaBuilder.rowKey.validation.notAList": {
+    "message": "행 키가 \"{field}\"에 설정되어 있지만 이 속성은 목록이 아닙니다. 행 키는 목록의 행을 식별하는 필드를 지정합니다.",
+    "sourceHash": "70cb10106dc713f7"
+  },
+  "schemaBuilder.rowKey.validation.notFieldNames": {
+    "message": "\"{field}\"의 행 키는 필드 이름 또는 필드 이름 목록이어야 합니다.",
+    "sourceHash": "d0f5c510e0bfc6f5"
+  },
+  "schemaBuilder.rowKey.validation.notObjects": {
+    "message": "행 키가 \"{field}\"에 설정되어 있지만 이 목록의 행은 필드가 있는 객체가 아닙니다. 행 키를 제거하거나 각 행을 객체로 만드세요.",
+    "sourceHash": "dccea071f9031c14"
+  },
+  "schemaBuilder.rowKey.validation.unknownFields": {
+    "message": "\"{field}\"의 행 키가 행에 없는 {fields}을(를) 지정합니다. 사용 가능한 필드: {available}.",
+    "sourceHash": "b9f19fdae68c7555"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "RuleJSON 생성",
@@ -17046,6 +17146,46 @@
   "topNavigation.user.withRole": {
     "message": "{user}({role})",
     "sourceHash": "14223c70c8acd1b7"
+  },
+  "userManagement.delete.ariaLabel": {
+    "message": "{email} 삭제",
+    "sourceHash": "058a32c42077013a"
+  },
+  "userManagement.delete.body": {
+    "message": "사용자 {email}을(를) 삭제할까요? 이 사용자는 더 이상 로그인할 수 없습니다. 이 작업은 되돌릴 수 없습니다.",
+    "sourceHash": "832ed38065c102cf"
+  },
+  "userManagement.delete.cancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "userManagement.delete.confirm": {
+    "message": "삭제",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.row": {
+    "message": "삭제",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "userManagement.delete.title": {
+    "message": "사용자 삭제",
+    "sourceHash": "58363fd94240d677"
+  },
+  "userManagement.removeToken": {
+    "message": "{name} 제거",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "userManagement.scope.choosePlaceholder": {
+    "message": "프로필 더 선택",
+    "sourceHash": "ebdfd4ba9a025c3b"
+  },
+  "userManagement.table.actionsColumn": {
+    "message": "작업",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "userManagement.table.editScope": {
+    "message": "범위 편집",
+    "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.testSets.createDescription": {
     "message": "이 주석 작성자가 테스트 스튜디오에서 열고 주석을 달 수 있는 테스트 세트입니다. 다른 테스트 세트는 볼 수 없습니다. 프로덕션 검토 대기열만 작업하는 주석 작성자는 비워 두세요.",
