@@ -22,8 +22,9 @@ class TestExportImportRoundTrip:
     def test_minimal_export_reimports_without_drift(self):
         """T13 — default full config -> minimal diff -> re-merge reproduces the config.
 
-        A `format=minimal` export computes get_diff_dict(defaults, config); re-importing
-        deep-merges that diff back onto defaults. For an unmodified config the diff is
+        The diff half of a `format=minimal` export, `get_diff_dict(defaults, config)`;
+        re-importing deep-merges it back onto defaults. (The export also writes the
+        mode keys, see `get_minimal_config` and its tests.) For an unmodified config the diff is
         empty and the re-merge must byte-reproduce the merged config.
         """
         defaults = load_system_defaults("pattern-2")
