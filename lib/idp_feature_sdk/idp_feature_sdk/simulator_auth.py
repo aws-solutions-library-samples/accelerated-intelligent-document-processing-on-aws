@@ -20,9 +20,11 @@ contract revision 4).
 
 Only an ``https`` Lambda function URL is ever signed, so credentials are never
 used to sign a request to any other host or over plain HTTP. Nothing here logs a
-request's headers, its signature or the credentials, and :func:`sign` holds
-botocore's own ``botocore.auth`` logger at INFO while it signs, because at DEBUG
-that logger writes the canonical request, session token included.
+request's headers, its signature or the credentials, and :func:`sign` drops the
+DEBUG records of botocore's own ``botocore.auth`` logger while it signs, because
+at DEBUG that logger writes the canonical request, session token included. It
+filters rather than changing the logger's level, so the level stays what the
+caller's ``LOG_LEVEL`` made it.
 
 This module is the canonical copy. The host's ``unsubscribe_feature`` function,
 whose image does not install ``idp_feature_sdk``, imports a byte-identical copy
@@ -54,6 +56,13 @@ CONTROL_REFUSAL_TYPE = "ControlPlaneNotServedHere"
 SIGV4_SERVICE = "lambda"
 
 _FUNCTION_URL_HOST = re.compile(r"^[a-z0-9]+\.lambda-url\.([a-z0-9-]+)\.on\.aws$")
+
+
+class _DropDebug(logging.Filter):
+    """Drops records below INFO: botocore's signing detail at DEBUG."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.INFO
 
 
 class SimulatorAuthError(RuntimeError):
@@ -118,12 +127,11 @@ def sign(req: urllib.request.Request, region: str, session: Any = None) -> None:
         headers=dict(req.header_items()),
     )
     auth_logger = logging.getLogger("botocore.auth")
-    previous_level = auth_logger.level
-    if auth_logger.getEffectiveLevel() < logging.INFO:
-        auth_logger.setLevel(logging.INFO)
+    drop_debug = _DropDebug()
+    auth_logger.addFilter(drop_debug)
     try:
         SigV4Auth(frozen, SIGV4_SERVICE, region).add_auth(aws_req)
     finally:
-        auth_logger.setLevel(previous_level)
+        auth_logger.removeFilter(drop_debug)
     for key, value in aws_req.headers.items():
         req.add_header(key, value)

@@ -2447,7 +2447,7 @@ calling identity needs `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on
 the function behind the URL. A signed call that is refused (HTTP 403) prints that
 requirement; missing credentials skip the seed with a message, and neither fails
 the deploy. The signer (`idp_feature_sdk.simulator_auth`) logs no header,
-signature or credential, and holds botocore's `botocore.auth` logger at INFO while
+signature or credential, and drops the DEBUG records of botocore's `botocore.auth` logger while
 it signs, because at DEBUG that logger writes the canonical request, session token
 included. The host's own Unsubscribe call uses the same signer; see
 [A simulator with an IAM-authorized control endpoint](feature-platform.md#a-simulator-with-an-iam-authorized-control-endpoint).
