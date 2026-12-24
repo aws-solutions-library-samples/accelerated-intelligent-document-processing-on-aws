@@ -788,9 +788,10 @@ None of it holds data; it is an access path. The new deployment creates its own
 gateway, clients and resource server when `EnableMCP=true`, so the old ones are
 destroyed **before** `plan`, for two reasons:
 
-- The resource server would otherwise be kept in the adopted pool (`plan` keeps every
-  setting of the pool), and Cognito refuses a second resource server with the same
-  identifier, so the new deployment's apply would fail creating its own:
+- `plan` refuses an old state that still holds the resource server: it would
+  otherwise be kept in the adopted pool, as `plan` keeps the pool's other settings,
+  and Cognito refuses a second resource server with the same identifier, so the new
+  deployment's apply would fail creating its own:
   `idp-mcp-connector already exists in user pool <id>`.
 - The stack's custom resource deletes the gateway when the stack is deleted, and
   finds it by name. Deleting it now, while the old deployment's gateway manager

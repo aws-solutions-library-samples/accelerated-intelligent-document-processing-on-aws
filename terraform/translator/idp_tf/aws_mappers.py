@@ -1040,7 +1040,9 @@ class PerTargetPolicyMapper:
                 plan.extra_deps.append(f"{tf_type}.{plan.name}_{prop.lower()}_{i}")
         if self.tf_type.startswith("aws_iam_"):
             # A new IAM grant takes seconds to propagate; a dependant (often a
-            # custom resource) that uses it at once is otherwise refused.
+            # custom resource) that uses it at once is otherwise refused. It waits
+            # as long as a role does (ROLE_SLEEP_DURATION, and the measurement
+            # recorded there).
             plan.extra_deps.append(f"time_sleep.{plan.name}_iam")
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
@@ -1083,7 +1085,10 @@ class PerTargetPolicyMapper:
                 hcl.block(
                     f'resource "time_sleep" "{plan.name}_iam"',
                     head
-                    + ['create_duration = "15s"', "depends_on = " + hcl.lst(created)],
+                    + [
+                        f'create_duration = "{ROLE_SLEEP_DURATION}"',
+                        "depends_on = " + hcl.lst(created),
+                    ],
                 )
             )
         return "\n".join(out)
