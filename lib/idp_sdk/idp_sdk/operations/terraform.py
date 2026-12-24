@@ -916,6 +916,163 @@ class GenaiIdpTerraformMigration:
             exists=True, groups=[g["GroupName"] for g in groups.get("Groups", [])]
         )
 
+    # -- remove-mcp (before plan) ----------------------------------------------
+
+    def remove_mcp(
+        self,
+        old_terraform_dir: str,
+        terraform_bin: str = "terraform",
+        *,
+        apply: bool = False,
+    ) -> TerraformMigrationStepResult:
+        """Destroy the old deployment's MCP integration, before ``plan``.
+
+        ``plan`` refuses an old state holding upstream's MCP integration
+        (``module.mcp_integration``): its AgentCore gateway is a CloudFormation
+        stack whose custom resource runs on delete, and its OAuth resource server
+        would stay in the adopted user pool, where Cognito refuses the new
+        deployment's resource server of the same identifier. The new deployment
+        creates its own gateway, app clients and resource server with
+        ``EnableMCP=true``.
+
+        Plans a targeted destroy of every ``module.mcp_integration`` instance in
+        ``old_terraform_dir`` (``terraform plan -destroy -target=...``) and refuses
+        the plan when it would delete anything but a delete of a type the migration
+        recreates anyway, or, inside the MCP module, the gateway stack and the
+        resource server. A targeted destroy also destroys what depends on its
+        target: with upstream ``v0.6.9-tf.0`` that is the old deployment's API
+        dispatcher and API Gateway stage, so the old web UI has no API from then on.
+        The result lists those resources. Without ``apply`` that is all it does
+        (the saved plan is removed again). With ``apply`` the old state is saved to a
+        backup file in ``old_terraform_dir`` first, the checked plan is applied, and
+        the gateway and the resource server are then looked up: the old gateway
+        manager reports success even when deleting the gateway failed, so the
+        stack's deletion alone does not show the gateway is gone.
+        """
+        from botocore.exceptions import ClientError
+
+        from idp_sdk._core import terraform_deploy as tf
+        from idp_sdk._core import terraform_migrate as tm
+
+        old = tf.TerraformRunner(terraform_bin, Path(old_terraform_dir).resolve())
+        binary = Path(terraform_bin).name
+        state = old.state_pull()
+        modules = tm.mcp_modules(state)
+        if not modules:
+            return TerraformMigrationStepResult(
+                phase="remove-mcp",
+                applied=False,
+                ok=True,
+                notes=[
+                    f"the state in {old.directory} holds no {tm.MCP_MODULE} module, "
+                    "so there is nothing to remove"
+                ],
+            )
+        parts = tm.mcp_parts(state, modules)
+        plan_file = "idp-remove-mcp.tfplan"
+        plan_path = old.directory / plan_file
+        backup: Optional[Path] = None
+        try:
+            old.run(
+                "plan",
+                "-destroy",
+                "-input=false",
+                f"-out={plan_file}",
+                *(f"-target={m}" for m in modules),
+            )
+            destroy = old.show_plan(plan_file)
+            problems, deleted, outside = tm.mcp_destroy_problems(destroy, modules)
+            details: Dict[str, Any] = {
+                "modules": modules,
+                "deletions": deleted,
+                "outsideMcp": outside,
+                "gatewayIds": parts.gateway_ids,
+            }
+            changes = [f"destroy {a}" for a in deleted]
+            notes: List[str] = []
+            if outside:
+                notes.append(
+                    f"{len(outside)} of the {len(deleted)} resources destroyed are "
+                    "outside the MCP module, because they depend on it. With "
+                    "upstream's configurations these are the old deployment's API "
+                    "(dispatcher, configuration resolver, API Gateway stage), so "
+                    "the old web UI has no API from this step until users move to "
+                    "the new deployment's; document processing does not use them."
+                )
+            if problems or not apply:
+                return TerraformMigrationStepResult(
+                    phase="remove-mcp",
+                    applied=False,
+                    ok=not problems,
+                    changes=changes,
+                    findings=problems,
+                    notes=notes,
+                    details=details,
+                )
+            backup = old.directory / (
+                f"old-state-backup-before-remove-mcp-{tm.timestamp()}.tfstate"
+            )
+            tf.write_private(backup, json.dumps(state, indent=2) + "\n")
+            old.apply_plan(plan_file)
+        finally:
+            plan_path.unlink(missing_ok=True)
+
+        findings: List[str] = []
+        left = tm.mcp_modules(old.state_pull())
+        if left:
+            findings.append(f"the old state still holds {', '.join(left)}")
+        agentcore = self._boto("bedrock-agentcore-control")
+        for gateway in parts.gateway_ids:
+            try:
+                agentcore.get_gateway(gatewayIdentifier=gateway)
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                findings.append(f"cannot read the old AgentCore gateway {gateway}: {e}")
+                continue
+            findings.append(
+                f"the old AgentCore gateway {gateway} still exists (upstream's gateway "
+                "manager reports success when deleting it fails). Delete its targets "
+                "(`aws bedrock-agentcore-control list-gateway-targets` and "
+                "`delete-gateway-target`), then the gateway (`delete-gateway "
+                f"--gateway-identifier {gateway}`). It does not collide with the new "
+                "deployment's gateway, but nothing would manage it."
+            )
+        cognito = self._boto("cognito-idp")
+        for pool, identifier in parts.resource_servers:
+            try:
+                cognito.describe_resource_server(UserPoolId=pool, Identifier=identifier)
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                raise
+            findings.append(
+                f"the resource server {identifier} is still in the user pool {pool}; "
+                "the new deployment's apply would fail creating its own"
+            )
+        notes.append(
+            f"Save the old state again before `plan`: `{binary} state pull > "
+            "old-idp.tfstate` in the old deployment's directory."
+        )
+        return TerraformMigrationStepResult(
+            phase="remove-mcp",
+            applied=True,
+            ok=not findings,
+            changes=changes,
+            findings=findings,
+            notes=notes,
+            back_out=[
+                f"{binary} apply  # in {old.directory}: creates a new gateway, app "
+                "clients and resource server, with new values"
+            ],
+            backup_path=str(backup),
+            details=details,
+        )
+
     # -- plan ---------------------------------------------------------------
 
     def plan(
@@ -1088,7 +1245,8 @@ class GenaiIdpTerraformMigration:
         current objects and noncurrent versions. Adopting a bucket applies that
         rule to what is already there, so a bucket holding an object, or a
         noncurrent version, older than the rule is a finding unless its kind is in
-        ``accept_expiry``. So is a rule whose period cannot be evaluated, a
+        ``accept_expiry``. A rule whose filter names a key prefix is compared with
+        the objects under that prefix only (each bucket row's ``prefixRules``). So is a rule whose period cannot be evaluated, a
         lifecycle configuration whose bucket cannot be resolved, and a module
         directory that cannot be read. The result's notes say what was not
         checked. Reads only (``ListObjectsV2``, ``GetBucketVersioning`` and, for a

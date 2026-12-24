@@ -53,8 +53,9 @@ For deployments made with the separate awslabs/genai-idp-terraform repository.
 The new deployment adopts the old one's buckets, tables, KMS key and Cognito user
 pool (users keep their passwords) and recreates everything else. Run the phases
 in order: plan, check-retention, freeze, fix-config, adopt-user-pool, apply,
-then (after verifying the new deployment) detach and check-destroy. Every phase
-that changes something is a dry run unless given --apply. See
+then (after verifying the new deployment) detach and check-destroy. An old
+deployment with upstream's MCP integration runs remove-mcp before plan. Every
+phase that changes something is a dry run unless given --apply. See
 docs/terraform-migration.md.
 """
 
@@ -281,6 +282,38 @@ def migrate():
     pass
 
 
+@migrate.command(name="remove-mcp")
+@stack_option
+@region_option
+@bin_option
+@click.option(
+    "--old-terraform-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="The old deployment's directory, where the targeted destroy runs",
+)
+@apply_option
+@json_option
+def remove_mcp_cmd(
+    stack_name: str,
+    region: Optional[str],
+    terraform_bin: str,
+    old_terraform_dir: str,
+    apply_: bool,
+    as_json: bool,
+):
+    """Before plan: destroy the old deployment's MCP integration (checked first)."""
+    from idp_sdk import IDPError
+
+    try:
+        result = _migration(stack_name, region).remove_mcp(
+            old_terraform_dir, terraform_bin, apply=apply_
+        )
+    except IDPError as e:
+        _fail(str(e))
+    _finish(result, as_json, apply_)
+
+
 @migrate.command(name="plan")
 @stack_option
 @region_option
@@ -467,6 +500,17 @@ def check_retention_cmd(
                     else "[red]would expire[/red]"
                 ),
             )
+            # A rule scoped to a key prefix, checked against the objects under it.
+            for scoped in row.get("prefixRules", []):
+                table.add_row(
+                    "",
+                    escape(f"  under {scoped['prefix']}"),
+                    cell(scoped["expiryDays"], "never"),
+                    cell(scoped["oldestObjectAgeDays"], "empty"),
+                    cell(scoped["noncurrentExpiryDays"], "never"),
+                    cell(scoped["oldestNoncurrentAgeDays"], "none"),
+                    "",
+                )
         err_console.print(table)
     _finish(result, as_json)
 

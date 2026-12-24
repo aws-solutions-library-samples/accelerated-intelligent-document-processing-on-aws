@@ -68,6 +68,7 @@ def test_the_group_and_its_phases_exist(runner):
         "apply",
         "detach",
         "check-destroy",
+        "remove-mcp",
     ):
         assert phase in result.output
 
@@ -157,6 +158,24 @@ def test_detach_passes_the_old_directory(runner, migration, tmp_path):
     assert result.exit_code == 0, result.output
     args, kwargs = migration.detach.call_args
     assert args[0] == str(tmp_path) and kwargs == {"apply": False}
+
+
+def test_remove_mcp_passes_the_old_directory_and_apply(runner, migration, tmp_path):
+    migration.remove_mcp.return_value = step("remove-mcp", applied=True)
+    result = runner.invoke(
+        cli_module.cli,
+        [
+            *GROUP,
+            "remove-mcp",
+            *COMMON,
+            "--old-terraform-dir",
+            str(tmp_path),
+            "--apply",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    args, kwargs = migration.remove_mcp.call_args
+    assert args == (str(tmp_path), "terraform") and kwargs == {"apply": True}
 
 
 def test_a_finding_exits_non_zero_and_is_printed(runner, migration):
@@ -283,6 +302,37 @@ def test_check_retention_shows_noncurrent_and_unevaluable_rows(
     assert result.exit_code == 1
     assert "cannot evaluate" in result.output
     assert "Not checked: rule filters" in result.output
+
+
+def test_check_retention_lists_each_prefix_scoped_rule(runner, migration, monkeypatch):
+    monkeypatch.setattr(tf_cli.err_console, "width", 220)
+    result_model = step("check-retention", changes=())
+    result_model.details["buckets"] = [
+        {
+            "kind": "working_bucket",
+            "bucket": "w",
+            "expiryDays": 30,
+            "oldestObjectAgeDays": 400,
+            "noncurrentExpiryDays": 30,
+            "oldestNoncurrentAgeDays": None,
+            "versioning": "never enabled",
+            "prefixRules": [
+                {
+                    "prefix": "temp/lambdahook/",
+                    "expiryDays": 1,
+                    "oldestObjectAgeDays": None,
+                    "noncurrentExpiryDays": 1,
+                    "oldestNoncurrentAgeDays": None,
+                }
+            ],
+            "unresolved": [],
+            "ok": True,
+        }
+    ]
+    migration.check_retention.return_value = result_model
+    result = runner.invoke(cli_module.cli, [*GROUP, "check-retention", *COMMON])
+    assert result.exit_code == 0, result.output
+    assert "under temp/lambdahook/" in result.output
 
 
 class TestRewriteDependencies:
