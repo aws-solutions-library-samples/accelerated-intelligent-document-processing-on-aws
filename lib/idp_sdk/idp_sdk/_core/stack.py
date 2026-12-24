@@ -2583,24 +2583,12 @@ def upload_local_config(
 
             # Auto-detect pattern if not provided
             if not pattern:
-                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
-                # branches on. This used to sniff
-                # `classification.classificationMethod == "bda"` — a THIRD value
-                # that key never legitimately held (its enum was
-                # multimodalPageLevel/textbasedHolistic) and that nothing in the
-                # product wrote. It was removed in config format 0.8 and is
-                # migrated away on read, so a sniff for it now matches nothing.
-                # ⚠️ Read through `flag_is_true`, not plain truthiness: a
-                # YAML, DynamoDB or UI round-trip can deliver this flag as the
-                # string "false", which is truthy, and the wrong answer here
-                # merges a pipeline configuration onto the BDA defaults.
-                from idp_common.config.flags import blueprint_mode_value, flag_is_true
+                # The configuration's processing mode (`use_aws_blueprints`,
+                # formerly `use_bda`) selects the defaults; one reading of it in
+                # idp_common for every caller.
+                from idp_common.config.merge_utils import pattern_for_config
 
-                pattern = (
-                    "pattern-1"
-                    if flag_is_true(blueprint_mode_value(user_config))
-                    else "pattern-2"
-                )
+                pattern = pattern_for_config(user_config)
                 logger.info(f"Auto-detected pattern: {pattern}")
 
             logger.info(f"Merging user config with {pattern} system defaults...")

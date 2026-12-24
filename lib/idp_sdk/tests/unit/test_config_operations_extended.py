@@ -341,6 +341,43 @@ class TestCreate:
 @pytest.mark.unit
 @pytest.mark.config
 class TestValidate:
+    @pytest.mark.parametrize(
+        "flag,expected",
+        [(True, "pattern-1"), (False, "pattern-2"), (None, "pattern-2")],
+    )
+    def test_the_defaults_follow_the_mode_the_file_states(
+        self, flag, expected, tmp_path
+    ):
+        """With no `pattern`, the file is validated against its own mode's defaults.
+
+        `config-validate` and `config-upload` used to check every file against the
+        Pipeline defaults, so a Blueprint-mode file was checked as a configuration
+        it would not run as (#2905). The defaults `validate_config` is handed are
+        what is asserted, because the merged result alone cannot tell the two
+        apart for every file.
+        """
+        body = {"classes": []}
+        if flag is not None:
+            body["use_aws_blueprints"] = flag
+        config = tmp_path / "c.yaml"
+        config.write_text(yaml.dump(body), encoding="utf-8")
+
+        from idp_common.config import merge_utils
+
+        seen = []
+        real = merge_utils.validate_config
+
+        def _spy(user_config, pattern="pattern-2", **kwargs):
+            seen.append(pattern)
+            return real(user_config, pattern=pattern, **kwargs)
+
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
+            result = IDPClient().config.validate(str(config))
+            explicit = IDPClient().config.validate(str(config), pattern="pattern-2")
+
+        assert result.document_loaded and explicit.document_loaded
+        assert seen == [expected, "pattern-2"], "an explicit pattern still wins"
+
     def test_broken_yaml_is_reported_as_a_syntax_error(self, tmp_path):
         """The message has to name YAML, or the user hunts for a schema problem."""
         bad = tmp_path / "broken.yaml"
@@ -1550,9 +1587,12 @@ class TestDownload:
         full = operation.download(config_profile="p")
         minimal = operation.download(config_profile="p", format="minimal")
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"), full.config
-        )
+        # The diff, plus the mode flag, which the defaults also hold and which a
+        # minimal file always carries so it uploads back to the same mode (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full.config),
+            "use_aws_blueprints": False,
+        }
         assert minimal.config["notes"] == "only-this-changed"
         assert len(minimal.config) < len(full.config)
 
@@ -1562,9 +1602,8 @@ class TestDownload:
     ):
         """The auto-detected BDA branch of `download(format="minimal")`.
 
-        With no `pattern=`, this is the one call site that reaches
-        `load_system_defaults("pattern-1")` — it sniffs `use_aws_blueprints` and asks for
-        the BDA pattern's defaults. (It sniffed
+        With no `pattern=`, the configuration's `use_aws_blueprints` selects the
+        BDA pattern's defaults, which `get_minimal_config` diffs against. (It sniffed
         `classification.classificationMethod == "bda"` until config format 0.8;
         that was a THIRD value the key never legitimately held, and it is
         migrated away on read now, so `use_aws_blueprints` — the flag the pipeline itself
@@ -1595,11 +1634,17 @@ class TestDownload:
         )
 
         minimal = operation.download(config_profile="bda", format="minimal")
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-1"),
-            operation.download(config_profile="bda").config,
-        )
+        # The diff, plus the keys that select which defaults it is a diff
+        # against: the mode flag and service, and `notes`, the one other value
+        # the two defaults sets hold differently (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-1"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
 
     @mock_aws
     def test_an_explicit_pattern_overrides_the_auto_detection(
@@ -1628,11 +1673,249 @@ class TestDownload:
         minimal = operation.download(
             config_profile="bda", format="minimal", pattern="pattern-2"
         )
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"),
-            operation.download(config_profile="bda").config,
+        # Diffed against the defaults `pattern=` names, while the mode keys are
+        # still written from the configuration itself (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
+
+
+# --------------------------------------------------------------------------
+# download(format="minimal") -> upload() round trip
+# --------------------------------------------------------------------------
+
+# The processing modes and Blueprint-mode services a minimal download has to
+# carry through an upload. The legacy `use_bda` name is a source written before
+# the flag was renamed; migration stores it as `use_aws_blueprints`.
+MINIMAL_ROUND_TRIP_SOURCES = {
+    "pipeline": {"use_aws_blueprints": False},
+    "blueprint-bedrock-data-automation": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "bedrock-data-automation",
+    },
+    "blueprint-textract-insights": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "textract-insights",
+    },
+    "blueprint-legacy-use-bda": {"use_bda": True},
+}
+
+
+class TestMinimalDownloadRoundTrip:
+    """A minimal download uploads back to the same configuration (#2905).
+
+    `download(format="minimal")` writes only what differs from the system defaults
+    of the profile's processing mode, and `upload()` merges a file over the
+    stack's default profile. A Blueprint-mode minimal file used to leave out
+    `use_aws_blueprints`, because Blueprint mode's defaults already set it to true,
+    so uploading the file produced a Pipeline-mode profile with no warning, while
+    `blueprint_service` survived for a profile on Textract Insights and made the
+    file look like Blueprint mode.
+
+    Each case runs the whole round trip against a stack whose default profile is
+    what a deployment seeds, the Pipeline-mode system defaults: create the source
+    profile, download it minimal to a file, upload that file as a new profile,
+    download both in full and compare the effective configurations. The
+    comparison is of what the copy will run with, not of the file, so a mode key
+    dropped or written under the wrong name anywhere on the way fails here.
+    """
+
+    @pytest.mark.parametrize("source_name", sorted(MINIMAL_ROUND_TRIP_SOURCES))
+    @mock_aws
+    def test_minimal_download_uploads_back_to_the_same_configuration(
+        self, source_name, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
         )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                notes="source profile",
+                summarization={"enabled": False},
+                **MINIMAL_ROUND_TRIP_SOURCES[source_name],
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        source = operation.download(config_profile="source").config
+
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        minimal = yaml.safe_load(minimal_file.read_text(encoding="utf-8"))
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+        copy = operation.download(config_profile="copy").config
+
+        assert copy["use_aws_blueprints"] == source["use_aws_blueprints"], (
+            "the copy runs in a different processing mode from its source"
+        )
+        assert copy["blueprint_service"] == source["blueprint_service"]
+        assert copy == source
+        # The file states its mode itself, under the current name.
+        assert minimal["use_aws_blueprints"] is source["use_aws_blueprints"]
+        assert "use_bda" not in minimal
+
+    @mock_aws
+    def test_a_pipeline_minimal_file_stays_pipeline_over_a_blueprint_default(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The mirror case: the stack's default profile is in Blueprint mode.
+
+        A Pipeline-mode minimal file is a diff against the Pipeline defaults,
+        which hold `use_aws_blueprints: false`, so without the flag in the file
+        the copy inherited Blueprint mode from the default profile it was merged
+        over. Only the mode is asserted: every other value equal to the Pipeline
+        defaults is taken from that default profile on upload, which is what a
+        minimal file means (a full download is the exact copy).
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-1")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml", notes="source", use_aws_blueprints=False
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is False
+
+    @mock_aws
+    def test_an_upload_that_switches_a_profiles_mode_says_so(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """A Pipeline-mode minimal file over a Blueprint-mode profile switches it.
+
+        That is what the file states, so the upload is accepted, but the switch is
+        reported in the result's warnings. A file that leaves the flag out, or
+        states the profile's own mode, produces no such warning.
+        """
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "bp.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+
+        same = operation.upload(
+            config_file=_write_config(tmp_path / "same.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+        silent = operation.upload(
+            config_file=_write_config(tmp_path / "none.yaml", notes="n"),
+            config_profile="bp",
+            validate=False,
+        )
+        switched = operation.upload(
+            config_file=_write_config(tmp_path / "pl.yaml", use_aws_blueprints=False),
+            config_profile="bp",
+            validate=False,
+        )
+
+        def _mode_warnings(result):
+            return [w for w in result.warnings if "switches profile" in w]
+
+        assert switched.success
+        assert _mode_warnings(switched) == [
+            "This upload switches profile 'bp' from Blueprint mode to Pipeline "
+            "mode: the file sets use_aws_blueprints: false. Remove the key from "
+            "the file to keep the profile's mode."
+        ]
+        assert _mode_warnings(same) == [] and _mode_warnings(silent) == []
+        assert operation.download(config_profile="bp").config["use_aws_blueprints"] is (
+            False
+        )
+
+    @mock_aws
+    def test_a_blueprint_minimal_file_uploads_with_validation_as_blueprint_mode(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The path a user takes: `config-upload` validates before it stores.
+
+        Validation is now done against the defaults the file's own mode selects,
+        so the Blueprint-mode file is checked as the configuration it will run
+        as, and the upload stores it in Blueprint mode.
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                use_aws_blueprints=True,
+                blueprint_service="textract-insights",
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+
+        from idp_common.config import merge_utils
+
+        validated_with = []
+        real_validate = merge_utils.validate_config
+
+        def _spy(user_config, pattern="pattern-2", **kwargs):
+            validated_with.append(pattern)
+            return real_validate(user_config, pattern=pattern, **kwargs)
+
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
+            uploaded = operation.upload(
+                config_file=str(minimal_file), config_profile="copy", validate=True
+            )
+
+        assert uploaded.success, uploaded.error
+        assert validated_with == ["pattern-1"]
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is True
+        assert copy["blueprint_service"] == "textract-insights"
 
 
 # --------------------------------------------------------------------------

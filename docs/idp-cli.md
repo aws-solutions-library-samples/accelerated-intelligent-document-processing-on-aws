@@ -3140,7 +3140,7 @@ idp-cli config-create --features summarization
 
 ### `config-validate`
 
-Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures.
+Validate a configuration file against system defaults and Pydantic models. Catches common configuration errors that cause silent pipeline failures. The file is merged over the defaults of the processing mode it states (`use_aws_blueprints: true` is Blueprint mode, anything else Pipeline mode), the same defaults `config-upload` validates against.
 
 **Validation Checks:**
 - **YAML/JSON Syntax** - Ensures file is well-formed
@@ -3246,6 +3246,21 @@ three spellings (stdout, `--output`, `--format minimal`) now exit 1, name the pr
 they could not find, and write no file. A script that swallowed the exit code and
 carried on with the downloaded file will now be handed nothing instead of an empty
 configuration.
+
+**A minimal file states its processing mode.** `--format minimal` writes only what
+differs from the system defaults of the profile's mode, and `config-upload` merges a
+file over the stack's default profile when it creates a profile (or over the profile's
+current configuration when the profile exists), so the file always carries
+`use_aws_blueprints`, and in Blueprint mode `blueprint_service`, even where they equal
+those defaults, and `notes`, which the two modes' defaults hold differently. Without
+them a Blueprint-mode file uploaded as a new profile became a Pipeline-mode profile.
+Every other value equal to the defaults takes the value of the configuration the file
+is merged over; download `--format full` for an exact copy of a
+profile. A Pipeline-mode minimal file carries `use_aws_blueprints: false`, so uploading
+it over an existing Blueprint-mode profile switches that profile to Pipeline mode;
+the upload result warns when it does, and removing the key from the file keeps the
+profile's mode. `config-validate` and
+`config-upload` both validate a file against the defaults of the mode it states.
 
 ---
 
