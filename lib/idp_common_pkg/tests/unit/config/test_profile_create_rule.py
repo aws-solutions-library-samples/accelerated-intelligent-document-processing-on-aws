@@ -76,6 +76,20 @@ def test_an_exact_only_refusal_says_why():
     assert "pattern" in refusal
 
 
+def test_a_mixed_scope_names_the_exact_entry_not_an_outside_scope():
+    """A name an exact entry covers is in scope; the refusal must say why."""
+    refusal = profile_create_refusal("lending", ["claims-*", "lending"]) or ""
+
+    assert "names it exactly" in refusal
+    assert "outside your scope" not in refusal
+
+
+def test_an_outside_scope_refusal_lists_every_entry():
+    refusal = profile_create_refusal("other", ["claims-*", "lending"]) or ""
+
+    assert "claims-*, lending" in refusal
+
+
 def test_the_strict_sentinel_is_never_printed():
     refusal = profile_create_refusal("claims-auto", [STRICT_UNSCOPED_DENY]) or ""
 

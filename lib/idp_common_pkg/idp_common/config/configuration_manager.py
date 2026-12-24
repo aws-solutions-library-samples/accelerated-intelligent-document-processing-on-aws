@@ -303,6 +303,14 @@ def profile_create_refusal(
     patterns = [entry for entry in entries if is_pattern(entry)]
     if any(fnmatchcase(profile, pattern) for pattern in patterns):
         return None
+    if profile in entries:
+        # In scope, but by an exact entry, which grants no create.
+        return (
+            f"Configuration Profile '{profile}' does not exist, and your scope "
+            f"names it exactly rather than by a pattern, so only an Admin can "
+            f"create it. Ask an Admin to create it, or to give you a scope "
+            f"pattern that covers it"
+        )
     if not patterns:
         return (
             f"Configuration Profile '{profile}' does not exist, and your scope "
@@ -312,7 +320,7 @@ def profile_create_refusal(
         )
     return (
         f"Configuration Profile '{profile}' is outside your scope "
-        f"({', '.join(patterns)}). Ask an Admin to add a scope entry that "
+        f"({', '.join(entries)}). Ask an Admin to add a scope entry that "
         f"covers it"
     )
 

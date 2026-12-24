@@ -22,13 +22,16 @@
  * the dialog shows.
  */
 
-import { scopeAllowsCreate, scopePatterns, isScopeRestricted, type ConfigVersionScope } from './config-scope';
+import { scopeAllowsCreate, scopeEntries, scopePatterns, isScopeRestricted, type ConfigVersionScope } from './config-scope';
 
 export type ProfileCreateRule =
   /** Any new name: an Admin, or an Author with no scope. */
   | { kind: 'any' }
-  /** A name one of `patterns` matches: an Author scoped by pattern. */
-  | { kind: 'patterns'; patterns: string[] }
+  /**
+   * A name one of `patterns` matches: an Author scoped by pattern. `exact` holds
+   * their exact entries, which are in scope but grant no create.
+   */
+  | { kind: 'patterns'; patterns: string[]; exact: string[] }
   /** No new profile: an Author scoped to exact names only. */
   | { kind: 'exactScope' }
   /** No new profile: a role that cannot write configuration. */
@@ -45,7 +48,8 @@ export const profileCreateRule = ({ isAdmin, isAuthor, allowedConfigVersions }: 
   if (!isAuthor) return { kind: 'role' };
   if (!isScopeRestricted(allowedConfigVersions)) return { kind: 'any' };
   const patterns = scopePatterns(allowedConfigVersions);
-  return patterns.length > 0 ? { kind: 'patterns', patterns } : { kind: 'exactScope' };
+  const exact = scopeEntries(allowedConfigVersions).filter((entry) => !patterns.includes(entry));
+  return patterns.length > 0 ? { kind: 'patterns', patterns, exact } : { kind: 'exactScope' };
 };
 
 /** Whether the rule lets the caller create any profile at all. */

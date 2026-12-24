@@ -452,6 +452,9 @@ export const scopeAllows = (scope: ConfigVersionScope, profileName: string | nul
  */
 export const scopePatterns = (scope: ConfigVersionScope): string[] => (normalizeScope(scope) ?? []).filter(isPattern);
 
+/** The caller's usable scope entries, exact and pattern, in the order they are stored. */
+export const scopeEntries = (scope: ConfigVersionScope): string[] => normalizeScope(scope) ?? [];
+
 /**
  * Whether a caller who is not an Admin may create a profile named `profileName`.
  *

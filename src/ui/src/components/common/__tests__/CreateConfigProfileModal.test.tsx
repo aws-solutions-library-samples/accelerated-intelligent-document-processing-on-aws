@@ -166,6 +166,16 @@ describe('CreateConfigProfileModal', () => {
       expect(saveAsNewVersion).not.toHaveBeenCalled();
     });
 
+    it('says an exact scope entry grants no create, rather than that the name is outside the scope', async () => {
+      const user = userEvent.setup();
+      render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />);
+
+      await user.type(screen.getByPlaceholderText('e.g., my-custom-config'), 'lending');
+
+      expect(screen.getByText(/"lending" is in your scope by its exact name/)).toBeInTheDocument();
+      expect(screen.queryByText(/outside your scope/)).toBeNull();
+    });
+
     it('creates a name a pattern matches', async () => {
       render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />);
 

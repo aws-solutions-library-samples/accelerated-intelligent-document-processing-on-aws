@@ -15,6 +15,7 @@ import { canCreateProfiles, profileCreateRule, ruleAllowsName, type ProfileCreat
 export const profileCreateMessages = defineMessages<{
   patternsHint: { readonly patterns: string };
   nameOutsideScope: { readonly name: string; readonly patterns: string };
+  nameExactEntry: { readonly name: string };
   exactScopeReason: NoMessageValues;
 }>({
   patternsHint: {
@@ -28,6 +29,13 @@ export const profileCreateMessages = defineMessages<{
     defaultMessage: '"{name}" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.',
     description:
       "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*.",
+  },
+  nameExactEntry: {
+    id: 'configuration.profileCreate.nameExactEntry',
+    defaultMessage:
+      '"{name}" is in your scope by its exact name, which does not let you create it. Ask an Admin to create it, or to give you a scope pattern that covers it.',
+    description:
+      "Error under the new profile name field when the typed name is one of the Author's exact scope entries (not a pattern). {name} is the typed profile name.",
   },
   exactScopeReason: {
     id: 'configuration.profileCreate.exactScopeReason',
@@ -77,6 +85,7 @@ export const useProfileCreateAbility = (): ProfileCreateAbility => {
       nameError: (name: string) => {
         const trimmed = name.trim();
         if (!trimmed || rule.kind !== 'patterns' || ruleAllowsName(rule, trimmed)) return '';
+        if (rule.exact.includes(trimmed)) return intl.formatMessage(profileCreateMessages.nameExactEntry, { name: trimmed });
         return intl.formatMessage(profileCreateMessages.nameOutsideScope, { name: trimmed, patterns });
       },
     };

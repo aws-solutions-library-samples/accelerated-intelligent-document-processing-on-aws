@@ -2643,6 +2643,10 @@
     "defaultMessage": "Your configuration scope names profiles exactly, so you cannot create a new one. Ask an Admin to create it, or to give you a scope pattern that covers it.",
     "description": "Why the Create profile and Save as Profile actions are disabled for an Author whose configuration scope lists exact profile names only. Shown as the disabled reason of those buttons and menu items."
   },
+  "configuration.profileCreate.nameExactEntry": {
+    "defaultMessage": "\"{name}\" is in your scope by its exact name, which does not let you create it. Ask an Admin to create it, or to give you a scope pattern that covers it.",
+    "description": "Error under the new profile name field when the typed name is one of the Author's exact scope entries (not a pattern). {name} is the typed profile name."
+  },
   "configuration.profileCreate.nameOutsideScope": {
     "defaultMessage": "\"{name}\" is outside your scope ({patterns}). Ask an Admin to add a scope entry that covers it.",
     "description": "Error under the new profile name field when the typed name does not match any of the Author's scope patterns. {name} is the typed profile name; {patterns} is the comma-separated list of their patterns, such as claims-*."

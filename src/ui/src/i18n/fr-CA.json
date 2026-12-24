@@ -2643,6 +2643,10 @@
     "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
     "sourceHash": "d6da9f33b21f085a"
   },
+  "configuration.profileCreate.nameExactEntry": {
+    "message": "« {name} » fait partie de votre périmètre par son nom exact, ce qui ne vous permet pas de le créer. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
+    "sourceHash": "303b0c4e661b5b37"
+  },
   "configuration.profileCreate.nameOutsideScope": {
     "message": "« {name} » est hors de votre périmètre ({patterns}). Demandez à un administrateur d’ajouter une entrée de périmètre qui le couvre.",
     "sourceHash": "9ae72cd8a04ce784"

@@ -47,7 +47,7 @@ describe('profileCreateRule', () => {
 
   it('limits a pattern-scoped Author to their patterns', () => {
     const rule = profileCreateRule(author(['claims-*', 'lending']));
-    expect(rule).toEqual({ kind: 'patterns', patterns: ['claims-*'] });
+    expect(rule).toEqual({ kind: 'patterns', patterns: ['claims-*'], exact: ['lending'] });
     expect(ruleAllowsName(rule, 'claims-auto')).toBe(true);
     expect(ruleAllowsName(rule, 'lending')).toBe(false);
   });
