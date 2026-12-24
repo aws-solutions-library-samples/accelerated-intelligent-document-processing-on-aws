@@ -2933,6 +2933,7 @@ class ConfigurationManager:
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
             self._reject_multi_doc_analysis_hook(config_dict)
+            self._reject_invalid_patterns(config_dict)
             self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
@@ -2982,6 +2983,7 @@ class ConfigurationManager:
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(config_dict)
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3011,6 +3013,7 @@ class ConfigurationManager:
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
                 self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(config_dict)
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3075,6 +3078,7 @@ class ConfigurationManager:
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
         self._reject_multi_doc_analysis_hook(config_dict)
+        self._reject_invalid_patterns(config_dict)
         self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
@@ -3121,6 +3125,33 @@ class ConfigurationManager:
         refusal = multi_doc_analysis_hook_refusal(delta)
         if refusal:
             raise ConfigurationValidationError(refusal)
+
+    @staticmethod
+    def _reject_invalid_patterns(delta: Any) -> None:
+        """Refuse a write that carries a document name or page-content pattern
+        that is too long or does not compile.
+
+        Scoped to ``delta``, what this write submitted, like
+        ``_reject_multi_doc_analysis_hook``: a save that does not carry a
+        pattern is not refused over one already stored. Every pattern key is
+        read wherever it sits (classes, policy classes, page types, and the
+        legacy spellings); see ``stored_patterns.pattern_refusals``.
+
+        This is the WRITE boundary only, not an ``IDPConfig`` validator. A
+        stored pattern that does not compile is ignored, and logged as an error, where it
+        is compiled (``stored_patterns.compile_stored_pattern``), so the profile
+        still loads and its documents still process.
+
+        Raises:
+            ConfigurationValidationError: naming every refused pattern.
+        """
+        from .stored_patterns import pattern_refusals
+
+        refusals = pattern_refusals(delta)
+        if refusals:
+            raise ConfigurationValidationError(
+                "Invalid pattern: " + "; ".join(refusals)
+            )
 
     @staticmethod
     def _reject_inert_gating_hooks(
@@ -3812,6 +3843,16 @@ class ConfigurationManager:
                     f"Cannot reset version {version}: default config not found"
                 )
             return
+
+        # Every writer through here (classes discovery, the blueprint optimizer,
+        # the synthesis bootstrap, the discovery upload) is refused over a
+        # pattern it writes that does not compile, as an edit is.
+        try:
+            self._reject_invalid_patterns(config_dict)
+        except ConfigurationValidationError as e:
+            raise ConfigurationValidationError(
+                f"Configuration profile '{version}' was not saved: {e}"
+            ) from e
 
         # If it's a full config, save through normal path
         if _is_full_config(config_dict):

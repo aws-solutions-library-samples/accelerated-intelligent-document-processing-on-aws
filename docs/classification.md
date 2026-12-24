@@ -3027,9 +3027,8 @@ Use `notebooks/examples/step2_classification_with_regex.ipynb` to:
 ### Error Handling
 
 The regex system includes robust error handling:
-- **Invalid Patterns**: Compilation errors are logged, system falls back to LLM
-- **Runtime Failures**: Pattern matching errors default to LLM classification  
-- **Graceful Degradation**: Service continues working with invalid regex
+- **Checked when saved**: saving a profile refuses a document name or page-content pattern that is longer than 1,000 characters or that Python's `re` module cannot compile (an unbalanced group, a repetition count above the engine's limit, groups nested too deeply), and the message names the class, policy class or page type that holds it. `idp-cli config-validate` reports the same errors. This applies to classes, [policy classes](rule-validation.md#policy-classes) and page types under `x-aws-idp-page-types`, and to the legacy spellings of these keys
+- **Invalid stored patterns**: a pattern already stored that does not compile is ignored and logged as an error in the function's log, so only that class, policy class or page type is treated as having no pattern; the profile still loads and documents still process. A class without a usable pattern falls back to LLM classification
 - **Comprehensive Logging**: Detailed logs for debugging pattern issues
 
 ### Configuration Examples

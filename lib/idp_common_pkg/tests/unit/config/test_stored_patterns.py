@@ -1,0 +1,474 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Document name and page-content patterns a profile stores
+(``config.stored_patterns``).
+
+Two halves, each tested at every place it applies:
+
+* A save that carries a pattern which is too long or does not compile is refused,
+  naming the pattern: every ``handle_update_custom_configuration`` mode,
+  ``save_raw_configuration`` and ``validate_config``.
+* A stored pattern that does not compile leaves only its own rule without a
+  pattern, and is logged: classes (``DocumentType``), policy classes
+  (``PolicyClass`` and ``PolicyClassificationService``), page types
+  (``resolve_page_types``) and model limit entries. The profile still loads.
+
+``re.compile`` raises more than ``re.error``. An oversized repetition count raises
+``OverflowError`` and deeply nested groups raise ``RecursionError``; both escaped
+the compile sites before, which is why each case below is parametrised over all
+three kinds.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from idp_common.classification.models import DocumentType
+from idp_common.config import hook_only, stored_patterns
+from idp_common.config.configuration_manager import (
+    ConfigurationManager,
+    ConfigurationValidationError,
+)
+from idp_common.config.constants import CONFIG_TYPE_CONFIG, DEFAULT_VERSION
+from idp_common.config.merge_utils import merge_config_with_defaults, validate_config
+from idp_common.config.models import IDPConfig, ModelLimitEntry
+from idp_common.config.schema_constants import (
+    X_AWS_IDP_DOCUMENT_NAME_REGEX,
+    X_AWS_IDP_DOCUMENT_TYPE,
+    X_AWS_IDP_PAGE_CONTENT_REGEX,
+    X_AWS_IDP_PAGE_TYPES,
+    X_AWS_IDP_POLICY_TYPE,
+)
+from idp_common.config.stored_patterns import (
+    MAX_PATTERN_LENGTH,
+    compile_stored_pattern,
+    pattern_problem,
+    pattern_refusals,
+)
+from idp_common.extraction.page_type_resolver import resolve_page_types
+from idp_common.rule_validation.models import PolicyClass
+from idp_common.rule_validation.policy_classification import (
+    PolicyClassificationService,
+)
+
+pytestmark = pytest.mark.unit
+
+#: One pattern per exception type ``re.compile`` raises for a bad pattern.
+RAISES = {
+    "re.error": ("(unclosed", re.error),
+    "OverflowError": ("a{99999999999}", OverflowError),
+    "RecursionError": ("(" * 500 + "a" + ")" * 500, RecursionError),
+}
+BAD = {kind: pattern for kind, (pattern, _) in RAISES.items()}
+BAD_IDS = list(BAD)
+BAD_PATTERNS = list(BAD.values())
+
+TABLE = "stored-patterns-config-table"
+BUCKET = "stored-patterns-config-bucket"
+
+
+@pytest.mark.parametrize("kind", BAD_IDS)
+def test_each_bad_pattern_raises_the_type_it_is_named_for(kind):
+    """Pins the premise: three kinds of failure, not three re.error cases."""
+    pattern, expected = RAISES[kind]
+    with pytest.raises(expected):
+        re.compile(pattern)
+
+
+# ---------------------------------------------------------------------------
+# pattern_problem / compile_stored_pattern
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", BAD_IDS)
+def test_a_pattern_that_does_not_compile_is_a_problem(kind, monkeypatch):
+    # Nesting deep enough to raise RecursionError is longer than the save limit,
+    # so the limit is lifted here to reach the compile check itself; a deeper
+    # call stack (as in a Lambda handler) raises it at a smaller depth.
+    monkeypatch.setattr(stored_patterns, "MAX_PATTERN_LENGTH", 10_000)
+    problem = pattern_problem(BAD[kind])
+    assert problem is not None
+    assert "not a valid regular expression" in problem
+    assert kind.split(".")[-1] in problem
+
+
+def test_nesting_too_deep_to_compile_is_refused_as_too_long_first():
+    assert "characters long" in pattern_problem(BAD["RecursionError"])
+
+
+def test_a_pattern_over_the_length_limit_is_a_problem():
+    assert pattern_problem("a" * MAX_PATTERN_LENGTH) is None
+    problem = pattern_problem("a" * (MAX_PATTERN_LENGTH + 1))
+    assert problem is not None
+    assert str(MAX_PATTERN_LENGTH) in problem
+
+
+@pytest.mark.parametrize("value", [123, ["a"], {"a": 1}])
+def test_a_pattern_that_is_not_a_string_is_a_problem(value):
+    assert "must be a string" in pattern_problem(value)
+
+
+@pytest.mark.parametrize("pattern", ["", r"^invoice_\d+\.pdf$", "(?i)statement"])
+def test_a_usable_pattern_is_not_a_problem(pattern):
+    assert pattern_problem(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS + [123], ids=BAD_IDS + ["int"])
+def test_compile_stored_pattern_returns_none_and_logs_an_error(pattern, caplog):
+    with caplog.at_level(logging.ERROR, logger="idp_common.config.stored_patterns"):
+        assert compile_stored_pattern(pattern, owner="class 'A'", key="k") is None
+    assert any("class 'A'" in r.getMessage() for r in caplog.records)
+
+
+def test_compile_stored_pattern_compiles_a_usable_pattern():
+    compiled = compile_stored_pattern("abc", re.IGNORECASE)
+    assert compiled is not None and compiled.search("xABCx")
+    assert compile_stored_pattern(None) is None
+    assert compile_stored_pattern("") is None
+
+
+def test_a_long_stored_pattern_still_compiles():
+    """The length limit is a save rule: a longer pattern already stored keeps
+    working where it is compiled."""
+    long_pattern = "a|" * MAX_PATTERN_LENGTH + "b"
+    assert compile_stored_pattern(long_pattern) is not None
+
+
+# ---------------------------------------------------------------------------
+# pattern_refusals: every place the schema puts a pattern
+# ---------------------------------------------------------------------------
+
+
+def _policy(policy_type: str, **patterns: str) -> dict:
+    return {X_AWS_IDP_POLICY_TYPE: policy_type, **patterns}
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+@pytest.mark.parametrize(
+    "where",
+    [
+        "policy name",
+        "policy content",
+        "class name",
+        "class content",
+        "page type",
+        "legacy class key",
+        "legacy nested key",
+    ],
+)
+def test_every_pattern_position_is_read(where, pattern):
+    config = {
+        "policy name": {
+            "policy_classes": [_policy("P", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: pattern})]
+        },
+        "policy content": {
+            "policy_classes": [_policy("P", **{X_AWS_IDP_PAGE_CONTENT_REGEX: pattern})]
+        },
+        "class name": {
+            "classes": [
+                {X_AWS_IDP_DOCUMENT_TYPE: "C", X_AWS_IDP_DOCUMENT_NAME_REGEX: pattern}
+            ]
+        },
+        "class content": {
+            "classes": [
+                {X_AWS_IDP_DOCUMENT_TYPE: "C", X_AWS_IDP_PAGE_CONTENT_REGEX: pattern}
+            ]
+        },
+        "page type": {
+            "classes": [
+                {
+                    X_AWS_IDP_DOCUMENT_TYPE: "C",
+                    X_AWS_IDP_PAGE_TYPES: [
+                        {"name": "Summary", X_AWS_IDP_PAGE_CONTENT_REGEX: pattern}
+                    ],
+                }
+            ]
+        },
+        "legacy class key": {
+            "classes": [{"name": "C", "document_name_regex": pattern}]
+        },
+        "legacy nested key": {
+            "classes": [
+                {
+                    X_AWS_IDP_DOCUMENT_TYPE: "C",
+                    "x-aws-idp-classification": {"pageContentPattern": pattern},
+                }
+            ]
+        },
+    }[where]
+    refusals = pattern_refusals(config)
+    assert len(refusals) == 1
+    # The nesting case is refused by its length before it is compiled.
+    assert (
+        "not a valid regular expression" in refusals[0]
+        or "characters long" in refusals[0]
+    )
+    # Names the entry, so the message says which pattern to fix.
+    owner = {"page type": "'Summary'"}.get(where, "'P'" if "policy" in where else "'C'")
+    assert owner in refusals[0]
+
+
+def test_pattern_refusals_names_every_bad_pattern_and_only_those():
+    config = {
+        "policy_classes": [
+            _policy("Good", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: r"good_\d+"}),
+            _policy("Bad1", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: BAD["OverflowError"]}),
+            _policy("Bad2", **{X_AWS_IDP_PAGE_CONTENT_REGEX: "x" * 5000}),
+            _policy("Empty", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: ""}),
+            _policy("Null", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: None}),
+        ]
+    }
+    refusals = pattern_refusals(config)
+    assert len(refusals) == 2
+    assert "policy_classes[1]" in refusals[0] and "'Bad1'" in refusals[0]
+    assert "policy_classes[2]" in refusals[1] and "characters long" in refusals[1]
+
+
+def test_a_legacy_key_name_holding_a_schema_is_not_read_as_a_pattern():
+    """The legacy names are not reserved: a field may be called one of them."""
+    config = {
+        "classes": [
+            {
+                X_AWS_IDP_DOCUMENT_TYPE: "C",
+                "properties": {"document_name_regex": {"type": "string"}},
+            }
+        ]
+    }
+    assert pattern_refusals(config) == []
+
+
+def test_a_schema_key_holding_a_non_string_is_refused():
+    config = {"policy_classes": [_policy("P", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: 5})]}
+    assert "must be a string" in pattern_refusals(config)[0]
+
+
+@pytest.mark.parametrize("config", [None, {}, [], "text", {"extraction": {}}])
+def test_pattern_refusals_accepts_anything_without_a_pattern(config):
+    assert pattern_refusals(config) == []
+
+
+# ---------------------------------------------------------------------------
+# Compile sites: one bad pattern degrades only its own rule
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_document_type_ignores_a_bad_pattern(pattern):
+    doc_type = DocumentType(
+        type_name="C",
+        description="",
+        document_name_regex=pattern,
+        document_page_content_regex=pattern,
+    )
+    assert doc_type._compiled_name_regex is None
+    assert doc_type._compiled_content_regex is None
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_policy_class_ignores_a_bad_pattern(pattern):
+    policy = PolicyClass(
+        policy_type="P",
+        document_name_regex=pattern,
+        document_page_content_regex=pattern,
+    )
+    assert policy._compiled_name_regex is None
+    assert policy._compiled_content_regex is None
+
+
+def test_policy_class_still_compiles_case_insensitively():
+    policy = PolicyClass(policy_type="P", document_name_regex="^loan")
+    assert policy._compiled_name_regex is not None
+    assert policy._compiled_name_regex.search("LOAN_1.pdf")
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_one_bad_policy_pattern_leaves_the_other_policy_classes_matching(pattern):
+    class _Document:
+        id = "loan_application.pdf"
+        pages: dict = {}
+
+    service = PolicyClassificationService(
+        config={
+            "policy_classes": [
+                _policy("Broken", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: pattern}),
+                _policy("Loan", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: "^loan"}),
+            ]
+        }
+    )
+    assert service._check_document_name_regex(_Document.id) == ["Loan"]
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_one_bad_page_type_pattern_leaves_the_others_resolving(pattern):
+    schema = {
+        X_AWS_IDP_PAGE_TYPES: [
+            {"name": "Broken", X_AWS_IDP_PAGE_CONTENT_REGEX: pattern},
+            {"name": "Summary", X_AWS_IDP_PAGE_CONTENT_REGEX: "(?i)account summary"},
+        ]
+    }
+    presence = resolve_page_types(schema, {"1": "ACCOUNT SUMMARY"})
+    assert presence.page_id_to_page_type == {"1": "Summary"}
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_a_bad_model_limit_pattern_is_skipped(monkeypatch, pattern):
+    from idp_common.bedrock import model_utils
+
+    entries = [
+        {"pattern": pattern, "max_output_tokens": 1, "max_input_tokens": 1},
+        {"pattern": "claude", "max_output_tokens": 4321, "max_input_tokens": 98765},
+    ]
+    monkeypatch.setattr(model_utils, "_get_effective_model_limits", lambda: entries)
+    assert model_utils.get_model_max_output_tokens("us.anthropic.claude-x") == 4321
+    assert model_utils.get_model_max_input_tokens("us.anthropic.claude-x") == 98765
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_a_model_limit_entry_with_a_bad_pattern_is_refused(pattern):
+    with pytest.raises(ValueError, match="not a valid regular expression"):
+        ModelLimitEntry(pattern=pattern, max_output_tokens=1000)
+
+
+# ---------------------------------------------------------------------------
+# The save path (ConfigurationManager, against moto) and validate_config
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def manager(monkeypatch):
+    with mock_aws():
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.setenv("CONFIGURATION_TABLE_NAME", TABLE)
+        monkeypatch.setenv("CONFIGURATION_BUCKET", BUCKET)
+        boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName=TABLE,
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=BUCKET)
+        mgr = ConfigurationManager()
+        mgr.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig.model_validate(merge_config_with_defaults({})),
+            version=DEFAULT_VERSION,
+        )
+        assert mgr.ensure_active_pointer() == DEFAULT_VERSION
+        hook_only.reset_cache()
+        yield mgr
+        hook_only.reset_cache()
+
+
+def _policies(pattern: str) -> dict:
+    return {
+        "policy_classes": [
+            _policy("Loan", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: "^loan"}),
+            _policy("Broken", **{X_AWS_IDP_DOCUMENT_NAME_REGEX: pattern}),
+        ]
+    }
+
+
+def _body(pattern: str, mode: str) -> dict:
+    body = _policies(pattern)
+    if mode == "save_as_version":
+        body["saveAsVersion"] = True
+    if mode == "save_as_default":
+        body = {
+            **IDPConfig.model_validate(
+                merge_config_with_defaults(_policies(pattern))
+            ).model_dump(mode="python"),
+            "saveAsDefault": True,
+        }
+    return body
+
+
+def _stored_policy_types(mgr: ConfigurationManager, version: str):
+    stored = mgr._get_full_config_for_version(version)
+    if stored is None:
+        return None
+    return [pc.get(X_AWS_IDP_POLICY_TYPE) for pc in stored.policy_classes]
+
+
+MODES = ["update", "save_as_version", "save_as_default"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("pattern", BAD_PATTERNS + ["a" * 1001], ids=BAD_IDS + ["long"])
+def test_every_write_mode_refuses_a_bad_pattern(manager, mode, pattern):
+    before = _stored_policy_types(manager, DEFAULT_VERSION)
+    with pytest.raises(ConfigurationValidationError) as excinfo:
+        manager.handle_update_custom_configuration(_body(pattern, mode), "p1")
+    message = str(excinfo.value)
+    assert message.startswith("Invalid pattern: ")
+    assert "'Broken'" in message and X_AWS_IDP_DOCUMENT_NAME_REGEX in message
+    assert _stored_policy_types(manager, "p1") in (None, before)
+    assert _stored_policy_types(manager, DEFAULT_VERSION) == before
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_every_write_mode_saves_usable_patterns(manager, mode):
+    assert manager.handle_update_custom_configuration(_body(r"^broken_\d+", mode), "p1")
+    assert _stored_policy_types(manager, "p1") == ["Loan", "Broken"]
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_a_stored_bad_pattern_still_loads_and_an_unrelated_save_is_accepted(
+    manager, pattern
+):
+    """A profile stored before the save check (or by a path that skips it) must
+    still load, be editable, and process documents with the other classes."""
+    stored = merge_config_with_defaults(_policies(pattern))
+    manager.save_configuration(
+        CONFIG_TYPE_CONFIG, IDPConfig.model_validate(stored), version="old"
+    )
+    loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "old")
+    assert loaded is not None
+    service = PolicyClassificationService(config=loaded)
+    assert service._check_document_name_regex("loan_1.pdf") == ["Loan"]
+    assert manager.handle_update_custom_configuration(
+        {"summarization": {"enabled": False}}, "old"
+    )
+    assert _stored_policy_types(manager, "old") == ["Loan", "Broken"]
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_save_raw_configuration_refuses_a_bad_pattern(manager, pattern):
+    with pytest.raises(ConfigurationValidationError) as excinfo:
+        manager.save_raw_configuration(
+            CONFIG_TYPE_CONFIG,
+            {
+                "classes": [
+                    {
+                        X_AWS_IDP_DOCUMENT_TYPE: "Discovered",
+                        "type": "object",
+                        X_AWS_IDP_PAGE_CONTENT_REGEX: pattern,
+                    }
+                ]
+            },
+            version="raw",
+        )
+    assert "'raw' was not saved" in str(excinfo.value)
+    assert "'Discovered'" in str(excinfo.value)
+    assert manager._get_full_config_for_version("raw") is None
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS, ids=BAD_IDS)
+def test_validate_config_reports_a_bad_pattern(pattern):
+    result = validate_config(_policies(pattern))
+    assert result["valid"] is False
+    assert any(
+        e.startswith("Invalid pattern: ") and "'Broken'" in e for e in result["errors"]
+    )
+
+
+def test_validate_config_accepts_usable_patterns():
+    result = validate_config(_policies(r"^broken_\d+"))
+    assert not any(e.startswith("Invalid pattern") for e in result["errors"])

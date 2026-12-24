@@ -1,0 +1,163 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Regular expressions that a configuration profile stores.
+
+A profile carries patterns that are compiled when a document is processed: a
+class's or a policy class's ``x-aws-idp-document-name-regex`` and
+``x-aws-idp-document-page-content-regex``, the same key on each entry of a
+class's ``x-aws-idp-page-types``, and the legacy spellings of both. This module
+holds the two halves of how they are handled.
+
+* **When a profile is saved**, :func:`pattern_refusals` reads every pattern the
+  write carries and names each one that is longer than
+  :data:`MAX_PATTERN_LENGTH` characters or that does not compile. The
+  configuration manager refuses such a write.
+* **When a pattern is compiled**, :func:`compile_stored_pattern` returns ``None``
+  and logs an error for a pattern that does not compile, so one bad pattern
+  leaves only its own rule without a pattern. A profile stored before the save
+  check existed must still load and its documents must still process.
+
+``re.compile`` raises more than ``re.error``: a repetition count above the
+engine's limit raises ``OverflowError``, and deeply nested groups raise
+``RecursionError``. :data:`COMPILE_ERRORS` is every type it is known to raise
+for a bad pattern, and both halves catch all of them.
+
+Standard library only, so any caller can import it.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Iterator, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+#: The longest pattern a save accepts. A document name or page-content pattern
+#: is a short expression; this bound keeps a save from storing one whose
+#: compile or match cost is unreasonable. It is checked when a profile is saved,
+#: not when a stored pattern is compiled, so a longer pattern already stored
+#: keeps working.
+MAX_PATTERN_LENGTH = 1000
+
+#: What ``re.compile`` raises for a pattern it cannot compile.
+COMPILE_ERRORS: Tuple[type[BaseException], ...] = (
+    re.error,
+    OverflowError,
+    RecursionError,
+    MemoryError,
+    ValueError,
+    TypeError,
+)
+
+#: Keys whose value is a pattern, as the current schema spells them. Any other
+#: value than a string or null under one of these is refused on save.
+SCHEMA_PATTERN_KEYS = frozenset(
+    {
+        "x-aws-idp-document-name-regex",
+        "x-aws-idp-document-page-content-regex",
+    }
+)
+
+#: Older spellings still read at run time. These names are not reserved, so a
+#: value under one of them is checked only when it is a string.
+LEGACY_PATTERN_KEYS = frozenset(
+    {
+        "document_name_regex",
+        "document_page_content_regex",
+        "documentNamePattern",
+        "pageContentPattern",
+    }
+)
+
+_LABEL_KEYS = (
+    "x-aws-idp-policy-type",
+    "x-aws-idp-rule-type",
+    "x-aws-idp-document-type",
+    "name",
+    "$id",
+)
+
+
+def pattern_problem(pattern: Any, flags: int = 0) -> Optional[str]:
+    """Why ``pattern`` cannot be saved, or ``None`` when it can.
+
+    An empty string is accepted: it means no pattern, as it does at run time.
+    """
+    if not isinstance(pattern, str):
+        return f"must be a string, not {type(pattern).__name__}"
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        return (
+            f"is {len(pattern)} characters long; the limit is "
+            f"{MAX_PATTERN_LENGTH} characters"
+        )
+    try:
+        re.compile(pattern, flags)
+    except COMPILE_ERRORS as e:
+        return f"is not a valid regular expression ({type(e).__name__}: {e})"
+    return None
+
+
+def compile_stored_pattern(
+    pattern: Any, flags: int = 0, *, owner: str = "", key: str = "pattern"
+) -> Optional[re.Pattern[str]]:
+    """Compile a stored pattern, or log an error and return ``None``.
+
+    ``None`` for an empty or missing pattern too. ``owner`` and ``key`` name the
+    pattern in the log line; the pattern itself is not logged in full, since a
+    stored pattern may be long.
+    """
+    if not pattern:
+        return None
+    try:
+        return re.compile(pattern, flags)
+    except COMPILE_ERRORS as e:
+        shown = pattern[:80] if isinstance(pattern, str) else type(pattern).__name__
+        logger.error(
+            "Ignoring %s on %s: it does not compile (%s: %s); pattern starts %r",
+            key,
+            owner or "a configuration entry",
+            type(e).__name__,
+            e,
+            shown,
+        )
+        return None
+
+
+def _label(node: dict[str, Any]) -> Optional[str]:
+    for key in _LABEL_KEYS:
+        value = node.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _walk(node: Any, path: str, label: Optional[str]) -> Iterator[Tuple[str, str]]:
+    if isinstance(node, dict):
+        label = _label(node) or label
+        for key, value in node.items():
+            child = f"{path}.{key}" if path else str(key)
+            is_schema_key = key in SCHEMA_PATTERN_KEYS
+            if is_schema_key or (key in LEGACY_PATTERN_KEYS and isinstance(value, str)):
+                if value is None or value == "":
+                    continue
+                problem = pattern_problem(value)
+                if problem:
+                    where = f"{child} (on '{label}')" if label else child
+                    yield where, problem
+                continue
+            yield from _walk(value, child, label)
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _walk(value, f"{path}[{index}]", label)
+
+
+def pattern_refusals(config: Any) -> List[str]:
+    """One message per pattern in ``config`` that a save must refuse.
+
+    ``config`` is what a write carries: a whole profile or the part of one it
+    changes. Every dictionary in it is read, so a pattern is found wherever the
+    schema puts it.
+    """
+    return [f"{where} {problem}" for where, problem in _walk(config, "", None)]
