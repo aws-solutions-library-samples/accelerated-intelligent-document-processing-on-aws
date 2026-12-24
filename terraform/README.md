@@ -1339,7 +1339,9 @@ translation that passes offline is not a deployment that passes.
   reported differences that were all gaps in the tool rather than in the translator;
   the tool now handles them, verified offline only, so a full-stack run has not yet
   passed. The parity numbers above are from the prototype run on one nested stack.
-- An apply of the `--govcloud` module; it is validated offline only. The `--headless`
+- An apply of the `--govcloud` module in a GovCloud Region. It has been applied once in
+  a commercial Region (see [docs/terraform.md](../docs/terraform.md)), so GovCloud
+  service and model availability are untested. The `--headless`
   module is applied, re-planned and destroyed by `make
   stacktest-terraform-no-cloudformation`, which release validation runs against each
   release's headless module. The feature-platform extensions install as their own CloudFormation stacks.

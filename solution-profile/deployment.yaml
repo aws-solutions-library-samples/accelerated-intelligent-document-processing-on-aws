@@ -181,9 +181,9 @@ options:
       templates, beside them in the same buckets, deployable from the customer's own
       Terraform 1.7+ or OpenTofu 1.10+ configuration or with idp-cli deploy --terraform.
       The docs label it experimental: the full stack has been applied, re-planned with
-      no changes and destroyed with both tools in a development account, and the
-      headless and GovCloud modules have each been applied once (the GovCloud module in
-      a commercial Region, not in GovCloud).
+      no changes and destroyed with both tools in a development account, the headless
+      module is applied by each release's validation, and the GovCloud module has been
+      applied once, in a commercial Region rather than in GovCloud.
       Differences include that a failed apply is not rolled back and physical resource
       names differ. Every resource is a hashicorp/aws resource with no Cloud Control
       call, so with the read-only label stack turned off the deployment makes no

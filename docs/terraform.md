@@ -2498,7 +2498,9 @@ CloudFormation deployment of the same version, but these things differ:
   in-place change to the collection's data access policy after its first apply,
   because the custom resource that creates the index adds its own principal to the
   policy at run time. The next apply removes that principal, and later plans show no
-  change. The knowledge base's service role stays in the policy throughout.
+  change. The knowledge base's service role stays in the policy throughout. Terraform
+  never changes that policy's description, which keeps whatever the index custom
+  resource last wrote.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.
