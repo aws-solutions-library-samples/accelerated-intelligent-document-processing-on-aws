@@ -128,3 +128,16 @@ def test_a_pipeline_profile_is_never_refused():
     profile["use_aws_blueprints"] = False
     assert blueprint_fallback_error(_merged(profile, "pattern-2"), "p") is None
     assert blueprint_fallback_error(None, "p") is None
+
+
+def test_a_configuration_with_no_classification_block_is_refused():
+    """A Blueprint-mode configuration read without any classification block has
+    no prompt to fall back to either."""
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        use_aws_blueprints=True, blueprint_service="textract-insights"
+    )
+    assert isinstance(
+        blueprint_fallback_error(config, "p"), BlueprintProjectNotLinkedError
+    )
