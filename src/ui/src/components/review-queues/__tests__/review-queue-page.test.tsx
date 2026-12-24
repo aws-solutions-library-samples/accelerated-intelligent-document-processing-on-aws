@@ -606,6 +606,26 @@ describe('Load more', () => {
     expect(Array.from(document.querySelectorAll('button')).some((b) => b.textContent === 'Load more')).toBe(true);
   });
 
+  it('does not start Load more while a Refresh is still reading', async () => {
+    fetchQueueItems.mockImplementation(pageFor);
+    await renderPage();
+    let answer: (value: unknown) => void = () => undefined;
+    fetchQueueItems.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      fireEvent.click(refreshButton().getElement());
+    });
+    const callsBefore = fetchQueueItems.mock.calls.length;
+
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+    expect(fetchQueueItems.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      answer(firstPage('pt1'));
+    });
+  });
+
   it('skips a poll tick while Load more is still reading', async () => {
     fetchQueueItems.mockImplementation(pageFor);
     await renderPage();

@@ -787,7 +787,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   };
 
   const loadMore = async () => {
-    if (!nextToken) return;
+    // A read already running (a Refresh) would supersede this one, so it waits for it.
+    if (!nextToken || loadsInFlight.current > 0) return;
     setLoadingMore(true);
     // Load more takes part in the same guard as the other loads: a poll tick waits for
     // it, and a Refresh started meanwhile (which already reads the added page, as the
