@@ -11199,6 +11199,14 @@
     "defaultMessage": "An Admin assigned **{item}** in queue **{queue}** to you.",
     "description": "Body (Markdown: ** marks bold) of an Inbox message telling an Annotator an Admin assigned them a review item. {item} is the document's file name (or a case's title) and {queue} the queue's id. Admin and Annotator are user roles."
   },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "defaultMessage": "The MCP credential {name} ({clientId}) expires on {expiresAt}. Rotate it on the MCP Configuration page to keep its callers working.",
+    "description": "Body of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, {clientId} its client id and {expiresAt} its expiry as an ISO 8601 time, as stored. MCP Configuration is a page name; to rotate is to replace the credential's secret."
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "defaultMessage": "MCP credential {name} expires soon",
+    "description": "Title of an Inbox message telling the user an MCP service credential they created expires soon. {name} is the credential's name, as its creator typed it. MCP is a product name."
+  },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "defaultMessage": "Documents are waiting for review in **{queue}** ({profile}).",
     "description": "Body (Markdown: ** marks bold) of an Inbox message telling a queue's Annotators that documents wait. {queue} is the queue's id and {profile} a configuration profile name, as stored."

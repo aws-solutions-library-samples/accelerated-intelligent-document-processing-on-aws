@@ -11199,6 +11199,14 @@
     "message": "Un administrateur vous a attribué **{item}** dans la file d’attente **{queue}**.",
     "sourceHash": "c460a15760781aa2"
   },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "message": "L’identifiant MCP {name} ({clientId}) expire le {expiresAt}. Renouvelez-le à la page Configuration MCP pour que ses appelants continuent de fonctionner.",
+    "sourceHash": "4fae5d13dd4c7f48"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "message": "L’identifiant MCP {name} expire bientôt",
+    "sourceHash": "7ed34829d3b53477"
+  },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "message": "Des documents attendent une révision dans **{queue}** ({profile}).",
     "sourceHash": "38773fe832f9d878"

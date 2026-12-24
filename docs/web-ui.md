@@ -1318,8 +1318,8 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a
-  queue) are shown in the chosen language, with the document, queue and test set names as
-  stored;
+  queue) and the notice that an MCP credential expires soon are shown in the chosen language,
+  with the document, queue, test set and credential names as stored;
 - in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
   Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
   that names a button, menu item or tab in a sentence names it as the screen shows it: in

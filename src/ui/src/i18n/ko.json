@@ -11199,6 +11199,14 @@
     "message": "관리자가 **{queue}** 대기열의 **{item}**을(를) 나에게 할당했습니다.",
     "sourceHash": "c460a15760781aa2"
   },
+  "inbox.serverMessage.mcpCredentialExpiring.body": {
+    "message": "MCP 자격 증명 {name}({clientId})이(가) {expiresAt}에 만료됩니다. 호출자가 계속 작동하도록 MCP 구성 페이지에서 교체하세요.",
+    "sourceHash": "4fae5d13dd4c7f48"
+  },
+  "inbox.serverMessage.mcpCredentialExpiring.title": {
+    "message": "MCP 자격 증명 {name}이(가) 곧 만료됩니다",
+    "sourceHash": "7ed34829d3b53477"
+  },
   "inbox.serverMessage.queueItemsWaiting.body": {
     "message": "**{queue}**({profile})에서 검토를 기다리는 문서가 있습니다.",
     "sourceHash": "38773fe832f9d878"

@@ -149,6 +149,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The server holds saved Test Studio labels to their class schema.** A section saved as a draft or as reviewed is refused, naming the problems, when its labels newly break the class schema's list sizes or required fields, the rule the ground-truth editor already applied; problems the stored labels already had do not block a save. Labels sent by another client or through the API used to be stored as sent. ([#2995](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2995))
 
+- **The notice that an MCP credential expires soon is shown in the reader's language.** It carries a message key and its arguments, as the review queue and Test Studio notices do; one stored before keeps its English text. ([#2997](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2997))
+
 - **The ground-truth editor marks an edit below the top level as yours.** A corrected table cell or nested field now shows as edited, labelled with your value and without the model's confidence, as a top-level field already did. ([#2993](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2993))
 
 - **A Test Studio label's edit history records a removed list item as one change.** The history compares a list's items by their content rather than by position, so removing or adding one item records that item, and an edit inside an item records the values that changed; it used to record every value of every later item as changed. ([#2994](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2994))

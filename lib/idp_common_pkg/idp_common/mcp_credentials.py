@@ -1220,6 +1220,30 @@ def _pending_tasks(rows: Sequence[Mapping[str, Any]]):
             yield TASK_FINISH_GATEWAY_ADD, cid
 
 
+#: The message key the web UI words the expiry notice with, in the reader's language
+#: (``src/ui/src/components/inbox/server-messages.ts``).
+EXPIRY_MESSAGE_KEY = "mcp.credentialExpiring"
+
+
+def expiry_notice(row: Mapping[str, Any]) -> Dict[str, Any]:
+    """The Inbox notice that a credential expires soon: its English title and body,
+    and the message key and arguments the web UI words it with instead."""
+    name = str(row.get("name"))
+    client_id = str(row["clientId"])
+    expires_at = str(row["expiresAt"])
+    return {
+        "type_id": "mcp.credential_expiring",
+        "title": f"MCP credential {name} expires soon",
+        "body": (
+            f"The MCP credential {name} ({client_id}) expires on {expires_at}. "
+            f"Rotate it on the MCP Configuration page to keep its callers working."
+        ),
+        "source": "mcp-credentials",
+        "message_key": EXPIRY_MESSAGE_KEY,
+        "message_args": {"name": name, "clientId": client_id, "expiresAt": expires_at},
+    }
+
+
 def sweep(
     services: CredentialServices,
     *,
@@ -1275,14 +1299,7 @@ def sweep(
         ):
             if services.notify and row.get("createdBy"):
                 services.notify(
-                    type_id="mcp.credential_expiring",
-                    title=f"MCP credential {row.get('name')} expires soon",
-                    body=(
-                        f"The MCP credential {row.get('name')} ({row['clientId']}) "
-                        f"expires on {row['expiresAt']}. Rotate it on the MCP "
-                        f"Configuration page to keep its callers working."
-                    ),
-                    source="mcp-credentials",
+                    **expiry_notice(row),
                     users=[str(row["createdBy"])],
                     dedupe_key=f"mcp-credential-expiry:{row['clientId']}",
                 )
