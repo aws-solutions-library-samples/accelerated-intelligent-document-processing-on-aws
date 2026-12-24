@@ -476,3 +476,17 @@ def test_a_key_one_shard_returned_twice_is_not_merged():
     assert a2["action_type"] == "New" and a2["total_approved"] == 5.0
     assert [m["key"]["award_number"] for m in metering["_shard_merged_rows"]] == ["A-2"]
     assert conflicts == []
+
+
+def test_a_row_key_on_a_class_that_is_not_a_document_type_is_refused():
+    """Such a class is never extracted as a section, so the merge never reads the
+    key; the schema editor refuses it too, so the two agree."""
+    import copy
+
+    from idp_common.config.models import IDPConfig
+
+    shared = copy.deepcopy(TestTheServiceWiring.SCHEMA)
+    shared["$id"] = "Notice"
+    shared["x-aws-idp-document-type"] = False
+    with pytest.raises(ValueError, match="not a document class"):
+        IDPConfig(classes=[shared])

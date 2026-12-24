@@ -6495,6 +6495,26 @@ class IDPConfig(BaseModel):
                             _nested_row_keys(
                                 value, f"$defs.{def_name}.{key}", misplaced
                             )
+            if not misplaced and not doc_class.get(X_AWS_IDP_DOCUMENT_TYPE):
+                # A class that is not a document type is never extracted as a
+                # section, so the merge never reads a row key on its lists.
+                keyed_here = [
+                    name
+                    for name, spec in properties.items()
+                    if isinstance(spec, dict)
+                    and (
+                        X_AWS_IDP_ROW_KEY in spec
+                        or X_AWS_IDP_ROW_KEY in deref_schema(spec, doc_class)
+                    )
+                ]
+                if keyed_here:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on {keyed_here} of '{label}', "
+                        f"which is not a document class (no "
+                        f"{X_AWS_IDP_DOCUMENT_TYPE}). A row key is read only on a "
+                        f"top-level list of a document class, so it would be "
+                        f"ignored. Move it or remove it."
+                    )
             if (
                 not misplaced
                 and is_multi_instance(doc_class)

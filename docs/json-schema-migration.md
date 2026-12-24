@@ -217,8 +217,9 @@ JSON Schema is extended with custom AWS IDP fields:
   the same record are merged into one, field by field: the first value found wins
   and a different value is recorded as a conflict. Rows whose key is empty are never
   merged, and neither are rows one shard returned more than once with the same key. The configuration refuses a key naming a field the rows do not declare,
-  a key on a list nested inside a row, which the merge would not read, and a key on
-  a class that also sets `x-aws-idp-multi-instance`, whose lists the wrapper moves
+  a key on a list nested inside a row or on a class that is not a document type,
+  which the merge would not read, and a key on a class that also sets
+  `x-aws-idp-multi-instance`, whose lists the wrapper moves
   inside `instances`.
   Without it, rows that look repeated across shards are kept and reported as an
   `extraction_suspected_duplicate_rows` issue. See
