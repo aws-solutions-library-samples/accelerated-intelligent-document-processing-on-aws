@@ -2265,7 +2265,14 @@ Key behaviors:
   either confidence mode. A value the retry cannot score stays at `confidence:
   None` and the coverage audit reports it, rather than keeping the replaced value's
   score; this was seen live on a group field whose confidence reply the model
-  returns in the wrong shape. Tests: `tests/unit/extraction/test_correction_pass.py`.
+  returns in the wrong shape. Known limits: the locations are list indexes and
+  keys resolved when the corrections are applied, so a later step that inserts or
+  drops rows before `_attach_explainability` (none does today) would clear the
+  wrong leaf; an attribute whose name holds `.`, `[` or `]` cannot be addressed by
+  a path, so a correction to it is recorded as rejected ("path not in the
+  result"); and the retry stops at the same grounding deadline grounding uses, so
+  a retry that runs to it leaves grounding no time and grounding records
+  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
