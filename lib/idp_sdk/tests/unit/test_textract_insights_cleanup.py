@@ -343,3 +343,27 @@ def test_a_delete_not_waited_for_deletes_no_project(monkeypatch):
     )
     deployer.delete_stack(STACK, wait=False)
     assert not any(c.startswith("delete_") for c in textract.calls)
+
+
+def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
+    monkeypatch,
+):
+    """The stack is already deleted by then, so the cleanup only logs."""
+    rows, textract = _world()
+    deployer, events = _deployer(
+        monkeypatch, delete_status="DELETE_COMPLETE", textract=textract, rows=rows
+    )
+    from idp_sdk._core import stack as stack_mod
+
+    real = stack_mod.boto3.client
+
+    def _client(service, **kw):
+        if service == "textract":
+            raise RuntimeError("no textract here")
+        return real(service, **kw)
+
+    monkeypatch.setattr(stack_mod.boto3, "client", _client)
+    result = deployer.delete_stack(STACK, wait=True)
+    assert result["status"] == "DELETE_COMPLETE"
+    assert events[:2] == ["delete_stack", "waited:DELETE_COMPLETE"]
+    assert not any(c.startswith("delete_") for c in textract.calls)

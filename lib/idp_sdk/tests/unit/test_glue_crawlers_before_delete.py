@@ -305,3 +305,37 @@ def test_without_a_findings_list_an_unreadable_stack_raises():
 
     with pytest.raises(_ClientError):
         stack_crawlers(Cfn(), "S1")
+
+
+def test_a_permanent_first_read_failure_is_reported_without_waiting():
+    """A refusal that waiting cannot change (no `glue:GetCrawler`, say) is a
+    finding at once, so the delete is not held for the whole budget (#2981)."""
+
+    class Denied(FakeGlue):
+        def get_crawler(self, Name: str):  # noqa: N803
+            self.calls.append(f"get:{Name}")
+            raise _ClientError("AccessDeniedException")
+
+    slept: List[float] = []
+    glue = Denied({"c": "RUNNING"})
+    findings = stop_crawlers(glue, ["c"], sleep=slept.append)
+    assert len(findings) == 1 and "AccessDeniedException" in findings[0]
+    assert glue.calls == ["get:c"]
+    assert glue.stops == []
+    assert slept == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "transient"),
+    [
+        (_ClientError("ThrottlingException"), True),
+        (_ClientError("InternalServiceException"), True),
+        (_ClientError("AccessDeniedException"), False),
+        (_ClientError("EntityNotFoundException"), False),
+        (Exception("Read timeout on endpoint URL"), True),
+        (Exception("An error occurred (ThrottlingException): slow down"), True),
+        (Exception("An error occurred (AccessDeniedException): no"), False),
+    ],
+)
+def test_which_read_failures_are_worth_waiting_on(exc, transient):
+    assert glue_crawlers._read_is_transient(exc) is transient
