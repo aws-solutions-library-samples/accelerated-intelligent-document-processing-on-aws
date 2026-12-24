@@ -5,9 +5,9 @@
 group, are deleted (#2809).
 
 Step 18 syncs a configuration version to a Textract Insights project, which
-creates the project and one blueprint per class. Neither a stack delete nor
-`idp-cli delete --force-delete-all` removes them, and the blueprints count against
-an account quota that, once full, refuses every new blueprint. Step 14's hook
+creates the project and one blueprint per class. A CloudFormation stack delete
+does not remove them (`idp-cli delete --wait` does only when that delete is waited
+for and succeeds, #2978), and the blueprints count against an account quota that, once full, refuses every new blueprint. Step 14's hook
 function leaves the log group Lambda created for it.
 
 Pinned here: Step 18's teardown deletes its project and then every blueprint the

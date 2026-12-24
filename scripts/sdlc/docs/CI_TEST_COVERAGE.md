@@ -1454,7 +1454,7 @@ names all nine for that reason.
 `rerun-registry-limited-jobs.yml` produces no context on a pull request: it runs
 on `workflow_run` when a `Developer Tests` run fails, and reruns the failed jobs
 when every failed job is one that pulls from Amazon ECR Public (today only
-`Image Build Smoke`) and its log shows ECR Public's `Data limit exceeded` refusal, never from a run's third attempt (#2939). ECR Public allows an
+`Image Build Smoke`) and its log shows one of ECR Public's refusals of an anonymous pull, `Data limit exceeded` or `Rate exceeded`, never from a run's third attempt (#2939, #3039). ECR Public allows an
 unauthenticated client 500 GB a month per address, GitHub-hosted runners share
 addresses, and a rerun on a new runner is what gets past it; a fork pull request
 has no credentials to pull authenticated. `Image Build Smoke` is the job it is for,
@@ -1714,10 +1714,14 @@ review runs. The first role's credential values stay registered with the posting
 check. A session assumed from another role's session lasts an hour at most, so
 before each review the script renews it, from the job's own credentials, when it
 would end within that review's timeout plus a margin. A renewal STS refuses stops
-the reviews that remain, each listed with the reason, and the job exits 1. A
-renewal is signed with the job's own session, so it can only succeed while that
-session is valid: a run that outlasts the session the runner gives the job still
-stops there. The UX test jobs keep the
+the reviews that remain, each listed with the reason, and the job exits 1. The
+job's own session is role-chained too and ends an hour after the runner mints it,
+so the switch and every renewal first assume `idp-sdlc-GitLab` again from that
+session (the self-assume grant the integration-test monitor uses) and sign the
+review role's renewal with the new one. A run therefore keeps valid credentials
+for as long as it renews at least once an hour. If that assume is refused, the
+script prints so and keeps the job's first session, and a run that outlasts it
+stops at the next renewal, as it did before. The UX test jobs keep the
 integration-test role and its own Bedrock grant. GitHub's OIDC session already is
 the review role and takes no assume step.
 
@@ -2446,9 +2450,10 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach. A renewal is signed with the job's own session, which
-  expires too, so that session bounds how long the run can review; the job runs
-  `--concurrency 3` reviews at once so more of a run fits inside it.
+  each edge it did not reach. Each renewal first renews the job's own session, which
+  is role-chained and would otherwise end an hour after the runner minted it, so
+  the run's credentials last to its deadline. The job runs `--concurrency 3`
+  reviews at once.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews inside the job's 4-hour timeout, so the report names every edge it did not
@@ -3236,9 +3241,12 @@ it.
   skipping it.
 
 - **Cleans up** in a `finally`: the sync's project (`<stack>-test-textract-insights`)
-  and then every blueprint it pinned, versions first, because neither a stack
-  delete nor `idp-cli delete` removes them and each run's six blueprints count
-  against the account's blueprint quota. A run that dies before this point leaves
+  and then every blueprint it pinned, versions first, because a CloudFormation
+  stack delete removes neither and each run's six blueprints count against the
+  account's blueprint quota. `idp-cli delete --wait` removes what the stack's
+  configuration table records (#2978), but the step does not rely on how the
+  stack is later deleted: a delete made any other way, or one that fails or is
+  not waited for, leaves them. A run that dies before this point leaves
   them to the Step 0 Textract Insights reaper.
 
 **Implementation**: `test_step18_textract_insights_blueprint_mode` in
@@ -3670,9 +3678,10 @@ buckets, BDA blueprints and projects, Textract Insights projects and blueprints,
 and leaked IAM roles and managed policies — and expires diagnostics bundles past
 their 30-day window. All but the BDA and Textract Insights reapers are
 **age-gated**, so a concurrent pipeline's in-flight run is never touched; those
-two are gated on their run's surviving stacks instead. Neither a stack delete nor
-`idp-cli delete --force-delete-all` removes a stack's Textract Insights projects
-or blueprints, and the blueprints count against the account's blueprint quota,
+two are gated on their run's surviving stacks instead. A CloudFormation stack
+delete removes none of a stack's Textract Insights projects or blueprints, and
+`idp-cli delete --wait` removes them only when that delete is waited for and
+succeeds (#2978); the blueprints count against the account's blueprint quota,
 so the Textract Insights reaper is what takes those left by a run that died
 before Step 18's own teardown.
 

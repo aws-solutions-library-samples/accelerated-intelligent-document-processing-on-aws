@@ -19,20 +19,28 @@ complementary layers that share one source of truth:
    with malformed tokens against a *deployed* stack, PLUS the mandatory
    security-focused suites below, and writes an auditable report.
 
-> ⚠️ **On a stack that refuses unscoped users every profile, part of the matrix is
-> skipped.** The role users carry no `allowedConfigVersions`, so under
-> `TenantIsolationMode=Strict`, or `TenantGrantSource` `IdpClaim` or `Api`, the
-> scope check refuses them before the control a cell tests. The harness reads the
-> mode (`detect_unscoped_denial`, through the SDK's tenancy operations, so a
-> Terraform host's contract counts) and reports every non-Admin cell whose policy
-> admits the role and whose refusal is not the group floor's as `skipped: Strict
-> isolation`, including object-scoped refusals that would otherwise pass (Admin
-> cells, cells whose policy refuses the role and group-floor refusals are still
-> asserted); it also
-> skips the unscoped Author's profile-create arms and, when the claimer is
-> refused, the review-queue IDOR suite. A mode it cannot read judges every cell as
-> on an unrestricted stack. For the full matrix, run against a stack in `Off` with
-> `Manual` grants.
+> ⚠️ **On a stack that refuses unscoped users every profile, the harness scopes its
+> users, and a few declared cells are skipped.** Under `TenantIsolationMode=Strict`,
+> or `TenantGrantSource` `IdpClaim` or `Api`, an unscoped non-admin is refused every
+> profile. The harness reads the mode (`detect_unscoped_denial`, through the SDK's
+> tenancy operations, so a Terraform host's contract counts) and then gives every
+> non-Admin user it signs in whose scope is not itself under test, the review-queue
+> IDOR Annotators included, `MATRIX_SCOPE` (`["*"]`, every profile): a UsersTable
+> row with a `SUB#` pointer (`seed_matrix_scopes`), or, for the Annotator, on its
+> test-set row. The scoped Author and the scoped Reviewer keep their own scopes.
+> Teardown removes the rows. The matrix, the
+> profile-create arms and the IDOR suite are then judged as on an `Off` stack,
+> except for an operation whose entry declares `strict_refusal:`
+> (`admin_only`: Admin-only under tenant isolation; `unrecorded_object`: the cell's
+> bogus id names an object a scoped caller is refused, because its profile cannot be
+> read). A non-floor refusal of an admitted non-admin cell of such an operation is
+> `skipped: Strict isolation` with that reason, never a pass. A seeding that could
+> not run (no UsersTable) falls back to skipping every such refusal, as before. A
+> mode the harness cannot read judges every cell as on an unrestricted stack. Run
+> against a stack in `Off` with `Manual` grants to evaluate the declared cells.
+> ⚠️ The scope rows carry no expiry, so a run killed before teardown leaves users
+> scoped to every profile on that stack: run the harness with `--teardown-only`
+> to remove them.
 
 > The dynamic harness has already caught a real, shipping vulnerability
 > (config-version scope silently failing open because a resolver was missing a
@@ -116,7 +124,9 @@ Notes:
   that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
   and the profile can then be deleted by hand from the Configuration page.
 - **The profile-create suite (`run_profile_create_suite`) creates and removes one
-  more profile, `sectest-rbac-create-<hex>`, as the unscoped Author.** It checks
+  more profile, `sectest-rbac-create-<hex>`, as the Author** (unscoped, or scoped
+  to `MATRIX_SCOPE` on a Strict stack, which exercises the pattern-scope branch of
+  the create rule instead; the arm's detail says which). It checks
   that an Author creates a profile within their scope and is refused a stack-managed
   name, that the scoped Author (scoped to one exact name) creates nothing, and that
   a Save as whose `copyOf` names an out-of-scope profile is refused for the source.
@@ -357,9 +367,11 @@ unattributed — `resource` there would lose a group refusal, which is the one
 misattribution direction that matters.
 
 ⚠️ **`object_scoped_roles:` is not the way to cover a control keyed on
-`allowedConfigVersions`.** That key names a role the matrix drives, and every matrix
-principal is unscoped, so a config-scope control is a no-op for all of them and the
-cell fails as NOT REFUSED. Those belong in the config-version scope suite, where a
+`allowedConfigVersions`.** That key names a role the matrix drives, and the matrix
+principals are either unscoped (isolation off), so a config-scope control is a no-op
+for all of them and the cell fails as NOT REFUSED, or scoped to every profile
+(`MATRIX_SCOPE`, under Strict), so the control refuses only an object it cannot
+place, which is what `strict_refusal: unrecorded_object` declares. Those belong in the config-version scope suite, where a
 seeded scoped Author exists — `run_document_bytes_scope_suite` is the pattern: refuse
 the scoped caller a real document's bytes, require `resource` on the refusal, and
 assert an unrestricted Admin is **not refused** the same URI so the first arm cannot
@@ -492,7 +504,12 @@ on an operation, so it declares `assigned_by:` in the register; the static scann
    prose they name.
 9. `make api-test-static` must be clean (it runs the manifest drift check too),
    then run `make api-test` live.
-10. If the op is **also** reachable off the REST route (a Function URL route, a
+10. **Say what Strict isolation does to it.** If the op is Admin-only under tenant
+   isolation, or its matrix argument names an object a scoped caller is refused
+   (a document key, test run, job or S3 URI that does not exist), declare
+   `strict_refusal: admin_only` or `unrecorded_object`. Nothing static requires
+   it: an undeclared one shows up as a FAIL or an ERROR on a live Strict run.
+11. If the op is **also** reachable off the REST route (a Function URL route, a
    direct `lambda:InvokeFunction` path), put the group check in the component
    that does the work and declare the route under `function_url_endpoints:` —
    otherwise S6 fails and the check covers only one path. The dispatcher's

@@ -208,6 +208,42 @@ def _crawler_state(glue: Any, name: str) -> Optional[str]:
     return str(crawler.get("State") or "READY")
 
 
+#: GetCrawler answers worth reading again within the wait: throttles and service
+#: faults. Any other answer with a code (``AccessDeniedException``, say) will not
+#: change by waiting, so it is reported at once and the delete goes ahead (#2981).
+_TRANSIENT_READ_CODES = (
+    "ThrottlingException",
+    "Throttling",
+    "TooManyRequestsException",
+    "InternalServiceException",
+    "InternalFailure",
+    "ServiceUnavailable",
+    "ServiceUnavailableException",
+    "OperationTimeoutException",
+    "RequestTimeout",
+    "RequestTimeoutException",
+)
+#: How an error that carries its code only in its message reads as permanent.
+_PERMANENT_READ_HINTS = (
+    "AccessDenied",
+    "UnauthorizedOperation",
+    "InvalidInputException",
+    "ValidationException",
+)
+
+
+def _read_is_transient(exc: BaseException) -> bool:
+    """Whether a failed GetCrawler is worth reading again: a throttle or service
+    fault, or an error with no code (a connection error, a timeout)."""
+    code = _error_code(exc)
+    if code:
+        return code in _TRANSIENT_READ_CODES
+    text = str(exc)
+    if any(c in text for c in _TRANSIENT_READ_CODES):
+        return True
+    return not any(h in text for h in _PERMANENT_READ_HINTS)
+
+
 def _is_tolerated_stop_error(exc: BaseException) -> bool:
     code = _error_code(exc)
     if code:
@@ -233,27 +269,46 @@ def stop_crawlers(
     Call it before deleting the stack that owns ``crawlers``: CloudFormation
     cannot delete a running crawler. Every crawler is stopped first and then all
     are waited on together, so several stacks' crawlers cost one wait. A crawler
-    already READY, or gone, needs nothing. Returns findings (a crawler whose state
-    could not be read, a stop that was refused, a crawler not READY by the
-    deadline), each also logged; the caller attempts the delete regardless.
+    already READY, or gone, needs nothing, and one whose state cannot be read at
+    first is read again during the wait and stopped then if it is running. Returns
+    findings (a stop that was refused, a crawler not READY by the deadline,
+    including one whose state could still not be read by then), each also logged;
+    the caller attempts the delete regardless.
     """
     findings: List[str] = []
     waiting: List[str] = []
+    # Crawlers whose state has not been read yet. A failed first read (a
+    # throttle, most likely) says nothing about the crawler, so it is read again
+    # during the wait and stopped then if it is running, rather than dropped (#2981).
+    unread: set = set()
+
+    def _stop(name: str) -> None:
+        try:
+            glue.stop_crawler(Name=name)
+            log(f"[{stack_name}] stopping running Glue crawler {name}")
+        except Exception as e:  # noqa: BLE001 - tolerated or reported
+            if not _is_tolerated_stop_error(e):
+                raise
+
     for name in sorted(set(crawlers)):
         try:
             state = _crawler_state(glue, name)
-            if state is None or state == "READY":
+        except Exception as e:  # noqa: BLE001 - read again, or reported
+            if not _read_is_transient(e):
+                findings.append(f"Glue crawler {name} not stopped: {e}")
                 continue
-            if state == "RUNNING":
-                try:
-                    glue.stop_crawler(Name=name)
-                    log(f"[{stack_name}] stopping running Glue crawler {name}")
-                except Exception as e:  # noqa: BLE001 - tolerated or reported
-                    if not _is_tolerated_stop_error(e):
-                        raise
+            unread.add(name)
             waiting.append(name)
-        except Exception as e:  # noqa: BLE001 - reported per crawler
-            findings.append(f"Glue crawler {name} not stopped: {e}")
+            continue
+        if state is None or state == "READY":
+            continue
+        if state == "RUNNING":
+            try:
+                _stop(name)
+            except Exception as e:  # noqa: BLE001 - reported per crawler
+                findings.append(f"Glue crawler {name} not stopped: {e}")
+                continue
+        waiting.append(name)
     deadline = clock() + wait_seconds
     stopped: List[str] = []
     while waiting:
@@ -266,6 +321,14 @@ def stop_crawlers(
                 # crawler, so it stays waited for; only the deadline reports it.
                 pending.append((name, f"state unreadable: {e}"))
                 continue
+            if name in unread:
+                unread.discard(name)
+                if state == "RUNNING":
+                    try:
+                        _stop(name)
+                    except Exception as e:  # noqa: BLE001 - reported per crawler
+                        findings.append(f"Glue crawler {name} not stopped: {e}")
+                        continue
             if state is None or state == "READY":
                 stopped.append(name)
             else:

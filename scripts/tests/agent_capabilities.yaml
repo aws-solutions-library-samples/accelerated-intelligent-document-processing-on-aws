@@ -1215,12 +1215,15 @@ entries:
       browser sends back; the resolver records each session it starts against the
       caller's Cognito sub in ChatSessionOwnersTable and continues one only for that
       caller (_session_to_continue). For a caller holding none of the Test Studio
-      groups (Admin, Author, Annotator), the resolver looks up each document an
-      answer cites in the tracking table; when one was submitted by a Test Studio
-      run, or a citation cannot be checked, it removes those references, replaces
-      the generated answer with a fixed message, and neither returns the session
-      id nor leaves the session continuable (_apply_test_run_rule). The question
-      is not logged at INFO.
+      groups (Admin, Author, Annotator), and for a caller with a configuration
+      scope, the resolver looks up each document an answer cites in the tracking
+      table; when one was submitted by a Test Studio run (for the first caller),
+      lies outside the caller's scope or records no profile (for the second), or a
+      citation cannot be checked, it removes those references, replaces the
+      generated answer with a fixed message, and neither returns the session id nor
+      leaves the session continuable (_apply_document_rules). A scope that cannot
+      be evaluated refuses the request before the query (_caller_scope). The
+      question is not logged at INFO.
     reads: [knowledge_base]
     inputs: [user_prompt, knowledge_base_passages, conversation_history]
     outputs: [ui_rendered]
@@ -1229,7 +1232,7 @@ entries:
       - *safe_markdown_schema
       - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_session_to_continue,
          limits: conversation_history}
-      - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_apply_test_run_rule,
+      - {symbol: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py::_apply_document_rules,
          limits: knowledge_base}
     test:
       - *safe_markdown_test
@@ -1241,6 +1244,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_an_answer_citing_a_run_document_is_withheld
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_a_tracking_read_error_withholds_the_answer
       - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_testrun.py::test_a_withheld_answer_does_not_leave_its_session_continuable
+      - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_scope.py::test_a_scoped_caller_is_not_shown_an_answer_citing_another_profile
+      - lib/idp_common_pkg/tests/unit/lambdas/test_query_knowledgebase_resolver_scope.py::test_a_scope_that_cannot_be_evaluated_refuses_before_querying
 
   data-generator-runtime:
     declared:

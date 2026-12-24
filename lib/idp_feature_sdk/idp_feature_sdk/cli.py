@@ -9,7 +9,7 @@ import json
 import sys
 from importlib.resources import files
 from pathlib import Path
-from typing import NoReturn, Optional
+from typing import Any, NoReturn, Optional
 
 import click
 from rich.console import Console
@@ -271,9 +271,14 @@ def build(project_dir: Path) -> None:
     "make_public",
     is_flag=True,
     default=False,
-    help="Upload objects with ACL=public-read. Required for Launch Stack URLs to "
-    "work without additional bucket policy. Your feature bucket's ACL settings "
-    "must permit this.",
+    help="Make this extension's artifacts readable without credentials, through a "
+    "bucket-policy statement scoped to its [<prefix>/]extensions/<featureId>/ "
+    "prefix (no object ACLs). Required for Launch Stack URLs and AWS Marketplace "
+    "listings. A bucket this command creates is set up for it; an existing "
+    "--bucket-basename bucket whose Block Public Access blocks public policies "
+    "is refused before anything is uploaded, and is never changed. The grant "
+    "stays until its IdpPublicRead<hash> statement is removed from the bucket "
+    "policy: a later publish without --public does not withdraw it.",
 )
 @click.option(
     "--register-with-simulator",
@@ -370,8 +375,10 @@ def publish(
     "appended automatically (auto-generated as "
     "idp-accelerator-artifacts-<account>-<region> and created if not "
     "provided). Matches `idp-cli` / `publish`. Private by default; pass "
-    "--public to grant public read on the `packs/*`/`host/*` prefixes for "
-    "CROSS-ACCOUNT deploys. Without --public the bucket is left untouched.",
+    "--public to grant public read on the pack's "
+    "[<prefix>/]extensions/<featureId>/ prefix (and `host/*` on the default "
+    "artifacts bucket) for CROSS-ACCOUNT deploys. Without --public the bucket "
+    "is left untouched.",
 )
 @click.option(
     "--prefix",
@@ -394,13 +401,14 @@ def publish(
     "make_public",
     is_flag=True,
     default=False,
-    help="Make the published artifacts world-readable on the `packs/*` and "
-    "`host/*` prefixes (relaxes BlockPublicPolicy/RestrictPublicBuckets and "
-    "applies a public-read bucket policy). ONLY needed to share artifacts for "
-    "CROSS-ACCOUNT / Quick-Create pack deploys, where the deploying account "
-    "fetches the wrapper template via anonymous HTTPS. Default: private "
-    "(same-account). A pre-existing bucket's Block Public Access settings are "
-    "never weakened unless this flag is set.",
+    help="Make the pack's artifacts, wrapper included, readable without "
+    "credentials, through a bucket-policy statement scoped to its "
+    "[<prefix>/]extensions/<featureId>/ prefix (no object ACLs); on the default "
+    "artifacts bucket also `host/*`. ONLY needed for CROSS-ACCOUNT / "
+    "Quick-Create pack deploys, where the deploying account fetches the wrapper "
+    "template via anonymous HTTPS. Default: private (same-account). An existing "
+    "--bucket-basename bucket's Block Public Access is never changed; one that "
+    "blocks public policies is refused.",
 )
 @image_build_options
 def publish_pack_cmd(
@@ -570,12 +578,13 @@ def publish_pack_cmd(
     "make_public",
     is_flag=True,
     default=False,
-    help="Make the auto-created artifacts bucket world-readable on the "
-    "`packs/*` and `host/*` prefixes (disables Block Public Access for "
-    "bucket policies). ONLY needed to share published artifacts for "
-    "CROSS-ACCOUNT pack deploys. Default: private (same-account). A "
-    "pre-existing bucket's Block Public Access settings are never "
-    "weakened unless this flag is set.",
+    help="Make the published artifacts readable without credentials: the "
+    "pack's [<prefix>/]extensions/<featureId>/ prefix and, with --build "
+    "accelerator|all, the --host-artifacts-prefix, through bucket-policy "
+    "statements (no object ACLs). ONLY needed to share published artifacts for CROSS-ACCOUNT pack "
+    "deploys. Default: private (same-account). An existing --bucket-basename "
+    "bucket's Block Public Access is never changed; one that blocks public "
+    "policies is refused.",
 )
 @click.option(
     "--terraform",
@@ -753,6 +762,7 @@ def deploy_pack_cmd(
                     artifacts_prefix=host_artifacts_prefix,
                     region=region,
                     console=console,
+                    make_public=make_public,
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")
@@ -972,8 +982,9 @@ def terraform_deploy_options(command):
     "make_public",
     is_flag=True,
     default=False,
-    help="Upload artifacts with ACL=public-read (used with --from-code; see "
-    "`publish`).",
+    help="Make the published artifacts readable without credentials, through a "
+    "bucket-policy statement scoped to the extension's prefix (used with "
+    "--from-code; see `publish`).",
 )
 @click.option(
     "--wait",
@@ -1238,10 +1249,17 @@ def deploy_cmd(
             else None
         )
         if sim_endpoint:
+            from . import simulator_auth
+
             _seed_simulator_product(
                 simulator_endpoint=sim_endpoint,
                 manifest=load_manifest(from_code),
                 console=console,
+                control_endpoint=simulator_auth.control_endpoint_from_env()
+                or _host_stack_value(host, simulator_auth.CONTROL_ENDPOINT_HOST_KEY)
+                or _published_control_endpoint(
+                    boto3.client("ssm", region_name=region), host_stack_name
+                ),
             )
     else:
         # Deploy an already-published template — no publish, no SAM/Docker.
@@ -1745,11 +1763,26 @@ def _host_stack_value(host: dict, key: str) -> Optional[str]:
     return None
 
 
+def _published_control_endpoint(ssm: Any, host_stack_name: str) -> Optional[str]:
+    """``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``, or None.
+
+    Host contract revision 5 publishes it when the host's parameter is set, and it
+    is read only from such a host. Its absence, or a read this identity may not
+    make, means "no control endpoint": the seed then calls the public endpoint
+    unsigned, as before.
+    """
+    try:
+        return host_values.published_simulator_control_endpoint(ssm, host_stack_name)
+    except host_values.HostValueSourceError:
+        return None
+
+
 def _seed_simulator_product(
     *,
     simulator_endpoint: str,
     manifest,
     console: Console,
+    control_endpoint: Optional[str] = None,
 ) -> None:
     """Create + publish the feature's product in the marketplace simulator so a
     deployed feature can be subscribed to with no manual `curl`. Best-effort and
@@ -1759,25 +1792,45 @@ def _seed_simulator_product(
     Uses the feature manifest's marketplace block (productCode, displayName,
     pricingModel, dimensions) with sensible defaults so a plain feature seeds a
     free product with one `cap_units` dimension.
+
+    ``control_endpoint`` is the simulator's IAM-authorized control endpoint, a
+    Lambda function URL with AuthType AWS_IAM. When it is one, both calls go there
+    SigV4-signed (service ``lambda``) with TLS verified. A control endpoint that is
+    not a function URL (a local simulator) is called unsigned, with a log line
+    saying so. With none, both calls go to ``simulator_endpoint`` unsigned, as they
+    always did, which is what an older or a local simulator expects. See
+    ``simulator_auth``.
     """
     import json as _json
     import ssl
     import urllib.error
     import urllib.request
 
+    from . import simulator_auth
+
     product_code = manifest.marketplace.productCode
     if not product_code:
         return  # not a marketplace feature — nothing to seed
 
-    base = simulator_endpoint.rstrip("/")
+    region = simulator_auth.function_url_region(control_endpoint or "")
+    base = (control_endpoint or simulator_endpoint).rstrip("/")
+    if control_endpoint and not region:
+        console.log(
+            f"[yellow]![/yellow] {control_endpoint} is not an https Lambda function "
+            "URL, so the simulator control calls to it are sent unsigned."
+        )
     pricing = manifest.marketplace.pricingModel or "free"
     dimensions = manifest.marketplace.dimensions or [
         {"apiName": "cap_units", "displayName": "Capacity", "category": "Units"}
     ]
-    # nip.io / self-signed simulator certs — tolerate like `curl -k`, scoped here.
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if region:
+        # A Lambda function URL has a real certificate: verify it.
+        ctx = ssl.create_default_context()
+    else:
+        # nip.io / self-signed simulator certs — tolerate like `curl -k`, scoped here.
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
 
     def _post(path: str, payload: Optional[dict]) -> int:
         data = _json.dumps(payload).encode("utf-8") if payload is not None else b""
@@ -1787,8 +1840,39 @@ def _seed_simulator_product(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        if region:
+            simulator_auth.sign(req, region)
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # nosec B310 - operator-supplied simulator base URL in a local dev CLI, not request input
             return resp.status
+
+    def _explain_refusal(exc: urllib.error.HTTPError) -> bool:
+        """Name the fix when a control route is refused for want of IAM signing."""
+        if exc.code != 403:
+            return False
+        if region:
+            console.log(
+                f"[yellow]![/yellow] The simulator control endpoint {base} refused "
+                "the signed request (HTTP 403). The AWS identity running this "
+                "command needs lambda:InvokeFunctionUrl and lambda:InvokeFunction "
+                "on the control endpoint's function. Skipping the product seed."
+            )
+            return True
+        try:
+            kind = _json.loads(exc.read() or b"{}").get("__type")
+        except (ValueError, AttributeError):
+            kind = None
+        if kind != simulator_auth.CONTROL_REFUSAL_TYPE:
+            return False
+        console.log(
+            f"[yellow]![/yellow] The simulator at {base} serves /admin only through "
+            f"its IAM-authorized control endpoint. Set "
+            f"{simulator_auth.CONTROL_ENDPOINT_ENV} (or the host's "
+            f"{simulator_auth.CONTROL_ENDPOINT_HOST_KEY} parameter) to that "
+            "endpoint, a Lambda function URL, and re-run; the AWS identity running "
+            "this command needs lambda:InvokeFunctionUrl and "
+            "lambda:InvokeFunction on its function."
+        )
+        return True
 
     console.rule("[bold]Seeding marketplace simulator…[/bold]")
     try:
@@ -1804,6 +1888,8 @@ def _seed_simulator_product(
         console.log(f"[green]✓[/green] Created simulator product {product_code}")
     except urllib.error.HTTPError as exc:
         # 409/400 "already exists" is fine — idempotent re-deploy.
+        if _explain_refusal(exc):
+            return
         if exc.code in (400, 409):
             console.log(
                 f"[dim]Product {product_code} already exists in simulator — reusing.[/dim]"
@@ -1814,6 +1900,12 @@ def _seed_simulator_product(
                 f"{product_code}: {exc}. Seed it manually if Subscribe fails."
             )
             return
+    except simulator_auth.SimulatorAuthError as exc:
+        console.log(
+            f"[yellow]![/yellow] {exc} Skipping the simulator product seed; seed it "
+            "manually if Subscribe fails."
+        )
+        return
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         console.log(
             f"[yellow]![/yellow] Simulator at {base} unreachable ({exc}); skipping "
@@ -1826,6 +1918,8 @@ def _seed_simulator_product(
         _post(f"/admin/products/{product_code}/publish", None)
         console.log(f"[green]✓[/green] Published simulator product {product_code}")
     except urllib.error.HTTPError as exc:
+        if _explain_refusal(exc):
+            return
         if exc.code in (400, 409):
             console.log(f"[dim]Product {product_code} already published.[/dim]")
         else:
@@ -1833,7 +1927,12 @@ def _seed_simulator_product(
                 f"[yellow]![/yellow] Could not publish simulator product "
                 f"{product_code}: {exc}."
             )
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        simulator_auth.SimulatorAuthError,
+    ) as exc:
         console.log(
             f"[yellow]![/yellow] Could not publish simulator product "
             f"{product_code}: {exc}."

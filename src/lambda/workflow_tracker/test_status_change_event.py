@@ -223,6 +223,8 @@ def test_the_event_follows_the_reporting_save(m, monkeypatch):
     m.Document.return_value.metering = {"x": {"inputTokens": 1}}
     m.Document.return_value.to_dict.return_value = {}
     m.lambda_client = MagicMock()
+    # The synchronous reporting call has its own client (#2979).
+    m._reporting_lambda_client = lambda _timeout: m.lambda_client
     m.lambda_client.invoke.return_value = {
         "Payload": MagicMock(read=lambda: b'{"statusCode": 200}')
     }

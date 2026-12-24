@@ -2391,13 +2391,35 @@ def caller_role_name(environ: Mapping[str, str] | None = None) -> str:
     equals.
     """
     environ = os.environ if environ is None else environ
+    return _role_name_of(caller_arn(environ))
+
+
+def caller_arn(environ: Mapping[str, str]) -> str:
+    """The ARN STS reports for this job's AWS credentials."""
     answer = _sts("Action=GetCallerIdentity", environ)
     match = re.search(r"<Arn>([^<]+)</Arn>", answer)
     if not match:
         raise Failure("STS GetCallerIdentity answered without an Arn")
-    resource = match.group(1).split(":", 5)[-1]
+    return match.group(1)
+
+
+def _role_name_of(arn: str) -> str:
+    resource = arn.split(":", 5)[-1]
     kind, _, rest = resource.partition("/")
     return rest.split("/", 1)[0] if kind == "assumed-role" else resource
+
+
+def _role_arn_of_session(arn: str) -> str:
+    """``arn:<p>:iam::<account>:role/<name>`` for an assumed-role session ARN, or
+    "" for any other identity, which has no role to assume again."""
+    parts = arn.split(":", 5)
+    if len(parts) != 6 or parts[2] != "sts":
+        return ""
+    kind, _, rest = parts[5].partition("/")
+    name = rest.split("/", 1)[0]
+    if kind != "assumed-role" or not name or not parts[4]:
+        return ""
+    return f"arn:{parts[1]}:iam::{parts[4]}:role/{name}"
 
 
 #: Every other way an AWS SDK in the child could find a credential, removed or
@@ -2459,12 +2481,16 @@ class AssumedSession:
 
     ``source`` holds the copied locator values, and so can hold the job's own
     static keys; it is kept out of ``repr`` so no log line can print it.
+    ``source_role_arn`` is the role behind the job's own session, which each
+    renewal assumes again first (:func:`_renew_source`); "" when the job's
+    identity is not an assumed role.
     """
 
     expected: str
     role_arn: str
     expires: datetime.datetime
     source: dict[str, str] = field(repr=False)
+    source_role_arn: str = ""
 
 
 #: Set by :func:`assume_review_role` when this process switched roles itself; None
@@ -2473,7 +2499,7 @@ _ASSUMED_SESSION: AssumedSession | None = None
 
 
 def _assume(
-    role_arn: str, source: Mapping[str, str]
+    role_arn: str, source: Mapping[str, str], session_name: str = "ai-mr-review"
 ) -> tuple[dict[str, str], datetime.datetime]:
     """AssumeRole with ``source``'s credentials: the three values, and when they
     expire (taken as a full session from now when STS does not say)."""
@@ -2483,7 +2509,7 @@ def _assume(
         + urllib.parse.urlencode(
             {
                 "RoleArn": role_arn,
-                "RoleSessionName": f"ai-mr-review-{os.getpid()}",
+                "RoleSessionName": f"{session_name}-{os.getpid()}",
                 "DurationSeconds": str(REVIEW_SESSION_SECONDS),
             }
         ),
@@ -2515,6 +2541,43 @@ def _install_session(
     environ["AWS_SESSION_TOKEN"] = issued["SessionToken"]
 
 
+#: The source keys a renewed job session keeps besides its three values: only the
+#: Region, since the new static keys outrank any profile or shared file.
+_SOURCE_REGION_KEYS = ("AWS_REGION", "AWS_DEFAULT_REGION")
+
+
+def _renew_source(
+    source: Mapping[str, str], source_role_arn: str
+) -> dict[str, str] | None:
+    """A new session for the job's own role, signed with its current one, or None.
+
+    On GitLab the runner fleet mints the job's session before the job starts, by
+    role chaining, so it ends at most an hour later and nothing refreshes it. A
+    renewal of the review role signed with it fails once it has ended (a nightly
+    edge sweep stopped about 90 minutes in with "The security token included in
+    the request is expired"). Assuming the job's own role again from that session
+    while it is still valid gives another hour, which ``GitLabRole``'s trust and
+    identity policies allow (the integration-test monitor renews itself the same
+    way). The previous values are retired so a review quoting them is withheld.
+    Any refusal is printed and returns None: the caller keeps the session it has,
+    which is the behaviour before this existed.
+    """
+    if not source_role_arn:
+        return None
+    try:
+        issued, _ = _assume(source_role_arn, source, "ai-mr-review-source")
+    except Failure as error:
+        print(f"Kept the job's own session; renewing it failed: {error}")
+        return None
+    _RETIRED_CREDENTIALS.extend(job_credentials(source).values())
+    renewed = {key: source[key] for key in _SOURCE_REGION_KEYS if key in source}
+    renewed["AWS_ACCESS_KEY_ID"] = issued["AccessKeyId"]
+    renewed["AWS_SECRET_ACCESS_KEY"] = issued["SecretAccessKey"]
+    renewed["AWS_SESSION_TOKEN"] = issued["SessionToken"]
+    _RETIRED_CREDENTIALS.extend(issued.values())
+    return renewed
+
+
 def assume_review_role(
     expected: str, role_arn: str, environ: MutableMapping[str, str] | None = None
 ) -> bool:
@@ -2530,9 +2593,14 @@ def assume_review_role(
     After a switch the environment carries only the review role's three values;
     every other credential source is removed (:data:`CREDENTIAL_SOURCE_KEYS`), so
     the child process cannot reach the first role.
+
+    The job's own session is renewed first (:func:`_renew_source`), so its hour
+    starts now rather than when the runner minted it, and the review role is
+    assumed from the renewed one.
     """
     environ = os.environ if environ is None else environ
-    if caller_role_name(environ) == expected:
+    identity = caller_arn(environ)
+    if _role_name_of(identity) == expected:
         return False
     if not role_arn:
         raise Failure(
@@ -2542,6 +2610,8 @@ def assume_review_role(
         )
     global _ASSUMED_SESSION
     source = {key: environ[key] for key in _SOURCE_LOCATOR_KEYS if key in environ}
+    source_role_arn = _role_arn_of_session(identity)
+    source = _renew_source(source, source_role_arn) or source
     issued, expires = _assume(role_arn, source)
     # The first session may have come from the shared files rather than the
     # environment (GitLab's runner fleet), so retire whatever was actually used.
@@ -2553,7 +2623,9 @@ def assume_review_role(
         environ.pop(key, None)
     environ.update(NEUTRALISED_CREDENTIAL_SETTINGS)
     _install_session(environ, issued)
-    _ASSUMED_SESSION = AssumedSession(expected, role_arn, expires, source)
+    _ASSUMED_SESSION = AssumedSession(
+        expected, role_arn, expires, source, source_role_arn
+    )
     print(f"Assumed the review role {expected!r} from the job's own credentials.")
     return True
 
@@ -2572,7 +2644,13 @@ def renew_review_role(
     puts it in the environment the next ``claude`` inherits, and confirms the role
     again. True when it renewed; False when the session has time left, or when
     this process never switched roles itself. A source session that has itself
-    expired, or any STS refusal, raises :class:`Failure`.
+    expired, or any STS refusal of the review role, raises :class:`Failure`.
+
+    The job's own session is renewed first, from itself (:func:`_renew_source`),
+    because it ends an hour after it was minted and a renewal signed with it fails
+    after that. Renewed with the review role's session, it always has as long left
+    as that session does, so the run is no longer bounded by the session the
+    runner gave the job.
     """
     session = _ASSUMED_SESSION
     if session is None:
@@ -2582,6 +2660,9 @@ def renew_review_role(
     left = (session.expires - now).total_seconds()
     if left >= needed_seconds + SESSION_RENEWAL_MARGIN_SECONDS:
         return False
+    renewed_source = _renew_source(session.source, session.source_role_arn)
+    if renewed_source is not None:
+        session.source = renewed_source
     issued, expires = _assume(session.role_arn, session.source)
     _RETIRED_CREDENTIALS.extend(job_credentials(session.source).values())
     _RETIRED_CREDENTIALS.extend(

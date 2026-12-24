@@ -776,8 +776,26 @@ stops every running crawler in the stack and its nested stacks and waits up to t
 minutes for each one to be `READY`; `delete --terraform` does the same for the crawlers
 in the Terraform state before `terraform destroy`, which cannot delete a running crawler
 either. This needs `glue:GetCrawler` and `glue:StopCrawler` on the deployment's
-crawlers. If a crawler cannot be read or stopped, or is not `READY` in
-time, the CLI logs a warning and still attempts the delete.
+crawlers. A crawler whose first state read is throttled or hits a service error is read
+again within those ten minutes; any other refusal is reported at once. If a crawler
+cannot be stopped, or is not `READY` in time, the CLI logs a warning and still attempts
+the delete.
+
+**Textract Insights projects and blueprints:** a configuration profile in Blueprint
+mode with `blueprint_service: textract-insights` gets an Amazon Textract Insights
+project from the blueprint sync, named `<stack>-<version>`, and one blueprint per
+document class, none of which is a CloudFormation resource. When `delete` waits for
+the delete (`--wait`, which `--force-delete-all` implies), it deletes them once the
+stack is `DELETE_COMPLETE`: every project the stack's configuration table records
+as created by the stack, and then each blueprint those projects pinned, its versions
+first. A blueprint is deleted only if its name starts with `<stack>-` and no other
+project in the account still pins it, and nothing is deleted when the stack delete
+fails. This needs `dynamodb:Scan` on the configuration table (read before the delete)
+and `textract:GetProject`, `textract:DeleteProject`, `textract:ListProjects`,
+`textract:GetBlueprint` and `textract:DeleteBlueprint`. Without `--wait` they are left
+in place and named in a warning, because they can be deleted safely only once the
+stack is gone. What it cannot do is logged as a warning; the stack
+delete itself is not affected.
 
 **Knowledge base ingestion:** Amazon Bedrock refuses to delete a knowledge base data
 source while an ingestion job runs on it, and the stack's schedule starts one every 30

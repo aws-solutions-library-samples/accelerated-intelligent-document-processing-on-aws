@@ -257,7 +257,17 @@ it was placed in the queue, and extracts again each section that needs it:
   The run extracts the section first, then sets each value you changed on the new
   result. A correction is not applied when its field is not in the new result (a
   row of a list that the new extraction does not have, for example), and a value
-  you removed is not removed from the new result.
+  you removed is not removed from the new result. The rows of a list are matched
+  by their content: a row you removed or added is not removed from or added to the
+  new result (the review record lists it under `unapplied_paths`, a removed row by
+  its position before your edit and an added row by its position in your edit),
+  and a value you changed in another row is set on that row of the new result,
+  not on whichever row now sits at its position. When the rows cannot be
+  matched that way (you removed or added rows and also changed rows next to them,
+  the list is too long to compare row by row, or you changed a row and the new
+  extraction has a different number of rows), the list's corrections
+  are set by position, and the section's review record names the list under
+  `positional_paths`.
 - **A section that was extracted again is not confirmed by a reviewer**, because
   nobody has seen its new values. It keeps the confidence alerts and missing
   required fields that your corrections did not answer, and the document does not

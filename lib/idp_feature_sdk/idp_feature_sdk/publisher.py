@@ -311,6 +311,21 @@ class FeaturePublisher:
                 bucket=feature_bucket,
                 s3_client=s3,
             )
+        if make_public:
+            # --public: anonymous read on this extension's prefix and nothing
+            # wider, through the bucket policy; no object ACL, which buckets with
+            # S3's default Object Ownership refuse. Before the first write, so a
+            # bucket that cannot take the grant is refused with nothing uploaded
+            # (#2980).
+            from .pack import grant_public_read_on_prefix
+
+            if expected_owner:
+                # Never write a policy to a default-named bucket not this
+                # account's; the requests carry the owner too.
+                confirm_bucket_owner(s3, feature_bucket, expected_owner)
+            grant_public_read_on_prefix(
+                s3, feature_bucket, extension_base, console=self.console
+            )
 
         # 0. The container images, into the extension's own local layout. The
         #    remote arm64 builder, when an image needs it, stages in this bucket.
@@ -377,7 +392,10 @@ class FeaturePublisher:
                 extension_base=extension_base,
                 feature_id=manifest.featureId,
                 version=manifest.version,
-                public=make_public,
+                # The module sits under the extension's prefix, which the
+                # bucket policy already makes readable with --public; an object
+                # ACL would be refused by the bucket.
+                public=False,
                 s3_client=s3,
             )
             self.console.log(
@@ -385,7 +403,13 @@ class FeaturePublisher:
                 f"(sha256 {published_module['sha256'][:12]}…)"
             )
 
-        # 2. Flip latest.json
+        # 2. Flip latest.json, once a public template is confirmed readable
+        #    anonymously: a grant that does not take effect (account-level Block
+        #    Public Access, say) is refused before customers are pointed at it.
+        if make_public:
+            self._verify_anonymous_read(
+                region, feature_bucket, f"{extension_base}/template.yaml"
+            )
         self._update_latest_json(
             s3=s3,
             bucket=feature_bucket,
@@ -395,16 +419,6 @@ class FeaturePublisher:
             make_public=make_public,
         )
 
-        # 2b. When publishing public, set public-read on EVERY object under the
-        #     extension base. The per-upload ACL (ExtraArgs in _upload) only
-        #     covers the publisher's OWN uploads (template/ui-bundle/manifest);
-        #     the Lambda + LAYER code zips under <version>/sam-objects/ are
-        #     uploaded by `sam package`, which takes no ACL flag — so without
-        #     this pass they stay private and a cross-account deploy fails with
-        #     S3 403 when Lambda fetches the layer/code zip. Mirrors the bundled
-        #     publisher (idp_sdk/_core/publish.py:set_public_acls).
-        if make_public:
-            self._set_public_acls(s3=s3, bucket=feature_bucket, prefix=extension_base)
         self.console.log(
             f"[green]✓[/green] Updated s3://{feature_bucket}/{latest_key} "
             f"→ {manifest.version}"
@@ -596,25 +610,33 @@ class FeaturePublisher:
             self._s3 = boto3.client("s3", region_name=region)
         return self._s3
 
-    def _set_public_acls(self, *, s3: Any, bucket: str, prefix: str) -> None:
-        """Set `public-read` on every object under ``prefix`` (the extension
-        base, including the ``sam-objects/`` zips uploaded by ``sam package``).
+    def _anonymous_s3_client(self, region: str) -> Any:
+        """An unsigned S3 client: what a reader with no credentials gets."""
+        from botocore import UNSIGNED
+        from botocore.config import Config
 
-        Required for cross-account public distribution: the deploying account's
-        Lambda/CloudFormation fetches the layer + code zips over plain HTTPS, so
-        they must be world-readable. The per-upload ACL only covers the
-        publisher's own uploads. Mirrors ``set_public_acls`` in the bundled
-        publisher (idp_sdk/_core/publish.py).
+        return boto3.client(
+            "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+        )
+
+    def _verify_anonymous_read(self, region: str, bucket: str, key: str) -> None:
+        """Raise unless ``s3://bucket/key`` answers an unsigned HEAD.
+
+        A ``--public`` publish is for readers in other accounts, so its proof is
+        a request carrying no credentials at all.
         """
-        paginator = s3.get_paginator("list_objects_v2")
-        count = 0
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                s3.put_object_acl(Bucket=bucket, Key=obj["Key"], ACL="public-read")
-                count += 1
+        try:
+            self._anonymous_s3_client(region).head_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            raise RuntimeError(
+                f"--public: s3://{bucket}/{key} is not readable without "
+                f"credentials ({exc}), so latest.json was not moved to this "
+                "version. The bucket policy grant was written; the usual cause is "
+                "account-level S3 Block Public Access (BlockPublicPolicy or "
+                "RestrictPublicBuckets) overriding it."
+            ) from exc
         self.console.log(
-            f"[green]✓[/green] Set public-read on {count} object(s) under "
-            f"s3://{bucket}/{prefix}/"
+            f"[green]✓[/green] s3://{bucket}/{key} is readable without credentials"
         )
 
     def _sam_build_and_package(
@@ -703,8 +725,6 @@ class FeaturePublisher:
 
         def _upload(local_path: Path, key: str, content_type: str) -> None:
             extra: Dict[str, Any] = {"ContentType": content_type}
-            if make_public:
-                extra["ACL"] = "public-read"
             s3.upload_file(
                 str(local_path),
                 bucket,
@@ -923,8 +943,6 @@ class FeaturePublisher:
             "publishedAt": _now_iso(),
         }
         extra: Dict[str, Any] = {"ContentType": "application/json"}
-        if make_public:
-            extra["ACL"] = "public-read"
         s3.put_object(
             Bucket=bucket,
             Key=latest_key,
@@ -1004,9 +1022,16 @@ class FeaturePublisher:
         """POST to the local marketplace-simulator's /admin to create a product
         + (optionally) a public offer. No-op if the simulator doesn't respond —
         we don't want publish to fail because the simulator is offline.
+
+        ``simulator_url`` may be a deployed simulator's IAM-authorized control
+        endpoint (a Lambda function URL with AuthType AWS_IAM); the request is then
+        SigV4-signed for service ``lambda`` with the caller's AWS credentials. Any
+        other URL (a local simulator) is called unsigned. See ``simulator_auth``.
         """
         import urllib.error
         import urllib.request
+
+        from . import simulator_auth
 
         body = json.dumps(
             {
@@ -1022,12 +1047,19 @@ class FeaturePublisher:
             method="POST",
         )
         try:
+            region = simulator_auth.function_url_region(simulator_url)
+            if region:
+                simulator_auth.sign(req, region)
             with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - operator-supplied simulator URL in a publish-time CLI, not request input
                 resp.read()
             self.console.log(
                 f"[green]✓[/green] Registered product [bold]{product_code}[/bold] with simulator"
             )
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            simulator_auth.SimulatorAuthError,
+        ) as exc:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )

@@ -372,6 +372,8 @@ def test_a_finalize_run_reports_its_own_usage_with_the_review_payload(
     monkeypatch.setattr(m, "REPORTING_BUCKET", "test-reporting")
     monkeypatch.setattr(m, "SAVE_REPORTING_FUNCTION_NAME", "save-reporting")
     m.lambda_client = MagicMock()
+    # The synchronous reporting call has its own client (#2979).
+    m._reporting_lambda_client = lambda _timeout: m.lambda_client
     m.lambda_client.invoke.return_value = {
         "Payload": io.BytesIO(json.dumps({"statusCode": 200}).encode())
     }

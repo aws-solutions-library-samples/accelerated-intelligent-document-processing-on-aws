@@ -101,6 +101,16 @@ def tracker(monkeypatch):
         module.document_service = DocumentDynamoDBService(dynamodb_client=ddb_client)
         module.cloudwatch = MagicMock()
         module.lambda_client = MagicMock()
+        # The synchronous reporting call has its own client (#2979). The real
+        # factory is kept for the tests that check what it builds.
+        module._real_reporting_lambda_client = module._reporting_lambda_client
+        reporting_timeouts = []
+
+        def _reporting_client(timeout):
+            reporting_timeouts.append(timeout)
+            return module.lambda_client
+
+        module._reporting_lambda_client = _reporting_client
         module.lambda_client.invoke.return_value = {
             "Payload": io.BytesIO(json.dumps({"statusCode": 200}).encode())
         }
@@ -114,7 +124,12 @@ def tracker(monkeypatch):
             "notify_circuit_breaker_success": MagicMock(),
         }.items():
             monkeypatch.setattr(module, name, value)
-        yield {"module": module, "ddb": ddb_client, "record_run": record_run}
+        yield {
+            "module": module,
+            "ddb": ddb_client,
+            "record_run": record_run,
+            "reporting_timeouts": reporting_timeouts,
+        }
         sys.modules.pop(_MODULE_NAME, None)
 
 
@@ -180,3 +195,185 @@ class TestReprocessedRunReporting:
         (recorded,) = tracker["record_run"].call_args.args
         assert recorded.metering == OWN
         assert recorded.metering_baseline == BASELINE
+
+
+class _Context:
+    def __init__(self, remaining_ms):
+        self.remaining_ms = remaining_ms
+
+    def get_remaining_time_in_millis(self):
+        return self.remaining_ms
+
+
+@pytest.mark.unit
+class TestReportingCallTimeouts:
+    """The synchronous reporting call cannot outlast the 30 s function (#2979)."""
+
+    def test_the_read_timeout_is_bounded_by_the_remaining_time(self, tracker):
+        module = tracker["module"]
+        tracker["module"].handler(_event(_reprocessed_output()), _Context(24_000))
+
+        # 24 s left, less the reserve for the status event, run record, metrics
+        # and decrement.
+        expected = (24_000 - module.REPORTING_RESERVE_MS) // 1000
+        assert tracker["reporting_timeouts"] == [expected]
+        assert 0 < expected < module.REPORTING_MAX_READ_SECONDS
+        assert module.lambda_client.invoke.call_count == 1
+
+    def test_ample_time_is_capped(self, tracker):
+        module = tracker["module"]
+        tracker["module"].handler(_event(_reprocessed_output()), _Context(900_000))
+        assert tracker["reporting_timeouts"] == [module.REPORTING_MAX_READ_SECONDS]
+
+    def test_too_little_time_hands_the_save_over_and_still_finishes(
+        self, tracker, monkeypatch
+    ):
+        """With no time to wait for the answer the save is invoked asynchronously,
+        so the run's usage is still reported, and no marker is written because no
+        answer comes back."""
+        module = tracker["module"]
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        left = module.REPORTING_RESERVE_MS + 1000
+        result = tracker["module"].handler(
+            _event(_reprocessed_output()), _Context(left)
+        )
+
+        assert module.lambda_client.invoke.call_count == 1
+        call = module.lambda_client.invoke.call_args.kwargs
+        assert call["InvocationType"] == "Event"
+        assert json.loads(call["Payload"])["document"]["metering"] == OWN
+        assert tracker["reporting_timeouts"] == [module.REPORTING_MIN_READ_SECONDS]
+        marker.assert_not_called()
+        assert result["statusCode"] == 200
+        module.decrement_counter.assert_called_once()
+
+    def test_the_reporting_client_has_the_timeout_and_no_retries(self, tracker):
+        module = tracker["module"]
+        # boto3 is patched for the fixture's lifetime, so read what was asked for.
+        client = module._real_reporting_lambda_client(7)
+        args, kwargs = module.boto3.client.call_args
+        assert args == ("lambda",)
+        config = kwargs["config"]
+        assert config.read_timeout == 7
+        assert config.connect_timeout == 2
+        assert config.retries == {"total_max_attempts": 1, "mode": "standard"}
+        # What botocore makes of it: one attempt in all, no retry. Built with
+        # botocore directly, since the fixture patches boto3.client.
+        import botocore.session
+        from botocore.config import Config
+
+        built = botocore.session.get_session().create_client(
+            "lambda",
+            region_name="us-east-1",
+            config=Config(retries=config.retries),
+            aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+            aws_secret_access_key="1234abcd" * 5,
+        )
+        assert built.meta.config.retries["total_max_attempts"] == 1
+        assert module._real_reporting_lambda_client(7) is client
+
+    def test_every_module_client_times_out_inside_the_function(self, tracker):
+        module = tracker["module"]
+        # The import-time calls: every client and the resource carry a config
+        # whose timeouts sit well inside the function's 30 s.
+        calls = [
+            *module.boto3.client.call_args_list,
+            *module.boto3.resource.call_args_list,
+        ]
+        built = {c.args[0] for c in calls}
+        assert {"dynamodb", "cloudwatch", "s3", "lambda", "sns", "events"} <= built
+        for call in calls:
+            config = call.kwargs.get("config")
+            assert config is not None, f"{call.args[0]} has no explicit timeouts"
+            assert config.read_timeout <= 5, call.args[0]
+            assert config.connect_timeout <= 3, call.args[0]
+
+
+@pytest.mark.unit
+class TestReportingReadTimeout:
+    def test_a_read_timeout_is_a_warning_and_writes_no_marker(
+        self, tracker, monkeypatch, caplog
+    ):
+        """The invoked function usually finishes after the read gives up, so it is
+        not logged as a failed save, and the usage marker is left unwritten."""
+        from botocore.exceptions import ReadTimeoutError
+
+        module = tracker["module"]
+        module.lambda_client.invoke.side_effect = ReadTimeoutError(
+            endpoint_url="https://lambda.example"
+        )
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        with caplog.at_level("WARNING"):
+            result = module.handler(_event(_reprocessed_output()), _Context(24_000))
+        assert result["statusCode"] == 200
+        marker.assert_not_called()
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("may still complete the save" in m for m in messages)
+        assert not any("Error invoking SaveReportingData" in m for m in messages)
+
+
+@pytest.mark.unit
+class TestReportingHandOverTooLarge:
+    def test_a_request_too_large_to_invoke_asynchronously_is_sent_synchronously(
+        self, tracker, monkeypatch
+    ):
+        """The asynchronous payload limit is far below the synchronous one, so a
+        large document's report is sent synchronously without waiting."""
+        from botocore.exceptions import ClientError, ReadTimeoutError
+
+        module = tracker["module"]
+        calls = []
+
+        def _invoke(**kw):
+            calls.append(kw["InvocationType"])
+            if kw["InvocationType"] == "Event":
+                raise ClientError(
+                    {"Error": {"Code": "RequestEntityTooLargeException"}}, "Invoke"
+                )
+            raise ReadTimeoutError(endpoint_url="https://lambda.example")
+
+        module.lambda_client.invoke.side_effect = _invoke
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        left = module.REPORTING_RESERVE_MS + 1000
+        result = module.handler(_event(_reprocessed_output()), _Context(left))
+        assert calls == ["Event", "RequestResponse"]
+        marker.assert_not_called()
+        assert result["statusCode"] == 200
+        module.decrement_counter.assert_called_once()
+
+
+@pytest.mark.unit
+class TestReportingRequestNotBuilt:
+    def test_a_request_that_cannot_be_built_is_logged_as_not_sent(
+        self, tracker, monkeypatch, caplog
+    ):
+        """The log must not then say there was no reporting data to save."""
+        module = tracker["module"]
+        real_dumps = module.json.dumps
+
+        def _dumps(obj, *a, **k):
+            if isinstance(obj, dict) and "data_to_save" in obj:
+                raise TypeError("not serializable")
+            return real_dumps(obj, *a, **k)
+
+        monkeypatch.setattr(module.json, "dumps", _dumps)
+        with caplog.at_level("INFO"):
+            module.handler(_event(_reprocessed_output()), _Context(24_000))
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("its request could not be built" in m for m in messages)
+        assert not any("No reporting data available" in m for m in messages)
+        assert module.lambda_client.invoke.call_count == 0
+
+
+@pytest.mark.unit
+def test_the_status_event_client_makes_one_attempt(tracker):
+    """Its own bounded loop retries it; the SDK must not add a second attempt."""
+    module = tracker["module"]
+    (call,) = [c for c in module.boto3.client.call_args_list if c.args[0] == "events"]
+    assert call.kwargs["config"].retries == {
+        "total_max_attempts": 1,
+        "mode": "standard",
+    }

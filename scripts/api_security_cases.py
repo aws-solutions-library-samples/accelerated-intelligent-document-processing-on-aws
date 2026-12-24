@@ -1057,9 +1057,10 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
             why
             or f"claimer preview {st}, Home > Tasks {w_st}, item listed: {bool(work and key in work)}"
         )
-        reason = ctx.get("unscoped_denied")
+        reason = None if seeded.get("scoped") else ctx.get("unscoped_denied")
         if reason and not why:
-            # The seeded Annotators carry no allowedConfigVersions, and this stack
+            # The seeded Annotators carry no allowedConfigVersions (the seed could
+            # not give them one: ``seeded["scoped"]`` is false), and this stack
             # refuses an unscoped non-admin every profile, so the claimer cannot
             # reach its own item, whether the refusal arrives as a 403 or as a
             # listing the item is filtered out of. Any completed answer is read that

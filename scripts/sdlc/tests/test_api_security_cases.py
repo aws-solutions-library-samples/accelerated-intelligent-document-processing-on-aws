@@ -1706,6 +1706,7 @@ class _FakeReviewApi:
             "tokens": {"A": "A", "B": "B", "C": "C"},
             "object_key": REVIEW_KEY,
             "cycle_id": REVIEW_CYCLE,
+            "scoped": bool(self.knobs.get("scoped")),
         }
 
     def cleanup(self, seeded):
@@ -1940,6 +1941,26 @@ class TestReviewQueueIdorSuite:
 
         assert [r["outcome"] for r in rec.rows] == ["SKIP"]
         assert harness.hard_failures(results) == []
+
+    def test_a_scoped_claimer_refused_under_strict_isolation_is_an_error(self):
+        """#3043: once the seed has scoped the Annotators, the scope check admits
+        the claimer, so a refusal of its own item is the finding it looks like."""
+        api = _FakeReviewApi(status={("getReviewItem", "A"): _FORBIDDEN}, scoped=True)
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["ERROR"]
+        assert harness.hard_failures(results) == rec.rows
+
+    def test_scoped_users_under_strict_isolation_run_every_leak_check(self):
+        api = _FakeReviewApi(scoped=True)
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, _ = _run_review(api, ctx=ctx)
+
+        assert [(r["op"], r["principal"]) for r in rec.rows] == REVIEW_ROWS
+        assert {r["outcome"] for r in rec.rows} == {"PASS"}
 
     def test_a_timed_out_claimer_under_strict_isolation_is_still_an_error(self):
         api = _FakeReviewApi(status={("getReviewItem", "A"): (0, "<request error: x>")})

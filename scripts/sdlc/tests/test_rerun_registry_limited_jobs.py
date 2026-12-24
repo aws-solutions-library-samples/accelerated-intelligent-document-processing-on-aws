@@ -120,13 +120,69 @@ def test_a_run_with_any_other_failure_is_not_rerun():
     assert not api.reran
 
 
-def test_a_similar_but_different_refusal_is_not_rerun():
-    # ECR Public's per-second rate refusal, or Docker Hub's pull limit, is not the
-    # monthly data limit this rerunner exists for.
+# Abridged from a real Image Build Smoke log refused this way (#3039).
+RATE_REFUSAL = (
+    b"#6 ERROR: failed to copy: httpReadSeeker: failed open: unexpected status "
+    b"from GET request to https://public.ecr.aws/v2/awsguru/aws-lambda-adapter/"
+    b"manifests/sha256:cd0a: 429 Too Many Requests\n"
+    b"toomanyrequests: Rate exceeded\n"
+)
+FINAL_PULL_ERROR = (
+    b"2026-12-24T16:39:06.2870181Z ERROR: failed to build: failed to solve: "
+    b"public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6: failed to "
+    b"resolve source metadata for public.ecr.aws/awsguru/aws-lambda-adapter\n"
+    b"2026-12-24T16:39:06.2872323Z toomanyrequests: Rate exceeded\n"
+)
+BUILD_ERROR = (
+    b"Traceback (most recent call last):\n"
+    b"idp_image_build.tools.BuildError: building image chat-stream (docker buildx "
+    b"build) failed (exit 1): ..\n"
+)
+RATE_REFUSAL_THAT_ENDED_THE_JOB = (
+    BUILD_ERROR
+    + RATE_REFUSAL
+    + FINAL_PULL_ERROR
+    + b"make: *** [images-smoke] Error 1\n"
+)
+
+
+def test_reruns_when_ecr_public_refused_the_pull_on_its_rate_limit():
     api = FakeApi(
         [job(1, "Image Build Smoke", "failure")],
-        {1: b"toomanyrequests: Rate exceeded\n"},
+        {1: RATE_REFUSAL_THAT_ENDED_THE_JOB},
     )
+    assert run(api) == 0
+    assert api.reran
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        # A retried 429 the build survived, then the smoke job's own failure: an
+        # intermittent real failure such as differing digests must stay red.
+        RATE_REFUSAL + b"FAILED: images.json differs between the two builds\n",
+        # A retried 429, then a build that failed for another reason.
+        RATE_REFUSAL
+        + b"idp_image_build.tools.BuildError: building image x (uv) failed (exit 1)"
+        b": no matching distribution\n",
+        # A rate refusal with no build failure after it.
+        RATE_REFUSAL,
+        # A 429 survived inside the build that then failed at a later step: the
+        # refusal is inside the BuildError's output tail, but the final error
+        # names the step, not the pull.
+        BUILD_ERROR
+        + RATE_REFUSAL
+        + b'ERROR: failed to build: failed to solve: process "/bin/sh -c uv pip '
+        b'install" did not complete successfully: exit code: 1\n',
+        # Docker Hub's pull limit, which the mirror variables address instead.
+        b"toomanyrequests: You have reached your unauthenticated pull rate limit\n",
+        # An AWS API throttle, which is not a registry refusal of the runner.
+        b"botocore.exceptions.ClientError: (ThrottlingException) Rate exceeded\n",
+        b"Data limit exceeded in the test fixture\n",
+    ],
+)
+def test_a_similar_but_different_refusal_is_not_rerun(log):
+    api = FakeApi([job(1, "Image Build Smoke", "failure")], {1: log})
     assert run(api) == 0
     assert not api.reran
 
@@ -216,3 +272,58 @@ def test_the_dmn_job_pulls_no_container_image():
     assert "services" not in dmn
     uses = [step.get("uses", "") for step in dmn["steps"]]
     assert any(u.startswith("actions/setup-java@") for u in uses)
+
+
+PAYLOADS = Path(__file__).parent / "fixtures" / "workflow_run_payloads.json"
+
+
+def evaluate_job_condition(condition: str, workflow_run: dict) -> bool:
+    """Evaluate the job's ``if:`` against a ``workflow_run`` object.
+
+    Only the one form the workflow uses is understood, a conjunction of
+    ``github.event.workflow_run.<field> == '<value>'`` terms, so a change to the
+    expression fails here until this evaluator is taught the new form, rather than
+    being evaluated wrongly.
+    """
+    assert "||" not in condition and "!" not in condition, condition
+    terms = [term.strip() for term in condition.split("&&")]
+    prefix = "github.event.workflow_run."
+    result = True
+    for term in terms:
+        left, sep, right = term.partition("==")
+        left, right = left.strip(), right.strip()
+        assert sep and left.startswith(prefix), f"unsupported if: term {term!r}"
+        assert right.startswith("'") and right.endswith("'"), term
+        field = left[len(prefix) :]
+        assert field in workflow_run, f"workflow_run has no field {field!r}"
+        result = result and workflow_run[field] == right[1:-1]
+    return result
+
+
+def test_the_job_condition_admits_exactly_the_failed_runs_of_real_payloads():
+    # Captured from real "Developer Tests" runs: a failure, a success and a
+    # cancellation. The run object of the REST API is the object the
+    # workflow_run event carries as `workflow_run`.
+    payloads = json.loads(PAYLOADS.read_text())
+    assert {p["conclusion"] for p in payloads} == {"failure", "success", "cancelled"}
+    developer_tests = yaml.safe_load(DEVELOPER_TESTS.read_text())["name"]
+    (only,) = yaml.safe_load(WORKFLOW.read_text())["jobs"].values()
+    for payload in payloads:
+        assert payload["name"] == developer_tests
+        assert payload["status"] == "completed"
+        admitted = evaluate_job_condition(only["if"], payload)
+        assert admitted is (payload["conclusion"] == "failure"), payload["id"]
+
+
+def test_the_step_reads_fields_a_real_payload_carries():
+    # A misspelt field renders as an empty string, which the script refuses, so
+    # every run would fail with nothing rerun.
+    payload = json.loads(PAYLOADS.read_text())[0]
+    (only,) = yaml.safe_load(WORKFLOW.read_text())["jobs"].values()
+    env = only["steps"][-1]["env"]
+    prefix = "${{ github.event.workflow_run."
+    for name in ("RUN_ID", "RUN_ATTEMPT"):
+        value = env[name]
+        assert value.startswith(prefix) and value.endswith(" }}"), value
+        field = value[len(prefix) : -len(" }}")]
+        assert isinstance(payload[field], int), (name, field)

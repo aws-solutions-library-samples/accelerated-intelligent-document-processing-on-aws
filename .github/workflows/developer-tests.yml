@@ -595,8 +595,9 @@ jobs:
   # anonymous pull limits. Unset, they are empty and the pins apply.
   # The arm64 Lambda base images come from Amazon ECR Public, which refuses an
   # anonymous runner address that has used its monthly allowance with "Data
-  # limit exceeded"; rerun-registry-limited-jobs.yml reruns the job on a new
-  # runner when that is the run's only failure (#2939).
+  # limit exceeded", or a busy one with "Rate exceeded";
+  # rerun-registry-limited-jobs.yml reruns the job on a new runner when one of
+  # those is the run's only failure (#2939, #3039).
   # Mirrors GitLab's `images_smoke`.
   images_smoke:
     name: Image Build Smoke

@@ -208,6 +208,58 @@ def feature_bucket(aws_credentials):
         yield bucket
 
 
+def _policy_grants_public_read(s3, bucket: str, key: str) -> bool:
+    """Whether ``bucket``'s policy lets anyone ``s3:GetObject`` ``key``: an
+    Allow statement for ``Principal: "*"`` whose Resource pattern matches the
+    object's ARN (``*`` and ``?`` as S3 reads them). moto does not evaluate
+    bucket policies for unsigned requests, so the tests read the policy."""
+    import fnmatch
+    import json
+
+    try:
+        policy = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+    except Exception:  # noqa: BLE001 - no policy grants nothing
+        return False
+    statements = policy.get("Statement") or []
+    if isinstance(statements, dict):
+        statements = [statements]
+    target = f"arn:aws:s3:::{bucket}/{key}"
+    for st in statements:
+        if st.get("Effect") != "Allow" or st.get("Principal") not in (
+            "*",
+            {"AWS": "*"},
+        ):
+            continue
+        actions = st.get("Action")
+        actions = [actions] if isinstance(actions, str) else actions or []
+        if not {"s3:GetObject", "s3:*", "*"} & set(actions):
+            continue
+        resources = st.get("Resource")
+        resources = [resources] if isinstance(resources, str) else resources or []
+        if any(fnmatch.fnmatchcase(target, r) for r in resources):
+            return True
+    return False
+
+
+@pytest.fixture
+def public_read():
+    """``public_read(s3, bucket, key)``: whether the bucket policy grants
+    anonymous read on ``key``."""
+    return _policy_grants_public_read
+
+
+def _has_public_acl(s3, bucket: str, key: str) -> bool:
+    grants = s3.get_object_acl(Bucket=bucket, Key=key)["Grants"]
+    return any(g.get("Grantee", {}).get("URI", "").endswith("AllUsers") for g in grants)
+
+
+@pytest.fixture
+def public_acl():
+    """``public_acl(s3, bucket, key)``: whether the object carries an AllUsers
+    ACL grant, which a --public publish must no longer write (#2980)."""
+    return _has_public_acl
+
+
 FIRST_PARTY_UNDER_TEST = ("idp_feature_sdk", "idp_sdk")
 
 

@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 import boto3
 import status_event
 from botocore.config import Config as BotoConfig
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from idp_common.docs_service import (
     create_document_service,  # type: ignore[import-untyped]
@@ -68,13 +68,74 @@ if TYPE_CHECKING:
 else:
     Table = object
 
-dynamodb = boto3.resource("dynamodb")
+# The function's timeout is 30 s, and botocore's default read timeout is 60 s, so
+# one hung call could outlast the invocation before the counter decrement and the
+# status event run. Every client here gets explicit per-attempt timeouts, which
+# bound one attempt, not one call: the retry settings are left at their
+# defaults, and the tracking-table client keeps the library's six attempts, so a
+# call against an endpoint that accepts connections and never answers can still
+# take most of the invocation. The reporting and status-event calls are each held
+# to one attempt, the reporting one also to the remaining time (#2979).
+_CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
+dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.
-dynamodb_client = boto3.client("dynamodb")
-cloudwatch = boto3.client("cloudwatch")
-s3 = boto3.client("s3")
-lambda_client = boto3.client("lambda")
-sns = boto3.client("sns")
+dynamodb_client = boto3.client("dynamodb", config=_CLIENT_CONFIG)
+cloudwatch = boto3.client("cloudwatch", config=_CLIENT_CONFIG)
+s3 = boto3.client("s3", config=_CLIENT_CONFIG)
+# Asynchronous invokes only (the circuit-breaker broadcast); the synchronous
+# reporting call uses `_reporting_lambda_client`.
+lambda_client = boto3.client("lambda", config=_CLIENT_CONFIG)
+sns = boto3.client("sns", config=_CLIENT_CONFIG)
+
+#: Time the synchronous SaveReportingData call leaves for what runs after it: the
+#: status event (which starts no attempt with less than ``status_event.RESERVE_MS``
+#: left), the run record, the metrics and the counter decrement.
+REPORTING_RESERVE_MS = status_event.RESERVE_MS + 3000
+#: The shortest read timeout worth waiting with; with less time than this left
+#: above the reserve, the report is handed over without waiting for the answer
+#: (`_hand_over_reporting`).
+REPORTING_MIN_READ_SECONDS = 2
+#: The longest read timeout the reporting call gets, when the invocation's
+#: remaining time is unknown or ample.
+REPORTING_MAX_READ_SECONDS = 15
+_REPORTING_CLIENTS: Dict[int, Any] = {}
+
+
+def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
+    """Whole seconds the reporting call may wait for its response, or None when
+    the invocation has too little time left to wait for it."""
+    if remaining_ms is None:
+        return REPORTING_MAX_READ_SECONDS
+    try:
+        left = int(remaining_ms())
+    except (AttributeError, TypeError, ValueError):
+        return REPORTING_MAX_READ_SECONDS
+    budget = (left - REPORTING_RESERVE_MS) // 1000
+    if budget < REPORTING_MIN_READ_SECONDS:
+        return None
+    return int(min(budget, REPORTING_MAX_READ_SECONDS))
+
+
+def _reporting_lambda_client(read_timeout_s: int) -> Any:
+    """A Lambda client for the synchronous reporting call, with ``read_timeout_s``.
+
+    No SDK retries: a retried read timeout would invoke SaveReportingData a second
+    time for the same run. One client per timeout value, kept for warm starts.
+    """
+    if read_timeout_s not in _REPORTING_CLIENTS:
+        _REPORTING_CLIENTS[read_timeout_s] = boto3.client(
+            "lambda",
+            config=BotoConfig(
+                connect_timeout=2,
+                read_timeout=read_timeout_s,
+                # `total_max_attempts`, not `max_attempts`: botocore reads the
+                # latter as a retry count, so 1 there means two attempts.
+                retries={"total_max_attempts": 1, "mode": "standard"},
+            ),
+        )
+    return _REPORTING_CLIENTS[read_timeout_s]
+
+
 # The status-change event (status_event.py). Short timeouts and no SDK retries:
 # its own bounded loop retries it, within the invocation's remaining time.
 events = boto3.client(
@@ -82,10 +143,19 @@ events = boto3.client(
     config=BotoConfig(
         connect_timeout=2,
         read_timeout=4,
-        retries={"max_attempts": 1, "mode": "standard"},
+        # `total_max_attempts`: `max_attempts: 1` would allow one retry.
+        retries={"total_max_attempts": 1, "mode": "standard"},
     ),
 )
-document_service = create_document_service()
+# The tracking-table writes, with the library's retries for this table
+# (`idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`) and the timeouts above.
+document_service = create_document_service(
+    client_config=BotoConfig(
+        connect_timeout=3,
+        read_timeout=5,
+        retries={"mode": "standard", "total_max_attempts": 6},
+    )
+)
 
 # Review queues (idp_common.review_queues): no store when HITL_TABLE_NAME
 # is unset, in which case no run is treated as a review run. The store is built
@@ -490,6 +560,56 @@ def _write_terminal_status_alone(
     return document
 
 
+def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> None:
+    """Start SaveReportingData without waiting for its answer, for an invocation
+    with too little time left to wait. Never raises.
+
+    An asynchronous invoke returns once Lambda has accepted the request. Its
+    payload limit is far below a synchronous invoke's, so a request that is too
+    large for it is sent synchronously with the shortest read timeout instead:
+    Lambda runs the function once it has accepted the request whether or not the
+    caller is still reading. No answer comes back either way, so the usage marker
+    is not written, as for a read that timed out, and a save that then fails shows
+    only in SaveReportingData's own log: it answers the failures it catches with a
+    status code rather than an error, so Lambda neither retries those nor records
+    them as failed.
+    """
+    what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
+    client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
+    try:
+        try:
+            client.invoke(
+                FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                InvocationType="Event",
+                Payload=request,
+            )
+        except ClientError as e:
+            if (
+                e.response.get("Error", {}).get("Code")
+                != "RequestEntityTooLargeException"
+            ):
+                raise
+            logger.warning(
+                f"The {len(request)}-byte request for {what} is too large to "
+                "invoke asynchronously; sending it synchronously without waiting"
+            )
+            try:
+                client.invoke(
+                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                    InvocationType="RequestResponse",
+                    Payload=request,
+                )
+            except ReadTimeoutError:
+                pass
+        logger.warning(
+            f"Saving {what} without waiting for the answer: less than "
+            f"{REPORTING_RESERVE_MS} ms plus {REPORTING_MIN_READ_SECONDS} s of the "
+            "invocation left"
+        )
+    except Exception as e:
+        logger.error(f"{what[0].upper()}{what[1:]} was not saved: {e}")
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -725,29 +845,38 @@ def update_document_completion(
             data_to_save.append("rule_validation_results")
             logger.info("Found rule validation results")
 
+        read_timeout_s = _reporting_read_timeout(remaining_ms) if data_to_save else None
+        reporting_request = None
         if data_to_save:
             try:
-                logger.info(
-                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
-                )
                 # The baseline is never reported: reporting counts each run's
                 # own usage once.
                 reporting_payload = document.to_dict()
                 reporting_payload.pop("metering_baseline", None)
                 if reporting_arn:
                     reporting_payload["workflow_execution_arn"] = reporting_arn
-                lambda_response = lambda_client.invoke(
+                reporting_request = json.dumps(
+                    {
+                        "document": reporting_payload,
+                        "reporting_bucket": REPORTING_BUCKET,
+                        "data_to_save": data_to_save,
+                        "execution_status": workflow_status,
+                        **({"review": review_payload} if review_payload else {}),
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Error building the SaveReportingData request: {e}")
+        if reporting_request is not None and read_timeout_s is None:
+            _hand_over_reporting(reporting_request, data_to_save, object_key)
+        elif reporting_request is not None:
+            try:
+                logger.info(
+                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
+                )
+                lambda_response = _reporting_lambda_client(read_timeout_s).invoke(
                     FunctionName=SAVE_REPORTING_FUNCTION_NAME,
                     InvocationType="RequestResponse",
-                    Payload=json.dumps(
-                        {
-                            "document": reporting_payload,
-                            "reporting_bucket": REPORTING_BUCKET,
-                            "data_to_save": data_to_save,
-                            "execution_status": workflow_status,
-                            **({"review": review_payload} if review_payload else {}),
-                        }
-                    ),
+                    Payload=reporting_request,
                 )
 
                 # Check the response
@@ -762,9 +891,23 @@ def update_document_completion(
                     logger.info("SaveReportingData Lambda executed successfully")
                     if "metering" in data_to_save:
                         _record_metering_reported(reporting_arn)
+            except ReadTimeoutError as e:
+                # The invoked function keeps running after the read gives up and
+                # usually finishes the save. The usage marker is not written: a
+                # save that did fail would otherwise never be reported, while a
+                # redelivery of this event, the only way it reports twice, is rare.
+                logger.warning(
+                    f"SaveReportingData did not answer within {read_timeout_s} s "
+                    f"for {object_key}; it may still complete the save ({e})"
+                )
             except Exception as e:
                 logger.error(f"Error invoking SaveReportingData Lambda: {str(e)}")
                 # Continue execution - don't fail the entire function if reporting fails
+        elif data_to_save:
+            logger.error(
+                f"Reporting data ({', '.join(data_to_save)}) for {object_key} was "
+                "not sent: its request could not be built"
+            )
         else:
             logger.info(
                 "No reporting data available to save (no metering data or sections with extraction results)"

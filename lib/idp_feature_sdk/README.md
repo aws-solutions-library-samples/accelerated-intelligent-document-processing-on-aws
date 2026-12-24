@@ -82,6 +82,12 @@ idp-feature-cli publish ./my-feature \
     --region us-east-1 \
     --register-with-simulator http://127.0.0.1:8080 \
     --simulator-product-code prod-docs-by-status
+# A deployed simulator whose /admin routes are served only by an IAM-authorized
+# control endpoint (a Lambda function URL): pass that URL instead, and the call
+# is SigV4-signed for service `lambda` with your AWS credentials
+# (idp_feature_sdk.simulator_auth). `deploy --from-code` reads the same endpoint
+# from IDP_SIMULATOR_CONTROL_ENDPOINT, else from the host's
+# FeaturePlatformSimulatorControlEndpoint parameter.
 
 # Install one feature into a RUNNING host stack (per-extension analogue of
 # `idp-cli deploy`). Two modes, mirroring `idp-cli deploy`:
@@ -215,14 +221,28 @@ omit `--bucket-basename`) is hardened by `ensure_artifacts_bucket`:
 | Control | New bucket | Pre-existing bucket |
 |---|---|---|
 | `EnforceSSLOnly` bucket policy (deny `s3:*` when `aws:SecureTransport` is false) | Applied; failure is fatal | Applied best-effort — a `PutBucketPolicy` denial warns and continues |
-| S3 Block Public Access (all four flags) | Enabled | **Left untouched** |
-| `PackPublicArtifactsRead` public-read on `extensions/*` + `host/*` | Only with `--public` | Only with `--public` |
+| S3 Block Public Access (all four flags) | Enabled; with `--public`, `BlockPublicPolicy` and `RestrictPublicBuckets` off | **Left untouched**, except that `--public` on the default bucket turns those two off |
+| `PackPublicArtifactsRead` public read on `host/*` (default bucket only) | Only with `--public` | Only with `--public`; an existing statement is kept as it is |
+| Public read on the extension's `[<prefix>/]extensions/<featureId>/*` (`IdpPublicRead<hash>`) | Only with `--public`, written by the publish | Only with `--public`; refused, before any upload, when the bucket's BPA blocks public policies |
+
+The prefix grant persists until its statement is removed from the bucket policy: a
+later publish without `--public` does not withdraw it, so that version is readable
+too. On the default bucket, a `PackPublicArtifactsRead` statement an earlier release
+wrote with `extensions/*` also has to go before any extension there is private. `publish`, `publish-pack` and `deploy-pack` with `--public` write no object ACL (`seller-service publish-endpoint`'s activation pointer still does): buckets with S3's default Object Ownership
+(`BucketOwnerEnforced`) refuse them, so every grant is a bucket-policy statement, one
+per published prefix (`grant_public_read_on_prefix`). After uploading, the publish
+requests the template with no credentials and does not move `latest.json` if that
+is refused. `deploy-pack --from-code --public` grants the host accelerator's
+`--host-artifacts-prefix` the same way, on any bucket, after `idp-cli publish` has
+written it, and checks `idp-main.yaml` without credentials.
 
 Two deliberate asymmetries:
 
-- **Block Public Access is never changed on a bucket the CLI didn't create.**
-  Relaxing it could silently revert a manual security remediation, so a
-  pre-existing bucket keeps whatever BPA settings its operator set.
+- **Block Public Access is never changed on a `--bucket-basename` bucket the CLI
+  didn't create.** Relaxing it could silently revert a manual security remediation
+  and would give effect to any other public statement in its policy, so such a
+  bucket keeps whatever BPA settings its operator set, and `--public` on one that
+  blocks public policies is refused with the settings named.
 - **`EnforceSSLOnly` *is* applied to pre-existing buckets**, because it only
   ever *tightens* access. It's merged additively: your own statements survive,
   and a stale `EnforceSSLOnly` is replaced rather than duplicated, so

@@ -301,7 +301,8 @@ def test_preexisting_bucket_bpa_left_untouched(aws_credentials):
 
 def test_make_public_opt_in_relaxes_bpa_and_sets_policy(aws_credentials):
     """With make_public=True, BlockPublicPolicy/RestrictPublicBuckets are
-    relaxed and the extensions/host public-read bucket policy is applied."""
+    relaxed and the host/* public-read statement is applied. Extensions are not
+    covered here: each publish grants its own prefix (#2980)."""
     with mock_aws():
         bucket = ensure_artifacts_bucket(region=REGION, make_public=True)
         s3 = boto3.client("s3", region_name=REGION)
@@ -322,14 +323,13 @@ def test_make_public_opt_in_relaxes_bpa_and_sets_policy(aws_credentials):
         )
         assert stmt["Principal"] == "*"
         assert stmt["Action"] == "s3:GetObject"
-        assert any(f"{bucket}/extensions/" in r for r in stmt["Resource"])
-        assert any(f"{bucket}/host/" in r for r in stmt["Resource"])
+        assert stmt["Resource"] == [f"arn:aws:s3:::{bucket}/host/*"]
 
 
 def test_apply_public_artifacts_policy_on_explicit_bucket(aws_credentials):
-    """`apply_public_artifacts_policy` (used by publish-pack --public on an
-    explicit --bucket-basename) relaxes BPA and applies the public-read
-    policy on a bucket it didn't create."""
+    """`apply_public_artifacts_policy` relaxes BPA and applies the host/*
+    public-read statement on a bucket this call did not create. Only the default
+    bucket path calls it; an explicit --bucket-basename never does (#2980)."""
     with mock_aws():
         s3 = boto3.client("s3", region_name=REGION)
         bucket = "my-explicit-artifacts-us-west-2"
