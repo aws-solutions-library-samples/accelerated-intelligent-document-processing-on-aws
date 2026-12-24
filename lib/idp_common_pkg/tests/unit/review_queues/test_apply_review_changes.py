@@ -779,7 +779,7 @@ class TestMergeCorrections:
     def test_only_the_values_the_reviewer_changed_are_set(self):
         new = {"inference_result": {"A": 1, "B": 2}}
 
-        applied, unapplied = merge_corrections(
+        applied, unapplied, _ = merge_corrections(
             {"inference_result": {"A": "a", "B": "b"}},
             {"inference_result": {"A": "a", "B": "corrected"}},
             new,
@@ -791,7 +791,7 @@ class TestMergeCorrections:
     def test_a_result_without_values_takes_no_correction(self):
         new = {"metadata": {}}
 
-        applied, unapplied = merge_corrections(
+        applied, unapplied, _ = merge_corrections(
             {"inference_result": {"A": "a"}}, {"inference_result": {"A": "b"}}, new
         )
 
@@ -801,7 +801,7 @@ class TestMergeCorrections:
     def test_a_key_the_path_grammar_cannot_spell_is_not_applied(self):
         new = {"inference_result": {"": "x", "A": 1}}
 
-        applied, unapplied = merge_corrections(
+        applied, unapplied, _ = merge_corrections(
             {"inference_result": {"": "x"}}, {"inference_result": {"": "y"}}, new
         )
 
@@ -817,7 +817,178 @@ class TestMergeCorrections:
         once = json.dumps(new, sort_keys=True)
         second = merge_corrections(base, draft, new)
 
-        assert first == second == (["A"], ["Rows[1].N"])
+        assert first == second == (["A"], ["Rows[1].N"], [])
+        assert json.dumps(new, sort_keys=True) == once
+
+
+def _rows(*amounts):
+    return [{"Id": f"r{n}", "Amount": n} for n in amounts]
+
+
+def _result(rows, **values):
+    return {"inference_result": {"Lines": rows, **values}}
+
+
+class TestMergeMatchesRows:
+    """``merge_corrections`` matches list rows by content (#3042).
+
+    The new result is a fresh extraction of the same pages, here with the same rows
+    as the base and one value of its own (``Total``), so a value the merge sets is
+    visible against the one the extraction read.
+    """
+
+    def _merge(self, base_rows, draft_rows, new_rows=None):
+        new = _result(
+            [dict(r) for r in (base_rows if new_rows is None else new_rows)], Total=9
+        )
+        merged = merge_corrections(_result(base_rows), _result(draft_rows), new)
+        return merged, new["inference_result"]
+
+    def test_a_removed_row_leaves_every_other_row_as_extracted(self):
+        merged, new = self._merge(_rows(1, 2, 3), _rows(2, 3))
+
+        assert new["Lines"] == _rows(1, 2, 3)
+        assert merged == ([], ["Lines[0]"], [])
+
+    def test_an_inserted_row_is_not_applied_and_shifts_nothing(self):
+        merged, new = self._merge(_rows(1, 2), [_rows(7)[0], *_rows(1, 2)])
+
+        assert new["Lines"] == _rows(1, 2)
+        assert merged == ([], ["Lines[0]"], [])
+
+    def test_a_reordered_row_overwrites_no_other_row(self):
+        merged, new = self._merge(_rows(1, 2, 3), _rows(3, 1, 2))
+
+        assert new["Lines"] == _rows(1, 2, 3)
+        assert merged.applied == []
+        assert merged.positional == []
+        assert set(merged.unapplied) == {"Lines[0]", "Lines[2]"}
+
+    def test_a_row_removed_and_another_added_at_the_same_index(self):
+        """Two rows added before the first, and the last removed: the removal (base
+        index 1) and the second addition (draft index 1) name the same index."""
+        merged, new = self._merge(_rows(1, 2), [*_rows(7, 8), _rows(1)[0]])
+
+        assert new["Lines"] == _rows(1, 2)
+        assert merged == ([], ["Lines[0]", "Lines[1]"], [])
+
+    def test_an_edit_after_a_removed_row_lands_on_its_own_row(self):
+        draft = _rows(1, 3, 4)
+        draft[2]["Amount"] = 40
+
+        merged, new = self._merge(_rows(1, 2, 3, 4), draft)
+
+        assert new["Lines"] == [*_rows(1, 2, 3), {"Id": "r4", "Amount": 40}]
+        assert merged == (["Lines[3].Amount"], ["Lines[1]"], [])
+
+    def test_an_edit_lands_on_the_row_the_new_extraction_read_differently(self):
+        draft = _rows(2, 3)
+        draft[1]["Amount"] = 30
+        extracted = _rows(1, 2, 3)
+        extracted[2]["Note"] = "new"
+
+        merged, new = self._merge(_rows(1, 2, 3), draft, extracted)
+
+        assert new["Lines"][2] == {"Id": "r3", "Amount": 30, "Note": "new"}
+        assert new["Lines"][:2] == _rows(1, 2)
+        assert merged == (["Lines[2].Amount"], ["Lines[0]"], [])
+
+    def test_rows_that_cannot_be_matched_fall_back_to_position_and_say_so(self):
+        """Two rows replaced by one between the same unchanged rows: which became
+        which is a guess, so the list is merged by position, as before."""
+        draft = [*_rows(1), {"Id": "rX", "Amount": 5}, *_rows(4)]
+
+        merged, new = self._merge(_rows(1, 2, 3, 4), draft)
+
+        assert merged.positional == ["Lines"]
+        # By position: row 1 takes the draft's row 1, row 2 the draft's row 2.
+        assert new["Lines"] == [*_rows(1), {"Id": "rX", "Amount": 5}, *_rows(4, 4)]
+        assert "Lines[3].Amount" in merged.unapplied
+
+    def test_a_new_result_with_other_rows_falls_back_to_position_and_says_so(self):
+        draft = _rows(1, 3, 4)
+        draft[2]["Amount"] = 40
+
+        merged, new = self._merge(_rows(1, 2, 3, 4), draft, _rows(1, 2, 3))
+
+        assert merged.positional == ["Lines"]
+        # By position, as before rows were matched.
+        assert new["Lines"] == [*_rows(1, 3), {"Id": "r4", "Amount": 40}]
+        assert {"Lines[3].Id", "Lines[3].Amount"} <= set(merged.unapplied)
+
+    def test_an_uneven_gap_falls_back_even_when_the_rows_are_the_same(self):
+        """A row removed and the next one edited, with no unchanged row between:
+        whether the edited row was row 2 or row 3 is a guess."""
+        draft = _rows(1, 3)
+        draft[1]["Amount"] = 30
+
+        merged, new = self._merge(_rows(1, 2, 3), draft)
+
+        assert merged.positional == ["Lines"]
+        assert new["Lines"] == [*_rows(1), {"Id": "r3", "Amount": 30}, *_rows(3)]
+
+    def test_a_list_too_long_to_align_falls_back_and_says_so(self, monkeypatch):
+        """Beyond the alignment cap the rows are paired by position even when both
+        sides hold as many rows, so a removal plus an addition is a guess there."""
+        from idp_common import field_diff
+
+        monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 4)
+        draft = [*_rows(1, 3, 4, 5), {"Id": "r9", "Amount": 9}]
+
+        merged, new = self._merge(_rows(1, 2, 3, 4, 5), draft)
+
+        assert merged.positional == ["Lines"]
+        # By position, as before rows were matched.
+        assert new["Lines"] == draft
+
+    def test_a_long_list_with_one_side_only_changed_is_still_matched(self, monkeypatch):
+        from idp_common import field_diff
+
+        monkeypatch.setattr(field_diff, "MAX_ALIGNMENT_CELLS", 1)
+
+        merged, new = self._merge(_rows(1, 2, 3), _rows(1))
+
+        assert merged == ([], ["Lines[1]", "Lines[2]"], [])
+        assert new["Lines"] == _rows(1, 2, 3)
+
+    def test_in_place_edits_are_merged_as_before(self):
+        draft = _rows(1, 2, 3)
+        draft[1]["Amount"] = 20
+
+        merged, new = self._merge(_rows(1, 2, 3), draft, _rows(1, 2))
+
+        assert merged == (["Lines[1].Amount"], [], [])
+        assert new["Lines"] == [*_rows(1), {"Id": "r2", "Amount": 20}]
+
+    def test_rows_of_a_nested_list_are_matched_too(self):
+        base = [{"Id": "a", "Tags": ["x", "y", "z"]}]
+        draft = [{"Id": "a", "Tags": ["y", "Z"]}]
+
+        merged, new = self._merge(base, draft)
+
+        # "x" removed and "z" corrected to "Z": one row each side of "y".
+        assert new["Lines"] == [{"Id": "a", "Tags": ["x", "y", "Z"]}]
+        assert merged == (["Lines[0].Tags[2]"], ["Lines[0].Tags[0]"], [])
+
+    @pytest.mark.parametrize(
+        "draft",
+        [
+            pytest.param(_rows(2, 3), id="removed"),
+            pytest.param(
+                [*_rows(1), {"Id": "rX", "Amount": 5}, *_rows(4)], id="fallback"
+            ),
+            pytest.param([*_rows(1, 2), {"Id": "r3", "Amount": 30}], id="edited"),
+        ],
+    )
+    def test_merging_again_changes_nothing(self, draft):
+        base = _result(_rows(1, 2, 3, 4))
+        new = _result(_rows(1, 2, 3, 4), Total=9)
+
+        first = merge_corrections(base, _result(draft), new)
+        once = json.dumps(new, sort_keys=True)
+        second = merge_corrections(base, _result(draft), new)
+
+        assert first == second
         assert json.dumps(new, sort_keys=True) == once
 
 
@@ -853,6 +1024,56 @@ class TestTheExtractedRecord:
 
     def test_short_lists_are_not_flagged(self):
         assert self._record(["A"], ["B"])["changed_paths_truncated"] is False
+
+    def test_a_record_with_no_list_merged_by_position_has_no_positional_paths(self):
+        assert "positional_paths" not in self._record(["A"], ["B"])
+
+    def test_the_lists_merged_by_position_are_recorded(self):
+        item = ReviewItemRecord(
+            doc_key=KEY,
+            cycle_id=CYCLE,
+            profile="p",
+            queue="default",
+            state="FINALIZING",
+            enqueued_at="t",
+            enqueued_at_ms=1,
+        )
+
+        record = extracted_review_record(item, ["A"], [], ["Lines"])
+
+        assert record["positional_paths"] == ["Lines"]
+        assert record["changed_paths_truncated"] is False
+
+
+class TestTheStepRecordsAPositionalMerge:
+    def test_a_list_merged_by_position_is_named_in_the_record(self, env):
+        _extraction_item(env, "1")
+        rows = [{"Id": f"r{n}", "Amount": n} for n in (1, 2, 3)]
+        section = _section(env, "1", result={"inference_result": {"Lines": rows}})
+        _put(env, _base_key("1"), {"inference_result": {"Lines": rows}})
+        draft_rows = [rows[0], {"Id": "r3", "Amount": 30}]
+        _draft(env, "1", {"inference_result": {"Lines": draft_rows}}, [])
+
+        _apply(env, _document(section))
+
+        review = _stored(env, "1")["review"]
+        assert review["positional_paths"] == ["Lines"]
+        assert review["confirmed"] is False
+
+    def test_a_removed_row_is_recorded_and_no_other_row_changes(self, env):
+        _extraction_item(env, "1")
+        rows = [{"Id": f"r{n}", "Amount": n} for n in (1, 2, 3)]
+        section = _section(env, "1", result={"inference_result": {"Lines": rows}})
+        _put(env, _base_key("1"), {"inference_result": {"Lines": rows}})
+        _draft(env, "1", {"inference_result": {"Lines": rows[1:]}}, [])
+
+        _apply(env, _document(section))
+
+        stored = _stored(env, "1")
+        assert stored["inference_result"]["Lines"] == rows
+        assert stored["review"]["unapplied_paths"] == ["Lines[0]"]
+        assert stored["review"]["changed_paths"] == []
+        assert "positional_paths" not in stored["review"]
 
 
 class TestTheReviewResult:

@@ -1746,11 +1746,8 @@ def deploy(
         # explicitly.
 
         # Deploy stack via SDK (build_parameters is called internally by client.stack.deploy)
-        # Debug: show custom config path hint before deploy
         if custom_config:
-            console.print(
-                f"[yellow]DEBUG: CustomConfig = {escape(str(custom_config))}[/yellow]"
-            )
+            logger.debug("CustomConfig = %s", custom_config)
 
         # Deploy stack
         with console.status("[bold green]Deploying stack..."):
@@ -2307,8 +2304,8 @@ def delete(
                         console.print(
                             f"  • DynamoDB Tables: {len(cleanup_result['dynamodb_deleted'])}"
                         )
-                        for table in cleanup_result["dynamodb_deleted"]:
-                            console.print(f"    - {escape(str(table))}")
+                        for table_name in cleanup_result["dynamodb_deleted"]:
+                            console.print(f"    - {escape(str(table_name))}")
 
                     if cleanup_result.get("logs_deleted"):
                         console.print(
@@ -9258,8 +9255,9 @@ def test_compare(
             # *differ* displays two identical cells; and a value containing
             # `[/INST]`, the Llama and Mistral instruction token, raises
             # `MarkupError`, which the broad handler below turns into `✗ Error:` and
-            # exit 1 after the metrics table has already printed. Escaped before the
-            # truncation, so the escape cannot itself be cut in half.
+            # exit 1 after the metrics table has already printed. Truncated before
+            # the escape, so the cut cannot fall inside an escape sequence such as
+            # `\[`.
             for diff in configs:
                 row = [escape(str(diff.get("setting", "")))]
                 values = diff.get("values", {})
@@ -9569,8 +9567,8 @@ def bootstrap(
         # Table AND bucket: the bootstrap saves a configuration profile, and a
         # save without CONFIGURATION_BUCKET cannot record the profile's revision
         # (refused outright for a profile that already has history, #1778).
-        config_table = client.config._configure_config_env(stack_name)
-        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table
+        config_table_name = client.config._configure_config_env(stack_name)
+        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table_name
 
         from idp_common.config.configuration_manager import ConfigurationManager
 

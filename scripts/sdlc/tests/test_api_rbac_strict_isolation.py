@@ -226,3 +226,282 @@ def test_the_unscoped_author_arms_are_skipped_and_not_called(monkeypatch):
     assert "author-token" not in calls
     # The scoped Author is scoped on any stack, so its arms still run.
     assert outcomes["scoped(create name outside the scope)"]["outcome"] == "PASS"
+
+
+# ===========================================================================
+# the harness scopes its users (#3043)
+# ===========================================================================
+SCOPED_STRICT = {**STRICT, "matrix_scope": list(h.MATRIX_SCOPE)}
+
+
+@pytest.mark.parametrize(
+    "refusal", [RESOLVER, RESOURCE, IN_BAND], ids=lambda r: str(r[0])
+)
+def test_a_refusal_of_a_scoped_admitted_role_is_judged(monkeypatch, capsys, refusal):
+    rows = _drive(
+        monkeypatch,
+        capsys,
+        SCOPED_STRICT,
+        "getDocument",
+        {"Admin": OK, "Author": refusal},
+    )
+    assert rows["Author"]["outcome"] in ("FAIL", "ERROR")
+    assert rows["Admin"]["outcome"] == "PASS"
+
+
+def test_a_scoped_object_scoped_refusal_is_judged_as_off(monkeypatch, capsys):
+    rows = _drive(
+        monkeypatch, capsys, SCOPED_STRICT, "claimReview", {"Annotator": RESOLVER}
+    )
+    assert rows["Annotator"]["outcome"] == "PASS"
+
+
+def test_a_served_scoped_role_passes(monkeypatch, capsys):
+    rows = _drive(monkeypatch, capsys, SCOPED_STRICT, "getMyProfile", {"NoGroup": OK})
+    assert rows["NoGroup"]["outcome"] == "PASS"
+
+
+class _FakeAws:
+    """``aws`` and ``admin-get-user`` for the seeding functions."""
+
+    def __init__(self, fail_on=None):
+        self.puts = []
+        self.fail_on = fail_on
+
+    def __call__(self, *argv, region=None):
+        if argv[:2] == ("cognito-idp", "admin-get-user"):
+            email = argv[argv.index("--username") + 1]
+            return {"UserAttributes": [{"Name": "sub", "Value": f"sub-{email}"}]}
+        assert argv[:2] == ("dynamodb", "put-item"), argv
+        item = json.loads(argv[argv.index("--item") + 1])
+        if self.fail_on and self.fail_on in json.dumps(item):
+            raise RuntimeError("put-item failed")
+        self.puts.append(item)
+        return {}
+
+
+def _ctx(**extra):
+    return {
+        "users_table": "Users",
+        "region": "us-west-2",
+        "user_pool": "pool",
+        **extra,
+    }
+
+
+def _scopes(puts):
+    return {
+        p["email"]["S"]: [e["S"] for e in p["allowedConfigVersions"]["L"]]
+        for p in puts
+        if "email" in p and "allowedConfigVersions" in p
+    }
+
+
+def test_every_non_admin_principal_is_scoped_on_a_strict_stack(monkeypatch):
+    fake = _FakeAws()
+    monkeypatch.setattr(h, "aws", fake)
+    # The Annotator's test-set row was written, and carries the scope.
+    annotator_row = [{"PK": {"S": "USER#a"}, "SK": {"S": "USER#a"}}]
+    ctx = _ctx(unscoped_denied="Strict isolation", _annotator_scope_keys=annotator_row)
+
+    h.seed_matrix_scopes(ctx)
+
+    expected = {
+        h.test_email(p)
+        for p in (*h.MATRIX_PRINCIPALS, h.USER_B)
+        if p not in (h.ADMIN_ROLE, h.ANNOTATOR_ROLE)
+    }
+    assert set(_scopes(fake.puts)) == expected
+    assert set(map(tuple, _scopes(fake.puts).values())) == {tuple(h.MATRIX_SCOPE)}
+    assert h.test_email(h.ADMIN_ROLE) not in _scopes(fake.puts)
+    assert ctx["matrix_scope"] == h.MATRIX_SCOPE
+    # One row and one sub pointer per principal, every key recorded for teardown.
+    assert len(ctx["_matrix_scope_keys"]) == len(fake.puts) == 2 * len(expected)
+    assert ("_matrix_scope_keys", None) in h._SEEDED_USER_ROWS
+
+
+def test_an_annotator_with_no_test_set_row_gets_a_scope_row(monkeypatch):
+    """With no test-set id in play no Annotator row is written, so the Annotator
+    would be left unscoped while its cells are judged."""
+    fake = _FakeAws()
+    monkeypatch.setattr(h, "aws", fake)
+    ctx = _ctx(unscoped_denied="Strict isolation")
+
+    h.seed_matrix_scopes(ctx)
+
+    assert _scopes(fake.puts)[h.test_email(h.ANNOTATOR_ROLE)] == h.MATRIX_SCOPE
+    assert ctx["matrix_scope"] == h.MATRIX_SCOPE
+
+
+def test_the_scope_matches_every_profile_name():
+    from idp_common.config_scope import scope_allows
+
+    for name in ("default", "lending-package-sample", "rbac-test-scope-v1", "x.y_z"):
+        assert scope_allows(h.MATRIX_SCOPE, name)
+
+
+def test_nothing_is_seeded_where_an_unscoped_user_is_unrestricted(monkeypatch):
+    fake = _FakeAws()
+    monkeypatch.setattr(h, "aws", fake)
+    ctx = _ctx(unscoped_denied=None)
+
+    h.seed_matrix_scopes(ctx)
+
+    assert fake.puts == []
+    assert ctx["matrix_scope"] is None
+
+
+def test_a_failed_write_leaves_the_users_unscoped_and_its_key_recorded(monkeypatch):
+    target = h.test_email(h.USER_B)
+    monkeypatch.setattr(h, "aws", _FakeAws(fail_on=target))
+    ctx = _ctx(unscoped_denied="Strict isolation")
+
+    with pytest.raises(RuntimeError):
+        h.seed_matrix_scopes(ctx)
+
+    assert ctx["matrix_scope"] is None
+    assert ctx["_matrix_scope_keys"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "scoped"), [("Strict isolation", True), (None, False)]
+)
+def test_the_annotator_row_carries_the_scope_only_where_it_is_needed(
+    monkeypatch, reason, scoped
+):
+    fake = _FakeAws()
+    monkeypatch.setattr(h, "aws", fake)
+    ops = {"getTestSet": {"args": {"testSetId": "ts-1"}}}
+    monkeypatch.setattr(h, "test_set_ids_in_play", lambda _ops: ["ts-1"])
+
+    h._seed_annotator_scope(_ctx(unscoped_denied=reason), ops)
+
+    (row,) = fake.puts
+    assert ("allowedConfigVersions" in row) is scoped
+    assert row["allowedTestSets"]["L"] == [{"S": "ts-1"}]
+
+
+def test_the_unscoped_author_arms_run_once_the_author_is_scoped(monkeypatch):
+    calls = []
+
+    def call(api_base, field, args, token):
+        calls.append(token)
+        return h.ApiResult(403, "Unauthorized", None, "", message="ROLE: no")
+
+    def call_body(api_base, field, args, token):
+        return 200, json.dumps({"versions": [{"versionName": "default"}]})
+
+    monkeypatch.setattr(h, "call", call)
+    monkeypatch.setattr(h, "call_body", call_body)
+    results = []
+    tokens = {"Admin": "admin-token", "Author": "author-token", "scoped": "scoped"}
+    h.run_profile_create_suite(SCOPED_STRICT, tokens, results)
+    outcomes = {r["principal"]: r for r in results}
+
+    assert "author-token" in calls
+    assert outcomes["author(create)"]["outcome"] != "SKIP"
+    assert not outcomes["author(create)"]["passed"]
+    # The detail names the branch of the create rule the arm exercised.
+    assert "pattern-scoped Author" in outcomes["author(create)"]["detail"]
+
+
+# ===========================================================================
+# strict_refusal: the cells that cannot be exercised there
+# ===========================================================================
+@pytest.mark.parametrize("kind", sorted(h.STRICT_REFUSAL_REASONS))
+def test_a_declared_cell_refused_on_a_scoped_strict_stack_is_skipped(
+    monkeypatch, capsys, kind
+):
+    OPS["getDocument"]["strict_refusal"] = kind
+    try:
+        rows = _drive(
+            monkeypatch,
+            capsys,
+            SCOPED_STRICT,
+            "getDocument",
+            {"Admin": OK, "Author": RESOLVER},
+        )
+    finally:
+        del OPS["getDocument"]["strict_refusal"]
+    assert rows["Author"]["outcome"] == "SKIP"
+    assert h.STRICT_REFUSAL_REASONS[kind] in rows["Author"]["detail"]
+    assert not rows["Author"]["passed"]
+    assert rows["Admin"]["outcome"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [(OK, "PASS"), (FLOOR, "FAIL")],
+    ids=["served", "floor-refused"],
+)
+def test_a_declared_cell_that_is_not_a_tenant_refusal_is_judged(
+    monkeypatch, capsys, answer, outcome
+):
+    OPS["getDocument"]["strict_refusal"] = "unrecorded_object"
+    try:
+        rows = _drive(
+            monkeypatch, capsys, SCOPED_STRICT, "getDocument", {"Author": answer}
+        )
+    finally:
+        del OPS["getDocument"]["strict_refusal"]
+    assert rows["Author"]["outcome"] == outcome
+
+
+def test_a_declared_cell_on_an_off_stack_is_judged(monkeypatch, capsys):
+    OPS["getDocument"]["strict_refusal"] = "unrecorded_object"
+    try:
+        rows = _drive(monkeypatch, capsys, OFF, "getDocument", {"Author": RESOLVER})
+    finally:
+        del OPS["getDocument"]["strict_refusal"]
+    assert rows["Author"]["outcome"] in ("FAIL", "ERROR")
+
+
+def test_an_unknown_strict_refusal_value_stops_the_run(capsys):
+    with pytest.raises(SystemExit):
+        h._reject_unknown_operation_keys(
+            {"getDocument": {"groups": ["Admin"], "strict_refusal": "admin-only"}}
+        )
+    assert "strict_refusal: admin-only" in capsys.readouterr().err
+
+
+def _declared():
+    import yaml
+
+    ops = yaml.safe_load(h.EXPECTATIONS_PATH.read_text())["operations"]
+    return {
+        field: cfg
+        for field, cfg in ops.items()
+        if isinstance(cfg, dict) and cfg.get("strict_refusal")
+    }
+
+
+def test_every_declaration_is_on_an_operation_a_non_admin_may_call():
+    declared = _declared()
+    assert declared
+    for field, cfg in declared.items():
+        groups = cfg.get("groups")
+        assert groups == "ANY_GROUP" or set(groups) - {h.ADMIN_ROLE}, field
+
+
+def test_an_admin_only_operation_refuses_non_admins_in_its_code():
+    """The refusal is the code's own: the enforcing file applies the tenant rule
+    (``unscoped_is_denied``) or refuses any scoped caller (``refuse_if_scoped``)."""
+    for field, cfg in _declared().items():
+        if cfg["strict_refusal"] != "admin_only":
+            continue
+        source = (ROOT / cfg["enforced_in"]).read_text(encoding="utf-8")
+        assert "unscoped_is_denied" in source or "refuse_if_scoped" in source, field
+
+
+def test_an_unrecorded_object_cell_names_a_bogus_object():
+    for field, cfg in _declared().items():
+        if cfg["strict_refusal"] != "unrecorded_object":
+            continue
+        assert "__" in json.dumps(cfg.get("args") or {}), field
+
+
+def test_no_declaration_is_on_an_operation_whose_admitted_cells_are_not_called():
+    """A skip_allowed operation's admitted cells are never called, so a
+    strict_refusal there could never change a verdict and would read as coverage."""
+    inert = [f for f, cfg in _declared().items() if cfg.get("skip_allowed")]
+    assert inert == []

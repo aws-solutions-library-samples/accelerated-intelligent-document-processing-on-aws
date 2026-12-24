@@ -353,10 +353,10 @@ every page load:
   (default 300s); failures are cached for a shorter negative TTL so a missing
   object doesn't cost a round trip every time. Set `LATEST_JSON_LOOKUP=false` to
   disable the lookup and use the catalog only.
-- **Anonymous first** — the GET is unsigned, since published artifacts are
-  public-read. That needs no IAM grant on the host role and no bucket-policy
-  grant from the publisher, so enabling it cannot regress an existing
-  deployment. If public read is refused the host retries *signed*, which lets an
+- **Anonymous first** — the GET is unsigned, since a `--public` publish grants
+  anonymous read on the extension's prefix through the bucket policy. The host
+  needs no IAM grant and no permission of its own for it, so enabling it cannot
+  regress an existing deployment. If public read is refused the host retries *signed*, which lets an
   OSS extension self-published to a private bucket still get badges — list that
   bucket's object ARN in `SellerBucketObjectArns` to allow it.
 
