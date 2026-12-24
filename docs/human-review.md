@@ -625,7 +625,7 @@ It has three tabs, each read a page at a time with **Load more**:
 | Tab | What it lists |
 |---|---|
 | **Timeline** | Every entry, newest first: **Time**, **Event**, **By**, **Details** (the queue, the routing rule and its reason, the review result and note, the section, the fields changed, a run's status) and **Run or cycle** |
-| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To**. A save that changed a part of the section result other than its extracted values, such as `document_class`, `metadata` or `explainability_info`, is listed with that key as the **Field** and no **From** or **To** |
+| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To**. A row removed from or added to a list is one entry for the row, with the whole row as its **From** or **To**; the rows after it are not listed as changed. A save that changed a part of the section result other than its extracted values, such as `document_class`, `metadata` or `explainability_info`, is listed with that key as the **Field** and no **From** or **To** |
 | **Review Results** | How each review ended, latest first: **When**, **Review result**, **By**, **Queue**, **Review reason** and **Review note** |
 
 Any user whose role and configuration scope let them open the document can read its

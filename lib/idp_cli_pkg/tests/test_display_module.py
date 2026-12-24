@@ -1962,3 +1962,103 @@ def test_json_for_a_single_held_document_keeps_current_step():
 
     assert payload["current_step"] == "HITL_IN_PROGRESS"
     assert payload["exit_code"] == 2
+
+
+# --- user-supplied text is printed as written, never read as markup (#3014) ---------
+#
+# Rich reads `[red]`, `[bold]` and the like as style tags wherever markup is on, which
+# includes a plain string handed to a table cell. An id, a stack name, an error or a
+# queue name holding such a word lost it from the output, so the command a user
+# copied from a hint was not the one that would work.
+
+BRACKETED_BATCH = "run[red]1"
+BRACKETED_DOC = "run[red]1/a[bold].pdf"
+
+
+@pytest.mark.unit
+def test_monitoring_instructions_print_a_bracketed_batch_and_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_instructions("st[blue]ack", BRACKETED_BATCH)
+    rendered = capture.get()
+
+    command = f"idp-cli status --stack-name st[blue]ack --batch-id {BRACKETED_BATCH}"
+    assert command in rendered
+    assert f"{command} --wait" in rendered
+
+
+@pytest.mark.unit
+def test_document_monitoring_instructions_print_a_bracketed_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("st[blue]ack", [BRACKETED_DOC])
+
+    assert (
+        f"idp-cli status --stack-name st[blue]ack --document-id {BRACKETED_DOC}"
+        in capture.get()
+    )
+
+
+@pytest.mark.unit
+def test_batch_submission_summary_prints_a_bracketed_batch_id_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_batch_submission_summary(
+            {"uploaded": 1, "queued": 1, "failed": 0, "batch_id": BRACKETED_BATCH}
+        )
+
+    assert f"Batch ID: {BRACKETED_BATCH}" in capture.get()
+
+
+@pytest.mark.unit
+def test_the_tables_print_bracketed_ids_errors_and_queues_as_written():
+    done = _doc(
+        document_id=BRACKETED_DOC, review_status="in_review", review_queue="q[green]1"
+    )
+    failed = _doc(document_id=BRACKETED_DOC, error="bad [italic] input")
+    status_data = _status_data(total=2, completed=[done], failed=[failed])
+
+    completions = _render(display.create_recent_completions_table(status_data))
+    failures = _render(display.create_failures_table(status_data))
+
+    assert BRACKETED_DOC in completions and "q[green]1" in completions
+    assert BRACKETED_DOC in failures and "bad [italic] input" in failures
+
+
+@pytest.mark.unit
+def test_the_final_summary_prints_bracketed_ids_and_errors_as_written(
+    pinned_display_console,
+):
+    failed = _doc(document_id=BRACKETED_DOC, error="bad [italic] input")
+    waiting = _doc(document_id="run[red]1/w.pdf")
+    status_data = _status_data(total=2, failed=[failed], awaiting_review=[waiting])
+
+    with pinned_display_console.capture() as capture:
+        display.show_final_summary(
+            status_data, _stats(total=2, failed=1, awaiting_review=1), 1.0
+        )
+    rendered = capture.get()
+
+    assert f"{BRACKETED_DOC}: bad [italic] input" in rendered
+    assert "run[red]1/w.pdf" in rendered
+
+
+@pytest.mark.unit
+def test_the_final_summary_of_one_document_prints_a_bracketed_queue_as_written(
+    pinned_display_console,
+):
+    doc = _doc(
+        review_status="in_review", review_queue="q[green]1", routed_by="rule '[b]'"
+    )
+
+    with pinned_display_console.capture() as capture:
+        display.show_final_status_summary(
+            _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+        )
+    rendered = capture.get()
+
+    assert "Review queue: q[green]1" in rendered
+    assert "Routed by: rule '[b]'" in rendered
