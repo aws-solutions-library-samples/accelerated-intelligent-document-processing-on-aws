@@ -826,10 +826,11 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   short only behind a longer run of items the caller cannot see. `claim_next` reads
   past the items it leaves out: its first read is the `CLAIM_NEXT_TIER_PEEK` peek,
   then up to `CLAIM_NEXT_MAX_PAGES` reads in all, each of `CLAIM_NEXT_SCAN_PAGE`
-  items after the first, so at most 455 full records per queue, and that per queue
-  and priority tier the caller works. A queue whose oldest items are in scope costs
+  items after the first, so at most 455 full records per queue, for every queue the
+  caller works. A queue whose oldest items are in scope costs
   the one peek read; the latency of the worst case (many queues, each behind a long
-  out-of-scope backlog) has not been measured. `QueueDirectory.in_scope` is for a
+  out-of-scope backlog) has not been measured; reading those pages on a projection and
+  loading only the candidates would cut what it reads. `QueueDirectory.in_scope` is for a
   queue reference, which has no profile, never for an item. `get_my_queues` applies
   the same decision to every count: for a scoped caller, a queue's depth, unclaimed
   and claimed counts, its oldest enqueue time, and the caller's own `claimedByMe` and

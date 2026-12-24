@@ -557,6 +557,8 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         }
         if (mode === 'poll' && pages > 1 && first.nextToken != null) {
           // Replace the first page and keep the later pages, and their token, as shown.
+          // A refused-token state (the Load from the start prompt) is left as it is too:
+          // the only recovery from a refused token is the full re-read that prompt runs.
           const fresh = firstPageIds.current;
           // A later page's item stays. One of the old first page stays if it is still
           // there, or if it now sorts at or after the last item of the first page read: an item
