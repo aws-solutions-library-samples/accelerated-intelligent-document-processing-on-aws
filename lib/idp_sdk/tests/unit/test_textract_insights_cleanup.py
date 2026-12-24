@@ -390,3 +390,44 @@ def test_the_cleanup_client_retries_like_the_blueprint_sync(monkeypatch):
     deployer.delete_stack(STACK, wait=True)
     (config,) = configs
     assert config.retries == {"mode": "adaptive", "max_attempts": 10}
+
+
+def test_a_deleted_project_the_listing_still_reports_does_not_hold_its_blueprints():
+    """ListProjects may report a project for a moment after DeleteProject; the
+    projects this run deleted are left out of the "pinned elsewhere" set."""
+    _rows, textract = _world()
+    gone = {}
+    real_delete = textract.delete_project
+
+    def _delete(ProjectArn):  # noqa: N803
+        gone[ProjectArn] = textract.projects[ProjectArn]
+        return real_delete(ProjectArn=ProjectArn)
+
+    def _lagging_list(**_kw):
+        arns = list(textract.projects) + list(gone)
+        return {"Projects": [{"ProjectArn": a} for a in arns]}
+
+    real_get = textract.get_project
+
+    def _get(ProjectArn):  # noqa: N803
+        if ProjectArn in gone:
+            p = gone[ProjectArn]
+            return {
+                "ProjectArn": ProjectArn,
+                "ProjectName": p["name"],
+                "CustomConfiguration": {
+                    "Blueprints": [
+                        {"BlueprintArn": a, "BlueprintVersion": v} for a, v in p["pins"]
+                    ]
+                },
+            }
+        return real_get(ProjectArn=ProjectArn)
+
+    textract.delete_project = _delete  # type: ignore[method-assign]
+    textract.list_projects = _lagging_list  # type: ignore[method-assign]
+    # The lagging entry still answers GetProject with its old pins.
+    textract.get_project = _get  # type: ignore[method-assign]
+    report = ti.delete_owned_projects(
+        textract, STACK, [ti.OwnedProject(arn="arn:p1", name="S1-default", row="r")]
+    )
+    assert report.blueprints_deleted == ["S1-Invoice-aaa"]

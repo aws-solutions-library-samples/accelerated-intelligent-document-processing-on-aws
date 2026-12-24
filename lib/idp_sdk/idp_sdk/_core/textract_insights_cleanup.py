@@ -169,12 +169,15 @@ def _list_all(call: Any, key: str, **kwargs: Any) -> List[Dict[str, Any]]:
             return found
 
 
-def _pinned_elsewhere(textract: Any) -> Set[str]:
-    """Every blueprint ARN a project still in the account pins. Raises."""
+def _pinned_elsewhere(textract: Any, deleted: Set[str]) -> Set[str]:
+    """Every blueprint ARN a project still in the account pins. Raises.
+
+    ``deleted`` are the projects this run has just deleted, left out even if the
+    listing still reports one for a moment after its delete."""
     pinned: Set[str] = set()
     for summary in _list_all(textract.list_projects, "Projects"):
         arn = summary.get("ProjectArn")
-        if not arn:
+        if not arn or arn in deleted:
             continue
         try:
             project = textract.get_project(ProjectArn=arn)
@@ -221,6 +224,7 @@ def delete_owned_projects(
     report = CleanupReport()
     # blueprint arn -> versions the deleted projects pinned
     candidates: Dict[str, Set[int]] = {}
+    deleted_arns: Set[str] = set()
     for owned in projects:
         try:
             project = textract.get_project(ProjectArn=owned.arn)
@@ -249,6 +253,7 @@ def delete_owned_projects(
                 continue
             # Gone between the read and the delete: its blueprints are still
             # candidates, but it is not counted as deleted by this run.
+        deleted_arns.add(owned.arn)
         for arn, version in pinned:
             versions = candidates.setdefault(arn, set())
             if version and str(version).isdigit():
@@ -256,7 +261,7 @@ def delete_owned_projects(
 
     if candidates:
         try:
-            still_pinned = _pinned_elsewhere(textract)
+            still_pinned = _pinned_elsewhere(textract, deleted_arns)
         except Exception as exc:  # noqa: BLE001 - no blueprint deleted blind
             report.findings.append(
                 "the account's remaining Textract Insights projects could not be "

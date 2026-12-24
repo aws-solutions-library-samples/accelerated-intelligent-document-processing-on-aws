@@ -1153,6 +1153,16 @@ def grant_public_read_on_prefix(
         if already_uploaded
         else "Nothing was uploaded."
     )
+    # A caller that uploads first (the host accelerator, through `idp-cli
+    # publish`) cannot be helped by a new --bucket-basename: that command creates
+    # the bucket with Block Public Access on. The default artifacts bucket, which
+    # --public sets up, is the alternative there.
+    elsewhere = (
+        "omit --bucket-basename to use this account's default artifacts bucket, "
+        "which --public sets up"
+        if already_uploaded
+        else "publish to a new --bucket-basename (created ready for --public)"
+    )
     if blocking:
         raise RuntimeError(
             f"--public cannot make s3://{bucket}/{clean}/ readable: the bucket has "
@@ -1160,9 +1170,8 @@ def grant_public_read_on_prefix(
             "Public Access on a bucket it did not create, since that would also "
             "give effect to any other public statement in its policy. Turn "
             f"{' and '.join(blocking)} off on {bucket} yourself (the grant this "
-            f"publish adds covers only {clean}/*), publish to a new "
-            "--bucket-basename (created ready for --public), or publish without "
-            f"--public. {outcome}"
+            f"publish adds covers only {clean}/*), {elsewhere}, or publish "
+            f"without --public. {outcome}"
         )
     statement = {
         "Sid": public_read_sid(clean),

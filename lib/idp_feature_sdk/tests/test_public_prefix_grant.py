@@ -377,3 +377,7 @@ def test_a_refused_host_grant_says_the_artifacts_are_already_uploaded(
             )
     assert "uploaded but not public" in str(caught.value)
     assert "Nothing was uploaded" not in str(caught.value)
+    # A new --bucket-basename would be created by `idp-cli publish` with Block
+    # Public Access on, so it is not offered as the way out here.
+    assert "new --bucket-basename" not in str(caught.value)
+    assert "default artifacts bucket" in str(caught.value)
