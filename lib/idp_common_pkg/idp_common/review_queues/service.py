@@ -676,15 +676,6 @@ class ReviewQueueService:
 
         return withheld
 
-    def _without_test_run_items(
-        self, caller: CallerContext, records: Sequence[ReviewItemRecord]
-    ) -> list[ReviewItemRecord]:
-        """``records`` less the items :meth:`_test_run_item_filter` withholds."""
-        withheld = self._test_run_item_filter(caller) if records else None
-        if withheld is None:
-            return list(records)
-        return [r for r in records if not withheld(r)]
-
     def _withdraw_held_test_run_items(
         self, caller: CallerContext, owned: Sequence[ReviewItemRecord]
     ) -> list[ReviewItemRecord]:
@@ -732,22 +723,13 @@ class ReviewQueueService:
         return self._withdraw_held_test_run_items_counted(caller, owned)[1] > 0
 
     def _views(
-        self,
-        records: Sequence[ReviewItemRecord],
-        caller: CallerContext,
-        *,
-        filtered: bool = False,
+        self, records: Sequence[ReviewItemRecord], caller: CallerContext
     ) -> list[ReviewItemView]:
         """The items as views, each with its queue's name.
 
-        Every listing returns its items through here, so each leaves out the items
-        of a Test Studio run's documents the caller is not shown
-        (:meth:`_without_test_run_items`), unless ``filtered`` says the read already
-        did. A page filtered here can be short; its token still resumes after the
-        items it read.
+        The listings have already left out the items of a Test Studio run's
+        documents the caller is not shown (:meth:`_test_run_item_filter`).
         """
-        if not filtered:
-            records = self._without_test_run_items(caller, records)
         if not records:
             return []
         names = self._queue_names()
@@ -1204,9 +1186,7 @@ class ReviewQueueService:
                     principal=caller.reviewer_key,
                     listing=listing,
                 )
-            return ReviewItemPage(
-                items=self._views(items, caller, filtered=True), next_token=token
-            )
+            return ReviewItemPage(items=self._views(items, caller), next_token=token)
         frontier = None
         if cursor:
             position = keys.decode_cursor(
@@ -1278,7 +1258,7 @@ class ReviewQueueService:
                 listing=listing,
             )
         return ReviewItemPage(
-            items=self._views([c[1] for c in taken], caller, filtered=True),
+            items=self._views([c[1] for c in taken], caller),
             next_token=token,
         )
 
@@ -1309,9 +1289,7 @@ class ReviewQueueService:
             )
         # The caller's own items, within their scope as it is now.
         return ReviewItemPage(
-            items=self._views(
-                [i for i in items if self._sees(caller, i)], caller, filtered=True
-            ),
+            items=self._views([i for i in items if self._sees(caller, i)], caller),
             next_token=token,
         )
 

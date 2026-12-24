@@ -903,8 +903,9 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   carrying one. The queue counts are not adjusted.
 - **A run's leftover items are withdrawn** (`withdrawn_reason` `test_run_document`,
   `WITHDRAWN_TEST_RUN_DOCUMENT`). Such an item was placed before routing read the
-  run's folder. Routing withdraws it when the document runs again
-  (`routing.withdraw_test_run_item`, from `route_for_review` and `decide` step 6).
+  run's folder. The routing step withdraws it when the document runs again
+  (`routing.withdraw_test_run_item`, from `decide` step 6); a run without a routing
+  step (`route_for_review`) leaves it to the holder's listings below.
   An item its holder is not shown is withdrawn by that holder's own `get_my_queues`
   and `list_my_work`, and by a claim of theirs that meets the claim cap, before the
   counter is repaired (`_withdraw_held_test_run_items`, `_release_hidden_claims`).
