@@ -63,7 +63,10 @@ class TestWhatIsAdminOnly:
     def test_every_declared_function_field_is_compared(self, path):
         """Derived from the model, so a new ``*_arn`` field cannot be missed.
 
-        Each declared field is set on an otherwise default configuration, and the
+        Covers fields reached through model and ``Optional[model]`` attributes,
+        which is where every such field is declared today; one declared inside a
+        list or dict of models is compared by the runtime walk but not enumerated
+        here. Each declared field is set on an otherwise default configuration, and the
         change must be found under that field's path.
         """
         *parents, leaf = path.split(".")

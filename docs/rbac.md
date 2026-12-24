@@ -1340,7 +1340,7 @@ enforcement itself is Layer 2.
 | `getMyProfile` | All authenticated |
 | `listInboxMessages`, `getInboxUnreadCount`, `getInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |
 
-**Note**: The `updateConfiguration` mutation is schema-level restricted to Admin+Author, but the resolver additionally enforces that `saveAsVersion` and `saveAsDefault` operations within that mutation are **Admin-only**.
+**Note**: The `updateConfiguration` mutation is schema-level restricted to Admin+Author, but the resolver additionally enforces that a `saveAsDefault` operation within that mutation is **Admin-only**. Save as Profile (`saveAsVersion`) follows the profile write rule below, so an Author may create a profile within their scope.
 
 #### Routing rules and other Admin-only settings
 

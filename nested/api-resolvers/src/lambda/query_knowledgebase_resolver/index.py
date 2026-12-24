@@ -495,6 +495,7 @@ def _apply_document_rules(event, kb_response, scope):
     hidden_ids = set()
     decided = {}
     profiles = {}
+    test_run_hidden = {}
     message = None
     try:
         for reference, uri in references:
@@ -506,14 +507,17 @@ def _apply_document_rules(event, kb_response, scope):
                     profile = _cited_document_profile(uri, _tracking_table(), profiles)
                     hidden = is_absent(profile) or not scope_allows(scope, profile)
                 if not hidden and check_test_runs:
-                    try:
-                        assert_not_hidden_test_run_document(
-                            claims,
-                            extract_document_id(uri),
-                            tracking_table=_tracking_table,
-                        )
-                    except PermissionError:
-                        hidden = True
+                    # Decided once per document, whichever of its objects is cited.
+                    document_id = extract_document_id(uri)
+                    if document_id not in test_run_hidden:
+                        try:
+                            assert_not_hidden_test_run_document(
+                                claims, document_id, tracking_table=_tracking_table
+                            )
+                            test_run_hidden[document_id] = False
+                        except PermissionError:
+                            test_run_hidden[document_id] = True
+                    hidden = test_run_hidden[document_id]
                 decided[uri] = hidden
             if decided[uri]:
                 hidden_ids.add(id(reference))
