@@ -3648,7 +3648,10 @@ class TestTestSetResolver:
         Every module-level ``*_BUDGET_SECONDS`` constant under
         ``nested/api-resolvers/src/lambda`` is checked, read from source, so a new
         budget is held to the same bound without being listed here. Each of those
-        functions is reached through the dispatcher.
+        functions is reached through the dispatcher. Co-located test modules are
+        skipped, and a budget local to one function (``_OVERALL_BUDGET_SECONDS`` in
+        the test-results resolver's comparison) is outside this scan on purpose: it
+        carries its own reasoning beside it.
 
         The annotation queue's label-job harvest is spent from the sampling budget,
         so its share has to leave the queue's own reads the larger part of it.
@@ -3667,7 +3670,12 @@ class TestTestSetResolver:
         read_timeout = int(match.group(1))
 
         budgets = {}
-        for source in sorted(lambdas.glob("*/*.py")):
+        sources = [
+            path
+            for path in sorted(lambdas.glob("*/*.py"))
+            if not path.name.startswith("test_") and path.name != "conftest.py"
+        ]
+        for source in sources:
             for name, value in re.findall(
                 r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*=\s*(\d+(?:\.\d+)?)\s*(?:#.*)?$",
                 source.read_text(encoding="utf-8"),
