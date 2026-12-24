@@ -1360,9 +1360,12 @@ from the standalone Assessment step. On the Step Functions runtime the merge
 validates and escalates the merged result as usual; only the time-limited shard's
 own invocation is the one starting no model call. `_save_results` turns the marker into
 `metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
-A section with any time-limited shard is never collated (`collate_shard_assessments`
-returns `None` whatever the shard holds), because collating the other shards would
-write `explainability_info` and the Assessment step skips a section that has it. A
+A section with a time-limited shard that has no assessment is never collated
+(`collate_shard_assessments` returns `None` whatever the shard holds), because
+collating the other shards would write `explainability_info` and the Assessment step
+skips a section that has it. A shard whose assessment a later invocation re-ran is
+scored, and collates like any other. A multi-instance class is not given
+completeness turns, since its `instances` rows are whole records. A
 shard kept this way is persisted as complete, so on the in-process runtime a retry of
 the section reuses it and reruns only the shards that had nothing to keep. The reused
 shard's marker becomes `_time_limit_reached_earlier` (`runtime._resumed_metering`): the

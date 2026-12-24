@@ -396,3 +396,17 @@ def test_the_section_reports_what_is_still_unfinished():
     assert issue.severity == "warning"
     assert issue.details["fields"] == ["Adjustments"]
     assert "'Adjustments' has no rows." in issue.message
+
+
+def test_a_multi_instance_class_is_not_checked():
+    """Its instances[] wrapper holds whole records, not table rows."""
+    from idp_common.schema.multi_instance import wrap_class_schema
+
+    svc = _service()
+    svc._class_schema = wrap_class_schema({**SCHEMA, "x-aws-idp-multi-instance": True})
+    assert (
+        svc._build_completeness_checker(
+            {"tool_usage_recommended": True, "tables_detected": 2}
+        )
+        is None
+    )

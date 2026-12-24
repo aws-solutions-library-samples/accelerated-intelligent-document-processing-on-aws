@@ -1775,8 +1775,14 @@ def collate_shard_assessments(
     # (or had its inline confidence dropped). Collating the other shards would
     # write explainability_info, and the Assessment step skips a section that has
     # it, so the salvaged shard would never be scored. Leave the whole section to
-    # the Assessment step instead, whatever the shard holds.
-    if any(_was_time_limited(resp) for _data, resp in results):
+    # the Assessment step instead, whatever the shard holds, unless a later
+    # invocation re-ran that shard's assessment (a resume), in which case it is
+    # scored and collates like any other.
+    if any(
+        _was_time_limited(resp)
+        and not (isinstance(resp, dict) and resp.get("_shard_assessment"))
+        for _data, resp in results
+    ):
         logger.warning(
             "Not collating the per-shard confidence assessment: a shard was cut "
             "short by the Lambda time limit and has none. The standalone "

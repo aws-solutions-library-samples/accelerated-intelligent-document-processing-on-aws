@@ -544,3 +544,29 @@ def test_a_resumed_assessment_only_run_is_not_time_limited():
     assert assessed == [1]
     assert "_time_limit_reached" not in response["metering"]
     assert response["metering"]["_time_limit_reached_earlier"] is True
+
+
+def test_a_resumed_shard_whose_assessment_ran_collates():
+    """A later invocation re-ran the kept shard's assessment, so the section is
+    scored by the shards and the assessment just paid for is used."""
+    from idp_common.extraction.runtime import collate_shard_assessments
+
+    def _assessed(page_start, marker):
+        return (
+            _Scalars(invoice_number="K-1", lines=[{"a": 1}]),
+            {
+                "metering": {marker: True} if marker else {},
+                "_shard_assessment": {
+                    "assessment": {
+                        "invoice_number": {"confidence": 0.9},
+                        "lines": [{"a": {"confidence": 0.8}}],
+                    },
+                    "alerts": [],
+                    "page_start": page_start,
+                    "page_end": page_start + 5,
+                },
+            },
+        )
+
+    results = [_assessed(0, None), _assessed(5, "_time_limit_reached_earlier")]
+    assert collate_shard_assessments(results, _Scalars) is not None
