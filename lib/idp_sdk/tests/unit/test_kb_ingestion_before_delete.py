@@ -188,8 +188,24 @@ def test_quiesce_never_raises():
             raise RuntimeError("boom")
 
     targets = kb_ingestion.Targets([("default", "s")], [("KB", "DS")])
-    findings = kb_ingestion.quiesce(Broken(), Broken(), targets, sleep=_no_sleep)
-    assert len(findings) == 2
+    now = iter([0.0, 0.0, 2000.0])
+    findings = kb_ingestion.quiesce(
+        Broken(), Broken(), targets, sleep=_no_sleep, clock=lambda: next(now)
+    )
+    # The schedule, then the data source waited for to the deadline, then why.
+    assert len(findings) == 3
+
+
+def test_a_refused_read_is_reported_without_waiting():
+    slept: List[float] = []
+
+    class Agent(FakeAgent):
+        def get_paginator(self, name):
+            raise _ClientError("AccessDeniedException")
+
+    findings = kb_ingestion.stop_jobs(Agent({}), [("KB", "DS")], sleep=slept.append)
+    assert len(findings) == 1 and "not read" in findings[0]
+    assert slept == []
 
 
 STATE = {
@@ -538,3 +554,81 @@ def test_delete_terraform_goes_ahead_when_the_clients_cannot_be_built(
         terraform_dir=str(tmp_path)
     )
     assert destroyed == [True]
+
+
+def test_a_failed_read_keeps_the_data_source_waited_for():
+    """A throttled ListIngestionJobs says nothing about the jobs: the data source
+    stays in the wait, and a throttled stop is asked again."""
+    calls = {"list": 0, "stop": 0}
+
+    class Agent(FakeAgent):
+        def get_paginator(self, name):
+            calls["list"] += 1
+            if calls["list"] in (2, 3, 4):  # the second poll's three status reads
+                raise _ClientError("ThrottlingException")
+            return super().get_paginator(name)
+
+        def stop_ingestion_job(self, **kwargs):
+            calls["stop"] += 1
+            if calls["stop"] == 1:
+                raise _ClientError("ThrottlingException")
+            super().stop_ingestion_job(**kwargs)
+
+    agent = Agent({("KB", "DS"): [["job-1"], ["job-1"], []]})
+    findings = kb_ingestion.stop_jobs(agent, [("KB", "DS")], sleep=_no_sleep)
+    assert findings == []
+    assert agent.stops == ["job-1"]
+    assert agent.running[("KB", "DS")] == [[]]
+
+
+def test_a_data_source_never_read_is_reported_at_the_deadline():
+    class Agent(FakeAgent):
+        def get_paginator(self, name):
+            raise _ClientError("ThrottlingException")
+
+    now = iter([0.0, 0.0, 2000.0])
+    findings = kb_ingestion.stop_jobs(
+        Agent({}), [("KB", "DS")], sleep=_no_sleep, clock=lambda: next(now)
+    )
+    assert findings[0] == "ingestion jobs still running after 900s: KB/DS (unread)"
+    assert findings[1].startswith("ingestion jobs of KB/DS not read:")
+
+
+def test_a_refused_disable_is_reported():
+    class Scheduler(FakeScheduler):
+        def update_schedule(self, **kwargs):
+            raise _ClientError("AccessDeniedException")
+
+    findings = kb_ingestion.disable_schedules(
+        Scheduler({"ingest": _schedule()}), [("default", "ingest")]
+    )
+    assert len(findings) == 1 and "not disabled" in findings[0]
+
+
+def test_data_sources_in_state_are_read_from_managed_resources_only():
+    resources = [
+        {
+            "mode": "data",
+            "type": "aws_bedrockagent_data_source",
+            "values": {"knowledge_base_id": "KB", "data_source_id": "DS"},
+        }
+    ]
+    assert kb_ingestion.state_targets(resources).data_sources == []
+
+
+def test_quiesce_reports_an_unexpected_failure():
+    class Odd:
+        schedules = property(lambda self: 1 / 0)
+        data_sources: List[Tuple[str, str]] = []
+
+    findings = kb_ingestion.quiesce(object(), object(), Odd())  # type: ignore[arg-type]
+    assert findings and "not quiesced" in findings[0]
+
+
+def test_quiesce_stack_goes_ahead_when_the_stack_cannot_be_listed():
+    class Cfn:
+        def get_paginator(self, name):
+            raise _ClientError("AccessDenied")
+
+    findings = kb_ingestion.quiesce_stack(Cfn(), object(), object(), "S1")
+    assert len(findings) == 1 and "not read" in findings[0]

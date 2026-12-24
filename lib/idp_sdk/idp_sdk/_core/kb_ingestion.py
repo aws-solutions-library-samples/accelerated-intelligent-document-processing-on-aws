@@ -54,6 +54,8 @@ POLL_SECONDS = 10
 #: The Scheduler universal target that starts an ingestion job.
 INGESTION_TARGET_SUFFIX = ":bedrockagent:startIngestionJob"
 NON_TERMINAL_STATUSES = ("STARTING", "IN_PROGRESS", "STOPPING")
+#: Answers a later poll cannot change, so the data source is not waited for.
+_DENIED = ("AccessDenied", "AccessDeniedException", "UnrecognizedClientException")
 #: The fields of GetSchedule that UpdateSchedule takes back unchanged.
 _SCHEDULE_FIELDS = (
     "Name",
@@ -217,15 +219,28 @@ def stop_jobs(
     deadline = clock() + wait_seconds
     waiting = list(dict.fromkeys(data_sources))
     asked: set = set()
+    last: Dict[Tuple[str, str], List[str]] = {}
+    unread: Dict[Tuple[str, str], str] = {}
     while waiting:
         still: List[Tuple[str, str, List[str]]] = []
         for kb, ds in waiting:
             try:
                 jobs = _running(agent, kb, ds)
-            except Exception as exc:  # noqa: BLE001 - reported per data source
-                if _error_code(exc) != "ResourceNotFoundException":
+            except Exception as exc:  # noqa: BLE001 - polled again until the deadline
+                if _error_code(exc) == "ResourceNotFoundException":
+                    continue
+                if _error_code(exc) in _DENIED:
+                    # Waiting cannot change a refusal: report it and go on.
                     findings.append(f"ingestion jobs of {kb}/{ds} not read: {exc}")
+                    continue
+                # A read that fails (a throttle, most likely) says nothing about
+                # the jobs, so the data source stays waited for; only the deadline
+                # reports it, as glue_crawlers does for a crawler.
+                unread[(kb, ds)] = str(exc)
+                still.append((kb, ds, last.get((kb, ds), ["unread"])))
                 continue
+            unread.pop((kb, ds), None)
+            last[(kb, ds)] = jobs
             if not jobs:
                 continue
             for job in jobs:
@@ -238,8 +253,10 @@ def stop_jobs(
                     )
                     logger.info(f"Stopping ingestion job {job} of {kb}/{ds}")
                 except Exception as exc:  # noqa: BLE001 - polled until the deadline
-                    # Conflict: already stopping or finished; anything else is
-                    # waited on as well, and the deadline reports it.
+                    # Conflict: already stopping or finished. Anything else (a
+                    # throttle) is asked again on the next poll.
+                    if _error_code(exc) != "ConflictException":
+                        asked.discard(job)
                     logger.info(f"Ingestion job {job} not stopped: {exc}")
             still.append((kb, ds, jobs))
         if not still:
@@ -249,6 +266,10 @@ def stop_jobs(
                 f"ingestion jobs still running after {wait_seconds}s: "
                 + ", ".join(f"{kb}/{ds} ({', '.join(j)})" for kb, ds, j in still)
             )
+            findings += [
+                f"ingestion jobs of {kb}/{ds} not read: {err}"
+                for (kb, ds), err in unread.items()
+            ]
             break
         waiting = [(kb, ds) for kb, ds, _j in still]
         sleep(poll_seconds)
