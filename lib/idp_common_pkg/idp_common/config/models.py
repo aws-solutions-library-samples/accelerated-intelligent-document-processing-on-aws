@@ -3501,8 +3501,11 @@ class SectionVectorsConfig(BaseModel):
 
     @field_validator("max_pages", "max_image_dimension", mode="before")
     @classmethod
-    def parse_int(cls, v: Any) -> Any:
-        if isinstance(v, str) and v.strip():
+    def parse_int(cls, v: Any, info: ValidationInfo) -> Any:
+        # An empty value (a cleared UI field, a null) takes the default.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return cls.model_fields[info.field_name].default
+        if isinstance(v, str):
             return int(v.strip())
         return v
 

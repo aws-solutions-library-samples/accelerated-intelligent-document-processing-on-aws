@@ -6448,10 +6448,10 @@ Resources:
             TableName: !Ref ConfigurationTable
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
-        - Statement:
-            # Stores section vectors for classification.section_vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
-            - !If
-              - HasSectionVectorIndex
+        # Stores section vectors for classification.section_vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
+        - !If
+          - HasSectionVectorIndex
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:PutVectors
@@ -6459,7 +6459,8 @@ Resources:
                   - s3vectors:GetVectors
                   - s3vectors:DeleteVectors
                 Resource: !Ref SectionVectorIndexArn
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        - Statement:
             - Effect: Allow
               Action: cloudwatch:PutMetricData
               Resource: "*"

@@ -510,6 +510,14 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "SAGEMAKER_ENDPOINT_NAME, not Bedrock",
         ),
         ModelFeature(
+            "section_vectors",
+            "Section search embeddings (classification.section_vectors, #2176)",
+            "the stack pins one embedding model for its section vector index, "
+            "because vectors from different models cannot be compared; no "
+            "profile setting chooses the model, so there is no hook ARN to send "
+            "the call to",
+        ),
+        ModelFeature(
             "feature_platform_extensions",
             "Feature-platform extensions that call a model (PII anonymizer, data "
             "generator)",
@@ -614,6 +622,13 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         "BedrockClient",
         1,
         ("classification.split_then_classify.section_classification.embeddings.model",),
+    ),
+    ModelClientSite(
+        f"{_C}/section_vectors/__init__.py",
+        "SectionEmbedder.bedrock",
+        "BedrockClient",
+        1,
+        ("section_vectors",),
     ),
     ModelClientSite(
         f"{_C}/classification/service.py",

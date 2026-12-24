@@ -1136,6 +1136,7 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/job_tracker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/section_vector_sweep && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
 	@# calls it now): the bounded scan wait (#1336) and

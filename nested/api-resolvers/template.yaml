@@ -2201,20 +2201,21 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DeleteDocumentResolverFunctionLogGroup
       Policies:
-        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
-        # which this function enforces on the document it acts on. The lookup
-        # fails closed, so without this every scoped caller is refused.
-        - Statement:
-            # Deleting a document deletes its section vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
-            - !If
-              - HasSectionVectorIndex
+        # Deleting a document deletes its section vectors (#2176). kms:Decrypt on the stack key is granted elsewhere in this policy.
+        - !If
+          - HasSectionVectorIndex
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                   - s3vectors:DeleteVectors
                 Resource: !Ref SectionVectorIndexArn
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on the document it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:Query

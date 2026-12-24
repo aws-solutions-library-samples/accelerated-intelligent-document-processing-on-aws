@@ -3212,22 +3212,20 @@ Resources:
             TableName: !Ref IdHelperChatMemoryTable
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTable
-        - Statement:
-            # The MCP search tool runs the Analytics agent, which has search_document_sections (#2176).
-            - !If
-              - ShouldCreateSectionVectors
+        # The MCP search tool runs the Analytics agent, which has search_document_sections (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                 Resource: !GetAtt SectionVectorIndex.IndexArn
-              - !Ref AWS::NoValue
-            - !If
-              - ShouldCreateSectionVectors
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        - Statement:
             - Effect: Allow
               Action:
                 # PutMetricData for emit_control_plane_cost_metric on the
@@ -11187,24 +11185,22 @@ Resources:
           # to the tracking table (Crud grant below).
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
-        # Review queues: item activation and finalize writes (HITLTable).
-        - Statement:
-            # Deleting a superseded original deletes its section vectors (#2176).
-            - !If
-              - ShouldCreateSectionVectors
+        # Deleting a superseded original deletes its section vectors (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                   - s3vectors:DeleteVectors
                 Resource: !GetAtt SectionVectorIndex.IndexArn
-              - !Ref AWS::NoValue
-            - !If
-              - ShouldCreateSectionVectors
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        # Review queues: item activation and finalize writes (HITLTable).
+        - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -14423,26 +14419,24 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
-        # The agents' document, log and trace tools apply the caller's
-        # configuration-profile scope (idp_common.agents.common.caller_context),
-        # read from the caller's UsersTable row on either key space: the SUB#<sub>
-        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
-        - Statement:
-            # The Analytics agent's search_document_sections tool (#2176).
-            - !If
-              - ShouldCreateSectionVectors
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                 Resource: !GetAtt SectionVectorIndex.IndexArn
-              - !Ref AWS::NoValue
-            - !If
-              - ShouldCreateSectionVectors
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -14837,22 +14831,20 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ChatStreamProcessorLogGroup
       Policies:
-        - Statement:
-            # The Analytics agent's search_document_sections tool (#2176).
-            - !If
-              - ShouldCreateSectionVectors
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                 Resource: !GetAtt SectionVectorIndex.IndexArn
-              - !Ref AWS::NoValue
-            - !If
-              - ShouldCreateSectionVectors
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
             # leaves documents running the previously published one (#1778).
@@ -15850,26 +15842,24 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
-        # The agents' document, log and trace tools apply the caller's
-        # configuration-profile scope (idp_common.agents.common.caller_context),
-        # read from the caller's UsersTable row on either key space: the SUB#<sub>
-        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
-        - Statement:
-            # The Analytics agent's search_document_sections tool (#2176).
-            - !If
-              - ShouldCreateSectionVectors
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
               - Effect: Allow
                 Action:
                   - s3vectors:QueryVectors
                   - s3vectors:GetVectors
                 Resource: !GetAtt SectionVectorIndex.IndexArn
-              - !Ref AWS::NoValue
-            - !If
-              - ShouldCreateSectionVectors
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-              - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -20810,6 +20800,12 @@ Resources:
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerLogGroup, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeploymentG2, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorBucket, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorIndex, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepFunction, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepPermission, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepSchedule, !Ref AWS::NoValue]
         - !If [UseCloudFrontHosting, !Ref SecurityHeadersPolicy, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucket, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucketPolicy, !Ref AWS::NoValue]
