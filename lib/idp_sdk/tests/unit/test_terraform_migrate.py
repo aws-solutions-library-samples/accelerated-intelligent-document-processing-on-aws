@@ -2425,6 +2425,7 @@ class TestRemoveMcp:
     ):
         from unittest.mock import MagicMock
 
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
         old = (tmp_path / "old").resolve()
         old.mkdir()
         fake_tf.pulled[old] = with_mcp()
@@ -2471,8 +2472,10 @@ class TestRemoveMcp:
         backup = Path(result.backup_path)
         assert tm.mcp_modules(json.loads(backup.read_text())) == [MCP]
         assert oct(backup.stat().st_mode & 0o777) == "0o600"
-        assert not (old / "idp-remove-mcp.tfplan").exists()
-        assert "state pull" in result.notes[-1]
+        # Outside the old root, which is usually a git checkout.
+        assert (tmp_path / "home" / ".idp-cli" / "terraform-backups") in backup.parents
+        assert list(old.iterdir()) == []
+        assert "state pull > ../old-idp.tfstate" in result.notes[-1]
 
     def test_a_gateway_the_stack_left_behind_is_a_finding(
         self, tmp_path, fake_tf, monkeypatch

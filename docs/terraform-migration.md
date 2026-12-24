@@ -66,7 +66,7 @@ are older than an hour has only the second of them:
 | Step | Minutes |
 |---|---|
 | Plan, retention check, freeze, configuration fix | under 1 |
-| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15, waiting for DynamoDB to accept it: a table whose time-to-live was changed shortly before refuses the change (only the test's freshly created deployment meets this; see [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live) for the measured interval) |
+| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15 in that run, counted from the first attempt, waiting for DynamoDB to accept it: a table whose time-to-live was turned on shortly before refuses the change. Only the test's freshly created deployment meets this; counted from when the time-to-live was turned on, the refusal lasted 31 minutes in the run [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live) describes |
 | Adopt the user pool | under 1 |
 | Wait before `apply` | 61, a fixed wait the test makes because DynamoDB refuses the module's time-to-live setting for a while after the disable |
 | `apply` (plan, check, apply) | 30 |
@@ -850,9 +850,10 @@ window from this step, not from the freeze.
    ```
 
    With `--apply` it saves the old state to
-   `old-state-backup-before-remove-mcp-<time>.tfstate` in the old directory (readable by
-   its owner only; it is what `terraform state push` would restore, and can be deleted
-   once the migration is done), plans and checks the destroy again, applies exactly that plan, and then checks that the
+   `~/.idp-cli/terraform-backups/<directory>-<hash>/old-state-backup-before-remove-mcp-<time>.tfstate`,
+   outside the old directory because that is usually a git checkout and the state holds
+   secret values (the file is readable by its owner only; delete it once the migration
+   is done), plans and checks the destroy again, applies exactly that plan, and then checks that the
    gateway and the resource server are gone. The gateway check matters because
    upstream's gateway manager answers the delete with success even when deleting the
    gateway failed (it logs the error and reports success), so the stack reaching

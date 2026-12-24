@@ -750,9 +750,9 @@ def _awscc_before_rewrite(
     )
 
 
-#: Where ``rewrite_dependencies`` backs up the state, under the user's home
-#: directory: never inside the root configuration, which is typically a git
-#: repository, while the state holds the module's secret values.
+#: Where ``rewrite_dependencies`` and ``remove_mcp`` back up a state, under the
+#: user's home directory: never inside the root configuration, which is typically
+#: a git repository, while the state holds the module's secret values.
 STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
 
 
@@ -778,7 +778,11 @@ def _private_directory(path: Path) -> None:
         os.chmod(created, 0o700)
 
 
-def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
+def _write_state_backup(
+    directory: Path,
+    state: Dict[str, Any],
+    kind: str = "idp-rewrite-dependencies-backup",
+) -> Path:
     """Write ``state`` to a new file in :func:`state_backup_directory`, readable
     by its owner only: it holds every value in the state."""
     from idp_sdk._core import terraform_deploy as tf
@@ -786,7 +790,7 @@ def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
 
     folder = state_backup_directory(directory)
     _private_directory(folder)
-    path = folder / f"idp-rewrite-dependencies-backup-{tm.timestamp()}.tfstate"
+    path = folder / f"{kind}-{tm.timestamp()}.tfstate"
     tf.write_private(path, json.dumps(state, indent=1))
     return path.resolve()
 
@@ -944,7 +948,8 @@ class GenaiIdpTerraformMigration:
         dispatcher and API Gateway stage, so the old web UI has no API from then on.
         The result lists those resources. Without ``apply`` that is all it does
         (the saved plan is removed again). With ``apply`` the old state is saved to a
-        backup file in ``old_terraform_dir`` first, the checked plan is applied, and
+        backup file under ``~/.idp-cli/terraform-backups/`` first (never in
+        ``old_terraform_dir``, which is typically a git checkout), the checked plan is applied, and
         the gateway and the resource server are then looked up: the old gateway
         manager reports success even when deleting the gateway failed, so the
         stack's deletion alone does not show the gateway is gone.
@@ -1022,10 +1027,11 @@ class GenaiIdpTerraformMigration:
                     notes=notes,
                     details=details,
                 )
-            backup = old.directory / (
-                f"old-state-backup-before-remove-mcp-{tm.timestamp()}.tfstate"
+            # Never inside the old root configuration, which is typically a git
+            # checkout, while the state holds the deployment's secret values.
+            backup = _write_state_backup(
+                old.directory, state, "old-state-backup-before-remove-mcp"
             )
-            tf.write_private(backup, json.dumps(state, indent=2) + "\n")
             old.apply_plan(plan_file)
         finally:
             plan_path.unlink(missing_ok=True)
@@ -1080,7 +1086,8 @@ class GenaiIdpTerraformMigration:
             )
         notes.append(
             f"Save the old state again before `plan`: `{binary} state pull > "
-            "old-idp.tfstate` in the old deployment's directory."
+            "../old-idp.tfstate` in the old deployment's directory, the file `plan "
+            "--old-state` reads."
         )
         return TerraformMigrationStepResult(
             phase="remove-mcp",
