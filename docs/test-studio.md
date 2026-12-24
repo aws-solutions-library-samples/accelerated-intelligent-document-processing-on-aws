@@ -1270,8 +1270,9 @@ The changes are saved like any other edit: **Save** keeps them in the draft and
 **Process Changes** writes them as reviewed ground truth, with each changed value in the
 label's edit history under your name. A test run evaluates the labels as saved, so an
 added item is a row the extraction is expected to find, and a removed one is not.
-The label's edit history records values by position, so removing an item records
-every item after it as changed, and an item added and left empty records no change.
+The label's edit history matches a list's items by their content, so removing or adding
+an item records that one item, with its values, and an edit inside an item records the
+values that changed.
 
 These controls are in Test Studio annotation only. A Production review, and the direct
 edit of a processed document, correct the values a run extracted and keep their
