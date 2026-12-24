@@ -12,6 +12,7 @@ pool. The logic is in :mod:`idp_sdk._core.terraform_migrate`; see
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
