@@ -3422,8 +3422,10 @@ signals make both loud without changing what is extracted:
   have followed. A bracket that closes the wrong container switches it off, so it can
   only fail to stop. The client then closes the stream and returns the reply so far
   with the `stopReason` `stopped_by_watch`; the service trims it with the cut-off
-  thresholds, does **not** set `output_truncated` (the stop is the loop's, not the
-  output ceiling's, so `extraction_output_truncated` and its advice do not apply), and
+  thresholds, does **not** set `output_truncated` when the reply parsed (the stop is
+  the loop's, not the output ceiling's, so `extraction_output_truncated` and its advice
+  do not apply; a stopped reply the repair could not read is an unterminated fragment
+  and keeps that warning), and
   records `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`,
   `loop_rows` and `chars`, plus `chars_received`, `estimated_output_tokens` and
   `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those

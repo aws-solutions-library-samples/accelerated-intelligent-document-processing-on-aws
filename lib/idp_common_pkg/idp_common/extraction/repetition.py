@@ -297,8 +297,8 @@ class RepetitionStreamWatch:
         # longer block need not: one whose distinct rows sit further apart than
         # the window (40 "a" rows, 40 "b", 40 "c") never passes this check, so
         # such a loop is not stopped, which is the safe direction. This check is
-        # what keeps a long run of identical rows, which can never qualify, from
-        # paying for a periodicity search on every row.
+        # what keeps a run of identical rows longer than the window, which can
+        # never qualify, from paying for a periodicity search on every row.
         if len(set(keys[-STOP_MIN_LOOP_ROWS:])) < STOP_MIN_PERIOD:
             return False
         found = _periodic_tail(
