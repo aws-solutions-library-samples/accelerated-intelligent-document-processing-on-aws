@@ -5535,6 +5535,10 @@
     "defaultMessage": "Page {page}",
     "description": "Alternative text of the page image. {page} is the page number."
   },
+  "documents.pageImage.earlierRunImageRemoved": {
+    "defaultMessage": "The page image of this previous version is no longer available. If the document was processed in the PII Anonymization extension's \"Tokenize and restore\" mode, the image was removed when the document was tokenized again. The current results are not affected.",
+    "description": "Shown in the page image viewer, in place of the page, while a past run of the document is selected and that run's version of the page image cannot be loaded. The PII Anonymization extension's tokenize-and-restore mode deletes earlier versions of every page image it rewrites, which is the usual reason."
+  },
   "documents.pageImage.loadFailed": {
     "defaultMessage": "The page images for this document could not be loaded.",
     "description": "Shown in the page image viewer when the page images could not be loaded."

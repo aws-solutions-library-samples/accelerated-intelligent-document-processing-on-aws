@@ -326,11 +326,19 @@ def _print_stale(client: Any, stack_name: str) -> bool:
     help="Also switch the extension to read host values from Parameter Store "
     "(HostValueSource=ssm). With equal values this replaces nothing.",
 )
+@click.option(
+    "--keep-exports",
+    is_flag=True,
+    help="Without --extension, do not switch the extensions still on "
+    "HostValueSource=exports to ssm. By default they are switched when the host "
+    "publishes the Parameter Store contract.",
+)
 @region_option
 def reapply_extensions(
     stack_name: str,
     extension_ids: tuple,
     host_value_source: Optional[str],
+    keep_exports: bool,
     region: Optional[str],
 ):
     """Apply installed extensions again with the template each runs now.
@@ -339,8 +347,11 @@ def reapply_extensions(
     (GetTemplate, Original stage, staged in S3) and every parameter's previous value,
     which makes CloudFormation read its host values from Parameter Store again. Run
     it after a host update made in the CloudFormation console; `idp-cli deploy` runs
-    it itself. Never uninstall and reinstall an extension to the same end: that
-    deletes the data its stack holds.
+    it itself. Without --extension it also switches every extension still on
+    HostValueSource=exports to ssm once the host publishes the Parameter Store
+    contract (/idp/<host>/ContractVersion), so it stops importing the host's exports;
+    --keep-exports leaves them. Never uninstall and reinstall an extension to the
+    same end: that deletes the data its stack holds.
     """
     client = _client(stack_name, region)
     if host_value_source and not extension_ids:
@@ -351,6 +362,7 @@ def reapply_extensions(
         extension_ids=list(extension_ids) or None,
         host_value_source=host_value_source,
         stale=not extension_ids,
+        switch_to_ssm=not keep_exports,
     )
     if not print_reapply_results(results, stack_name, console.print):
         sys.exit(1)

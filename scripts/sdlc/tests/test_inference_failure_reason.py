@@ -233,3 +233,87 @@ class TestTheOutcomeValueItself:
             cbd.inference_failure_reason(cbd.InferenceTestOutcome(False))
             == "reason not recorded"
         )
+
+
+class TestAMissingCheckFileIsAWarningNotAPass:
+    """An additional check whose output file is absent did not run (#2775).
+
+    It never failed the step and still does not, but the step's row must say
+    which check it did not make, rather than reading as a pass.
+    """
+
+    def test_the_outcome_passes_and_names_the_check_that_did_not_run(self, harness):
+        harness["result_file"] = harness["write"](
+            "result.json", {"text": "ANYTOWN, USA 12345"}
+        )
+        harness["check_file"] = ""
+
+        outcome = _call(
+            harness["cbd"],
+            additional_checks=[
+                (
+                    "Extraction verification",
+                    "sections/1/result.json",
+                    lambda data: (True, "fine"),
+                )
+            ],
+        )
+
+        assert outcome
+        assert len(outcome.unrun_checks) == 1
+        assert "Extraction verification" in outcome.unrun_checks[0]
+        assert "sections/1/result.json" in outcome.unrun_checks[0]
+
+    def test_a_check_that_ran_leaves_nothing_skipped(self, harness):
+        harness["result_file"] = harness["write"](
+            "result.json", {"text": "ANYTOWN, USA 12345"}
+        )
+        harness["check_file"] = harness["write"]("check.json", {"x": 1})
+
+        outcome = _call(
+            harness["cbd"],
+            additional_checks=[("Check", "sections/1/x.json", lambda d: (True, "ok"))],
+        )
+
+        assert outcome and outcome.unrun_checks == []
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            "test_step3_default_config",
+            "test_step4_bda_mode",
+            "test_step5_rule_validation",
+            "test_step18_textract_insights_blueprint_mode",
+            "test_step19_textract_insights_ocr",
+        ],
+    )
+    def test_every_step_on_the_loop_reports_the_warning(
+        self, cbd, monkeypatch, tmp_path, step
+    ):
+        skipped = "Extraction verification did not run: no sections/1/result.json"
+        monkeypatch.setattr(cbd, "run_command", lambda *a, **k: _Completed(""))
+        monkeypatch.setattr(
+            cbd,
+            "run_inference_test",
+            lambda *a, **k: cbd.InferenceTestOutcome(True, unrun_checks=[skipped]),
+        )
+        # Steps 18 and 19 also probe the service, write a preset, check metering
+        # and tear down their project; none of that is under test here.
+        preset = tmp_path / "preset.yaml"
+
+        def write_preset(blueprint_mode):
+            preset.write_text("{}")
+            return str(preset)
+
+        monkeypatch.setattr(cbd, "textract_insights_unavailable", lambda: None)
+        monkeypatch.setattr(cbd, "_textract_insights_preset", write_preset)
+        monkeypatch.setattr(cbd, "_metering_check", lambda *a, **k: None)
+        monkeypatch.setattr(cbd, "delete_textract_insights_project", lambda *a: None)
+
+        row = cbd.step_result_row(getattr(cbd, step)("idp-test"))
+
+        assert row["status"] == "warning", row
+        assert "Extraction verification" in row["warning"]
+
+    def test_a_plain_truthy_stub_is_still_a_pass(self, cbd):
+        assert cbd.inference_step_result(True) == {"success": True}

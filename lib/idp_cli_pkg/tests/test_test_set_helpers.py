@@ -7,8 +7,8 @@ Tests for the Test Studio test-set helpers in `idp_cli.cli`.
 These module-level private functions sit between `idp-cli process --test-set` and the
 deployed stack:
 
-* `_invoke_test_set_resolver` finds the API-resolver Lambda by name and invokes it to
-  make the backend notice a newly-uploaded test set folder.
+* `_invoke_test_set_resolver` finds the API-resolver Lambda in the stack's own
+  resources and invokes it to make the backend notice a newly-uploaded test set folder.
 * `_invoke_test_runner` finds a second Lambda the same way and invokes it with the run
   parameters, returning the test run it started.
 * `_get_test_set_document_ids` lists the test set's `input/` prefix and synthesises the
@@ -37,6 +37,13 @@ it had. Where the handling is missing — `FunctionError` is never read, and an 
 result reaches a bare subscript — that is pinned as the current behaviour with a
 docstring saying what the user sees.
 
+Both functions are found through CloudFormation (`DescribeStackResource` on the root
+stack, then on its API-resolver nested stack), never by listing every function in the
+account (#2894): the fake Lambda client refuses `get_paginator`, so any test that
+reaches a `ListFunctions` scan fails. The fake CloudFormation client stands for a
+stack named `IDP` whose API-resolver nested stack owns the function names a test
+gives it.
+
 The Lambda client is a hand-written fake rather than `moto`, because the interesting
 thing is the request this code sends and the shape of the response it is handed, and
 `moto` cannot produce a response from function code without running a container.
@@ -64,19 +71,60 @@ RESOLVER_FUNCTION = "IDP-APIRESOLVERSTACK-1A2B-TestSetResolverFunction-xyz"
 RUNNER_FUNCTION = "IDP-APIRESOLVERSTACK-1A2B-TestRunnerFunction-xyz"
 
 
-class FakeLambdaPaginator:
-    """A `list_functions` paginator that yields the pages it was constructed with."""
+ROOT_STACK = "IDP"
+NESTED_STACK_ARN = (
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/"
+    "IDP-APIRESOLVERSTACK-1A2B/11111111-2222-3333-4444-555555555555"
+)
 
-    def __init__(self, pages):
-        self._pages = pages
 
-    def paginate(self, **kwargs):
-        for page in self._pages:
-            yield {"Functions": [{"FunctionName": name} for name in page]}
+def validation_error(message):
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": "ValidationError", "Message": message}},
+        "DescribeStackResource",
+    )
+
+
+class FakeCloudFormation:
+    """`DescribeStackResource` for a root stack `IDP` and its API-resolver nested stack.
+
+    `function_names` are the physical names the nested stack owns; a logical id is
+    answered with the one name of `IDP`'s that contains it. A logical id the stack
+    does not have is a `ValidationError`, which is what CloudFormation answers.
+    `has_nested_stack=False` stands for a stack without the nested stack. `error` is
+    raised by every call.
+    """
+
+    def __init__(self, function_names, has_nested_stack=True, error=None):
+        self._names = [n for n in function_names if n.startswith(f"{ROOT_STACK}-")]
+        self._has_nested_stack = has_nested_stack
+        self._error = error
+        self.calls = []
+
+    def describe_stack_resource(self, StackName, LogicalResourceId):  # noqa: N803
+        self.calls.append((StackName, LogicalResourceId))
+        if self._error is not None:
+            raise self._error
+        if StackName == ROOT_STACK and LogicalResourceId == "APIRESOLVERSTACK":
+            if self._has_nested_stack:
+                return {"StackResourceDetail": {"PhysicalResourceId": NESTED_STACK_ARN}}
+        elif StackName == NESTED_STACK_ARN:
+            for name in self._names:
+                if f"-{LogicalResourceId}-" in name:
+                    return {"StackResourceDetail": {"PhysicalResourceId": name}}
+        raise validation_error(
+            f"Resource {LogicalResourceId} does not exist for stack {StackName}"
+        )
 
 
 class FakeLambdaClient:
-    """A Lambda client that lists the function names given and returns canned responses.
+    """A Lambda client for a stack that owns the function names given.
+
+    The names are flattened from `pages` and handed to the fake CloudFormation client
+    `patched_boto3` builds; `get_paginator` raises, because the lookup must never list
+    the account's functions.
 
     `invoke` records the keyword arguments it was called with, so a test can read the
     `FunctionName` and the `Payload` back and assert on the parsed JSON rather than on
@@ -85,13 +133,15 @@ class FakeLambdaClient:
     """
 
     def __init__(self, pages, responses=None):
-        self._pages = pages
+        self.function_names = [name for page in pages for name in page]
         self._responses = list(responses or [])
         self.invocations = []
 
     def get_paginator(self, operation_name):
-        assert operation_name == "list_functions", operation_name
-        return FakeLambdaPaginator(self._pages)
+        raise AssertionError(
+            f"get_paginator({operation_name!r}) called: the function lookup must read "
+            "the stack's resources, not list the account's functions (#2894)"
+        )
 
     def invoke(self, **kwargs):
         self.invocations.append(kwargs)
@@ -121,16 +171,23 @@ def lambda_response(payload, status_code=200, function_error=None):
     return response
 
 
-def patched_boto3(fake_lambda=None, fake_s3=None):
+def patched_boto3(fake_lambda=None, fake_s3=None, fake_cfn=None):
     """Patch `idp_cli.cli.boto3.client` to hand out fakes for named services only.
 
     Anything not faked is built by the real `boto3`, so a test can put a fake Lambda
-    client in front of a genuine moto-backed S3 client in the same call.
+    client in front of a genuine moto-backed S3 client in the same call. A fake Lambda
+    client brings a fake CloudFormation client owning its function names, unless the
+    test passes its own.
     """
     real_client = boto3.client
     fakes = {}
     if fake_lambda is not None:
         fakes["lambda"] = fake_lambda
+        fakes["cloudformation"] = fake_cfn or FakeCloudFormation(
+            fake_lambda.function_names
+        )
+    elif fake_cfn is not None:
+        fakes["cloudformation"] = fake_cfn
     if fake_s3 is not None:
         fakes["s3"] = fake_s3
 
@@ -206,69 +263,68 @@ def test_resolver_reports_success_and_names_the_test_set(capsys):
 
 
 @pytest.mark.unit
-def test_resolver_matches_a_truncated_nested_stack_segment(capsys):
-    """The match is the stack prefix plus the function fragment, deliberately loose.
+def test_resolver_reads_the_function_from_the_stacks_nested_stack(capsys):
+    """The function is the one the stack's API-resolver nested stack owns.
 
-    CloudFormation truncates long logical ids in physical resource names, so the nested
-    stack segment can appear as `APIRESOLVE`, `APIRESOLVER` or the full
-    `APIRESOLVERSTACK`. Matching the full segment would miss the truncated forms and
-    silently skip registration on exactly the stacks whose names are long. All three
-    spellings are checked here because that is the property the comment in the source
-    claims, and nothing else asserted it.
+    Two `DescribeStackResource` calls, root then nested, and no listing of the
+    account's functions (the fake Lambda client refuses one). A scan of every function
+    in the account throttled in busy accounts and failed the command (#2894).
     """
     from idp_cli.cli import _invoke_test_set_resolver
 
-    for name in (
-        "IDP-APIRESOLVE-TestSetResolverFunction-abc",
-        "IDP-APIRESOLVER-TestSetResolverFunction-abc",
-        "IDP-APIRESOLVERSTACK-TestSetResolverFunction-abc",
-    ):
-        fake = FakeLambdaClient([[name]], [lambda_response({})])
-        with patched_boto3(fake_lambda=fake):
-            _invoke_test_set_resolver("IDP", "set1", None, resources())
-        assert fake.invocations[0]["FunctionName"] == name, name
+    fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
+    cfn = FakeCloudFormation([RESOLVER_FUNCTION])
+
+    with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
+        _invoke_test_set_resolver("IDP", "set1", None, resources())
+
+    assert cfn.calls == [
+        ("IDP", "APIRESOLVERSTACK"),
+        (NESTED_STACK_ARN, "TestSetResolverFunction"),
+    ]
+    assert fake.invocations[0]["FunctionName"] == RESOLVER_FUNCTION
 
 
 @pytest.mark.unit
-def test_resolver_ignores_another_stacks_function(capsys):
-    """A same-named function in a different stack must not be invoked.
-
-    One account commonly holds several IDP stacks. Invoking the wrong stack's resolver
-    would register the test set against the wrong deployment, so the stack-name prefix
-    is load-bearing and its absence is asserted by there being no invocation at all.
-    """
+def test_resolver_skips_a_stack_without_the_api_resolver_stack(capsys):
+    """A stack with no API-resolver nested stack is a skip, as a missing function is."""
     from idp_cli.cli import _invoke_test_set_resolver
 
-    fake = FakeLambdaClient(
-        [["OTHER-APIRESOLVERSTACK-TestSetResolverFunction-abc"]], [lambda_response({})]
-    )
+    fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
+    cfn = FakeCloudFormation([RESOLVER_FUNCTION], has_nested_stack=False)
 
-    with patched_boto3(fake_lambda=fake):
-        _invoke_test_set_resolver("IDP", "set1", None, resources())
+    with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
+        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
 
     assert fake.invocations == []
     assert "TestSetResolverFunction not found" in capsys.readouterr().out
 
 
 @pytest.mark.unit
-def test_resolver_finds_a_function_on_a_later_page(capsys):
-    """Pagination is real: an account with many functions returns several pages.
+def test_resolver_turns_a_failed_lookup_into_a_warning(capsys):
+    """Registration is best-effort, so a lookup that fails is a warning too.
 
-    Without the paginator the function would be found only if it happened to fall in
-    the first 50 functions of the account, which is how this kind of lookup works
-    locally and fails in a busy account.
+    Throttling past the retries, or a caller not allowed to describe the stack, must
+    not stop the command before the test runner is even reached.
     """
+    from botocore.exceptions import ClientError
+
     from idp_cli.cli import _invoke_test_set_resolver
 
-    fake = FakeLambdaClient(
-        [["unrelated-one", "unrelated-two"], ["unrelated-three", RESOLVER_FUNCTION]],
-        [lambda_response({})],
+    throttled = ClientError(
+        {"Error": {"Code": "Throttling", "Message": "Rate exceeded"}},
+        "DescribeStackResource",
     )
+    fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
+    cfn = FakeCloudFormation([RESOLVER_FUNCTION], error=throttled)
 
-    with patched_boto3(fake_lambda=fake):
-        _invoke_test_set_resolver("IDP", "set1", None, resources())
+    with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
+        assert _invoke_test_set_resolver("IDP", "set1", None, resources()) is None
 
-    assert fake.invocations[0]["FunctionName"] == RESOLVER_FUNCTION
+    assert fake.invocations == []
+    output = capsys.readouterr().out
+    assert "Could not look up TestSetResolverFunction" in output
+    assert "Rate exceeded" in output
 
 
 @pytest.mark.unit
@@ -402,14 +458,19 @@ def test_resolver_builds_its_client_in_the_requested_region():
     "not found" — a silently skipped registration rather than an error.
     """
     from idp_cli.cli import _invoke_test_set_resolver
+    from idp_sdk import ADAPTIVE_RETRIES
 
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
 
     with patched_boto3(fake_lambda=fake) as patched:
         _invoke_test_set_resolver("IDP", "set1", "eu-west-2", resources())
 
-    assert patched.call_args_list[0].args[0] == "lambda"
-    assert patched.call_args_list[0].kwargs == {"region_name": "eu-west-2"}
+    built = {c.args[0]: c.kwargs for c in patched.call_args_list}
+    assert set(built) == {"lambda", "cloudformation"}
+    for kwargs in built.values():
+        # Adaptive retries wait out throttling in an account other automation is
+        # also calling, where botocore's default gives up after two retries.
+        assert kwargs == {"region_name": "eu-west-2", "config": ADAPTIVE_RETRIES}
 
 
 # ================================================================================
@@ -698,18 +759,48 @@ def test_runner_ignores_the_function_error_header_on_its_own(capsys):
 
 
 @pytest.mark.unit
-def test_runner_finds_a_function_on_a_later_page(capsys):
+def test_runner_reads_the_function_from_the_stacks_nested_stack(capsys):
     from idp_cli.cli import _invoke_test_runner
 
     fake = FakeLambdaClient(
-        [["a", "b"], ["c", RUNNER_FUNCTION]],
+        [[RUNNER_FUNCTION]],
         [lambda_response({"testRunId": "r", "filesCount": 1})],
     )
+    cfn = FakeCloudFormation([RUNNER_FUNCTION])
 
-    with patched_boto3(fake_lambda=fake):
+    with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
         _invoke_test_runner("IDP", "set1", None, None, resources())
 
+    assert cfn.calls == [
+        ("IDP", "APIRESOLVERSTACK"),
+        (NESTED_STACK_ARN, "TestRunnerFunction"),
+    ]
     assert fake.invocations[0]["FunctionName"] == RUNNER_FUNCTION
+
+
+@pytest.mark.unit
+def test_runner_raises_on_a_failed_lookup(capsys):
+    """A lookup that fails for a reason other than absence is not reported as absence.
+
+    "TestRunnerFunction not found" would send the user looking for a missing
+    function on a stack that has one.
+    """
+    from botocore.exceptions import ClientError
+
+    from idp_cli.cli import _invoke_test_runner
+
+    denied = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "not allowed"}},
+        "DescribeStackResource",
+    )
+    fake = FakeLambdaClient([[RUNNER_FUNCTION]])
+    cfn = FakeCloudFormation([RUNNER_FUNCTION], error=denied)
+
+    with patched_boto3(fake_lambda=fake, fake_cfn=cfn):
+        with pytest.raises(ClientError, match="not allowed"):
+            _invoke_test_runner("IDP", "set1", None, None, resources())
+
+    assert fake.invocations == []
 
 
 @pytest.mark.unit
