@@ -345,6 +345,28 @@ def test_template_sections_is_the_derived_section_set(pattern):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("pattern", VALID_PATTERNS)
+def test_template_sections_docstring_names_every_scalar_key(pattern):
+    """The docstring's list of non-section keys is the defaults' scalars (#2932).
+
+    The code derives the sections by type, so only the documented set can drift.
+    """
+    import re
+
+    from idp_common.config.merge_utils import load_system_defaults
+
+    scalars = {
+        key
+        for key, value in load_system_defaults(pattern).items()
+        if not isinstance(value, (dict, list))
+    }
+    doc = " ".join((template_sections.__doc__ or "").split())
+    sentence = re.search(r"The scalar top-level keys,(.*?), are settings", doc)
+    assert sentence, "the docstring no longer states the scalar keys"
+    assert set(re.findall(r"``(\w+)``", sentence.group(1))) == scalars
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "features",
     [

@@ -774,8 +774,10 @@ def template_sections(pattern: str = "pattern-2") -> List[str]:
     """The section names ``generate_config_template`` accepts for ``pattern``.
 
     A section is a top-level key of the pattern's system defaults holding a mapping
-    or a list, in the order the defaults declare them; ``notes`` and ``use_aws_blueprints`` are
-    scalars and are not sections.
+    or a list, in the order the defaults declare them. The scalar top-level keys,
+    ``notes``, ``use_aws_blueprints`` and ``blueprint_service``, are settings and
+    not sections. The list is derived by type rather than named, so a scalar the
+    defaults gain is left out without an edit here.
     """
     return [
         key
