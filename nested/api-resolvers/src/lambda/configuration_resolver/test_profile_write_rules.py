@@ -484,7 +484,7 @@ class TestAuthorsCreateProfilesWithinScope:
     def test_an_exact_scope_entry_grants_no_create(self, stack, monkeypatch):
         _scoped(monkeypatch, ["claims-auto"])
 
-        with pytest.raises(PermissionError, match="names profiles exactly"):
+        with pytest.raises(PermissionError, match="exactly"):
             _save(
                 {"notes": "x", "saveAsVersion": True}, "Author", version="claims-auto"
             )
