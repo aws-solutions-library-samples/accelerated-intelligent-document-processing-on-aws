@@ -61,7 +61,7 @@ def _zip(manifest: dict) -> bytes:
     current time, so two zips of one manifest built either side of a two-second
     boundary differed, and a test comparing the bytes the runner recorded with a
     fresh ``_zip`` failed now and then. The publisher's
-    ``deterministic_module_zip`` fixes the timestamp the same way.
+    ``deterministic_module_zip`` uses the same fixed timestamp.
     """
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -69,7 +69,7 @@ def _zip(manifest: dict) -> bytes:
             ("idp-terraform.json", json.dumps(manifest)),
             ("main.tf", ""),
         ):
-            zf.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), body)
+            zf.writestr(zipfile.ZipInfo(name, date_time=tf._ZIP_EPOCH), body)
     return buf.getvalue()
 
 
