@@ -498,9 +498,12 @@ def show_document_monitoring_instructions(stack_name: str, document_ids: List[st
         "To check a document:" if len(shown) == 1 else "To check each document:"
     )
     for document_id in shown:
+        # soft_wrap: a document id is long enough that a wrapped line would paste
+        # as two commands.
         console.print(
             f"  [cyan]idp-cli status --stack-name {stack_name} "
-            f"--document-id {escape(document_id)}[/cyan]"
+            f"--document-id {escape(document_id)}[/cyan]",
+            soft_wrap=True,
         )
     hidden = len(document_ids) - len(shown)
     if hidden > 0:

@@ -872,6 +872,16 @@ def test_document_monitoring_instructions_name_each_document(pinned_display_cons
 
 
 @pytest.mark.unit
+def test_a_long_document_hint_stays_on_one_line(pinned_display_console):
+    """A wrapped command pastes as two; document ids are routinely long."""
+    long_id = "a-batch-with-a-long-name/" + "x" * 250 + ".pdf"
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", [long_id])
+
+    assert f"--document-id {long_id}" in capture.get()
+
+
+@pytest.mark.unit
 def test_document_monitoring_instructions_are_bounded(pinned_display_console):
     ids = [f"b/{n}.pdf" for n in range(display.MAX_DOCUMENT_HINTS + 3)]
     with pinned_display_console.capture() as capture:
