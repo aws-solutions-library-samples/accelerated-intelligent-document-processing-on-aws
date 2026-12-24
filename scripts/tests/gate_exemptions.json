@@ -158,7 +158,7 @@
         "JUDGEMENT"
       ],
       "ratchet": "non-vacuity",
-      "reason": "Two entries, one reason each, both bounded to a single file and a single line pattern. credential-vendor.yml:gitlab-runners-prod \u2014 cross-partition IAM trust does not exist, so the three statements (two on GitLabRole, one on GitLabReviewRole) trusting a named role in the commercial CI account cannot be parameterised; not machine-checkable, because whether a foreign account id has a counterpart in another partition is a fact about that account, not about this tree. github-oidc-review-role.yml:sts.amazon \u2014 the two lines carry an OpenID Connect audience claim that happens to be spelled like a hostname; GitHub mints the token with it as an opaque value and configure-aws-credentials requests it verbatim in every partition, so ${AWS::URLSuffix} would render an audience GitHub never issues. Not machine-checkable either: distinguishing a claim value from an endpoint needs the meaning of the surrounding IAM key, not a grep.",
+      "reason": "Two entries, one reason each, both bounded to a single file and a single line pattern. credential-vendor.yml:gitlab-runners-prod — cross-partition IAM trust does not exist, so the three statements (two on GitLabRole, one on GitLabReviewRole) trusting a named role in the commercial CI account cannot be parameterised; not machine-checkable, because whether a foreign account id has a counterpart in another partition is a fact about that account, not about this tree. github-oidc-review-role.yml:sts.amazon — the two lines carry an OpenID Connect audience claim that happens to be spelled like a hostname; GitHub mints the token with it as an opaque value and configure-aws-credentials requests it verbatim in every partition, so ${AWS::URLSuffix} would render an audience GitHub never issues. Not machine-checkable either: distinguishing a claim value from an endpoint needs the meaning of the surrounding IAM key, not a grep.",
       "crossReferences": [
         "scripts/check_python_arn_partitions.py::EXCLUDE_FRAGMENTS",
         "scripts/check_account_ids.py::ACCOUNT_ID_EXEMPT_LINES"
@@ -914,9 +914,9 @@
         "Makefile::ARN_PARTITION_EXEMPT"
       ],
       "predicateConsidered": {
-        "not_a_nested_stack_of_parent": "True of all nine paths and irrelevant to the premise. None is a template the parent stack instantiates \u2014 they are a CI configuration, two deployment helpers, two of their tests, a credential-vendor template and three configuration presets \u2014 and nothing claims otherwise. What makes a line unredactable is that the id on it is read as a value, which is a fact about the surrounding code rather than about stack topology.",
+        "not_a_nested_stack_of_parent": "True of all nine paths and irrelevant to the premise. None is a template the parent stack instantiates — they are a CI configuration, two deployment helpers, two of their tests, a credential-vendor template and three configuration presets — and nothing claims otherwise. What makes a line unredactable is that the id on it is read as a value, which is a fact about the surrounding code rather than about stack topology.",
         "built_separately_from_main_stack": "True for the SDLC paths and the presets, and irrelevant for the same reason: whether one publish run builds a path says nothing about whether an account id inside it is consulted at run time. The count pin bounds the entry instead.",
-        "file_absent_or_untracked": "False for all nine \u2014 every path is tracked and present. The gate re-measures that on every run, because an entry whose line has moved or been redacted shields nothing and is failed as stale."
+        "file_absent_or_untracked": "False for all nine — every path is tracked and present. The gate re-measures that on every run, because an entry whose line has moved or been redacted shields nothing and is failed as stale."
       },
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/check_account_ids.py",
@@ -1692,12 +1692,12 @@
     },
     "scripts/srt/ci_paths.py::NAME_HEURISTIC_EXEMPT": {
       "kind": "exemption",
-      "turnsOff": "the SRT security gate for Bandit B105/B106 only, and only where is_test_only_path() answers true for the finding's path \u2014 test-shaped AND outside every directory a deployment artifact is built from; both checks still gate in shipped code",
+      "turnsOff": "the SRT security gate for Bandit B105/B106 only, and only where is_test_only_path() answers true for the finding's path — test-shaped AND outside every directory a deployment artifact is built from; both checks still gate in shipped code",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "reason": "What is ratcheted is the classification of every tracked Python file as test code or shipped code, not a count of demoted findings: the members are derived by is_test_only_path() rather than written down, so there is no entry that could go stale. The closure assertion is stated against the CodeUri/ContentUri directories parsed from the templates rather than against the classifier, so it is not satisfied by construction \u2014 it fails on a classifier that reads path shape alone, which demoted 99 files that `sam build` copies into a deployment artifact. B105/B106 match an identifier's NAME against a password wordlist, so `pass_count` and `next_token` arrive as HIGH; whether a constant in a test fixture is a real credential is the judgement, and it is not computable. No Bandit RULE can express this scope: SRT's promotion of the two checks is compiled into its binary, and Bandit's config keys are one flat namespace where `skips` applies to the whole run and `exclude_dirs` drops the file from every check. Its `baseline` key does distinguish paths, but it is a frozen list of findings matched on the literal value, so it cannot cover a finding that does not exist yet.",
+      "reason": "What is ratcheted is the classification of every tracked Python file as test code or shipped code, not a count of demoted findings: the members are derived by is_test_only_path() rather than written down, so there is no entry that could go stale. The closure assertion is stated against the CodeUri/ContentUri directories parsed from the templates rather than against the classifier, so it is not satisfied by construction — it fails on a classifier that reads path shape alone, which demoted 99 files that `sam build` copies into a deployment artifact. B105/B106 match an identifier's NAME against a password wordlist, so `pass_count` and `next_token` arrive as HIGH; whether a constant in a test fixture is a real credential is the judgement, and it is not computable. No Bandit RULE can express this scope: SRT's promotion of the two checks is compiled into its binary, and Bandit's config keys are one flat namespace where `skips` applies to the whole run and `exclude_dirs` drops the file from every check. Its `baseline` key does distinguish paths, but it is a frozen list of findings matched on the literal value, so it cannot cover a finding that does not exist yet.",
       "memberKind": "check id + path scope",
       "ratchetEvidence": "scripts/srt/tests/test_name_heuristic_scope.py",
       "crossReferences": [
@@ -1939,7 +1939,7 @@
     },
     "scripts/tests/test_api_policy_counts_in_docs.py::ALL_DOCS": {
       "kind": "enforced-universe",
-      "turnsOff": "nothing. It is SCANNED_DOCS plus the partially-excluded documents, and it exists so the per-document comparison runs over an excluded page too \u2014 for the measures its exclusion does not name. A member adds coverage. Discovery matches it on the prose of the comment above it, which explains that an excluded document is still compared.",
+      "turnsOff": "nothing. It is SCANNED_DOCS plus the partially-excluded documents, and it exists so the per-document comparison runs over an excluded page too — for the measures its exclusion does not name. A member adds coverage. Discovery matches it on the prose of the comment above it, which explains that an excluded document is still compared.",
       "memberKind": "repo-relative path to a Markdown document",
       "premise": [
         "JUDGEMENT"
@@ -2076,7 +2076,7 @@
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
-      "reason": "Two of `make lint`'s prerequisites auto-fix, so `lint-cicd` cannot invoke them \u2014 it runs the check-only command instead, and that command's spelling is not derivable from the target's name. The substituted command must still be present in the recipe, so this relaxes how the gate is spelled and not whether it runs.",
+      "reason": "Two of `make lint`'s prerequisites auto-fix, so `lint-cicd` cannot invoke them — it runs the check-only command instead, and that command's spelling is not derivable from the target's name. The substituted command must still be present in the recipe, so this relaxes how the gate is spelled and not whether it runs.",
       "memberKind": "make target",
       "ratchetEvidence": "scripts/tests/test_ci_gate_parity.py"
     },
@@ -2087,7 +2087,7 @@
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "reason": "Whether a target CAN be a CI gate is a property of what it does \u2014 mutates the tree, prompts a human, needs AWS credentials, needs a deployed stack, reports rather than asserts \u2014 and none of that is readable from the Makefile. So one sentence per target, naming that target's own obstacle.",
+      "reason": "Whether a target CAN be a CI gate is a property of what it does — mutates the tree, prompts a human, needs AWS credentials, needs a deployed stack, reports rather than asserts — and none of that is readable from the Makefile. So one sentence per target, naming that target's own obstacle.",
       "ratchetGap": "The reasons themselves are unchecked prose. What is mechanical: no target IN THE UNIVERSE may be absent from both this list and CI; a listed target CI has since started running fails; a listed target that no longer exists fails. Read 'in the universe' precisely -- it is every target in the 5 sections GATE_SECTION_PREFIXES names, plus any check-shaped-by-name target in any other section except Stack tests. It is NOT every Makefile target, and the residual is stated on the GATE_SECTION_PREFIXES entry.",
       "memberKind": "make target",
       "crossReferences": [
@@ -3747,19 +3747,48 @@
         2626
       ]
     },
-    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+    "scripts/tests/test_cognito_grants.py::PINNED_LIBRARY_COGNITO_CALLS": {
       "kind": "enforced-universe",
-      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
-      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "memberKind": "an (IAM action, module path, function name) triple for a Cognito call site in the shared library (lib/) that a checked function can reach",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the library Cognito call sites the reachability scan derives across every checked function, so a site added or removed fails test_no_library_cognito_call_is_added_without_a_decision.",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
       "issues": [
-        2740
+        2740,
+        2780
       ],
-      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
+      "reason": "The grant check demands a grant for every library call a function reaches, except the calls in EXEMPT_WITHOUT_POOL_ID on a function without USER_POOL_ID. That is sound only while each library call takes its pool id from its caller or, inside an exempt site, from library code reading USER_POOL_ID. Where each pinned site takes its pool id from was read when it was pinned (mcp_access and two annotators functions from an argument, mcp_credentials from services.user_pool_id, the two exempt sites from USER_POOL_ID), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new site, which could find a pool id some other way and pass the check with no grant."
+    },
+    "scripts/tests/test_cognito_grants.py::EXEMPT_WITHOUT_POOL_ID": {
+      "kind": "exemption",
+      "memberKind": "a (module path, function name) pair naming a shared-library function that holds Cognito calls",
+      "turnsOff": "the missing-grant demand for that function's Cognito calls, on a checked Lambda function whose environment has no USER_POOL_ID. The extra-grant and pool-scope checks still apply to it, and a function that has USER_POOL_ID is held to the calls in full.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two entries, each with its own behavioural evidence in the same file rather than a shared reason. notifications/recipients.py::list_group_members is the Inbox's group expansion: NotificationService takes its pool id from USER_POOL_ID and refuses a group recipient without one before a client exists (test_without_a_pool_id_a_group_notice_never_reaches_cognito). review_queues/annotators.py::cognito_user_lookup is built only by create_review_queue_service, and only when USER_POOL_ID is set (test_without_a_pool_id_the_review_queue_service_has_no_user_lookup, which covers both values). The call graph is not branch-sensitive, so it cannot see either gate, which is why this is a judgement held to behaviour rather than a predicate. Non-vacuity: test_each_site_exempt_without_a_pool_id_shields_a_function fails for an entry that shields nothing, and test_each_env_gated_site_is_real for one whose named function has been removed from its module or has stopped calling Cognito."
+    },
+    "scripts/tests/test_cognito_grants.py::SKIPPED_MANAGED_POLICY_PREFIXES": {
+      "kind": "exemption",
+      "memberKind": "a lowercased name prefix of an AWS-managed IAM policy",
+      "turnsOff": "reading of an AWS-managed policy attached to a checked function's role whose name starts with the prefix: the role reader takes it as granting no cognito-idp action instead of refusing it as unreadable. Every other managed policy on a checked role still fails the check.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two prefixes. awslambda covers the Lambda execution-role policies (basic execution, VPC access), which grant CloudWatch Logs and EC2 network-interface actions; awsxray covers the X-Ray write policies, which grant xray actions. Neither family grants a cognito-idp action. That is a fact about AWS's published managed policies, not about this tree, so it is a judgement. Non-vacuity: test_each_skipped_managed_policy_prefix_is_used fails for a prefix that matched nothing on a checked role."
     },
     "scripts/tests/test_harness_user_invites.py::INVITE_EMAIL_ALLOWLIST": {
       "kind": "exemption",
