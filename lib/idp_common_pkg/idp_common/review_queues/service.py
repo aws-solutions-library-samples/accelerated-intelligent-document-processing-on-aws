@@ -2864,18 +2864,19 @@ class ReviewQueueService:
         assigned to, by email: what the Assign dialog offers.
 
         Admin only. Each candidate is judged as ``reassign`` judges an assignee
-        (``_assignee_context``, ``_assignment_refusal``); one whose scope cannot be
-        read is left out. An item that no longer exists or has a newer cycle raises,
+        (``_assignee_context``, ``_assignment_refusal``). A scope that cannot be read
+        refuses the whole call (``ASSIGNEE_NOT_ELIGIBLE``), as it refuses an
+        assignment, rather than leaving that Annotator out of a list that would then
+        read as complete. An item that no longer exists or has a newer cycle raises,
         as assigning it would.
         """
         self._require_admin(caller)
         records = [self._supervised(caller, key, cycle) for key, cycle in items]
         eligible: list[str] = []
         for info in candidates:
-            try:
-                assignee = self._assignee_context(info.email.strip().lower(), info)
-            except ReviewValidationError:
+            if not info.exists or "Annotator" not in info.groups:
                 continue
+            assignee = self._assignee_context(info.email.strip().lower(), info)
             if all(self._assignment_refusal(assignee, r) is None for r in records):
                 eligible.append(assignee.email)
         return sorted(set(eligible))

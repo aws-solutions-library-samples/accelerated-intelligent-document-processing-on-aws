@@ -58,8 +58,9 @@ CANDIDATES = [
     _info(UNSCOPED),
     _info(BOSS, admin=True),
     _info(NOT_LISTED),
-    _info(BROKEN),
 ]
+#: With an Annotator whose configuration scope cannot be read.
+WITH_BROKEN = [*CANDIDATES, _info(BROKEN)]
 
 
 def _scope(info):
@@ -83,7 +84,7 @@ def service(review_table, monkeypatch):
         notifier=MagicMock(),
         s3=MagicMock(),
         user_lookup=lambda email: next(
-            (c for c in CANDIDATES if c.email == email), None
+            (c for c in WITH_BROKEN if c.email == email), None
         ),
         scope_lookup=_scope,
     )
@@ -139,6 +140,15 @@ class TestEligibleAssignees:
                 assert exc.code == "ASSIGNEE_NOT_ELIGIBLE"
                 accepted = False
             assert accepted == (candidate.email in offered), candidate.email
+
+    def test_an_unreadable_scope_refuses_the_list_as_it_refuses_assign(self, service):
+        # Leaving that Annotator out would show a list that reads as complete.
+        _seed(service, "a.pdf", "profile-a")
+        with pytest.raises(ReviewValidationError) as exc:
+            service.eligible_assignees(ADMIN, [("a.pdf", CYCLE)], WITH_BROKEN)
+        assert exc.value.code == "ASSIGNEE_NOT_ELIGIBLE"
+        with pytest.raises(ReviewValidationError):
+            service.reassign(ADMIN, "a.pdf", CYCLE, BROKEN)
 
     def test_a_missing_or_stale_item_is_refused_as_assigning_it_would_be(self, service):
         with pytest.raises(ReviewItemNotFound):

@@ -793,8 +793,8 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   Assign dialog, at most `MAX_ASSIGN_ITEMS` items) applies the same decision
   (`_assignee_context`, `_assignment_refusal`) to every Annotator
   (`annotator_candidates`, two Cognito group listings) and returns those every item
-  can go to, so the dialog offers nobody Assign would refuse; one whose scope cannot
-  be read is left out.
+  can go to, so the dialog offers nobody Assign would refuse; a scope that cannot be
+  read refuses the whole list, as it refuses an assignment.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
