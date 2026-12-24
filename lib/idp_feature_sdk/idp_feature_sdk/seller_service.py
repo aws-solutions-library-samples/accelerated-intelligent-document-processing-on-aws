@@ -532,13 +532,12 @@ def publish_activation_pointer(
     body = json.dumps(document, indent=2, sort_keys=True).encode("utf-8")
     keys = [activation_pointer_key(feature_id, s3_prefix) for feature_id in feature_ids]
     if make_public:
-        from .pack import grant_public_read_on_object
+        from .pack import grant_public_read_on_objects
 
-        for key in keys:
-            try:
-                grant_public_read_on_object(s3_client, bucket, key)
-            except (RuntimeError, ValueError) as exc:
-                raise SellerServiceError(str(exc)) from exc
+        try:
+            grant_public_read_on_objects(s3_client, bucket, keys)
+        except (RuntimeError, ValueError) as exc:
+            raise SellerServiceError(str(exc)) from exc
 
     written = []
     for key in keys:

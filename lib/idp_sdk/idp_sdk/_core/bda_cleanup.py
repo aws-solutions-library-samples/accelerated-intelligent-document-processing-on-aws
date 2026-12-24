@@ -130,6 +130,8 @@ def _delete_blueprint(bda: Any, arn: str, known_versions: Set[int]) -> str:
     except Exception as exc:  # noqa: BLE001 - the deletes below decide
         if _error_code(exc) == "ResourceNotFoundException":
             return ""
+    # From the highest version down, at most BLUEPRINT_VERSION_LIMIT of them: the
+    # bound limits the number of calls, not which version they start from.
     top = max(known_versions or {1})
     for version in range(top, max(0, top - BLUEPRINT_VERSION_LIMIT), -1):
         try:
@@ -158,8 +160,11 @@ def delete_owned_projects(
     deleted_arns: Set[str] = set()
     for owned in projects:
         try:
+            # The sync creates every project in the LIVE stage.
             project = (
-                bda.get_data_automation_project(projectArn=owned.arn).get("project")
+                bda.get_data_automation_project(
+                    projectArn=owned.arn, projectStage="LIVE"
+                ).get("project")
                 or {}
             )
         except Exception as exc:  # noqa: BLE001 - reported per project

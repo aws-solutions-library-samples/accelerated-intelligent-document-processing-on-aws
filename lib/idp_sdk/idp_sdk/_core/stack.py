@@ -1232,7 +1232,16 @@ class StackDeployer:
         from idp_sdk._core import bda_cleanup
 
         try:
-            bda = boto3.client("bedrock-data-automation", region_name=self.region)
+            from botocore.config import Config
+
+            # Adaptive retries stated here rather than inherited from the
+            # environment: a throttle while the account's projects are read
+            # means no blueprint is deleted at all.
+            bda = boto3.client(
+                "bedrock-data-automation",
+                region_name=self.region,
+                config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
+            )
         except Exception as e:  # noqa: BLE001 - the stack is deleted
             logger.warning(
                 f"Bedrock Data Automation cleanup skipped ({e}), so the "

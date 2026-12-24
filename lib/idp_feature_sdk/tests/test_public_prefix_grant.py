@@ -25,7 +25,7 @@ from moto import mock_aws
 from idp_feature_sdk.pack import (
     apply_public_artifacts_policy,
     ensure_artifacts_bucket,
-    grant_public_read_on_object,
+    grant_public_read_on_objects,
     grant_public_read_on_prefix,
     public_read_sid,
 )
@@ -115,8 +115,8 @@ POINTER = f"{PREFIX}/activation.json"
 
 def test_an_object_grant_names_that_object_only(s3):
     s3.create_bucket(Bucket=BUCKET)
-    grant_public_read_on_object(s3, BUCKET, f"/{POINTER}")
-    grant_public_read_on_object(s3, BUCKET, POINTER)
+    grant_public_read_on_objects(s3, BUCKET, [f"/{POINTER}"])
+    grant_public_read_on_objects(s3, BUCKET, [POINTER])
     (statement,) = _statements(s3, BUCKET)
     assert statement == {
         "Sid": public_read_sid(POINTER),
@@ -130,16 +130,41 @@ def test_an_object_grant_names_that_object_only(s3):
 def test_an_object_grant_sits_beside_the_prefix_grant(s3):
     s3.create_bucket(Bucket=BUCKET)
     grant_public_read_on_prefix(s3, BUCKET, PREFIX)
-    grant_public_read_on_object(s3, BUCKET, POINTER)
+    grant_public_read_on_objects(s3, BUCKET, [POINTER])
     sids = sorted(st["Sid"] for st in _statements(s3, BUCKET))
     assert sids == sorted([public_read_sid(PREFIX), public_read_sid(POINTER)])
+
+
+def test_several_objects_are_granted_in_one_policy_update(s3, monkeypatch):
+    """A policy read right after a write may not show it yet, so the pointers of
+    several features are granted in one read-modify-write, never one per key."""
+    s3.create_bucket(Bucket=BUCKET)
+    other = "extensions/other-feature/activation.json"
+    puts = []
+    real_put = s3.put_bucket_policy
+
+    def _put(**kwargs):
+        puts.append(kwargs)
+        return real_put(**kwargs)
+
+    monkeypatch.setattr(s3, "put_bucket_policy", _put)
+    grant_public_read_on_objects(s3, BUCKET, [POINTER, other, POINTER])
+    assert len(puts) == 1
+    resources = sorted(st["Resource"] for st in _statements(s3, BUCKET))
+    assert resources == sorted(f"arn:aws:s3:::{BUCKET}/{k}" for k in (POINTER, other))
+
+
+def test_no_objects_is_refused(s3):
+    s3.create_bucket(Bucket=BUCKET)
+    with pytest.raises(ValueError):
+        grant_public_read_on_objects(s3, BUCKET, [])
 
 
 @pytest.mark.parametrize("key", ["", "/", f"{PREFIX}/", f"{PREFIX}/*", "a?b"])
 def test_an_object_grant_refuses_anything_but_one_object(s3, key):
     s3.create_bucket(Bucket=BUCKET)
     with pytest.raises(ValueError):
-        grant_public_read_on_object(s3, BUCKET, key)
+        grant_public_read_on_objects(s3, BUCKET, [key])
 
 
 def test_an_object_grant_on_a_bucket_blocking_public_policies_is_refused(s3):
@@ -154,7 +179,7 @@ def test_an_object_grant_on_a_bucket_blocking_public_policies_is_refused(s3):
         },
     )
     with pytest.raises(RuntimeError, match="publish-endpoint cannot make") as exc:
-        grant_public_read_on_object(s3, BUCKET, POINTER)
+        grant_public_read_on_objects(s3, BUCKET, [POINTER])
     assert "--private" in str(exc.value)
     with pytest.raises(s3.exceptions.ClientError):
         s3.get_bucket_policy(Bucket=BUCKET)

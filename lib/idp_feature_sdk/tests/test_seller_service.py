@@ -699,7 +699,8 @@ def test_pointer_is_published_public_for_every_feature_without_an_acl():
     for st in statements:
         assert st["Effect"] == "Allow" and st["Principal"] == "*"
         assert st["Action"] == "s3:GetObject"
-    # Every grant is in place before the first object is written.
+    # One policy update for both pointers, in place before either is written.
+    assert s3.calls.count("put_bucket_policy") == 1
     assert s3.calls.index("put_object") > max(
         i for i, c in enumerate(s3.calls) if c == "put_bucket_policy"
     )
