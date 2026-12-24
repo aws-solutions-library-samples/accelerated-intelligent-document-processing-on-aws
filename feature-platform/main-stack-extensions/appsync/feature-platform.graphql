@@ -103,6 +103,8 @@ type FeatureLaunchUrl {
   parameters: AWSJSON!        # Prefilled parameter values (JSON-encoded map)
   deploymentTool: String      # cloudformation | terraform (no launchUrl then)
   terraformRunnerEnabled: Boolean
+  terraformUnavailable: String # why a Terraform host cannot install this release, or null
+  cliCommand: String          # idp-feature-cli deploy, every value given
 }
 
 """Terraform host: the configuration for one extension action, and the runner."""

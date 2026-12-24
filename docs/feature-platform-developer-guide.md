@@ -1096,15 +1096,19 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 `idp_common`). Every hook state in `patterns/unified/statemachine/workflow.asl.json`
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
-the `ProcessSections` Map, `PostExtractionHookFailed`. The execution ends FAILED
-and no later step runs.
+the section Map, `PostExtractionHookFailed`. The execution ends FAILED and no later
+step runs. A document of more than 30 sections runs its sections as child executions
+of `ProcessSectionsDistributed`, where the same hook state is `PostChildExtractionHook`
+and its Fail states `PostChildExtractionHookFailed` and
+`PostChildExtractionHookUnconfirmedFailed`; the section's child execution fails there,
+and the document's execution then fails as `ProcessSectionsFailed`.
 
 Any other dispatcher fault (a timeout, a crash, or a configuration row the
 dispatcher could not read) falls to `States.ALL`. At the post-step points that
 catcher routes to a **policy check**: a second, cheap dispatcher call
 (`policyCheck: true`) that invokes no hook and only reads whether any enabled hook
 at that point declares `onError: fail`. If one does, nothing says the gate ran, so
-the execution ends at `PostStepHookUnconfirmedFailed` (inside the Map,
+the execution ends at `PostStepHookUnconfirmedFailed` (inside the section Map,
 `PostExtractionHookUnconfirmedFailed`) with error `HookFailClosed`. If none does, the
 document continues unmodified through the point's `Apply<Point>HookDocument` state,
 so a fault in a hook that only observes does not discard an otherwise-good
@@ -1160,8 +1164,10 @@ it runs in both modes; the BDA branch (`CheckExistingBdaData`) reaches only
 `PostRuleValidationHook`, `PostSummarizationHook` and `PostprocessingHook`; the
 Pipeline branch (`OCRStep`) additionally reaches `PostOcrHook`,
 `PostClassificationHook` and — inside the `ProcessSections` Map —
-`PostExtractionHook`. In Blueprint mode there is no state to invoke the dispatcher for
-those three points, so nothing raises `HookFatalError` and no catcher fires.
+`PostExtractionHook`, which for a document of more than 30 sections is
+`PostChildExtractionHook` inside `ProcessSectionsDistributed`. In Blueprint mode
+there is no state to invoke the dispatcher for those three points, so nothing raises
+`HookFatalError` and no catcher fires.
 
 Because nothing runs at those points, nothing there can report the problem
 either, so the host does it from the places that do run. Both hook-install paths
@@ -1194,7 +1200,11 @@ The failing hook's `featureId` and the underlying error are on the
 post-step points, `PostStepHookFailed` and `PostExtractionHookFailed` build their
 `cause` with `CausePath`/`States.Format` from the dispatcher's own message, which
 is `Pipeline hook <featureId> at <point> failed and onError=fail: <error>`, so
-the `ExecutionFailed` event names the hook directly. `PreprocessingHookFailed`
+the `ExecutionFailed` event names the hook directly. For `postExtraction` in a
+document of more than 30 sections that event is on the section's child execution:
+the document's own `ExecutionFailed` event reports `ProcessSectionsFailed`, and the
+child is reached through the Map Run on the `ProcessSectionsDistributed` entry of its
+history. The web UI's flow view and the Error Analyzer read that child for you. `PreprocessingHookFailed`
 keeps a static `cause`: it is reached by a `States.ALL` catcher, whose error
 output is not guaranteed to carry a `Cause` to interpolate, and `preprocessing`
 holds exactly one hook so the identity is never ambiguous. For that point, read
@@ -2161,9 +2171,10 @@ the names it kept. A directory written before that record keeps the values in it
 `terraform.tfvars`. It then runs `terraform
 init`, `plan` and `apply`, and refuses a plan that deletes or replaces a resource
 holding data (`--terraform-allow-replace-stateful` applies it). The state is
-`terraform.tfstate` in that directory, or an object in a bucket you own with
+`terraform.tfstate` in that directory, an object in a bucket you own with
 `--terraform-state s3://<bucket>/<key>` (and `--terraform-lock-table <table>` to
-lock it); either way it is apart from the host's. `--terraform-bin tofu` runs
+lock it), or, with `--terraform-state runner`, where the host's extension Terraform
+runner keeps it (below); in every case it is apart from the host's. `--terraform-bin tofu` runs
 OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
 to use: the deploying identity creates the extension's resources itself, so it
 needs what a CloudFormation service role would, plus `ssm:GetParameter` on
@@ -2183,6 +2194,72 @@ The wrapper template itself is not used, so its own parameters do not apply, and
 `--parameters` go to the host module, which refuses a name it does not declare
 and keeps the previous value of each parameter it is not given, as `idp-cli deploy
 --terraform` does.
+
+**Sharing the runner's state (`--terraform-state runner`).** On a Terraform host with
+`EnableExtensionTerraformRunner=true`, the host publishes the runner's state bucket as
+`/idp/<host>/ExtensionTerraformStateBucketName`. With `--terraform-state runner` the
+command keeps the extension's state where the runner does:
+`s3://<that bucket>/extensions/<host>-feature-<id>/terraform.tfstate`, with S3-native
+locking and the host's `CustomerManagedEncryptionKeyArn` as `kms_key_id`, as the
+runner writes it. It tags every resource `idp:extension-runner=<host>`, as the runner
+does, because the runner's role changes only resources that carry that tag, and after
+an apply it writes the module it applied beside the state
+(`installed-module.zip`, with its sha256 and `FeatureBucket` as metadata), which the
+runner reads for its next update's plan guard and for an uninstall. The web UI's
+generated configuration and command use the same location, so the runner, a pipeline
+and this command can each update or uninstall what another installed:
+
+- A directory that holds a state of its own (a local `terraform.tfstate`, or a
+  `backend.tf` naming another location) has it moved to the runner's with `terraform
+  init -migrate-state -force-copy` on its next deploy, and a local file left behind is
+  renamed `terraform.tfstate.before-move`. This is how an extension installed from the
+  command line becomes one the runner manages. Only `--terraform-state runner` moves a
+  state, because only it first checks that the destination holds none: with
+  `--terraform-state s3://<bucket>/<key>` naming a location other than the directory's,
+  `terraform init` refuses the changed backend as Terraform itself does, and the state
+  stays where it is until you move it.
+- A deploy is refused when both the directory and the runner's location hold a state,
+  so neither is copied over the other.
+- The extension's roles get the permissions boundary the runner puts on every role it
+  creates, which the host publishes as `/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`
+  (the host's `PermissionsBoundaryArn`, or the boundary policy the host creates for the
+  runner when it has none). The deploy needs no `--permissions-boundary-arn` for that;
+  one that names a different ARN is refused, because it would replace the boundary on
+  roles the runner made and the runner's next run would put its own back. A host that
+  publishes the state bucket but not the boundary is refused too, rather than letting
+  the plan remove the boundary from those roles.
+- A deploy from a new directory against a runner state updates it, with the recorded
+  module installed first so the plan guards what it protects.
+- A deploy that finds no state in either place, for an extension the host's
+  registration already lists, is refused: it was installed with CloudFormation or from
+  another directory, and a new plan would install it a second time. This reads the
+  host's own parameter
+  `arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+  (`ssm:GetParameter`; it is outside the `/idp/<host>/` contract) and the table it names
+  (`dynamodb:GetItem`), and is refused, not guessed, when either cannot be read; the
+  refusal prints the parameter's ARN.
+- `--destroy --terraform-state runner` destroys a runner state from any directory,
+  writing the configuration from the recorded module when the directory holds none,
+  and removes the record, the emptied state and its lock file; in a directory that
+  still holds its own state it destroys that one there.
+- A runner state with no managed resources in it (one an uninstall emptied) counts as
+  no state in each of these decisions, and one that cannot be read as a Terraform
+  state is refused rather than read as empty.
+
+The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`,
+`.../parameter/idp/<host>/ExtensionTerraformPermissionsBoundaryArn` and
+`.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (all inside the
+`parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
+`s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
+`extensions/<host>-feature-<id>/` (the state, its lock file and the module record);
+`kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key; and, for the
+check that an extension with no state is not already installed, `ssm:GetParameter` on
+`arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+(outside the `parameter/idp/<host>/*` grant) and `dynamodb:GetItem` on the table it names.
+When that check runs and either cannot be read, the deploy is refused rather than
+guessed.
+A host without the runner refuses `--terraform-state runner`, naming the parameter.
 
 The record lives in the root configuration directory, so the values are kept only
 by deploys from that directory. The host's web UI runner (`EnableExtensionTerraformRunner`)

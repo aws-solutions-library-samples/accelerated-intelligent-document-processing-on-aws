@@ -84,7 +84,7 @@ Once started, the agent streams its progress live to the UI. You are free to log
 
 1. **Deploy the IDP Accelerator** if you haven't already — the extension installs into a host stack you run, so it has nothing to attach to on its own. See [Quick Start](../quick-start.md).
 2. **Subscribe on [AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-44jb64lvdxr3y)**, where you accept pricing, the beta licence terms, and the AWS Customer Agreement. Subscribe with the same AWS account your IDP Accelerator stack runs in — a subscription held by another account in your organization isn't visible to a member account's stack.
-3. **Install it from the IDP web UI.** Sign in as an `Admin`, open **Auto Optimizer (Beta)** under **Extensions**, and choose **Launch Stack**. Full walkthrough: [After Subscribing on AWS Marketplace](../marketplace-subscription-next-steps.md).
+3. **Install it from the IDP web UI.** Sign in as an `Admin`, open **Auto Optimizer (Beta)** under **Extensions**, and choose **Install**, which opens a dialog offering the pre-filled stack in the CloudFormation console and the `idp-feature-cli deploy` command (on a Terraform deployment, its Terraform configuration and command); see [Installing, updating and uninstalling from the Extensions page](../feature-platform.md#installing-updating-and-uninstalling-from-the-extensions-page). Full walkthrough: [After Subscribing on AWS Marketplace](../marketplace-subscription-next-steps.md).
 
 
 

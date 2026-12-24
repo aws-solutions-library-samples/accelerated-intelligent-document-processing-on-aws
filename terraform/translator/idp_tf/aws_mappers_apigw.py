@@ -828,7 +828,16 @@ class HttpApiMapper(SpecMapper):
     body also applies its ``x-amazon-apigateway-cors`` and its tags
     (``x-amazon-apigateway-tag-value``), and the provider reads both back, so
     both are also written as arguments: written only in the body, every plan
-    would remove them and every apply re-import them."""
+    would remove them and every apply re-import them.
+
+    The provider sends the resource's tags, the root's provider ``default_tags``
+    included, only with ``CreateApi``, and then re-imports the body
+    (``ReimportApi``), which leaves the API with the body's tags alone. So an
+    API the first apply created lacks every default tag, and the next plan from
+    the same configuration adds them: the extension Terraform runner's
+    ``idp:extension-runner`` tag, which its role's writes require, among them.
+    The body therefore carries the provider's default tags too
+    (``data "aws_default_tags"``), so the re-import keeps them."""
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         where = plan.logical_id
@@ -842,6 +851,7 @@ class HttpApiMapper(SpecMapper):
         if title is None:
             raise TranslationError(f"{where}: Body has no info.title to name it")
         lines = render_spec(tr, self.spec, props, where)
+        lines = [ln for ln in lines if not ln.startswith("body = ")]
         lines.insert(0, f"name = {tr.expr(title)}")
         lines.insert(1, 'protocol_type = "HTTP"')
         version = (body.get("info") or {}).get("version")
@@ -874,8 +884,23 @@ class HttpApiMapper(SpecMapper):
                 )
         if tags:
             lines.append(f"tags = {hcl.obj(tags, quote_keys=True)}")
+        defaults = f"data.aws_default_tags.{plan.name}.tags"
+        named = hcl.lst([hcl.string(name) for name, _ in tags])
+        body_tags = tr.expr(body.get("tags") or [], json_ctx=True)
+        lines.insert(
+            3 if version is not None else 2,
+            "body = jsonencode(merge("
+            f"{tr.expr(body, json_ctx=True)}, "
+            "{\n"
+            f"  tags = concat({body_tags}, [\n"
+            f"    for k, v in {defaults} :\n"
+            '    { name = k, "x-amazon-apigateway-tag-value" = v }\n'
+            f"    if !contains({named}, k)\n"
+            "  ])\n"
+            "}))",
+        )
         head, tail = tr.meta_lines(plan, res)
-        return hcl.block(
+        return f'data "aws_default_tags" "{plan.name}" {{}}\n\n' + hcl.block(
             f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail
         )
 
