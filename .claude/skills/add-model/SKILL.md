@@ -166,7 +166,7 @@ Cross-check against the file map below.
       `discovery.md`, `extraction-and-confidence.md`, `service-tiers.md`,
       `web-ui.md`, `eu-region-model-support.md`, `canada-region-model-support.md`,
       `policy-discovery.md`, `idp-cli.md`, `cross-account-bedrock.md`.
-- [ ] `docs/README.md` — index link if a new doc was added.
+- [ ] A new doc: its sidebar entry in `docs-site/astro.config.mjs`, then `make docs-index` to regenerate `docs/README.md`.
 - [ ] `CHANGELOG.md` — `[Unreleased]` entry stating what IS and IS NOT supported
       (regions, caching, GovCloud, agentic/discovery).
 - [ ] `solution-profile/capabilities.yaml` — add a `model:<base id>` tag to the

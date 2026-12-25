@@ -31,7 +31,9 @@ CHANGELOG, and the assistant skill files.
   link gate.
 - In a copyable `pip install`, install first-party packages by path, with every
   sibling they need on the same command.
-- Index each new page in `docs/README.md` and keep images in `images/`.
+- Put each new page in exactly one sidebar group in `docs-site/astro.config.mjs`,
+  give it a `description:` in its frontmatter, and run `make docs-index` to
+  regenerate `docs/README.md`. Keep images in `images/`.
 - When you add a skill, create `.claude/skills/<name>/SKILL.md` with `name` and
   `description` front matter, and give it a row in the `CLAUDE.md` skill table.
 
@@ -49,6 +51,7 @@ CHANGELOG, and the assistant skill files.
 ## Verify with
 - `make check-markdown-links` and `make docs-build`
 - `scripts/tests/test_markdown_links.py`, `scripts/tests/test_documented_counts.py`,
+  `scripts/tests/test_docs_index.py`,
   `scripts/tests/test_doc_install_commands.py`
 - `scripts/tests/test_repo_quality_review_skill.py` (skill table and symlinks)
 

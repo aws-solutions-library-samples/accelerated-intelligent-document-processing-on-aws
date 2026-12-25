@@ -1,5 +1,6 @@
 ---
 title: "Terraform Deployment (Experimental)"
+description: "Experimental: deploy the generated Terraform module with Terraform or OpenTofu, or with `idp-cli deploy --terraform`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

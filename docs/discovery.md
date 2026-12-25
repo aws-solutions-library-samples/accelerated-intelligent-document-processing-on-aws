@@ -1,5 +1,6 @@
 ---
 title: "Discovery Module"
+description: "Pattern-neutral discovery process and BDA blueprint automation"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

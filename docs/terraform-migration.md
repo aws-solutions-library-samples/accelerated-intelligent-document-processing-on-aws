@@ -1,5 +1,6 @@
 ---
 title: "Migrating from genai-idp-terraform"
+description: "Move a deployment of the separate `awslabs/genai-idp-terraform` repository onto the built-in module in place, keeping its data and users"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

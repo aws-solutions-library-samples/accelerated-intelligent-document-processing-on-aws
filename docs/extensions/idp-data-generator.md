@@ -1,5 +1,6 @@
 ---
 title: "Test Set Generator"
+description: "Generates labeled synthetic document test sets"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

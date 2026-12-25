@@ -1,5 +1,6 @@
 ---
 title: "Release Runbook"
+description: "How a release is built and published to S3, for publishing releases to buckets in your own account: preconditions, ordered steps, failure and recovery, post-release verification"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

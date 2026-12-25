@@ -1,5 +1,6 @@
 ---
 title: "Upgrading to the Unified Pattern (v0.5.x)"
+description: "Upgrading from v0.4.x to v0.5.x (Unified Pattern)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

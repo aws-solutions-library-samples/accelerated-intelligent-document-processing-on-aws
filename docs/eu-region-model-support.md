@@ -1,5 +1,6 @@
 ---
 title: "EU Region Model Support and Mapping"
+description: "Model availability in EU regions"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

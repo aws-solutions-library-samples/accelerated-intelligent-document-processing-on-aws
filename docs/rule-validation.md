@@ -1,5 +1,6 @@
 ---
 title: "Rule Validation"
+description: "Business rule validation and compliance checking"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Reporting SQL Layer"
+description: "Athena rollup tables over the raw metering data for cost and volume questions across wide time ranges"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Granular Assessment Retirement"
+description: "What the retirement of granular assessment means for your configuration"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

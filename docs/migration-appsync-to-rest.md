@@ -1,5 +1,6 @@
 ---
 title: "AppSync → REST API Migration"
+description: "How the REST transport reproduces what the UI previously got from AWS AppSync"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
