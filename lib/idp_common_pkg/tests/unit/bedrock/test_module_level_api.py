@@ -23,12 +23,14 @@ real client method.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 
 import pytest
 
 import idp_common.bedrock as bedrock
 from idp_common.bedrock.client import BedrockClient
+from tests.unit._source_scan import may_name
 
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(bedrock.__file__)))
 
@@ -37,11 +39,14 @@ PKG = os.path.dirname(os.path.dirname(os.path.abspath(bedrock.__file__)))
 _NOT_CALLS = {"__version__", "__all__", "__file__", "__name__"}
 
 
-def _module_level_bedrock_calls():
+@functools.cache
+def _module_level_bedrock_calls() -> tuple[tuple[str, str, int], ...]:
     """Every ``bedrock.<name>(...)`` call in the package, with its location.
 
     Parsed rather than grepped so a name inside a string or comment cannot make
-    this test pass or fail for the wrong reason.
+    this test pass or fail for the wrong reason. Only files whose text names
+    ``bedrock`` are parsed, because the receiver of such a call is that name.
+    Computed once per process and immutable, so the two tests share it.
     """
     found: list[tuple[str, str, int]] = []
     for root, _dirs, files in os.walk(PKG):
@@ -52,10 +57,13 @@ def _module_level_bedrock_calls():
                 continue
             path = os.path.join(root, fn)
             with open(path) as fh:
-                try:
-                    tree = ast.parse(fh.read(), filename=path)
-                except SyntaxError:  # pragma: no cover - not our problem here
-                    continue
+                text = fh.read()
+            if not may_name(text, ("bedrock",)):
+                continue
+            try:
+                tree = ast.parse(text, filename=path)
+            except SyntaxError:  # pragma: no cover - not our problem here
+                continue
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)
@@ -67,7 +75,7 @@ def _module_level_bedrock_calls():
                     found.append(
                         (os.path.relpath(path, PKG), node.func.attr, node.lineno)
                     )
-    return found
+    return tuple(found)
 
 
 @pytest.mark.unit

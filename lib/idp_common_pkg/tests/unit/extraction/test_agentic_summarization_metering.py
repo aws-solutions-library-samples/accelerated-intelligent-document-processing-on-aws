@@ -619,6 +619,9 @@ def test_no_production_module_builds_an_unmetered_summarizer():
             source = (_REPO / path).read_text(encoding="utf-8")
         except FileNotFoundError:  # deleted in the working tree, not yet in git
             continue
+        # Every file is parsed, with no text check first: the rule also reads string
+        # and bytes constants, and ``"context_" "manager"`` or an escape parses to a
+        # word the text does not contain (see tests/unit/_source_scan.py).
         uses = _unmetered_summarizer_uses(source)
         if uses:
             found[path] = uses
