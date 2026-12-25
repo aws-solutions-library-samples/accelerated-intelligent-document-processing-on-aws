@@ -59,6 +59,7 @@ PUBLISHED_SUBDIRS = (
     "release-validation",
     "idp-fundamentals",
     "benchmark-guidance",
+    "emulator-tests",
 )
 
 HEADER = """\

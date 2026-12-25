@@ -438,6 +438,24 @@ export default defineConfig({
             // Every test method in the repo, and whether CI runs it.
             { label: "Testing", slug: "testing" },
             {
+              label: "Emulator Tests",
+              collapsed: true,
+              items: [
+                { label: "Overview", slug: "emulator-tests" },
+                {
+                  label: "Run Your First Test",
+                  slug: "emulator-tests/tutorial-run-your-first-test",
+                },
+                { label: "Add a Test", slug: "emulator-tests/add-a-test" },
+                {
+                  label: "Diagnose a Failure",
+                  slug: "emulator-tests/diagnose-a-failure",
+                },
+                { label: "Reference", slug: "emulator-tests/reference" },
+                { label: "How They Work", slug: "emulator-tests/how-it-works" },
+              ],
+            },
+            {
               label: "Installing First-Party Packages",
               slug: "dependency-confusion",
             },

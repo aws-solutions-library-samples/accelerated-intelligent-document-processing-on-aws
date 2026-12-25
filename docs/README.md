@@ -195,6 +195,13 @@ use **Guides** for a task, **Concepts** to understand how the solution works, an
   - [Setup: Windows](./setup-development-env-windows.md) - Native Windows development environment setup
   - [Using Notebooks](./using-notebooks-with-idp-common.md) - Guide for using Jupyter notebooks with the IDP Common Library
 - [Testing](./testing.md) - Every test layer and tier in this repo, what it proves, and whether CI runs it
+- **Emulator Tests**
+  - [Overview](./emulator-tests/index.md) - End-to-end tests that run this repository's templates and Lambda handlers on AWS's emulator in Docker, with no AWS account
+  - [Run Your First Test](./emulator-tests/tutorial-run-your-first-test.md) - A guided first run: process a document on the emulator, break the code, see the test fail, and read why
+  - [Add a Test](./emulator-tests/add-a-test.md) - Decide whether a change needs an emulator test, choose its folder, write it, and prove that it can fail
+  - [Diagnose a Failure](./emulator-tests/diagnose-a-failure.md) - Find where an emulator test failed, and decide whether the product, the test or the emulator is wrong
+  - [Reference](./emulator-tests/reference.md) - The commands, options, scenario files, fixtures and output files of the emulator tests
+  - [How They Work](./emulator-tests/how-it-works.md) - What is real, what is replaced and why, when the accelerator runs on AWS's emulator
 - [Installing First-Party Packages](./dependency-confusion.md) - Why the packages in `lib/` must be installed from a local checkout, never by bare name
 - [Dependency Mirroring](./dependency-mirroring.md) - Listing every Python and Node.js dependency for mirroring into an artifact repository
 - [Release Runbook](./release-runbook.md) - How a release is built and published to S3, for publishing releases to buckets in your own account: preconditions, ordered steps, failure and recovery, post-release verification

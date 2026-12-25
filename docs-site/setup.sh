@@ -146,6 +146,26 @@ if [ -d "$PROJECT_ROOT/docs/benchmark-guidance" ]; then
     echo "   ✅ Linked $guidance_count benchmark guidance docs"
 fi
 
+# Step 1g: Symlink the docs/emulator-tests/ folder (index.md plus one page per
+# reader need) into src/content/docs/emulator-tests/. index.md publishes as the
+# folder's own slug.
+if [ -d "$PROJECT_ROOT/docs/emulator-tests" ]; then
+    echo ""
+    echo "🔗 Creating symlinks for emulator tests docs..."
+    mkdir -p "$CONTENT_DOCS/emulator-tests"
+    emulator_count=0
+    for md_file in "$PROJECT_ROOT"/docs/emulator-tests/*.md; do
+        [ -e "$md_file" ] || continue
+        filename=$(basename "$md_file")
+        target="$CONTENT_DOCS/emulator-tests/$filename"
+        # Path: docs-site/src/content/docs/emulator-tests/ → 5 levels up
+        [ -L "$target" ] && rm "$target"
+        ln -s "../../../../../docs/emulator-tests/$filename" "$target"
+        emulator_count=$((emulator_count + 1))
+    done
+    echo "   ✅ Linked $emulator_count emulator tests docs"
+fi
+
 # Step 2: Symlink images/ into src/content/images/ (for ../images/ relative paths in docs)
 # Path: docs-site/src/content/ → 3 levels up to project root
 echo ""

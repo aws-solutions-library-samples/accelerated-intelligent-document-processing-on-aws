@@ -35,6 +35,7 @@ record of its last run.
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
 | [6. Live-stack tiers](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) | **yes** | ❌ manual, except the ZAP DAST and deploy-variant rows (GitLab weekly schedule, while it is active) | see the table |
 | [7. Benchmarks](#7-benchmarks) | **yes** | ❌ manual | `make benchmark-release` |
+| [8. Emulator tests](#8-emulator-tests) | no, but needs Docker | ❌ on demand | `make -f emulator-tests/Makefile emulator-test` |
 
 `make test` and `make lint` are the two commands to run before opening a pull
 request. `make all` is both.
@@ -817,6 +818,26 @@ Start at the [Benchmarking Guide](./benchmarking/index.md); read
 `benchmarks/matrices/METHODOLOGY.md` before writing down a number, and the
 [`run-benchmarks`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-benchmarks/SKILL.md)
 procedure before running one.
+
+## 8. Emulator tests
+
+The emulator tests check that this checkout's templates, workflow and Lambda handlers work
+together, with no AWS account. They deploy the templates to
+[AWS's emulator](https://github.com/aws/aws-emulator) in Docker, put documents through the
+real workflow, and answer every model call from a file. Run them after a change to an event,
+a queue, a workflow state, a connection in a template, or a value that one step writes and
+another reads:
+
+```bash
+make -f emulator-tests/Makefile emulator-setup                 # once
+make -f emulator-tests/Makefile emulator-test ONLY=processing  # one theme
+make -f emulator-tests/Makefile emulator-test                  # everything
+```
+
+They have a Makefile of their own, and `make test` does not run them. The emulator does not
+run container images, so a pass says nothing about a function's image. The
+[Emulator Tests](./emulator-tests/index.md) pages say what they cover, what a pass does not
+prove, how to add one and how to read a failure.
 
 ## Where results are recorded
 
