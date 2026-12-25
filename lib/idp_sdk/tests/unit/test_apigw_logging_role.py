@@ -473,6 +473,19 @@ def test_a_role_deleted_by_hand_that_the_setting_still_names_is_reported(aws):
     assert _setting(apigateway) == arn
 
 
+def test_a_role_already_gone_with_an_unreadable_setting_needs_nothing(aws):
+    """The role is gone either way; an unreadable setting adds nothing to say."""
+    iam, _, _ = aws
+
+    class Refusing:
+        def get_account(self):
+            raise _denied("GetAccount")
+
+    settled = subject.settle(Refusing(), iam, OURS, REGION)
+    assert settled.action == subject.ABSENT
+    assert settled.note is None and settled.setting is None
+
+
 def test_the_settlement_records_what_the_setting_names_afterwards(aws):
     iam, apigateway, role = aws
     role(OURS)
