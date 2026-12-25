@@ -888,7 +888,7 @@ After a delete that fails it makes one pass without waiting. This needs
 `ec2:DeleteNetworkInterface`; what it cannot do is printed as a warning and does not
 change the result of the delete.
 
-Two cases are left to you:
+Three cases are left to you:
 
 - **A delete from the console, or `idp-cli delete` without `--wait`.** Nothing waits,
   so the interfaces are left behind.
@@ -900,6 +900,10 @@ Two cases are left to you:
   them went with the first deployment. `idp-cli delete` names any that are still
   attached when its wait ends. Give each deployment its own Lambda security group to
   keep their interfaces apart.
+- **A nested stack an update removed long before the delete.** CloudFormation answers
+  for a deleted nested stack for about 90 days, so after that the names of its
+  functions cannot be read, and an interface named for one of them is not found.
+  `idp-cli delete` names each such stack in a warning.
 
 To remove what was left, at least 25 minutes after the delete, list the deployment's
 subnets' orphaned interfaces:

@@ -218,7 +218,7 @@ def test_unreadable_events_are_a_finding_and_the_current_functions_are_kept():
     assert len(findings) == 1 and "arn:S1" in findings[0]
 
 
-def test_a_nested_stack_an_update_removed_long_ago_is_not_a_finding():
+def test_a_nested_stack_an_update_removed_long_ago_is_named_as_what_may_be_missed():
     class Gone(FakeCfn):
         def list_stack_resources(self, StackName, NextToken=None):  # noqa: N803
             if StackName == "arn:S1-ANCIENT":
@@ -227,7 +227,8 @@ def test_a_nested_stack_an_update_removed_long_ago_is_not_a_finding():
 
     events = {"arn:S1": [_nested("arn:S1-ANCIENT")]}
     functions, findings = stack_functions(Gone(TREE, events=events), "arn:S1")
-    assert findings == []
+    (finding,) = findings
+    assert "arn:S1-ANCIENT" in finding and "no longer answered for" in finding
     assert "S1-DEEP-Fn-CCC" in functions
 
 
@@ -464,6 +465,42 @@ def test_an_ec2_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     result = deployer.delete_stack("S1", wait=True)
     assert result["status"] == "DELETE_COMPLETE"
     assert events == ["delete_stack", "waited:DELETE_COMPLETE"]
+    assert any("not checked: no ec2" in w for w in result["warnings"])
+
+
+def test_what_the_function_list_may_lack_reaches_the_result_warnings(monkeypatch):
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(monkeypatch, "DELETE_COMPLETE", ec2)
+    deployer.cfn.broken_events = {"arn:S1-PATTERN"}
+    result = deployer.delete_stack("S1", wait=True)
+    assert any("arn:S1-PATTERN" in w for w in result["warnings"])
+    assert sorted(ec2.deleted) == ["eni-nested", "eni-root"]
+
+
+def test_the_interface_wait_still_runs_when_the_force_delete_cleanup_raises(
+    monkeypatch,
+):
+    from idp_sdk.exceptions import IDPStackError
+    from idp_sdk.operations.stack import StackOperation
+
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(monkeypatch, "DELETE_COMPLETE", ec2)
+
+    def _boom(sid):
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(deployer, "cleanup_retained_resources", _boom)
+    monkeypatch.setattr(stack_mod, "StackDeployer", lambda region: deployer)
+
+    class Client:
+        _region = "us-west-2"
+
+        def _require_stack(self, name):
+            return name
+
+    with pytest.raises(IDPStackError):
+        StackOperation(Client()).delete("S1", force_delete_all=True)
+    assert sorted(ec2.deleted) == ["eni-nested", "eni-root"]
 
 
 def test_a_waited_delete_outside_a_vpc_reads_no_function_and_no_interface(

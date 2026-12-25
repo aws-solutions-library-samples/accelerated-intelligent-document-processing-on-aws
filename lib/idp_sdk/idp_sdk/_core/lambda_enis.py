@@ -147,9 +147,16 @@ def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
         try:
             resources = _stack_resources(cfn, stack)
         except Exception as e:  # noqa: BLE001 - reported, the rest is still read
-            # A nested stack an update removed is answered for about 90 days;
-            # one older than that is gone, which is not a failure to report.
+            # A nested stack an update removed is answered for about 90 days.
+            # One older than that is gone: not an error, but the functions it
+            # held cannot be named, so the finding says what may be missed.
             if stack != stack_id and "does not exist" in str(e):
+                findings.append(
+                    f"{stack}, a nested stack an earlier update removed, is no "
+                    "longer answered for by CloudFormation, so a network interface "
+                    "named for one of its functions is not found; see 'Network "
+                    "interfaces after a delete' in docs/deployment-private-network.md"
+                )
                 continue
             findings.append(f"functions of {stack} not read: {e}")
             continue
@@ -218,6 +225,7 @@ def release_stack_enis(
     deadline = clock() + wait_seconds
     findings: List[str] = []
     deleted: List[str] = []
+    refused = set()
     announced = False
     while True:
         try:
@@ -237,7 +245,8 @@ def release_stack_enis(
             except Exception as e:  # noqa: BLE001 - reported per interface
                 if "InvalidNetworkInterfaceID.NotFound" in str(e):
                     continue  # Lambda deleted it first
-                if not any(eni_id in f for f in findings):
+                if eni_id not in refused:
+                    refused.add(eni_id)
                     finding = f"network interface {eni_id} not deleted: {e}"
                     logger.warning(finding)
                     findings.append(finding)

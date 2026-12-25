@@ -1153,6 +1153,7 @@ class StackDeployer:
         # stack outside a VPC has none, and a delete not waited for does not use
         # them, so nothing is read for either.
         functions: List[str] = []
+        function_findings: List[str] = []
         if wait and in_vpc is not False:
             from idp_sdk._core import lambda_enis
 
@@ -1225,6 +1226,7 @@ class StackDeployer:
                     "functions": functions,
                     "complete": result.get("status") == "DELETE_COMPLETE",
                     "status": result.get("status"),
+                    "findings": function_findings,
                 }
                 if not defer_eni_release:
                     self.release_lambda_enis(stack_name, result)
@@ -1269,6 +1271,11 @@ class StackDeployer:
         """
         record = result.pop("eni_release", None) or {}
         functions = record.get("functions") or []
+        # What the function list may lack (a nested stack or event history that
+        # could not be read) belongs with the sweep's own findings.
+        warnings = list(record.get("findings") or [])
+        if warnings:
+            result.setdefault("warnings", []).extend(warnings)
         if not functions:
             return
         from idp_sdk._core import lambda_enis
@@ -1276,7 +1283,9 @@ class StackDeployer:
         try:
             ec2 = boto3.client("ec2", region_name=self.region)
         except Exception as e:  # noqa: BLE001 - the stack is deleted
-            logger.warning(f"Lambda network interfaces not checked: {e}")
+            finding = f"Lambda network interfaces not checked: {e}"
+            logger.warning(finding)
+            result.setdefault("warnings", []).append(finding)
             return
         complete = bool(record.get("complete"))
         findings = lambda_enis.release_stack_enis(
