@@ -1,6 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  colorBackgroundContainerContent,
+  colorBackgroundDropdownItemHover,
+  colorBorderDividerDefault,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -590,7 +596,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
           <div style={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: '40px' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 'normal', marginBottom: '2px' }}>{displayText}</div>
-              <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+              <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                 {dateText} •{' '}
                 {job.status === 'COMPLETED' ? (
                   <FormattedMessage {...messages.completed} />
@@ -663,7 +669,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
               style={{
                 maxHeight: '200px',
                 overflowY: 'auto',
-                border: '1px solid #d5dbdb',
+                border: `1px solid ${colorBorderDividerDefault}`,
                 padding: '8px',
                 position: 'relative',
                 marginTop: '16px',
@@ -688,7 +694,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
                       key={agent.agent_id}
                       onMouseEnter={(e) => {
                         handleMouseEnter(agent.agent_id, e);
-                        e.currentTarget.style.backgroundColor = '#f8f9fa';
+                        e.currentTarget.style.backgroundColor = colorBackgroundDropdownItemHover;
                       }}
                       onMouseMove={handleMouseMove}
                       onMouseLeave={(e) => {
@@ -748,8 +754,8 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
                   position: 'fixed',
                   top: mousePosition.y + 10,
                   left: mousePosition.x + 10,
-                  backgroundColor: 'white',
-                  border: '1px solid #d5dbdb',
+                  backgroundColor: colorBackgroundContainerContent,
+                  border: `1px solid ${colorBorderDividerDefault}`,
                   borderRadius: '4px',
                   padding: '16px',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.2)',

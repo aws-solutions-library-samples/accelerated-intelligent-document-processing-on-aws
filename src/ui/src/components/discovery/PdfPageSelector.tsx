@@ -12,6 +12,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { colorBackgroundCellShaded, colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 import { Box, Button, SpaceBetween, Input, StatusIndicator } from '@cloudscape-design/components';
 
 // Color palette for page range highlighting
@@ -223,16 +224,16 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
               gap: '8px',
               marginBottom: '16px',
               padding: '8px',
-              backgroundColor: '#fafafa',
+              backgroundColor: colorBackgroundCellShaded,
               borderRadius: '8px',
-              border: '1px solid #e0e0e0',
+              border: `1px solid ${colorBorderDividerDefault}`,
             }}
           >
             {thumbnails.map((thumb, idx) => {
               const pageNum = idx + 1;
               const rangeIdx = getPageRangeIndex(pageNum);
               const bgColor = rangeIdx >= 0 ? RANGE_COLORS[rangeIdx % RANGE_COLORS.length] : 'transparent';
-              const borderColor = rangeIdx >= 0 ? RANGE_BORDER_COLORS[rangeIdx % RANGE_BORDER_COLORS.length] : '#d5dbdb';
+              const borderColor = rangeIdx >= 0 ? RANGE_BORDER_COLORS[rangeIdx % RANGE_BORDER_COLORS.length] : colorBorderDividerDefault;
 
               return (
                 <div

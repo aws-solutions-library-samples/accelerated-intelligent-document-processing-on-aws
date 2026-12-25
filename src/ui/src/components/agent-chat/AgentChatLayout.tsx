@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { colorBackgroundCellShaded, colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -719,7 +720,14 @@ const AgentChatLayout = ({
             <div className="message-container">
               <div className="message-content">
                 <Box>
-                  <div style={{ border: '1px #ddd solid', borderRadius: '14px', padding: '10px', background: '#f6f6f9' }}>
+                  <div
+                    style={{
+                      border: `1px ${colorBorderDividerDefault} solid`,
+                      borderRadius: '14px',
+                      padding: '10px',
+                      background: colorBackgroundCellShaded,
+                    }}
+                  >
                     {/* Collapsible section for process and tools */}
                     <ExpandableSection
                       variant="footer"

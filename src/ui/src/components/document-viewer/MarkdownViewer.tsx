@@ -12,6 +12,7 @@ import { fileAccessMessages, isAuthorizationError } from '../../hooks/utils/grap
 import { useDocumentVersion } from '../../contexts/document-version';
 
 import './MarkdownViewer.css';
+import { colorBackgroundContainerContent, colorBorderDividerSecondary } from '@cloudscape-design/design-tokens';
 
 interface MarkdownViewerProps {
   content: string;
@@ -324,8 +325,8 @@ const MarkdownViewer = ({
             position: 'relative',
             overflow: 'auto',
             padding: '16px',
-            backgroundColor: '#ffffff',
-            border: '2px solid #e9ebed',
+            backgroundColor: colorBackgroundContainerContent,
+            border: `2px solid ${colorBorderDividerSecondary}`,
             borderRadius: '4px',
             width: '100%',
             minWidth: '600px',
@@ -352,9 +353,9 @@ const MarkdownViewer = ({
       {...({
         className: 'markdown-viewer',
         style: {
-          border: '1px solid #e9ebed',
+          border: `1px solid ${colorBorderDividerSecondary}`,
           borderRadius: '8px',
-          backgroundColor: '#ffffff',
+          backgroundColor: colorBackgroundContainerContent,
           padding: '0',
         },
       } as Record<string, unknown>)}
@@ -365,8 +366,8 @@ const MarkdownViewer = ({
           position: 'sticky',
           top: 0,
           zIndex: 100,
-          backgroundColor: '#ffffff',
-          borderBottom: '1px solid #e9ebed',
+          backgroundColor: colorBackgroundContainerContent,
+          borderBottom: `1px solid ${colorBorderDividerSecondary}`,
           padding: '16px',
         }}
       >

@@ -11,6 +11,7 @@ import { isStepDisabled, type StepConfig } from './is-step-disabled';
 import SkippedStatus from './SkippedStatus';
 import { SKIPPED_STATUS } from './skipped-steps';
 import { withWordBreaks } from './word-breaks';
+import { colorBorderStatusError } from '@cloudscape-design/design-tokens';
 
 interface Step {
   name: string;
@@ -129,7 +130,7 @@ const FlowDiagram = ({
     if (step.status === 'FAILED') {
       return {
         width,
-        backgroundColor: '#dc3545', // Red color for failed steps
+        backgroundColor: colorBorderStatusError, // the error status colour for failed steps
       };
     }
 
