@@ -3028,8 +3028,8 @@
     "sourceHash": "e8ddf768b888c2fd"
   },
   "configuration.promptPreview.divergence.probe": {
-    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 모든 클래스에 전송되는 스키마에 추가 속성(<code>{property}</code>) 하나가 더해져, 페이지에 포함된 인스턴스 수를 모델에 묻습니다. Advanced 모드에서는 섹션이 페이지 범위 샤드로 분할되면 추가되지 않습니다. 이 속성은 결과에서 제거되며 추출된 데이터에 나타나지 않습니다.",
-    "sourceHash": "746e61642599981f"
+    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 모든 클래스에 전송되는 스키마에 추가 속성(<code>{property}</code>) 하나가 더해져, 페이지에 포함된 인스턴스 수를 모델에 묻습니다. Advanced 모드에서 섹션이 페이지 범위 샤드로 분할되면 각 샤드에 자신의 페이지에 대해 묻고, 섹션은 가장 큰 답을 최솟값으로 보고합니다. 이 속성은 결과에서 제거되며 추출된 데이터에 나타나지 않습니다.",
+    "sourceHash": "a690e6e5b7f91005"
   },
   "configuration.promptPreview.divergence.restatesSchema": {
     "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 에이전트의 기본 제공 시스템 프롬프트는 <code>{label}</code> 블록으로 끝나며, 아래 <strong>시스템 프롬프트</strong> 탭에 <strong>근삿값</strong>으로 표시됩니다. 백엔드는 클래스 스키마 자체가 아니라 이 클래스로 빌드한 Pydantic 모델에서 생성한 JSON Schema를 다시 기술합니다. 여기서 모든 필드에 <code>title</code>이 추가되고, 모든 선택적 필드는 <code>{nullType}</code>을(를) 포함한 <code>anyOf</code>가 되며, 객체 수준 설명은 삭제됩니다. 따라서 실제 블록은 표시된 것보다 상당히 더 큽니다(기본 제공 대출 사전 설정에서 약 1.7–2.9배). 이를 재기술을 켜 둘 때 비용의 하한으로 간주하세요.",
@@ -7154,6 +7154,14 @@
   "documents.sections.multiInstance.suspectedBody": {
     "message": "이 페이지에는 별도의 {className} 레코드 {count}개가 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
     "sourceHash": "d5f4acba33e04898"
+  },
+  "documents.sections.multiInstance.suspectedBodyAtLeast": {
+    "message": "이 페이지에는 별도의 {className} 레코드가 {count}개 이상 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "abcc3773e036dd06"
+  },
+  "documents.sections.multiInstance.suspectedBodyAtLeastNoClass": {
+    "message": "이 페이지에는 별도의 레코드가 {count}개 이상 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "49b076e6a2d9d399"
   },
   "documents.sections.multiInstance.suspectedBodyNoClass": {
     "message": "이 페이지에는 별도의 레코드 {count}개가 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",

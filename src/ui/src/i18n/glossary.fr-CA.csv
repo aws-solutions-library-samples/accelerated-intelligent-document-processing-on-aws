@@ -74,6 +74,7 @@ downstream processing,traitement en aval,Noun phrase.
 e-mail,courriel,Noun; OQLF. Alternative: adresse courriel for e-mail address.
 e-mail address,adresse courriel,Noun phrase.
 earlier reviews,révisions précédentes,"Noun phrase, plural."
+Eligible Annotators,Annotateurs admissibles,"Noun phrase, plural; the review queue setting that lists who may work a queue. Admissibles, never éligibles."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
@@ -121,6 +122,7 @@ output bucket,compartiment de sortie,Noun phrase.
 page class,classe de page,Noun phrase.
 page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
+pattern,patron,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info. Never modèle, which names an AI model."
 PDF viewer,visionneuse PDF,Noun phrase (component).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
 PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
@@ -208,5 +210,6 @@ user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisat
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
 version history,historique des versions,Noun phrase.
+viewer,lecteur,"Role name; masculine generic. Never visualiseur, which names a component such as the JSON viewer."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.

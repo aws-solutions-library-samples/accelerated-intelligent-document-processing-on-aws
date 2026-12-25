@@ -423,6 +423,9 @@ def test_the_prefix_holds_the_rules_and_the_whole_glossary(tmp_path, monkeypatch
         "attribution, réattribuer, désattribuer and non attribué; never assigner, "
         "affecter or assignation.\n"
     ) in prefix
+    # One verb per action across the UI: the 0.7.0 review found Refresh as both (#3061).
+    assert "- Refresh (reload what a page shows) is actualiser" in prefix
+    assert "never rafraîchir.\n" in prefix
     assert "never list a problem about them" in prefix
     assert (
         "en,fr-CA,note\ndocument,document,Noun.\nreview queue,file d’attente de révision,Noun phrase.\n"

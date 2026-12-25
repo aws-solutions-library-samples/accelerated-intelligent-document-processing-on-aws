@@ -1118,10 +1118,12 @@ Look for:
 - Verify that `streamUrl` in the deployed `runtime-config.json` (the stack's
   `WebUIRuntimeConfigUrl` output) is the `ChatStreamProcessorUrl` Function URL. When it is empty the UI silently falls back to the non-streaming polling
   path, which looks like "streaming is broken" but is working as designed.
-- Check that the authenticated Cognito role grants **`lambda:InvokeFunction`** on
-  `ChatStreamProcessorFunction`. A Function URL invocation requires
-  `lambda:InvokeFunction` — `lambda:InvokeFunctionUrl` alone returns a 403
-  `AccessDeniedException` at invoke time.
+- Check that the authenticated Cognito role grants both
+  **`lambda:InvokeFunctionUrl`** and **`lambda:InvokeFunction`** on
+  `ChatStreamProcessorFunction`, the pair the Lambda Developer Guide requires for
+  an `AWS_IAM` function URL caller. Without `lambda:InvokeFunction` the call
+  returns a 403 `AccessDeniedException` at invoke time, and the guide's note says
+  function URLs created from October 2025 require `lambda:InvokeFunctionUrl` too.
 - Confirm the browser request is SigV4-signed with Identity Pool credentials; the
   Function URL is `AuthType=AWS_IAM`, so an unsigned request is rejected at the
   function edge before any code runs.

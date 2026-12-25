@@ -110,6 +110,41 @@ class TestListAndGet:
         assert issue["code"] == "assessment_incomplete"
         assert issue["rootCause"] == "truncation"
         assert "details" not in issue
+        assert issue["lowerBound"] is None
+
+    def test_a_lower_bound_issue_keeps_its_flag(self, mod):
+        """A sharded section's multi-instance count is "at least N" (#772); the
+        version panel's record-count badge reads ``lowerBound`` to say so."""
+        mod.document_service = MagicMock()
+        mod.document_service.list_document_runs.return_value = [
+            {
+                "RunId": "r1",
+                "SK": "run#r1",
+                "ObjectKey": "k",
+                "Sections": [
+                    {
+                        "Id": "1",
+                        "Class": "Statement",
+                        "OutputJSONUri": "s3://o/k",
+                        "InstanceCount": 3,
+                        "ProcessingIssues": [
+                            {
+                                "stage": "extraction",
+                                "severity": "warning",
+                                "code": "extraction_multi_instance_suspected",
+                                "message": "at least 3",
+                                "lowerBound": True,
+                                "details": '{"lower_bound": true}',
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+        out = mod.handler(_event("listDocumentVersions", objectKey="k"), None)
+        issue = out[0]["Sections"][0]["ProcessingIssues"][0]
+        assert issue["lowerBound"] is True
+        assert "details" not in issue
 
     def test_sections_from_pre_snapshot_runs_default_to_empty_lists(self, mod):
         """Runs recorded before the quality data was snapshotted have no such

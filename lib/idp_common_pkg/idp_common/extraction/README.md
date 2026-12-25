@@ -1014,7 +1014,8 @@ integer property (`IDPDocumentInstanceCount`) to a **copy** of the class schema 
 on, for the `toolSpec`. `self._class_schema` is untouched, so the off-schema
 filter, the JSON-Schema validator and every downstream stage still see exactly
 the declared fields. (Advanced extraction carries the probe on the transport
-model of the unsharded call instead — see "Covered paths" below.)
+model instead, of the single agent and of every shard — see "Covered paths"
+below.)
 
 `_read_instance_probe` pops the value **before** the off-schema filter, and pops
 it unconditionally — even when detection was not requested for the section — so an
@@ -1077,17 +1078,49 @@ has it). A test asserts the two are byte-identical, and another pins the two
 load-bearing clauses, because dropping either quietly degrades detection rather
 than failing.
 
-Covered paths: Simple extraction (prompt and forced-tool) and the **unsharded**
-Advanced (agentic) call. Agentic is driven by a generated Pydantic model rather than
-the wire schema dict, so `_agentic_probe_model` generates the probe onto the
-transport model (the same `augment_schema_with_probe` copy, through
-`_transport_model`) and the answer is popped from the dumped fields immediately
-after the call — before validation/escalation and before the integrated field
-assessment is lifted, from which the probe key is also removed. Sharded agentic
-sections are not probed: each shard would answer for its own pages, and neither
-sum (double-counts a record spanning a shard boundary) nor max (under-counts records
-spread across shards) is right (#772, options 2/3 remain open). A resumed run keeps
-its existing model.
+Covered paths: Simple extraction (prompt and forced-tool) and both Advanced
+(agentic) routes. Agentic is driven by a generated Pydantic model rather than the
+wire schema dict, so the probe is generated onto the transport model (the same
+`augment_schema_with_probe` copy):
+
+* **One agent.** `_agentic_probe_model` puts it on the `_transport_model` of the
+  unsharded call, and the answer is popped from the dumped fields immediately after
+  the call — before validation/escalation and before the integrated field
+  assessment is lifted, from which the probe key is also removed. A resumed run
+  keeps its existing model.
+* **Sharded (#772).** `_agentic_shard_model` puts it on the shard transport model
+  and marks the model with `runtime.attach_instance_probe`. `runtime.extract_one_shard`
+  then removes each shard's answer from that shard's fields and from its inline
+  field assessment before the shard is assessed, persisted or merged, and keeps it
+  beside the fields: on the response as `_shard_instance_probe`, and in the
+  persisted shard record as `instance_probe` (an integer, or null when the shard
+  gave no usable answer). Both runtimes go through it, so the in-process scheduler
+  and the Step Functions route (`run_one_section_shard`, then
+  `merge_section_shards` reading the records back) agree. The merge
+  (`_merge_shard_results`) reports the **largest** shard answer under
+  `_merged_instance_probe`, which the service removes from metering. Each shard
+  counts only its own pages, so the section holds **at least** that many records:
+  the maximum can only under-count, so a warning it raises is real, while summing
+  would count a record that spans a shard boundary twice. The section's metadata
+  then carries `instance_probe` as usual plus `instance_probe_lower_bound: true`
+  and `instance_probe_shards` (`per_shard`, `shards_probed`, `num_shards`), and
+  `extraction_multi_instance_suspected` says "at least N" with
+  `details.lower_bound: true`. A shard record persisted before this change has no
+  `instance_probe` and counts as not probed, never as 0; a section none of whose
+  shards was probed reports no count. The model is marked rather than the field
+  popped unconditionally, so a class that declares a property named
+  `IDPDocumentInstanceCount` (for which no probe is added) keeps its field on the
+  sharded path. The correction pass runs after the probe is removed, rejects any
+  correction to it, and does not write it back when it re-validates the corrected
+  result through the shard model.
+
+A lower bound answers the question the detector exists for — whether the class
+needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least
+2" cannot tell 2 from 11. The issue's details carry `lower_bound: true`, and the
+tracking row's issue item carries it as `lowerBound`, the field the API's
+`ProcessingIssue` type exposes (`details` is not exposed), so the web UI's
+record-count badge in the Document Sections table says "at least N" in its
+popover. The badge itself shows the number.
 
 ## Synthesize mode (`x-aws-idp-multi-instance`, #715)
 
@@ -3408,8 +3441,39 @@ signals make both loud without changing what is extracted:
   finished one, at least 30, with at least three distinct rows in the block. The rows
   removed per list are in `metadata["repeated_rows_removed"]`, and the section carries an
   `extraction_repeated_rows_removed` warning. A list re-emitted out of order, with no
-  repeating block at its end, is not detected, and the extraction call itself still
-  spends its tokens.
+  repeating block at its end, is not detected.
+
+  **A looping reply is stopped while it streams** (`RepetitionStreamWatch` in
+  `repetition.py`, GitHub issue #3083). The Simple path passes it to
+  `invoke_model(stream=True, stream_watch=...)` (see the
+  [bedrock README](../bedrock/README.md#streamed-calls-streamtrue)). It scans the reply
+  as it arrives, skipping anything before the first `{` or `[`, tracks strings and
+  brackets, and compares each completed array element parsed, as `collapse_list` does.
+  It fires once one list ends in a block of at least `STOP_MIN_PERIOD` (3) distinct rows
+  repeated `STOP_MIN_PERIODS` (4) times over at least `STOP_MIN_LOOP_ROWS` (40) rows,
+  stronger evidence than the finished-reply trim, because a stop cannot see what would
+  have followed. A bracket that closes the wrong container switches it off, so it can
+  only fail to stop. The client then closes the stream and returns the reply so far
+  with the `stopReason` `stopped_by_watch`; the service trims it with the cut-off
+  thresholds, sets `output_truncated`, because the result is a prefix like a ceiling
+  cut (so every check that reads the flag says so, and `extraction_output_truncated`
+  names the loop as the cause and says a larger budget would not help), and records
+  `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`, `loop_rows` and
+  `chars` (the characters read up to the row that completed the evidence), plus
+  `chars_received` (everything received, which runs to the end of that delta),
+  `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
+  estimates are written into the call's metering entry: output at
+  `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
+  replies), input as the preflight's text tokens only, a lower bound, because the
+  preflight's image figure for a model other than Claude is the legacy
+  (width x height)/750 per image, which overstated a 7,750-token Nova request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
+  characters) for each of four further runs at temperature 0 without the stop; the
+  seventh re-emitted its list
+  out of order (219 rows, 82 distinct) and ended on its own, a shape neither the watch
+  nor the trim detects. A 400-row and an 800-row statement were read to their end.
+  The watch applies to every model on the Simple path, and is a no-op for a Lambda
+  hook or an OpenAI Responses model, which do not stream.
 
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the
   measurement to keep in mind.** On `benchmarks/corpus` `large_narrow` (800 rows, 17 pages)

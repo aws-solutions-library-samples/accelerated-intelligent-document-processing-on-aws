@@ -2227,6 +2227,11 @@ def delete(
         # CloudFormation was still deleting, with "Status: INITIATED" as the only
         # hint, and never saw the console path or the `--force --wait` command below.
         initiated_only = result.status == "INITIATED"
+        # What the delete could not clean up once the stack was gone, such as a
+        # Lambda network interface still attached after the wait (#3071). Before
+        # the status block, whose failure branch exits.
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
         # Set when --force-delete-all suppresses the early exit so the cleanup phase
         # can run; exited on at the end of the command.
         deletion_failed = False

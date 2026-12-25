@@ -2067,6 +2067,14 @@ ui-i18n-extract: ## Re-extract the UI's English message catalog into src/ui/src/
 	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run i18n:extract'
 	@echo -e "$(GREEN)✅ src/ui/src/i18n/en.json re-extracted. Commit it if it changed.$(NC)"
 
+# The configuration editor's labels, help text and option names come from the
+# configuration schema in patterns/unified/template.yaml, not from the UI's source, so
+# they are written into a generated messages module that the extraction above reads
+# (issue #3061). The UI test suite fails when that module is out of date.
+ui-i18n-config-schema: ## Re-write the configuration editor's schema text as UI messages (src/ui/src/components/configuration-layout/config-schema-messages.generated.ts), then run make ui-i18n-extract (issue #3061)
+	@echo "Writing the configuration schema's text as UI messages..."
+	$(UI_DEPS_LOCK) '$(NPM_CI) && node scripts/i18n/config-schema-messages.mjs'
+
 # ADVISORY BY DESIGN (decision D17 of #1770): this target never fails, so it is
 # not a prerequisite of `lint` or `fastlint`, is not in the `lint-cicd` recipe, and
 # its name matches none of the check shapes test_ci_gate_parity.py classifies by.
