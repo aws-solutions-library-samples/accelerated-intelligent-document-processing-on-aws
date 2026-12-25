@@ -381,9 +381,10 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The reporting writer, the
-      data-mart rollup and the MeteringHour migration Lambda need kms:Decrypt/GenerateDataKey
-      on this key to read and write the bucket's Parquet files. Leave blank if using the
+      key different from this stack's CustomerManagedEncryptionKey. The Lambdas that write the
+      bucket's Parquet files (the reporting writer, the data-mart rollup and the MeteringHour
+      migration) are granted kms:Decrypt/GenerateDataKey on this key; the analytics agent and
+      the other functions that read the bucket through Athena are not. Leave blank if using the
       auto-created reporting bucket or if the
       existing bucket uses SSE-S3 / a key this stack's role already accesses.
 

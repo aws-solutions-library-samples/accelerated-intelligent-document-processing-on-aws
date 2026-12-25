@@ -20,7 +20,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "template.yaml"
 
-# The functions that read and write Parquet objects in the reporting bucket.
+# The functions that write Parquet objects in the reporting bucket. The ones that
+# only read it through Athena are not covered here.
 REPORTING_WRITERS = (
     "SaveReportingDataFunctionV2",
     "DataMartRollupFunction",

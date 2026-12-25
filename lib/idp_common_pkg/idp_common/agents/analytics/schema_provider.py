@@ -1088,7 +1088,9 @@ ORDER BY "timestamp" DESC
 def _get_table_suffix(class_name: str) -> str:
     """The suffix of a class's default section table name.
 
-    This is the reporting writer's default name for the class, after
+    Nothing in this module calls it any more; it is kept for code outside this
+    repository that imported it. This is the reporting writer's default name
+    for the class, after
     ``document_sections_``. A class whose default name another class holds
     uses a suffixed name instead; ``_section_tables`` resolves that.
     """
@@ -1279,7 +1281,7 @@ def get_table_info(table_names: list[str], config: Optional[IDPConfig] = None) -
     emitted_groups: set[str] = set()
 
     for table_name in table_names:
-        table_name = table_name.lower().strip().strip('"').strip("`")
+        table_name = table_name.lower().strip().strip('"`')
 
         if table_name == "metering":
             detailed_info += get_metering_table_description()

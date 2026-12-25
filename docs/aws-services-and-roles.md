@@ -509,6 +509,7 @@ Key role scopes include:
   * `s3:GetObject` on the Configuration bucket's `config_revisions/*` prefix, and `s3:ListBucket` on that bucket conditioned on the same prefix (reads the configuration revision a document is pinned to, so its report's classes match the configuration it ran under)
   * `glue:CreateTable`, `glue:GetTable`, `glue:UpdateTable`, `glue:GetDatabase` (the reporting database's tables)
   * `cloudwatch:PutMetricData` (restricted to the stack's own metric namespace), and use of the stack's KMS key
+  * With `ReportingBucketKmsKeyArn` set, `kms:Decrypt` and `kms:GenerateDataKey` on that key, only through Amazon S3 in the stack's Region
 
 * **Data-Mart Rollup Lambda Role** (`DataMartRollupFunction`, scheduled hourly + daily + reconciler + migration state-machine task-mode invocations):
   * `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:GetQueryResults`, `athena:StopQueryExecution` (writes rollup tables via `INSERT INTO`)
