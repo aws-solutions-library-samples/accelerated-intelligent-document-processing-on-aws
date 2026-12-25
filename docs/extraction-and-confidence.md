@@ -2846,14 +2846,14 @@ in the Step Functions cause and the extraction log, and it is deliberately not r
 The pre-flight estimate is logged before the call. It counts text at four characters
 per token and prices each page image by the model family's documented rule. The
 "reported" figures are the usage Bedrock reported for the same images; the rows
-marked not measured, and Nova Premier, use the provider's rule unchecked:
+marked not measured use the provider's rule unchecked:
 
 | Model family | One 2550 x 3300 page (300 dpi) | Rule |
 |---|---|---|
 | Claude Sonnet 5 and other Claude 4.7+ models | 4,784 (reported 4,761) | 28 px patches, capped at 4,784 |
 | Claude Haiku 4.5 and other earlier Claude models | 1,568 (reported 1,500) | 28 px patches, capped at 1,568 |
 | Amazon Nova 2 Lite | 232 (reported 232) | a flat figure per image |
-| Amazon Nova Lite, Pro and Premier (Nova 1) | 2,610 (reported 1,611) | the largest figure measured for any image size |
+| Amazon Nova Lite and Pro (Nova 1) | 2,610 (reported 1,611) | the largest figure measured for any image size |
 | OpenAI GPT-5.5, GPT-5.6 and GPT-6 Astra | 9,984 (reported 9,984 on GPT-6 Astra; GPT-5.5 and GPT-5.6 not measured) | 32 px patches times 1.2, at the size sent |
 | OpenAI GPT-5.4 | 2,890 (not measured) | 32 px patches times 1.2, after resizing to 2,048 px and 2,500 patches |
 | any other model, such as xAI Grok | 11,220 | width x height / 750 |
