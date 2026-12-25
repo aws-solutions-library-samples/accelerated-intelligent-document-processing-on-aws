@@ -4,6 +4,12 @@
 /* eslint-disable react/no-array-index-key */
 
 import React from 'react';
+import {
+  colorBackgroundStatusError,
+  colorBackgroundStatusSuccess,
+  colorTextStatusError,
+  colorTextStatusSuccess,
+} from '@cloudscape-design/design-tokens';
 import { Table, Box, SpaceBetween, Badge, Header, ButtonDropdown } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import useElementWidth from '../../hooks/use-element-width';
@@ -149,8 +155,8 @@ const renderDiffSide = (tokens: DiffToken[], side: 'left' | 'right'): React.Reac
   const markType = side === 'left' ? 'removed' : 'added';
   const markStyle: React.CSSProperties =
     side === 'left'
-      ? { backgroundColor: '#fdd8d8', textDecoration: 'line-through', color: '#8b0000' }
-      : { backgroundColor: '#d6f5d6', color: '#0a5a0a' };
+      ? { backgroundColor: colorBackgroundStatusError, textDecoration: 'line-through', color: colorTextStatusError }
+      : { backgroundColor: colorBackgroundStatusSuccess, color: colorTextStatusSuccess };
   return (
     <Box>
       <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'monospace', fontSize: '12px' }}>

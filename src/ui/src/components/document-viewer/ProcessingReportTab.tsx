@@ -18,6 +18,17 @@ import { describePromptCache } from '../common/promptCacheModel';
 import type { PromptCacheSummary } from '../common/promptCacheModel';
 import { issueCodeLabel } from '../common/processing-issues-utils';
 import { useFormatters } from '../../i18n/format';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundContainerContent,
+  colorBackgroundStatusInfo,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderDividerSecondary,
+  colorBorderStatusInfo,
+  colorBorderStatusWarning,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
 
 interface Violation {
   field: string;
@@ -1040,29 +1051,28 @@ function summarizeResult(inferenceResult?: Record<string, unknown>): { listRows:
  * extract / concurrent confidence) to convey parallelism. Uses recorded counts
  * only (no fabricated per-inference timings).
  */
-// Per-status flow-stage styling. Uses Cloudscape CSS custom properties (with hex
-// fallbacks, the established pattern in this app) so the boxes adapt to dark /
-// high-contrast modes, and pairs each status with a text MARK so status is never
+// Per-status flow-stage styling. Uses Cloudscape design tokens so the boxes adapt
+// to dark / high-contrast modes, and pairs each status with a text MARK so status is never
 // conveyed by color alone (accessibility). `ok` is neutral (no mark).
 const STAGE_TONE: Record<string, { border: string; bg: string; mark: string }> = {
   ok: {
-    border: 'var(--color-border-divider-default, #b6bec9)',
-    bg: 'var(--color-background-container-content, #ffffff)',
+    border: colorBorderDividerDefault,
+    bg: colorBackgroundContainerContent,
     mark: '',
   },
   info: {
-    border: 'var(--color-border-status-info, #0972d3)',
-    bg: 'var(--color-background-status-info, #f0f8ff)',
+    border: colorBorderStatusInfo,
+    bg: colorBackgroundStatusInfo,
     mark: '● ',
   },
   warning: {
-    border: 'var(--color-border-status-warning, #f89256)',
-    bg: 'var(--color-background-status-warning, #fff7f0)',
+    border: colorBorderStatusWarning,
+    bg: colorBackgroundStatusWarning,
     mark: '⚠ ',
   },
   skipped: {
-    border: 'var(--color-border-divider-secondary, #d5dbdb)',
-    bg: 'var(--color-background-container-content, #fbfbfb)',
+    border: colorBorderDividerSecondary,
+    bg: colorBackgroundCellShaded,
     mark: '– ',
   },
 };
@@ -1133,14 +1143,14 @@ const StageBox: React.FC<{ label: string; sub?: string; status?: string; fanout?
           {label}
           {parallel ? ` ×${fanout}` : ''}
         </div>
-        {sub && <div style={{ fontSize: 11, color: '#5f6b7a' }}>{sub}</div>}
+        {sub && <div style={{ fontSize: 11, color: colorTextBodySecondary }}>{sub}</div>}
       </div>
     </div>
   );
 };
 
 const Arrow: React.FC = () => (
-  <div aria-hidden style={{ flex: '0 0 auto', color: '#5f6b7a', lineHeight: 1 }}>
+  <div aria-hidden style={{ flex: '0 0 auto', color: colorTextBodySecondary, lineHeight: 1 }}>
     →
   </div>
 );

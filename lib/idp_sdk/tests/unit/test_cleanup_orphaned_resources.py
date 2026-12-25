@@ -1595,7 +1595,7 @@ def test_run_cleanup_does_nothing_when_no_stack_has_been_deleted(aws, monkeypatc
 
 @pytest.mark.unit
 def test_run_cleanup_passes_both_flags_to_every_sweep(aws, monkeypatch):
-    """Each of the eight keys must map to its own sweep, with the flags intact.
+    """Each key must map to its own sweep, with the flags intact.
 
     The sweeps are called positionally as ``(dry_run, auto_approve)``. Swapping
     those two arguments for any one of them turns ``--dry-run`` into a real
@@ -1617,6 +1617,7 @@ def test_run_cleanup_passes_both_flags_to_every_sweep(aws, monkeypatch):
         "logs_resource_policies": "cleanup_logs_resource_policies",
         "s3_buckets": "cleanup_s3_buckets",
         "dynamodb_tables": "cleanup_dynamodb_tables",
+        "lambda_network_interfaces": "cleanup_lambda_enis",
     }
 
     def recorder(method: str):
@@ -1688,8 +1689,15 @@ def test_run_cleanup_removes_every_orphan_and_keeps_every_live_resource(aws):
         "logs_resource_policies",
         "s3_buckets",
         "dynamodb_tables",
+        "lambda_network_interfaces",
     }
-    for key in ("log_groups", "appsync_apis", "iam_policies", "s3_buckets"):
+    for key in (
+        "log_groups",
+        "appsync_apis",
+        "iam_policies",
+        "s3_buckets",
+        "lambda_network_interfaces",
+    ):
         assert results[key]["errors"] == [], key
     assert len(results["cloudfront_policies"]["errors"]) == 1
 

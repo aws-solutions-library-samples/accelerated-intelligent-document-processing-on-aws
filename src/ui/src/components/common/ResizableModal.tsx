@@ -7,6 +7,7 @@
 // width is passed to Modal's own `width` prop, which Cloudscape clamps to the
 // viewport, so the dialog can never be dragged off-screen.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { colorBorderControlDefault } from '@cloudscape-design/design-tokens';
 import type { ModalProps } from '@cloudscape-design/components';
 import { Modal } from '@cloudscape-design/components';
 
@@ -35,7 +36,7 @@ const gripStyle: React.CSSProperties = {
   width: 4,
   height: 48,
   borderRadius: 2,
-  backgroundColor: '#8d99a8',
+  backgroundColor: colorBorderControlDefault,
   // Stays in view while a long comparison scrolls inside the dialog.
   position: 'sticky',
   top: 16,

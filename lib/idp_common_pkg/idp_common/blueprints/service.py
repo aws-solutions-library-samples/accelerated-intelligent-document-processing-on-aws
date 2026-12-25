@@ -290,6 +290,8 @@ class BlueprintService:
         region: Optional[str] = None,
         backend: Optional[str] = None,
         stack_name: Optional[str] = None,
+        configuration_table_name: Optional[str] = None,
+        configuration_bucket: Optional[str] = None,
     ):
         """
         Args:
@@ -305,7 +307,20 @@ class BlueprintService:
                 serving several stacks in one process (the SDK) passes it, because
                 a process-wide variable would carry one stack's name into the next
                 stack's call.
+            configuration_table_name: The configuration table this service reads
+                and writes, both through its ``ConfigurationManager`` and directly
+                (the ``BdaProject#`` records). When omitted it is
+                ``CONFIGURATION_TABLE_NAME`` as ``idp_common.deployment_env.getenv``
+                reads it. Captured here, once, because the per-class sync runs on
+                worker threads, which do not inherit a caller's scope.
+            configuration_bucket: The configuration bucket for the revisions the
+                manager cuts, on the same terms.
         """
+        from idp_common import deployment_env
+
+        # The Region a caller's deployment scope binds when none is passed (the
+        # SDK binds one per call); outside a scope ``None``, boto3's own answer.
+        region = region or deployment_env.bound_region()
         self.dataAutomationProjectArn = dataAutomationProjectArn
         self.region = region
         self.backend = (
@@ -323,7 +338,16 @@ class BlueprintService:
         # configuration table, so the region matters as much here as on the read:
         # `idp-cli config-sync-blueprints --region eu-west-1` resolved the table name in
         # eu-west-1 and used to write the classes to the ambient region.
-        self.config_manager = ConfigurationManager(region=region)
+        self.configuration_table_name = (
+            configuration_table_name
+            or deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+            or None
+        )
+        self.config_manager = ConfigurationManager(
+            table_name=self.configuration_table_name,
+            region=region,
+            bucket=configuration_bucket,
+        )
         self.max_workers = int(os.environ.get("BDA_SYNC_MAX_WORKERS", "5"))
         # Every property the transform has dropped on this instance, in the order it
         # was dropped, for diagnostics. What a caller is *reported* comes from the
@@ -474,7 +498,7 @@ class BlueprintService:
         """
         import boto3
 
-        table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+        table_name = self.configuration_table_name
         if not table_name:
             # Reaching this means the object was built without the table this
             # method reads, which `__init__` already refuses: it constructs a
@@ -2502,6 +2526,10 @@ class BlueprintService:
         classes_modified = False
         status_lock = threading.Lock()
 
+        # Submitted without copying the caller's context: the workers read only
+        # values this instance captured in `__init__` (Region, configuration table
+        # and manager). Anything added here that reads `deployment_env.getenv` must
+        # enter `deployment_env.restored(...)` in each task, as discovery does.
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
                 executor.submit(
@@ -3218,7 +3246,7 @@ class BlueprintService:
             logger.info(f"Successfully deleted BDA project from AWS: {project_arn}")
 
             # Clean up DynamoDB tracking entry
-            configuration_table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+            configuration_table_name = self.configuration_table_name
             if configuration_table_name:
                 try:
                     # See get_or_create_project_for_version: a direct read of the
