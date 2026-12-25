@@ -6,10 +6,10 @@
 The Lambda Developer Guide ("Control access to Lambda function URLs",
 https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html) states that a caller
 of a function URL with ``AuthType: AWS_IAM`` needs ``lambda:InvokeFunctionUrl``
-and ``lambda:InvokeFunction``, and function URLs created from October 2025
-enforce both. A URL created earlier was measured accepting ``InvokeFunction``
-alone, so dropping either action can pass every other check and still break the
-caller on a newer URL.
+and ``lambda:InvokeFunction``, and its note says new function URLs require both
+starting in October 2025. A live chat function URL was measured accepting
+``InvokeFunction`` alone, so a URL that does not yet enforce the pair can hide
+the removal of ``InvokeFunctionUrl`` while every other check passes.
 
 These tests read every CloudFormation template found by content
 (``scripts/discover_templates.sh cfn``) and assert:

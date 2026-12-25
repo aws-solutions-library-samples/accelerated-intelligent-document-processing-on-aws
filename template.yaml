@@ -17222,11 +17222,11 @@ Resources:
         # Both actions are required. The Lambda Developer Guide ("Control access
         # to Lambda function URLs", AWS_IAM auth type) states that a function URL
         # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
-        # InvokeFunction is required (measured on a URL created before October
-        # 2025: 403 for InvokeFunctionUrl alone, 200 for InvokeFunction alone).
-        # InvokeFunctionUrl is required because, per the note at the top of that
-        # page, new function URLs require both starting in October 2025. Neither
-        # may be dropped.
+        # InvokeFunction is required: a live us-west-2 chat function URL returned
+        # 403 for InvokeFunctionUrl alone and 200 for InvokeFunction alone.
+        # InvokeFunctionUrl is required because the guide requires it, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. Neither may be dropped.
         # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
