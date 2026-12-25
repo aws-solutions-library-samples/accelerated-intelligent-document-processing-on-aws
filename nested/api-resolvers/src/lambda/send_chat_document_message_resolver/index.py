@@ -11,9 +11,12 @@ Two call paths hit this resolver:
    band.
 
 2. **Processor Lambda → mutation (method in {"assistant_status",
-   "assistant_stream", "assistant_final", "assistant_error"})**: simply passes
-   the message through so the AppSync subscription fan-out delivers it to the
-   UI. The resolver does not invoke the processor again.
+   "assistant_stream", "assistant_final", "assistant_error"})**: passes the
+   message through so the AppSync subscription fan-out delivers it to the UI.
+   The resolver does not invoke the processor again. A call carrying a user
+   identity is held to the same session-owner rule as a chat turn first, and is
+   refused for a session id the caller does not already own; it never registers
+   one.
 
 Model choice:
   * ``modelId`` must be one of the chat models the configuration schema offers,
@@ -192,13 +195,17 @@ def _earlier_document_owner(session_id: str, caller_sub: str) -> bool:
     return bool(item) and item.get("ownerSub") == caller_sub
 
 
-def _check_session_ownership(session_id: str, event: dict) -> None:
+def _check_session_ownership(
+    session_id: str, event: dict, *, allow_new: bool = True
+) -> None:
     """Refuse a message under a session id another user owns.
 
-    Registers the id to the caller when nobody owns it and nothing is stored
-    under it. An identity-less invocation is the IAM-gated backend path and is
-    not checked. Fails **closed**: an unconfigured table, a caller with no
-    ``sub``, or a DynamoDB error refuses the turn.
+    With ``allow_new`` (a chat turn, which stores a message), registers the id to
+    the caller when nobody owns it and nothing is stored under it; without it (a
+    processor-method publish, which stores nothing), an id the caller does not
+    already own is refused. An identity-less invocation is the IAM-gated backend
+    path and is not checked. Fails **closed**: an unconfigured table, a caller
+    with no ``sub``, or a DynamoDB error refuses the turn.
     """
     if event.get("identity") is None:
         return
@@ -215,7 +222,7 @@ def _check_session_ownership(session_id: str, event: dict) -> None:
             session_id,
             caller_sub,
             expires_after=int(time.time()) + DATA_RETENTION_DAYS * 24 * 60 * 60,
-            allow_new=True,
+            allow_new=allow_new,
             has_stored_messages=lambda: has_stored_messages(
                 messages_table, session_id
             ),
@@ -287,8 +294,11 @@ def handler(event, _context):  # noqa: ANN001
 
     method = str(args.get("method") or "chat").strip() or "chat"
 
-    # --- Processor-originated publish: just pass through -----------------
+    # --- Processor-originated publish: pass through ----------------------
     if method in _PROCESSOR_METHODS:
+        # The owner check comes first, so a publish carrying a user identity can
+        # only reach a session that caller already owns. It registers nothing.
+        _check_session_ownership(session_id, event, allow_new=False)
         return _build_response(
             session_id=session_id,
             role=str(args.get("role") or "assistant"),
