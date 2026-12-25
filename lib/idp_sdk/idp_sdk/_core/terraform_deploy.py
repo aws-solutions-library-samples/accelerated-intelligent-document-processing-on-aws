@@ -2986,7 +2986,7 @@ def _category(tf_type: str) -> str:
 #: retained role, Terraform holds each as a resource naming the role.
 ROLE_POLICY_TYPES = ("aws_iam_role_policy_attachment", "aws_iam_role_policy")
 _ROLE_TYPES = {"aws_iam_role": "name", "awscc_iam_role": "role_name"}
-_API_GATEWAY_ACCOUNT_TYPES = ("aws_api_gateway_account", "awscc_apigateway_account")
+API_GATEWAY_ACCOUNT_TYPES = ("aws_api_gateway_account", "awscc_apigateway_account")
 
 
 def retained_role_policies(state: Dict[str, Any], removed: Iterable[str]) -> List[str]:
@@ -3023,7 +3023,7 @@ def retained_logging_roles(state: Dict[str, Any], removed: Iterable[str]) -> Lis
     resources = [r for r in _state_resources(state) if r.get("address") in wanted]
     arns = set()
     for res in resources:
-        if res.get("type") in _API_GATEWAY_ACCOUNT_TYPES:
+        if res.get("type") in API_GATEWAY_ACCOUNT_TYPES:
             vals = res.get("values") or {}
             arn = vals.get("cloudwatch_role_arn") or vals.get("cloud_watch_role_arn")
             if arn:
@@ -3082,6 +3082,21 @@ def _api_gateway_account(vals: Dict[str, Any]) -> str:
     role = vals.get("cloudwatch_role_arn")
     text = "API Gateway account settings for this Region"
     return f"{text} (CloudWatch Logs role {role})" if role else text
+
+
+def api_gateway_account_display(role_arn: str, role_missing: bool = False) -> str:
+    """The report's name for the retained account setting as read after the
+    delete settled the logging role: the state's value may name a role the
+    delete has just deleted, or one deleted by hand."""
+    text = "API Gateway account settings for this Region"
+    if not role_arn:
+        return f"{text} (names no CloudWatch Logs role)"
+    if role_missing:
+        return (
+            f"{text} (CloudWatch Logs role {role_arn}, which no longer exists, so "
+            "API Gateway logging in the Region is not working)"
+        )
+    return f"{text} (CloudWatch Logs role {role_arn})"
 
 
 def _kms_key(vals: Dict[str, Any]) -> str:

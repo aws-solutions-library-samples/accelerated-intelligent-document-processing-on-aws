@@ -13,6 +13,7 @@ import boto3
 import strands
 
 from idp_common import deployment_env, section_vectors
+from idp_common.ui_language import tool_agent_language_instruction
 
 from ..common.config import (
     DEFAULT_AGENT_MODEL_ID,
@@ -60,7 +61,11 @@ def create_analytics_agent(
     Args:
         config: Configuration dictionary containing Athena settings and other parameters
         session: Boto3 session for AWS operations
-        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper)
+        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper).
+            ``ui_locale``, optional, is the language the user's web UI is in; when it
+            is one of the translated UI languages the prompt gains
+            :func:`idp_common.ui_language.tool_agent_language_instruction`, and
+            otherwise (the default, English) the prompt is unchanged.
 
     Returns:
         strands.Agent: Configured Strands agent instance
@@ -424,6 +429,8 @@ def create_analytics_agent(
     if section_vectors.index_arn():
         tools.append(search_document_sections)
         system_prompt += SECTION_SEARCH_PROMPT
+    # Last, so it is read after every instruction it qualifies. Empty for English.
+    system_prompt += tool_agent_language_instruction(kwargs.get("ui_locale"))
 
     # Get model ID using configuration system (reads user-changed values from DynamoDB)
     try:

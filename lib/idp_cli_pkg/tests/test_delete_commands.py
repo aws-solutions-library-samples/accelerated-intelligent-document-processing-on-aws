@@ -736,6 +736,31 @@ class TestDeleteWithAnOperationInProgress:
         client.stack.monitor.assert_called_once_with(operation="DELETE")
         assert client.stack.delete.called is False
 
+    def test_a_delete_in_progress_prints_what_its_cleanup_reported(self):
+        """The cleanup after a watched delete has the same notes to give as one
+        after a delete this command started (a retained API Gateway logging role
+        kept because the Region's setting names it, #3135), and they are printed
+        once."""
+        note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+        client = _fake_client(
+            check_in_progress=StackOperationInProgress(
+                operation="DELETE", status="DELETE_IN_PROGRESS"
+            ),
+            monitor=StackMonitorResult(
+                success=True,
+                operation="DELETE",
+                status="DELETE_COMPLETE",
+                stack_name="busy",
+                warnings=[note],
+            ),
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(cli, ["delete", "--stack-name", "busy"])
+
+        assert result.exit_code == 0
+        assert result.output.count(note) == 1
+
     def test_a_delete_in_progress_that_fails_exits_non_zero(self):
         """A DELETE_FAILED seen while monitoring must be reported as a failure."""
         client = _fake_client(

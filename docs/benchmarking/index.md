@@ -306,7 +306,7 @@ or extraction, and cost the same per document in both cells.
 | `intconf` | integrated + separate confidence × 1 list doc, repeats=4 | Re-verifies the integrated-confidence row-loss hazard; the one finding a single-sample grid cannot settle |
 | `advverify` | advanced × integrated + separate × 1 list doc, repeats=4 | Re-verifies the **tool-decline** list-loss hazard (an agent that declines the table tool returning the whole list as `null`). Run with `--set extraction_model=sonnet5` |
 | `astravalue` | Sonnet 5 vs OpenAI GPT-6 Astra, simple + advanced, 4 docs (3–26 pages) × **5 repeats** (100 runs) | **Does a frontier model at 5× the per-token price earn it for IDP?** See below |
-| `astracap` | The same pair plus the 25-page-shard arms on `scale_3200` (66 pages, ~790K tokens), repeats=2 | The **ceiling** arm: a document too large for *both* models in simple mode, so the finding is where the 1.05M window stops helping and sharding takes over. Expensive — opt in deliberately |
+| `astracap` | The same pair plus the 25-page-shard arms on `scale_3200` (66 pages, ~306K tokens on Sonnet 5 and ~284K on Astra), repeats=2 | The **ceiling** arm: a document both models refuse in simple mode (Sonnet 5 by its window, Astra for a reason other than its token window, not re-measured), so the finding is where one request stops working and sharding takes over. Expensive — opt in deliberately |
 | `opus55value` | Claude Opus 5.5 vs Claude Opus 5, simple + advanced, 2 docs (3–9 pages) × **5 repeats** (40 runs) | **Is the newer Opus actually cheaper for the same result?** The comparator is Opus 5 rather than the default, because the claim is a ratio and a ratio needs its denominator on the same documents. See below |
 | `full` | core + all one-axis sweeps — including the **extraction-model sweep**, which is what puts a model in the published guide | The deep study for the paper (expensive) |
 
@@ -464,8 +464,8 @@ count before you commit the wall-clock.
 
 The premium cells below live in their own `model_premium_cells` registry, **not** in
 `core_cells`, because `core_cells` feeds `core` / `coresynth` / `corefast` / `full`:
-putting seven model-pinned cells there inflated the standard grid by 37% and — on any
-document over ~11 pages — added cells that are *expected* to fail, which makes a
+putting seven model-pinned cells there inflated the standard grid by 37% and — on the
+longest fixtures (`scale_3200`, 66 pages) — added cells that are *expected* to fail, which makes a
 release regression gate unreadable.
 
 ### Is a premium model worth it?
@@ -476,29 +476,42 @@ with only `extraction.model` differing.
 
 **Size a fixture by page count, not by text.** This is the finding that shaped the
 suite, and it cost five wasted runs to learn. What Simple mode sends is dominated by
-**page images**, not OCR text:
+**page images**, not OCR text, and what an image costs depends on the model family.
+For one 300-DPI Letter page (2550 × 3300):
 
-| | tokens |
-|---|---|
-| one 300-DPI Letter page image (2550 × 3300 ÷ 750, Bedrock's own formula) | **~11,220** |
-| the OCR text of that same page | ~600 |
-
-So the pipeline costs **~12,000 tokens per page** — about 19× the text — and the
-practical Simple-mode ceiling is a *page* count: **~11 pages for Sonnet 5** (200K
-window, 140,000 usable at the 0.30 buffer) and **~61 for Astra** (1.05M / 735,000
-usable). Measured live on IDP1: an 81-page fixture estimated 964,223 tokens and a
-164-page one 1,971,931 — both rejected by *Astra* as well as Sonnet 5. The
-discriminating band is therefore roughly **12–61 pages**, and most of it was already
-covered by existing fixtures. Four documents separate the two things a frontier model
-can actually be paid for:
-
-| Doc | Size | What it isolates |
+| | Claude Sonnet 5 | GPT-6 Astra |
 |---|---|---|
-| `small_narrow` | 3 pages, ~35K | **Control.** An ordinary document where the cheaper model is already at ceiling. Astra should *lose* here on cost-per-correct-field; if it doesn't, the suite is broken |
-| `med_narrow` | 9 pages, ~108K | **Size that still fits both.** Guards against crediting a capacity win that was never needed |
-| `large_narrow` | 17 pages, ~203K | The first cell Sonnet 5 **cannot do in one request** while Astra can — capability, not accuracy |
-| `dense_250` | 26 pages, ~304K | **Astra-only *and* maximally difficult** — 8 columns, 4 interleaved lists, long free text, 15% OCR noise, typed value truth |
-| `scale_3200` (`astracap`) | 66 pages, ~790K | **Exceeds Astra too.** Both models fail in simple mode; that ceiling is the finding |
+| the page image, sent at full size (20 pages or fewer in the request) | **4,784** (reported 4,761) | **9,984** (reported 9,984) |
+| the page image, clamped to 2,000 px (more than 20 pages in the request) | **4,032** (reported 3,999) | **3,705** (by its rule; not measured) |
+| the OCR text of that same page | ~600 | ~600 |
+
+The figures are each family's documented rule as `bedrock.model_utils.estimate_image_tokens`
+applies it, checked against the usage Bedrock reported for the same pages (us-west-2,
+2026-12-25); the full per-family table is under the pre-flight estimate in
+[Extraction and confidence](../extraction-and-confidence.md). Bedrock caps every image in
+a request of more than 20 images at 2,000 px per side, so a long document's pages cost
+less each than a short one's. A page therefore costs about 5,400 tokens on Sonnet 5 and
+10,600 on Astra up to 20 pages, then about 4,600 and 4,300. Against the whole input
+window, which is what one Simple-mode request must fit, that puts the token ceiling at
+**about 43 pages for Sonnet 5** (200K) and **about 240 for Astra** (1.05M). The measured
+results agree for Sonnet 5: in one request it returned every row of the 26-page
+`dense_250` on 5 of 5 runs, and it refused the 66-page `scale_3200`.
+
+The 81-page and 164-page fixtures the suite first used were refused by both models, and
+their logged estimates (964,223 and 1,971,931 tokens) came from the retired estimate of
+(width × height) / 750 per image, about 11,220 tokens a page on every model. By Astra's
+own rule the 81-page request is about 350,000 tokens, well inside its window, so Astra's
+refusal of it was not the token window; Bedrock's limit on a request's size in bytes is
+the likelier cause, and it was not re-measured. Four documents separate the two things a
+frontier model can actually be paid for (sizes assume ~600 OCR tokens a page on either model):
+
+| Doc | Size (Sonnet 5 / Astra) | What it isolates |
+|---|---|---|
+| `small_narrow` | 3 pages, ~16K / ~32K | **Control.** An ordinary document where the cheaper model is already at ceiling. Astra should *lose* here on cost-per-correct-field; if it doesn't, the suite is broken |
+| `med_narrow` | 9 pages, ~48K / ~95K | **Size that still fits both.** Guards against crediting a capacity win that was never needed |
+| `large_narrow` | 17 pages, ~92K / ~180K | Fits both windows; the first cell where Sonnet 5 in one request returns a **partial list** on most runs (5 of 13 complete on v0.6.14) while Astra returned all 800 rows on 10 of 10 |
+| `dense_250` | 26 pages, ~120K / ~112K | **Maximally difficult** — 8 columns, 4 interleaved lists, long free text, 15% OCR noise, typed value truth |
+| `scale_3200` (`astracap`) | 66 pages, ~306K / ~284K | Over Sonnet 5's window, inside Astra's. Both models fail in simple mode, so Astra's failure has a cause other than the token window (not re-measured) |
 
 Two things to know before reading the output:
 

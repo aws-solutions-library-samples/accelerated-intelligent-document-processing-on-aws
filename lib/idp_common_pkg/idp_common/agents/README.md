@@ -734,12 +734,19 @@ Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
 backfill state machine (`states:ListExecutions`,
 `TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
 
-### The web UI's language reaches the agent that writes the reply
+### The web UI's language reaches the agents that write what the user reads
 
 Every agent chat request carries `locale`, the language the web UI is in (`intl.locale`
 in `use-agent-chat.ts`), on both delivery paths: the streaming body of `/chat/agent`,
 and the `locale` argument of `sendAgentChatMessage`, which `agent_chat_resolver` passes
-to the processor when it is a string of at most 35 characters. The request is
+to the processor when it is a string of at most 35 characters. So does every
+`submitAgentQuery` from the Document Analytics page and the Troubleshoot dialog:
+`agent_request_handler` passes `locale` on in the processor's invoke payload under the
+same bound, and `agent_processor` resolves it the same way and passes it to
+`process_agent_query` as `ui_locale`, which hands it to the single agent or the
+orchestrator it builds. `locale` is optional on `submitAgentQuery` and
+`process_agent_query(..., ui_locale=None)` defaults to English, so a caller that sends
+none, such as the SDK or an extension, gets the English prompts. The request is
 untrusted, so the processor reads it through
 `idp_common.ui_language.resolve_ui_locale`, which returns it only when it is exactly one
 of the translated UI languages (`fr-CA`, `ko`) and `None` otherwise, English included.
@@ -750,10 +757,22 @@ The processor passes the result to the factory as `ui_locale`.
 string, so an English turn's prompt is the same text as before. For a translated
 language it is a block that sets the reply language and maps each screen, menu item,
 setting and extension the prompts name in English to the label that user's screens
-show. The orchestrator pops `ui_locale` before it forwards its arguments, so the
-sub-agents never see it; their answers reach the user through the orchestrator, which
-writes them in the user's language. The document chat (`chat_with_document_processor`)
-adds the same instruction without the labels to its profile's system prompt.
+show. The document chat (`chat_with_document_processor`) adds the same instruction
+without the labels to its profile's system prompt.
+
+`create_analytics_agent` and `create_error_analyzer_agent` take an optional `ui_locale`
+keyword (English by default) and add
+`tool_agent_language_instruction(ui_locale)`, again empty for English. It moves only the
+text the user reads to the language (a text answer, chart titles, axis labels and table
+column headings, the Error Analyzer's analysis and its headings) and keeps every tool
+argument, SQL and Python identifier included, and every result-format key and value as
+it would be in English, because those are what the tools and the UI's result parser
+read. The orchestrator passes a translated `ui_locale` on to the sub-agents it builds,
+so the text an Analytics or Error Analyzer sub-agent streams into the tool-activity
+block is in the user's language too; for English it passes nothing, so an English
+sub-agent is built with the same arguments as before. The Code Intelligence and External
+MCP creators ignore it: their queries go to services outside the deployment, whose
+search behaviour under a translated query was not measured.
 
 The labels come from `idp_common/ui_language/labels.json`, which
 `scripts/generate_agent_ui_labels.py` writes from the UI's message catalogs

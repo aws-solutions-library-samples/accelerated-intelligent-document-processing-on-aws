@@ -300,7 +300,8 @@ def cells_for_suite(matrix, suite):
     # Model-premium cells (#850) are their own registry for the same reason again:
     # they pin a specific extraction model, so a suite saying `cells: "core_cells"`
     # must not pick them up — that would multiply the standard release grid AND, on
-    # documents above ~11 pages, add cells that are EXPECTED to fail.
+    # the longest documents (scale_3200, 66 pages), add cells that are EXPECTED to
+    # fail.
     premium = {c["id"]: c for c in matrix.get("model_premium_cells") or []}
     out = []
     if spec == "core_cells":

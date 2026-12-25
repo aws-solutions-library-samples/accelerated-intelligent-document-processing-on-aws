@@ -132,6 +132,10 @@ class FakeDeployer:
         self.calls["cleanup_retained_resources"] = identifier
         return self.cleanup_result
 
+    def take_delete_notes(self):
+        self.calls["take_delete_notes"] = True
+        return []
+
     def release_lambda_enis(self, stack_name, result):
         self.calls["release_lambda_enis"] = stack_name
 

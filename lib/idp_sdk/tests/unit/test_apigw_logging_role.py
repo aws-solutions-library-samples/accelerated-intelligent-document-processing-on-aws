@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_sdk._core import apigw_logging_role as subject
+from idp_sdk._core import stack as stack_mod
 from idp_sdk._core import terraform_deploy as tf
 from idp_sdk._core.stack import StackDeployer
 
@@ -442,3 +443,287 @@ def test_a_settlement_that_raises_leaves_the_cleanup_running(aws, monkeypatch, c
     with caplog.at_level("WARNING", logger="idp_sdk._core.stack"):
         deployer._cleanup_additional_resources(ROOT_ID)
     assert "Failed to settle the API Gateway logging role: throttled" in caplog.text
+
+
+# ------------------------------------------- what every delete path reports
+SELLER_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/idp-seller-entitlement/3"  # arn-partition-ok: test fixture
+SELLER_ROLE = "idp-seller-entitlement-ApiGatewayCloudWatchRole-Q1"
+
+
+def _delete_role_by_hand(iam, name: str) -> None:
+    for policy in iam.list_attached_role_policies(RoleName=name)["AttachedPolicies"]:
+        iam.detach_role_policy(RoleName=name, PolicyArn=policy["PolicyArn"])
+    iam.delete_role(RoleName=name)
+
+
+def test_a_role_deleted_by_hand_that_the_setting_still_names_is_reported(aws):
+    """Nothing is left to settle, but logging in the Region is broken, and the
+    delete is the last thing that knows it."""
+    iam, apigateway, role = aws
+    arn = role(OURS)
+    _set(apigateway, arn)
+    _delete_role_by_hand(iam, OURS)
+    settled = subject.settle(apigateway, iam, OURS, REGION)
+    assert settled.action == subject.ABSENT
+    assert settled.setting == arn
+    assert "not working" in (settled.note or "") and "update-account" in (
+        settled.note or ""
+    )
+    # The setting is not changed: no role of this deployment is left to name.
+    assert _setting(apigateway) == arn
+
+
+def test_a_role_already_gone_with_an_unreadable_setting_needs_nothing(aws):
+    """The role is gone either way; an unreadable setting adds nothing to say."""
+    iam, _, _ = aws
+
+    class Refusing:
+        def get_account(self):
+            raise _denied("GetAccount")
+
+    settled = subject.settle(Refusing(), iam, OURS, REGION)
+    assert settled.action == subject.ABSENT
+    assert settled.note is None and settled.setting is None
+
+
+def test_the_settlement_records_what_the_setting_names_afterwards(aws):
+    iam, apigateway, role = aws
+    role(OURS)
+    other = role(OTHER)
+    _set(apigateway, other)
+    assert subject.settle(apigateway, iam, OURS, REGION).setting == other
+    assert subject.settle(apigateway, iam, OURS, REGION).setting == other  # ABSENT
+
+
+def test_a_role_deleted_by_hand_is_not_listed_as_retained(aws):
+    """The CloudFormation report lists what CloudFormation recorded as
+    DELETE_SKIPPED; a role someone has deleted since is not left over."""
+    iam, apigateway, role = aws
+    role(OURS)
+    deployer = _deployer()
+    listed = deployer.get_retained_resources_after_deletion(ROOT_ID)
+    assert [r["physical_id"] for r in listed["other"]] == [OURS, "acct"]
+    _delete_role_by_hand(iam, OURS)
+    listed = deployer.get_retained_resources_after_deletion(ROOT_ID)
+    assert [r["physical_id"] for r in listed["other"]] == ["acct"]
+
+
+def test_a_role_that_cannot_be_read_is_still_listed_as_retained(monkeypatch):
+    deployer = _deployer()
+
+    class Refusing:
+        def get_role(self, RoleName):
+            raise _denied("GetRole")
+
+    monkeypatch.setattr(stack_mod.boto3, "client", lambda *a, **k: Refusing())
+    listed = deployer.get_retained_resources_after_deletion(ROOT_ID)
+    assert OURS in [r["physical_id"] for r in listed["other"]]
+
+
+def test_cloudformation_delete_drops_a_role_already_gone_from_the_report(aws):
+    deployer = _deployer()
+    deployer._settle_api_gateway_logging_role(ROOT_ID)
+    assert OURS in deployer._deleted_retained_roles
+
+
+def test_a_role_retained_in_the_root_stack_is_settled(aws):
+    """The Seller Entitlement Service declares the role in its root stack, not in
+    an API resolver stack; its delete settles it the same way."""
+    iam, apigateway, role = aws
+    role(SELLER_ROLE)
+    _set(apigateway, role(OTHER))
+    deployer = StackDeployer(region=REGION)
+    deployer.cfn = FakeCfn(
+        {
+            SELLER_ID: [
+                _resource(
+                    "ApiGatewayCloudWatchRole",
+                    SELLER_ROLE,
+                    "AWS::IAM::Role",
+                    "DELETE_SKIPPED",
+                )
+            ]
+        }
+    )
+    deployer._settle_api_gateway_logging_role(SELLER_ID)
+    assert not _exists(iam, SELLER_ROLE)
+    assert _setting(apigateway).endswith(f"/{OTHER}")
+
+
+def test_a_root_stack_role_the_setting_names_is_kept_and_unchanged(aws):
+    iam, apigateway, role = aws
+    arn = role(SELLER_ROLE)
+    _set(apigateway, arn)
+    cfn = FakeCfn(
+        {
+            SELLER_ID: [
+                _resource(
+                    "ApiGatewayCloudWatchRole",
+                    SELLER_ROLE,
+                    "AWS::IAM::Role",
+                    "DELETE_SKIPPED",
+                )
+            ]
+        }
+    )
+    settled = subject.settle_stack(cfn, apigateway, iam, SELLER_ID, REGION)
+    assert [s.action for s in settled] == [subject.IN_USE]
+    assert _exists(iam, SELLER_ROLE) and _setting(apigateway) == arn
+
+
+class _MonitorCfn(FakeCfn):
+    """``describe_stacks`` too: listed while deleting, then gone."""
+
+    class exceptions:  # noqa: N801 - mirrors botocore's client attribute
+        ClientError = ClientError
+
+    def __init__(self, stacks):
+        super().__init__(stacks)
+        self.polls = 0
+
+    def describe_stacks(self, StackName):  # noqa: N803 - boto3 casing
+        self.polls += 1
+        if self.polls == 1:
+            return {
+                "Stacks": [{"StackStatus": "DELETE_IN_PROGRESS", "StackId": ROOT_ID}]
+            }
+        raise ClientError(
+            {"Error": {"Code": "ValidationError", "Message": "does not exist"}},
+            "DescribeStacks",
+        )
+
+
+def _cleanup_steps_only_settle(monkeypatch, deployer) -> None:
+    monkeypatch.delenv("AWS_MAX_ATTEMPTS", raising=False)
+    monkeypatch.delenv("AWS_RETRY_MODE", raising=False)
+    for step in (
+        "_delete_own_retained_roles",
+        "_disable_or_delete_own_distributions",
+        "_delete_own_response_headers_policy",
+    ):
+        monkeypatch.setattr(deployer, step, lambda sid: [])
+
+
+class _Client:
+    _region = REGION
+
+    def _require_stack(self, name):
+        return name
+
+
+def test_a_delete_already_in_progress_reports_the_kept_role(aws, monkeypatch):
+    """``idp-cli delete`` on a stack already being deleted watches it with
+    ``monitor``; the cleanup after it has the same note to give as a delete
+    the command started, and gives it once."""
+    from idp_sdk.operations.stack import StackOperation
+
+    _, apigateway, role = aws
+    _set(apigateway, role(OURS))
+    deployer = _deployer()
+    stacks = deployer.cfn.stacks
+    deployer.cfn = _MonitorCfn(stacks)
+    _cleanup_steps_only_settle(monkeypatch, deployer)
+    monkeypatch.setattr(stack_mod, "StackDeployer", lambda region: deployer)
+    result = StackOperation(_Client()).monitor(
+        "idp", operation="DELETE", poll_interval_seconds=0
+    )
+    assert result.success
+    assert len(result.warnings) == 1 and OURS in result.warnings[0]
+
+
+def test_the_second_cleanup_run_of_force_delete_all_reports_once(aws, monkeypatch):
+    """``--force-delete-all`` runs the cleanup again after the delete's own run.
+    What only the second run settles (the first could not list the deleted
+    stack) reaches the result, and a note the first run gave is not repeated."""
+    from idp_sdk.operations.stack import StackOperation
+
+    _, apigateway, role = aws
+    _set(apigateway, role(OURS))
+    deployer = _deployer()
+    _cleanup_steps_only_settle(monkeypatch, deployer)
+    monkeypatch.setattr(deployer, "_discover_auto_created_log_groups", lambda n: [])
+    first = "network interface eni-1 not deleted: refused"
+
+    def _delete_stack(stack_name, empty_buckets, wait, defer_eni_release):
+        return {
+            "stack_name": stack_name,
+            "stack_id": ROOT_ID,
+            "status": "DELETE_COMPLETE",
+            "success": True,
+            "warnings": [first],
+        }
+
+    monkeypatch.setattr(deployer, "delete_stack", _delete_stack)
+    monkeypatch.setattr(stack_mod, "StackDeployer", lambda region: deployer)
+    result = StackOperation(_Client()).delete("idp", force_delete_all=True)
+    assert result.warnings[0] == first
+    assert len(result.warnings) == 2 and OURS in result.warnings[1]
+
+
+def test_a_note_given_twice_is_reported_once(monkeypatch):
+    from idp_sdk.operations.stack import StackOperation
+
+    note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+    monkeypatch.setattr(stack_mod.StackDeployer, "__init__", lambda self, region: None)
+    monkeypatch.setattr(
+        stack_mod.StackDeployer,
+        "delete_stack",
+        lambda self, **kw: {
+            "stack_id": ROOT_ID,
+            "status": "DELETE_COMPLETE",
+            "success": True,
+            "warnings": [note],
+        },
+    )
+    monkeypatch.setattr(
+        stack_mod.StackDeployer,
+        "cleanup_retained_resources",
+        lambda self, sid: (
+            self.__dict__.setdefault("_delete_notes", []).append(note) or {}
+        ),
+    )
+    result = StackOperation(_Client()).delete("idp", force_delete_all=True)
+    assert result.warnings == [note]
+
+
+# --------------------------------------------- Terraform report afterwards
+def test_the_terraform_report_does_not_name_a_role_the_delete_deleted(aws):
+    """The state's account setting names this deployment's role; once the
+    delete has deleted it (the setting names another role), the report says what
+    the setting names now."""
+    from idp_sdk.operations.stack import StackOperation
+
+    iam, apigateway, role = aws
+    role(OURS)
+    other = role(OTHER)
+    _set(apigateway, other)
+    retained = tf.retained_report(STATE, [ROLE_ADDR, ATTACH_ADDR, ACCOUNT_ADDR])
+    StackOperation._settle_terraform_logging_roles([OURS], retained, REGION)
+    assert not _exists(iam, OURS)
+    [account] = retained["other"]
+    assert OURS not in account["display_name"] and other in account["display_name"]
+
+
+def test_the_terraform_report_says_a_setting_naming_no_role(aws):
+    from idp_sdk.operations.stack import StackOperation
+
+    _, _, role = aws
+    role(OURS)
+    retained = tf.retained_report(STATE, [ROLE_ADDR, ATTACH_ADDR, ACCOUNT_ADDR])
+    StackOperation._settle_terraform_logging_roles([OURS], retained, REGION)
+    [account] = retained["other"]
+    assert OURS not in account["display_name"]
+    assert "names no CloudWatch Logs role" in account["display_name"]
+
+
+def test_the_terraform_report_says_the_setting_names_a_deleted_role(aws):
+    from idp_sdk.operations.stack import StackOperation
+
+    iam, apigateway, role = aws
+    _set(apigateway, role(OURS))
+    _delete_role_by_hand(iam, OURS)
+    retained = tf.retained_report(STATE, [ROLE_ADDR, ATTACH_ADDR, ACCOUNT_ADDR])
+    warnings = StackOperation._settle_terraform_logging_roles([OURS], retained, REGION)
+    [account] = retained["other"]
+    assert "no longer exists" in account["display_name"]
+    assert len(warnings) == 1 and "not working" in warnings[0]

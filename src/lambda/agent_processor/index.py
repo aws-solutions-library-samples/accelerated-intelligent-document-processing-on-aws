@@ -31,6 +31,7 @@ from idp_common.config.hook_only import (
     HookOnlyPolicyUnconfirmed,
     refuse_if_active_profile_is_hook_only,
 )
+from idp_common.ui_language import resolve_ui_locale
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging for both application and Strands framework
@@ -104,7 +105,13 @@ def validate_job_ownership(table, user_id, job_id):
         raise ValueError(error_msg)
 
 
-def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id: str = None) -> dict:
+def process_agent_query(
+    query: str,
+    agent_ids: list,
+    job_id: str = None,
+    user_id: str = None,
+    ui_locale: str = None,
+) -> dict:
     """
     Process an agent query using either a single agent or orchestrator.
     
@@ -113,6 +120,9 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
         agent_ids: List of agent IDs to use
         job_id: Agent job ID for monitoring (optional)
         user_id: User ID for monitoring (optional)
+        ui_locale: The language the caller's web UI is in, already resolved with
+            ``resolve_ui_locale`` (optional; ``None``, the default, is English and
+            leaves every prompt unchanged)
         
     Returns:
         Dict containing the agent result
@@ -168,7 +178,8 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
                 config=config,
                 session=session,
                 job_id=job_id,
-                user_id=user_id
+                user_id=user_id,
+                ui_locale=ui_locale,
             )
             logger.info("Single agent created successfully")
         else:
@@ -182,6 +193,7 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
                 job_id=job_id,
                 user_id=user_id,
                 session_gate=session_gate,
+                ui_locale=ui_locale,
             )
             logger.info("Orchestrator agent created successfully")
         
@@ -334,6 +346,12 @@ def handler(event, context):
                 "body": str(e)
             }
         
+        # The language the caller's web UI is in. The event is built from an
+        # untrusted request, so only an exact member of the translated UI
+        # languages is used; any other value, English or none included, leaves
+        # the agents' prompts as they are.
+        ui_locale = resolve_ui_locale(event.get("locale"))
+
         # Update the job status to PROCESSING
         update_job_status(job_id, "PROCESSING", user_id)
         logger.info(f"Updated job status to PROCESSING: {job_id}")
@@ -371,7 +389,8 @@ def handler(event, context):
                         job_record.get("query"),
                         agent_ids,
                         job_id,
-                        user_id
+                        user_id,
+                        ui_locale=ui_locale,
                     )
                 logger.info(f"Successfully processed agent query on attempt {attempt + 1}: {job_id}")
                 break  # Success, exit retry loop

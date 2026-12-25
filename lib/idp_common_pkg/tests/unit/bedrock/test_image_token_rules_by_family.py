@@ -112,6 +112,29 @@ class TestOpenAI:
         an estimate rather than raise out of the preflight."""
         assert estimate_image_tokens(*PAGE_300_DPI, model_id) == 9984
 
+    @pytest.mark.parametrize(
+        "model_id", ["us.openai.o5-mini", "openai.codex-1", "openai.gpt-7"]
+    )
+    def test_an_openai_model_no_rule_names_is_not_metered_as_exact(self, model_id):
+        """Its figure is the largest rule's, which says nothing about what that
+        model reports, so a stopped response must not meter it as real usage."""
+        assert image_token_rule(model_id) == "openai"
+        assert image_token_estimate_is_exact(model_id) is False
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "openai.gpt-5.4",
+            "openai.gpt-5.5",
+            "openai.gpt-5.6-sol",
+            "openai.gpt-5.6-terra",
+            "openai.gpt-5.6-luna-mantle",
+            "us.openai.gpt-6-astra",
+        ],
+    )
+    def test_an_openai_model_with_a_documented_rule_is_exact(self, model_id):
+        assert image_token_estimate_is_exact(model_id) is True
+
     def test_gpt_5_4_auto_is_high_detail(self):
         """2,048 px and 2,500 patches: a 300-dpi page costs at most 3,000."""
         est = estimate_image_tokens(*PAGE_300_DPI, "openai.gpt-5.4")

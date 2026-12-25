@@ -915,9 +915,15 @@ has. Nothing else in the stack uses that role.
   | a role that no longer exists | Points the setting at this deployment's retained role, which repairs logging in the Region, and keeps it |
   | something it cannot read | Keeps the role and says what to check |
 
+  A role someone has already deleted is not reported as retained. If the setting
+  still names it, the delete says that logging in the Region is not working and
+  how to point the setting at a working role; it does not change the setting.
+
   No case clears the setting or moves it off a role that exists, so a delete
-  cannot stop logging for another deployment. A delete from the CloudFormation
-  console runs none of this: the role and the setting are retained, and the role
+  cannot stop logging for another deployment. The Seller Entitlement Service's
+  test teardown, `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh`,
+  makes the same decision for that stack's own retained role. A delete from the
+  CloudFormation console runs none of this: the role and the setting are retained, and the role
   stays until you delete it once `aws apigateway get-account` names another.
 - **To hand ownership to another deployment**, update that deployment to
   `ManageApiGatewayAccountSettings=true` (it creates its own role and points the

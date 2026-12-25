@@ -344,6 +344,23 @@ Each result includes:
 - The final visualization or answer
 - Agent reasoning and thought process
 
+### In French (Canada) or Korean
+
+The agents answer in the language the web UI is in (see
+[Interface language](web-ui.md#interface-language)), whichever language the question is
+asked in. A text answer is written in that language, and so are the title, axis labels and
+legend of a chart and the column headings of a table. The SQL the Analytics Agent runs, the
+Python it writes, and the values it returns (document IDs, document class names, dates and
+amounts as the database holds them) are as they would be in English, so a question is
+answered with the same queries in every language. If you ask for another language in the
+question, the agent uses it.
+
+The page sends the UI's language with each question (`locale` on `submitAgentQuery`), and
+the processor uses it only when it is exactly one of the languages the UI ships translated;
+any other value, or none, is treated as English, and in English the agents' instructions
+are unchanged. A caller that sends no `locale`, such as a script or an extension calling the
+API, gets English answers as before.
+
 ## Testing with Sample Data
 
 The solution includes sample W2 tax documents for testing the analytics feature:

@@ -135,7 +135,8 @@ teardown() {
     status=1
   fi
   info "tearing down $STACK_NAME (including retained key + table)"
-  "$HERE/teardown_test_stack.sh" --stack-name "$STACK_NAME" --region "$REGION" --yes \
+  PYTHON="$PYTHON" "$HERE/teardown_test_stack.sh" --stack-name "$STACK_NAME" \
+    --region "$REGION" --yes \
     || warn "teardown reported a problem — check for leftover resources"
   exit "$status"
 }
