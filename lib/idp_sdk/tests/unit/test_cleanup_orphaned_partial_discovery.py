@@ -394,10 +394,10 @@ def test_a_later_full_listing_clears_the_region(aws, monkeypatch):
 
 
 @pytest.mark.unit
-def test_nothing_to_clean_is_not_an_error_even_with_a_failed_region(aws, monkeypatch):
-    """With no deleted IDP stack found the command has nothing to clean, so the
-    Region is a warning rather than an error, but still in the result: a caller
-    must be able to tell it from a clean account."""
+def test_nothing_to_clean_is_still_an_error_with_a_failed_region(aws, monkeypatch):
+    """A partial scan cannot show there is nothing to clean: a deleted IDP stack
+    may be on a page never read. So the Region is an error (the CLI exits 1)
+    even when no deleted IDP stack was found."""
     seed_stack(REGION, LIVE)
     instance = OrphanedResourceCleanup(region=REGION)
     fail_listing_after_first_page(instance, monkeypatch, REGION, lambda s: True)
@@ -405,27 +405,47 @@ def test_nothing_to_clean_is_not_an_error_even_with_a_failed_region(aws, monkeyp
     results = instance.run_cleanup(auto_approve=True, regions=[REGION])
 
     assert list(results) == ["stack_discovery"]
-    assert "errors" not in results["stack_discovery"]
-    [warning] = results["stack_discovery"]["warnings"]
-    assert REGION in warning and "Throttling" in warning
+    [error] = results["stack_discovery"]["errors"]
+    assert REGION in error and "Throttling" in error
+    assert "No deleted IDP stacks" not in error
 
 
 @pytest.mark.unit
-def test_nothing_to_clean_with_every_region_listed_is_empty(aws):
+def test_nothing_to_clean_in_a_limited_list_still_names_the_regions_not_checked(aws):
+    """Every Region given was listed in full and nothing was found, so this is
+    not an error; but the enabled Regions the list left out are reported, so
+    the result does not read as a clean account."""
     seed_stack(REGION, LIVE)
     instance = OrphanedResourceCleanup(region=REGION)
 
-    assert instance.run_cleanup(auto_approve=True, regions=[REGION]) == {}
+    results = instance.run_cleanup(auto_approve=True, regions=[REGION])
+
+    assert list(results) == ["stack_discovery"]
+    assert list(results["stack_discovery"]) == ["warnings"]
+    assert OTHER_REGION in results["stack_discovery"]["warnings"][0]
 
 
 @pytest.mark.unit
-def test_a_complete_listing_adds_no_discovery_result(aws):
+def test_nothing_to_clean_with_every_enabled_region_listed_is_empty(aws):
+    seed_stack(REGION, LIVE)
+    instance = OrphanedResourceCleanup(region=REGION)
+
+    assert instance.run_cleanup(auto_approve=True) == {}
+
+
+@pytest.mark.unit
+def test_a_complete_listing_adds_no_discovery_error(aws):
+    """Every Region given was listed in full, so discovery reports no error; the
+    enabled Regions the list left out are a warning, named one by one."""
     seed_stack(REGION, DEAD, deleted=True)
     instance = OrphanedResourceCleanup(region=REGION)
 
     results = instance.run_cleanup(dry_run=True, regions=[REGION])
 
-    assert "stack_discovery" not in results
+    assert list(results["stack_discovery"]) == ["warnings"]
+    [warning] = results["stack_discovery"]["warnings"]
+    assert warning.startswith("Not checked:")
+    assert OTHER_REGION in warning and f"{REGION}," not in warning
 
 
 # ---------------------------------------------------------------------------
@@ -509,9 +529,9 @@ def test_a_log_group_is_refused_when_its_stack_was_recorded_in_a_failed_region(
 def test_a_logs_resource_policy_entry_is_refused_when_its_stack_was_recorded_in_a_failed_region(
     recorded_in_a_failed_region,
 ):
-    """The sweep never removes an entry today (see
-    ``test_an_orphaned_vendedlogs_statement_is_not_actually_removed``), so what
-    is asserted is that the refusal is reported and the policy is unchanged."""
+    """The entry is attributed to the deleted stack, which was also recorded in
+    a Region whose listing was cut short, so it is refused, reported, and the
+    policy is left unchanged."""
     logs = boto3.client("logs", region_name=REGION)
     document = {
         "Version": "2012-10-17",
@@ -523,7 +543,7 @@ def test_a_logs_resource_policy_entry_is_refused_when_its_stack_was_recorded_in_
                 "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
                 "Resource": (
                     "arn:aws:logs:us-east-1:123456789012:log-group:"
-                    f"/aws/vendedlogs/states/{DEAD}-PATTERN2-StateMachine:*"
+                    f"/aws/vendedlogs/states/{DEAD}-workflows:*"
                 ),
             }
         ],
@@ -542,3 +562,94 @@ def test_a_logs_resource_policy_entry_is_refused_when_its_stack_was_recorded_in_
     [error] = results["errors"]
     assert error.startswith("Not removed the AWSLogDeliveryWrite20150319 entry")
     assert "could not all be listed" in error
+
+
+# ---------------------------------------------------------------------------
+# A live stack whose name differs only in case, in a Region the run did not name
+# ---------------------------------------------------------------------------
+
+UNNAMED_REGION = "us-east-2"
+
+
+@pytest.fixture
+def case_variant_elsewhere(aws) -> Dict[str, str]:
+    """``IDP-dup`` deleted in the cleanup's Region; ``IDP-DUP`` live in a Region
+    outside any fixed list. ``DescribeStacks`` by the deleted stack's exact name
+    does not find ``IDP-DUP``; only a listing compared without regard to case
+    does."""
+    seed_stack(REGION, DELETED, deleted=True)
+    seed_stack(UNNAMED_REGION, LIVE)
+    return seed_resources(LIVE)
+
+
+@pytest.mark.unit
+def test_by_default_a_case_variant_live_stack_in_any_enabled_region_keeps_its_globals(
+    case_variant_elsewhere,
+):
+    """With no Region list every enabled Region is listed, so ``IDP-DUP`` is
+    found and protects its bucket, IAM policy and distribution."""
+    instance = OrphanedResourceCleanup(region=REGION)
+
+    results = instance.run_cleanup(auto_approve=True)
+
+    assert case_variant_elsewhere["bucket"] in buckets()
+    assert case_variant_elsewhere["policy"] in policies()
+    assert distribution_enabled(case_variant_elsewhere["distribution"])
+    assert "stack_discovery" not in results
+
+
+@pytest.mark.unit
+def test_a_global_resource_is_refused_while_an_enabled_region_is_unlisted(
+    case_variant_elsewhere,
+):
+    """Without a caller's Region list, a global resource is deleted only when
+    every enabled Region was listed in full. Here discovery is narrowed to one
+    Region, as a caller-chosen list would, and then treated as a default run;
+    the refusal names the Regions it did not list."""
+    instance = OrphanedResourceCleanup(region=REGION)
+    instance.discover_idp_stacks(regions=[REGION])
+    instance._regions_limited = False  # as if no list had been given
+
+    results = instance.cleanup_s3_buckets(auto_approve=True)
+    policy_results = instance.cleanup_iam_policies(auto_approve=True)
+
+    assert case_variant_elsewhere["bucket"] in buckets()
+    assert case_variant_elsewhere["policy"] in policies()
+    [error] = results["errors"]
+    assert error.startswith(f"Not deleted {case_variant_elsewhere['bucket']}")
+    assert UNNAMED_REGION in error and "letter case" in error
+    assert policy_results["errors"][0].startswith(
+        f"Not deleted {case_variant_elsewhere['policy']}"
+    )
+
+
+@pytest.mark.unit
+def test_a_limited_region_list_says_the_other_regions_were_not_checked(
+    case_variant_elsewhere,
+):
+    """A Region list is the caller's choice: global resources are not refused,
+    but the run says plainly which enabled Regions it did not check and that a
+    case-variant live stack there does not protect its global resources."""
+    instance = OrphanedResourceCleanup(region=REGION)
+
+    results = instance.run_cleanup(dry_run=True, regions=[REGION])
+
+    [warning] = results["stack_discovery"]["warnings"]
+    assert warning.startswith("Not checked:")
+    assert UNNAMED_REGION in warning and "--check-stack-regions" in warning
+    assert "letter case" in warning
+    assert "errors" not in results["stack_discovery"]
+
+
+@pytest.mark.unit
+def test_a_case_variant_live_stack_in_a_named_region_keeps_its_globals(
+    case_variant_elsewhere,
+):
+    """Every scanned Region protects without regard to case."""
+    instance = OrphanedResourceCleanup(region=REGION)
+
+    instance.run_cleanup(auto_approve=True, regions=[REGION, UNNAMED_REGION])
+
+    assert case_variant_elsewhere["bucket"] in buckets()
+    assert case_variant_elsewhere["policy"] in policies()
+    assert distribution_enabled(case_variant_elsewhere["distribution"])

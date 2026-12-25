@@ -840,6 +840,72 @@ class TestRemoveDeletedStackResourcesScope:
         assert surviving == []
         assert api_calls.only("DeleteLogGroup").params["logGroupName"] == orphan
 
+    def test_the_default_scans_every_enabled_region(self, api_calls):
+        """Without `--check-stack-regions` a stack in a Region outside any fixed
+        list (us-east-2) is discovered, and nothing is reported as not checked."""
+        with mock_aws():
+            _idp_stack("IDP-East2", region="us-east-2", deleted=True)
+            _idp_stack("IDP-Far", region="us-east-1", deleted=True)
+            orphan = _lambda_log_group("IDP-Far")
+
+            result = CliRunner().invoke(
+                cli,
+                ["remove-deleted-stack-resources", "--region", "us-east-1", "--yes"],
+            )
+            surviving = _log_groups()
+
+        assert result.exit_code == 0, result.output
+        assert "IDP-East2 (us-east-2)" in result.output
+        assert "Not checked" not in result.output
+        assert surviving == []
+        assert api_calls.only("DeleteLogGroup").params["logGroupName"] == orphan
+
+    def test_a_partial_listing_with_nothing_found_exits_one(self, monkeypatch):
+        """A Region whose stack listing failed means a deleted stack may have been
+        missed, so "nothing to clean" cannot be claimed: exit 1, with the Region
+        named under STACK DISCOVERY."""
+        real_client = boto3.session.Session.client
+
+        class Throttled:
+            def __init__(self, real):
+                self.real = real
+
+            def get_paginator(self, name):
+                raise RuntimeError("Throttling: Rate exceeded")
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+        def client(self, service_name, *args, **kwargs):
+            made = real_client(self, service_name, *args, **kwargs)
+            if service_name == "cloudformation" and kwargs.get("region_name") == (
+                "us-east-1"
+            ):
+                return Throttled(made)
+            return made
+
+        with mock_aws():
+            _idp_stack("IDP-Live")
+            monkeypatch.setattr(boto3.session.Session, "client", client)
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "remove-deleted-stack-resources",
+                    "--region",
+                    "us-east-1",
+                    "--yes",
+                    "--check-stack-regions",
+                    "us-east-1",
+                ],
+            )
+
+        assert result.exit_code == 1, result.output
+        assert "No deleted IDP stacks found in the stacks that could be listed" in (
+            result.output
+        )
+        assert "STACK DISCOVERY:" in result.output
+        assert "Not every CloudFormation stack in us-east-1" in result.output
+
     def test_nothing_is_swept_when_no_stack_has_been_deleted(self, api_calls):
         """With no deleted stacks the sweep stops before looking at any resource."""
         with mock_aws():
@@ -863,22 +929,32 @@ class TestRemoveDeletedStackResourcesScope:
         """`--check-stack-regions` decides which regions are searched for stacks.
 
         The deleted stack and its log group live in eu-west-1, the `--region`
-        the command sweeps, which the default stack Region list does not include. With
-        the default list the stack is never discovered and the log group survives;
-        adding `eu-west-1` — with a space after the comma, as a human would type it —
-        finds it and the log group goes. That pair proves both that the list is
-        honoured and that each entry is stripped.
+        the command sweeps. A list without it never discovers the stack and the log
+        group survives; adding `eu-west-1` — with a space after the comma, as a
+        human would type it — finds it and the log group goes. That pair proves
+        both that the list is honoured and that each entry is stripped. The
+        limited run reports the Regions it left out as not checked.
         """
         with mock_aws():
             _idp_stack("IDP-Far", region="eu-west-1", deleted=True)
             orphan = _lambda_log_group("IDP-Far", region="eu-west-1")
 
-            with_defaults = CliRunner().invoke(
+            without_eu = CliRunner().invoke(
                 cli,
-                ["remove-deleted-stack-resources", "--region", "eu-west-1", "--yes"],
+                [
+                    "remove-deleted-stack-resources",
+                    "--region",
+                    "eu-west-1",
+                    "--yes",
+                    "--check-stack-regions",
+                    "us-east-1",
+                ],
             )
-            assert with_defaults.exit_code == 0
-            assert "No deleted IDP stacks found" in with_defaults.output
+            assert without_eu.exit_code == 0
+            assert "No deleted IDP stacks found in the Regions checked" in (
+                without_eu.output
+            )
+            assert "Not checked: the stacks in" in without_eu.output
             assert _log_groups("eu-west-1") == [orphan]
             assert api_calls.of("DeleteLogGroup") == []
 
@@ -897,6 +973,7 @@ class TestRemoveDeletedStackResourcesScope:
 
         assert with_eu.exit_code == 0
         assert "IDP-Far (eu-west-1)" in with_eu.output
+        assert "Not checked: the stacks in" in with_eu.output
         assert surviving == []
         assert api_calls.only("DeleteLogGroup").params["logGroupName"] == orphan
 
@@ -967,7 +1044,7 @@ def test_an_unconfirmable_region_check_exits_non_zero_and_names_the_resource(
 
     assert result.exit_code == 1
     assert "Not deleted IDP-Gone-PermissionsBoundary (stack: IDP-Gone)" in result.output
-    assert "could not list enabled Regions" in result.output
+    assert "Regions enabled for the account could not be listed" in result.output
     assert "IDP-Gone-PermissionsBoundary" in surviving
 
 
@@ -1078,7 +1155,9 @@ class TestRemoveDeletedStackResourcesReporting:
         )
 
     def test_the_defaults_are_the_documented_ones(self):
-        """us-west-2 for resources, three regions for stack discovery, nothing else."""
+        """us-west-2 for resources and no Region list, so that stack discovery
+        covers every Region enabled for the account, which is what lets a global
+        resource be deleted at all."""
         client = self._client()
 
         with patch("idp_cli.cli.IDPClient", return_value=client) as idp_client:
@@ -1089,7 +1168,7 @@ class TestRemoveDeletedStackResourcesReporting:
         client.stack.cleanup_orphaned.assert_called_once_with(
             dry_run=False,
             auto_approve=False,
-            regions=["us-east-1", "us-west-2", "eu-central-1"],
+            regions=None,
             profile=None,
         )
 

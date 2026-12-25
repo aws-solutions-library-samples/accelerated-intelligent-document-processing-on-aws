@@ -135,6 +135,10 @@ def _cleanup(cfn, ec2, lam, deleted_names, instances) -> OrphanedResourceCleanup
     c._discovery_complete = True
     c._regions_scanned = {REGION}
     c._regions_incomplete = {}
+    # The one Region scanned is the only one enabled, so discovery covered it all.
+    c._regions_limited = False
+    c._enabled_regions_cache = [REGION]
+    c._enabled_regions_error = ""
     return c
 
 
