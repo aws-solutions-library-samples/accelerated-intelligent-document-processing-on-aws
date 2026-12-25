@@ -545,16 +545,19 @@ class BlueprintService:
                 f"No projectArn returned when creating BDA project for version '{version_name}'"
             )
 
-        # Store the project ARN in DynamoDB
+        # Store the project ARN in DynamoDB. The orphans the previous project's
+        # sync recorded are carried over: they are still this stack's, and the
+        # record is the only thing that lets the cleanup find them.
+        row = {
+            "Configuration": db_key,
+            "ProjectArn": project_arn,
+            "ProjectName": project_name,
+            "VersionName": version_name,
+        }
+        if item and item.get(ORPHANED_BLUEPRINTS_ATTRIBUTE):
+            row[ORPHANED_BLUEPRINTS_ATTRIBUTE] = item[ORPHANED_BLUEPRINTS_ATTRIBUTE]
         try:
-            table.put_item(
-                Item={
-                    "Configuration": db_key,
-                    "ProjectArn": project_arn,
-                    "ProjectName": project_name,
-                    "VersionName": version_name,
-                }
-            )
+            table.put_item(Item=row)
             logger.info(
                 f"Stored BDA project ARN for version '{version_name}': {project_arn}"
             )

@@ -387,3 +387,41 @@ def test_the_textract_insights_association_read(monkeypatch):
         found = creator.blueprints_associated_by_projects(except_live_of=own)
     stub.assert_no_pending_responses()
     assert found == {used}
+
+
+def test_a_recreated_project_keeps_the_recorded_orphans(world, monkeypatch):
+    """When the recorded project is gone and a new one is created for the version,
+    the orphans the old project's sync recorded are still this stack's, and the
+    tracking row is the only record of them."""
+    from botocore.exceptions import ClientError
+
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+    key = f"{world['row']}v1"
+    world["tables"]["IDP1"].update_item(
+        Key={"Configuration": key},
+        UpdateExpression="ADD OrphanedBlueprintArns :a",
+        ExpressionAttributeValues={":a": {"arn:bp/left-behind"}},
+    )
+    new_arn = f"{world['project_prefix']}idp1-v1-new"
+
+    def gone(project_arn):
+        raise ClientError(
+            {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}},
+            "GetProject",
+        )
+
+    monkeypatch.setattr(svc, "_get_project", gone)
+    account_creator = svc.blueprint_creator
+    account_creator.create_blueprint = lambda **kwargs: {
+        "blueprint": {"blueprintArn": "arn:bp/bootstrap"}
+    }
+    account_creator.create_data_automation_project = lambda **kwargs: {
+        "projectArn": new_arn
+    }
+
+    assert svc.get_or_create_project_for_version("v1") == new_arn
+
+    row = world["tables"]["IDP1"].get_item(Key={"Configuration": key})["Item"]
+    assert row["ProjectArn"] == new_arn
+    assert row["OrphanedBlueprintArns"] == {"arn:bp/left-behind"}

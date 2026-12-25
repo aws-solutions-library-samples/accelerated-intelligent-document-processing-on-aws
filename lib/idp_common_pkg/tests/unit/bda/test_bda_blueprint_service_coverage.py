@@ -2674,6 +2674,32 @@ class TestCleanupOrphanedBlueprints:
             ExpressionAttributeValues={":a": {orphan}},
         )
 
+    def test_a_recorded_orphan_the_project_does_not_list_rewrites_nothing(
+        self, service
+    ):
+        """An unnecessary rewrite of the project's blueprint list is itself a risk:
+        here it would write an empty list to a live project."""
+        self._config(service, [])
+        orphan = "arn:aws:x:::b/recorded"
+        service.config_manager.table.scan.return_value = {
+            "Items": [
+                {
+                    "Configuration": "BdaProject#v1",
+                    "ProjectArn": PROJECT_ARN,
+                    "OrphanedBlueprintArns": {orphan},
+                }
+            ]
+        }
+        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
+            {"blueprintName": "idp-Old-1", "blueprintArn": orphan}
+        ]
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["deleted_count"] == 1
+        service.blueprint_creator.update_project_with_custom_configurations.assert_not_called()
+
     def test_a_blueprint_another_project_associates_is_kept(self, service):
         self._config(service, [])
         self._account(
