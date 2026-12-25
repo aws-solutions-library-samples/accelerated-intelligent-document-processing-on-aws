@@ -1320,7 +1320,12 @@ class TestDeleteFailureReporting:
         assert "Stack deletion initiated!" in result.output
         assert "Monitor progress in the AWS Console" in result.output
         assert "CloudFormation → Stacks → started" in result.output
-        assert "idp-cli delete --stack-name started --force --wait" in result.output
+        # The command was run with --region, so the command that waits for the
+        # deletion names it too; without it, it watched the default Region (#3128).
+        assert (
+            "idp-cli delete --stack-name started --region eu-west-1 --force --wait"
+            in result.output
+        )
         assert "Region: eu-west-1" in result.output
 
 
