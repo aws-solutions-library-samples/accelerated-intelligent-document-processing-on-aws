@@ -841,7 +841,8 @@ class DiscoveryOperation:
         # into. A per-call `region` that differs from the client's gets a client
         # of its own, so the stack is looked up where the models are called. A
         # Region resolved from `AWS_REGION` alone needs no such client: the
-        # configuration bridge hands it to the lookup.
+        # configuration operations resolve it the same way for the lookup and
+        # bind it for the call (`ConfigOperation._configure_config_env`).
         client = self._client
         try:
             resolved_region = self._require_region_of(region or client._region)

@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 """Deployment values bound to one call rather than to the process.
 
 A Lambda serves one stack, so it reads its configuration table, its configuration
