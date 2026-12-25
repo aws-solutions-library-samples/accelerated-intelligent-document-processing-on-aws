@@ -10,7 +10,7 @@
 // to the caller so it shows in Home › Tasks.
 import React, { useCallback, useMemo, useState } from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { TableProps } from '@cloudscape-design/components';
 import { Alert, Badge, Box, Button, ContentLayout, Header, Link, Pagination, Table, TextFilter } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
@@ -308,7 +308,7 @@ const MyQueuesPage = (): React.JSX.Element => {
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(rows, {
+  } = useLocaleCollection(rows, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit" padding="s">

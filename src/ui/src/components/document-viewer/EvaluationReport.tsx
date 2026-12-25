@@ -66,6 +66,7 @@ import {
   summarizeEvaluation,
 } from './evaluationReportModel';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
 
 const client = generateClient();
 const logger = new ConsoleLogger('EvaluationReport');
@@ -1184,6 +1185,26 @@ const SplitAnalysisSection = ({ split }: { split: SplitAnalysis }): React.JSX.El
  * pairs beneath it, which is where a Hungarian match says which item went with
  * which.
  */
+/**
+ * The attribute table's top-level rows in the order `sorting` asks for: by score (a row with no
+ * score below zero), or by field name collated for `locale` (`intl.locale`), not the browser's
+ * language. The rows as given when nothing is sorted.
+ */
+export const sortAttributeRows = (
+  rows: ComparisonRow[],
+  sorting: TableProps.SortingState<ComparisonRow> | null,
+  locale: string,
+): ComparisonRow[] => {
+  if (!sorting?.sortingColumn.sortingField) return rows;
+  const field = sorting.sortingColumn.sortingField as 'name' | 'score';
+  const dir = sorting.isDescending ? -1 : 1;
+  const byName = compareByShownText((row: ComparisonRow) => row.name, locale);
+  return [...rows].sort((a, b) => {
+    if (field === 'score') return ((a.score ?? -1) - (b.score ?? -1)) * dir;
+    return byName(a, b) * dir;
+  });
+};
+
 const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element => {
   const intl = useIntl();
   const { formatFixed } = useFormatters();
@@ -1191,15 +1212,7 @@ const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element 
   // Sorting is applied here rather than through useCollection: the rows carry
   // their children, and only the top level should reorder.
   const [sorting, setSorting] = useState<TableProps.SortingState<ComparisonRow> | null>(null);
-  const sortedRows = useMemo(() => {
-    if (!sorting?.sortingColumn.sortingField) return rows;
-    const field = sorting.sortingColumn.sortingField as 'name' | 'score';
-    const dir = sorting.isDescending ? -1 : 1;
-    return [...rows].sort((a, b) => {
-      if (field === 'score') return ((a.score ?? -1) - (b.score ?? -1)) * dir;
-      return a.name.localeCompare(b.name) * dir;
-    });
-  }, [rows, sorting]);
+  const sortedRows = useMemo(() => sortAttributeRows(rows, sorting, intl.locale), [rows, sorting, intl.locale]);
   return (
     <Table
       resizableColumns

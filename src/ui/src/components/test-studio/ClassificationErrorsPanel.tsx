@@ -14,7 +14,7 @@
  */
 
 import React from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { Alert, Badge, Box, Container, Header, Link, Table } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
@@ -259,7 +259,7 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
   // offered a sort nothing carried out.
   //
   // Called before the empty return below, as hooks must be.
-  const { items, collectionProps } = useCollection(errors, { sorting: {} });
+  const { items, collectionProps } = useLocaleCollection(errors, { sorting: {} });
 
   // Nothing to say when a run classified everything correctly. Rendering an
   // empty table would read as "no data" rather than "no problems".

@@ -17,7 +17,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { createIntl, defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -623,7 +623,7 @@ const QueuesPage = (): React.JSX.Element => {
     [testSetRefs],
   );
 
-  const production = useCollection(productionRows, {
+  const production = useLocaleCollection(productionRows, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit" padding="s">
@@ -637,7 +637,7 @@ const QueuesPage = (): React.JSX.Element => {
     sorting: {},
   });
 
-  const testStudio = useCollection(testSetRows, {
+  const testStudio = useLocaleCollection(testSetRows, {
     filtering: {
       empty: <NoDataState />,
       noMatch: <TableNoMatchState onClearFilter={() => testStudio.actions.setFiltering('')} />,

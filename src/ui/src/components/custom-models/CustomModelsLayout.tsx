@@ -19,7 +19,10 @@ import {
   Link,
   Pagination,
 } from '@cloudscape-design/components';
+import { useIntl } from 'react-intl';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { getErrorMessage } from '../../utils/errorUtils';
 
 // Types
@@ -85,6 +88,7 @@ const getStatusBadgeColor = (status: string): 'blue' | 'green' | 'red' | 'grey' 
 };
 
 const CustomModelsLayout = (): React.JSX.Element => {
+  const { locale } = useIntl();
   const { formatDateTime } = useFormatters();
   const [jobs, setJobs] = useState<FinetuningJob[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,9 +108,16 @@ const CustomModelsLayout = (): React.JSX.Element => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [jobsToDelete, setJobsToDelete] = useState<FinetuningJob[]>([]);
 
-  // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
+  // Sorted by the column clicked, in the UI's language, then paginated, so a sort orders every
+  // job rather than only the page shown.
+  const {
+    items: paginatedJobs,
+    collectionProps,
+    paginationProps,
+  } = useLocaleCollection(jobs, {
+    sorting: {},
+    pagination: { pageSize: 10 },
+  });
 
   // Helper function to add notifications
   const addNotification = useCallback((type: 'success' | 'error' | 'warning' | 'info', content: React.ReactNode, header?: string) => {
@@ -322,10 +333,6 @@ const CustomModelsLayout = (): React.JSX.Element => {
     }
   }, [showCreateModal, fetchTestSets]);
 
-  // Pagination
-  const paginatedJobs = jobs.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const totalPages = Math.ceil(jobs.length / pageSize);
-
   // Format date
   const formatDate = (dateString?: string) => {
     if (!dateString) return '-';
@@ -378,6 +385,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
       {/* Jobs Table */}
       <Container>
         <Table
+          {...collectionProps}
           columnDefinitions={[
             {
               id: 'jobName',
@@ -396,6 +404,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
               header: 'Base Model',
               cell: (item) => getModelDisplayName(item.baseModelId),
               sortingField: 'baseModelId',
+              sortingComparator: compareByShownText((item: FinetuningJob) => getModelDisplayName(item.baseModelId), locale),
             },
             {
               id: 'deployment',
@@ -423,6 +432,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
               header: 'Training Data',
               cell: (item) => item.testSetName || item.testSetId,
               sortingField: 'testSetName',
+              sortingComparator: compareByShownText((item: FinetuningJob) => item.testSetName || item.testSetId || '', locale),
             },
             {
               id: 'createdAt',
@@ -488,15 +498,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
               Fine-tuning Jobs
             </Header>
           }
-          pagination={
-            totalPages > 1 && (
-              <Pagination
-                currentPageIndex={currentPage}
-                pagesCount={totalPages}
-                onChange={({ detail }) => setCurrentPage(detail.currentPageIndex)}
-              />
-            )
-          }
+          pagination={paginationProps.pagesCount > 1 && <Pagination {...paginationProps} />}
         />
       </Container>
 

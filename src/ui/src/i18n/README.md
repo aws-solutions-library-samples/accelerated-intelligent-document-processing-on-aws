@@ -203,6 +203,25 @@ the test-run comparison's colour-graded cells and its field-metrics string, whic
 back; and the capacity planner's quota strings, a follow-up. The comparison screen's CSV test
 pins an export beside its localized cell.
 
+## Sorting tables
+
+A table sorts in the UI's language, not the browser's: `String.prototype.localeCompare` with no
+locale collates for the browser, and French (Canada) orders accents differently from English.
+
+- **Use `useLocaleCollection`** (`src/hooks/use-locale-collection.ts`) wherever a table would
+  use Cloudscape's `useCollection`; it takes the same arguments. A column that names only a
+  `sortingField` is collated for `intl.locale` (strings through an `Intl.Collator`, numbers in
+  numeric order), and a column with its own `sortingComparator` is left alone. ESLint refuses a
+  direct `useCollection` import outside the hook and tests.
+- **A column that shows a translated value** (a status, type, role) sorts by the label, with
+  `compareByShownText(label, intl.locale, storedValue)` from `collate.ts`, so French statuses
+  are not ordered by their English codes.
+- **A column whose key is not a top-level field** (a nested value) uses `compareByValue`.
+- **A comparator of your own** collates through one of those, or an `Intl.Collator` built from
+  `intl.locale`, never a bare `localeCompare`.
+- Keep a `sortingField` beside a comparator when you can: Cloudscape recognises the sorted
+  column by its field, so a comparator recreated on each render still marks its header.
+
 ## Catalogs and the build
 
 | File | Role |

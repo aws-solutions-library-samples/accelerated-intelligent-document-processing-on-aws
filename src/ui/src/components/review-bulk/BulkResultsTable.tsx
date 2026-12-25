@@ -17,7 +17,7 @@ import {
   TextFilter,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { exportToExcel } from '../common/download-func';
@@ -143,7 +143,7 @@ const BulkResultsTable = ({ results, loading = false, exportName, header, footer
       .filter((o) => present.has(o))
       .map((o) => ({ label: outcomeView(o, intl).label, value: o })),
   ];
-  const { items, filterProps, paginationProps, collectionProps, filteredItemsCount } = useCollection(filtered, {
+  const { items, filterProps, paginationProps, collectionProps, filteredItemsCount } = useLocaleCollection(filtered, {
     filtering: {
       filteringFunction: (item, text) => item.objectKey.toLowerCase().includes(text.toLowerCase()),
       empty: (

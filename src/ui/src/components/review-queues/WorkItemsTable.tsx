@@ -9,7 +9,7 @@
 // column shows why the item is in review, shortened, with the whole text in a popover;
 // it wraps in its column, so the table does not grow wider than its page.
 import React, { useMemo, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, SelectProps, TableProps } from '@cloudscape-design/components';
 import {
   Badge,
@@ -390,7 +390,7 @@ const baseColumns = (
           )}
         </>
       ),
-    sortingComparator: (a, b) => displayName(a).localeCompare(displayName(b)),
+    sortingComparator: compareByShownText(displayName, intl.locale),
     isRowHeader: true,
   },
   {
@@ -570,10 +570,10 @@ const WorkItemsTable = ({
   // Kept across polls, so a table sorted by one of these columns stays sorted by it.
   const sortBy = useMemo(
     () => ({
-      queue: (a: WorkItem, b: WorkItem) => view(a).queue.localeCompare(view(b).queue),
-      owner: (a: WorkItem, b: WorkItem) => (view(a).assignee ?? '').localeCompare(view(b).assignee ?? ''),
+      queue: compareByShownText((item: WorkItem) => view(item).queue, intl.locale),
+      owner: compareByShownText((item: WorkItem) => view(item).assignee ?? '', intl.locale),
     }),
-    [view],
+    [view, intl.locale],
   );
   const [kept, setKept] = useLocalStorage<Partial<WorkItemsPreferences> | null>(preferencesKey, null);
   // A document's distinguishing file name; a case item keeps its case's title, and a document a
@@ -613,7 +613,7 @@ const WorkItemsTable = ({
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(visible, {
+  } = useLocaleCollection(visible, {
     filtering: {
       empty: empty ? (
         <Box textAlign="center" color="inherit" padding="s">

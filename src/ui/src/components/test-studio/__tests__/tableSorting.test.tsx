@@ -86,7 +86,13 @@ describe('the classification errors table', () => {
 describe('the document comparators on the set detail page', () => {
   it('orders documents by name', () => {
     const items = [doc({ objectKey: 'b.pdf' }), doc({ objectKey: 'A.pdf' }), doc({ objectKey: 'c.pdf' })];
-    expect(documentColumn(items, compareByObjectKey)).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
+    expect(documentColumn(items, compareByObjectKey('en'))).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
+  });
+
+  it('orders document names in the UI language', () => {
+    // French (Canada) orders accents from the end of the word: "côte" before "coté".
+    const items = [doc({ objectKey: 'coté.pdf' }), doc({ objectKey: 'côte.pdf' })];
+    expect(documentColumn(items, compareByObjectKey('fr-CA'))).toEqual(['côte.pdf', 'coté.pdf']);
   });
 
   it('sorts a document with no alert count below one with none flagged', () => {

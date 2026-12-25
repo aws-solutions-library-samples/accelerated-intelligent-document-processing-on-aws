@@ -68,6 +68,7 @@ import RemoveDocumentsModal from './RemoveDocumentsModal';
 import type { TestSetDocumentSectionRef } from '../edit-screen/test-set-editor-slots';
 import { createLatestResponseGuard } from './latestResponseOnly';
 import { formatFixed, formatPercent, useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
 import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
@@ -400,7 +401,9 @@ export const formatSize = (size: number | null | undefined, locale: Locale): str
  * `labelSource`, so a shared `sortingField` marks both headers as sorted at
  * once, and neither can order by what its own column shows.
  */
-export const compareByObjectKey = (a: TestSetDocumentItem, b: TestSetDocumentItem): number => a.objectKey.localeCompare(b.objectKey);
+/** Documents by name, collated for `locale` (`intl.locale`) rather than the browser's language. */
+export const compareByObjectKey = (locale: string): ((a: TestSetDocumentItem, b: TestSetDocumentItem) => number) =>
+  compareByShownText((item: TestSetDocumentItem) => item.objectKey, locale);
 
 export const compareByLabelSource = (a: TestSetDocumentItem, b: TestSetDocumentItem): number =>
   (a.labelSource ?? '').localeCompare(b.labelSource ?? '');
@@ -431,6 +434,9 @@ const TestSetDetail = (): React.JSX.Element => {
   const appLayoutLabels = useAppLayoutLabels();
   const { settings } = useSettingsContext();
   const { formatDateTime, locale } = useFormatters();
+  // One comparator per locale: the Document column has no sortingField, so the table knows it
+  // is the sorted column only while its comparator is the same function.
+  const byObjectKey = useMemo(() => compareByObjectKey(locale), [locale]);
   const testSetBucket = (settings as Record<string, unknown>).TestSetBucket as string | undefined;
 
   const [documents, setDocuments] = useState<TestSetDocumentItem[]>([]);
@@ -1302,7 +1308,7 @@ const TestSetDetail = (): React.JSX.Element => {
                   cell: (item: TestSetDocumentItem) => (
                     <Link href={testSetAnnotateHref(testSetId ?? '', item.objectKey, 'test-studio')}>{item.objectKey}</Link>
                   ),
-                  sortingComparator: compareByObjectKey,
+                  sortingComparator: byObjectKey,
                 },
                 {
                   id: 'labelSource',
