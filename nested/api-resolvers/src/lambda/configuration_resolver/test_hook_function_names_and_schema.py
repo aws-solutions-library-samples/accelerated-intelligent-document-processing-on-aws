@@ -7,7 +7,8 @@ editor's schema marks the Admin-only settings.
 The LambdaHook and decision-model functions must be named with the ``GENAIIDP-``
 prefix (``idp_common.config.hook_function_names``); a save that sets or changes
 one to any other name is refused with a message naming the setting, for an Admin
-as for an Author. ``getConfigVersion`` returns the editor's schema with
+as for an Author, and a Save as Profile is refused while the profile it creates
+names such a function, even one copied unchanged with ``copyOf``. ``getConfigVersion`` returns the editor's schema with
 ``adminOnly`` on each Admin-only setting (``idp_common.config.admin_settings``).
 The handler runs against the real ``ConfigurationManager`` on moto.
 """
