@@ -100,6 +100,38 @@ def reset(token: contextvars.Token) -> None:
     _BOUND.reset(token)
 
 
+def current() -> Optional[Mapping[str, str]]:
+    """The current context's binding, to hand to :func:`restored` on another thread."""
+    return _BOUND.get()
+
+
+@contextmanager
+def restored(binding: Optional[Mapping[str, str]]) -> Iterator[None]:
+    """Run the block under ``binding`` (from :func:`current`), then put back what was.
+
+    A worker thread starts with an empty context, so a pool that must read the
+    caller's binding captures it with :func:`current` on the calling thread and
+    enters this in each task.
+    """
+    token = _BOUND.set(binding)
+    try:
+        yield
+    finally:
+        _BOUND.reset(token)
+
+
+@contextmanager
+def isolated() -> Iterator[None]:
+    """Undo, when the block ends, anything bound inside it.
+
+    For an operation that binds its stack's values part-way through (the SDK's
+    configuration operations do, once they have looked the stack up): its caller's
+    binding is what it was before the call.
+    """
+    with restored(_BOUND.get()):
+        yield
+
+
 def clear() -> None:
     """Drop any binding in the current context, so ``getenv`` reads the environment.
 

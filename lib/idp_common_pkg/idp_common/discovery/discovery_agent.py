@@ -13,7 +13,6 @@ Adapted from MR #502's ClusterSchemaGenerator with full integration into
 idp_common patterns and BedrockClient infrastructure.
 """
 
-import contextvars
 import io
 import logging
 import os
@@ -24,7 +23,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 from jinja2 import Environment, FileSystemLoader
 from pydantic import BaseModel, Field
 
-from idp_common import image
+from idp_common import deployment_env, image
 from idp_common.bedrock.client import BedrockClient
 from idp_common.config.class_names import (
     MAX_DISCOVERED_CLASS_NAME_CHARS,
@@ -679,16 +678,20 @@ class DiscoveryAgent:
         results: List[Optional[DiscoveredClass]] = [None] * total
         completed = 0
 
+        # Each task runs under this thread's `idp_common.deployment_env` binding
+        # (the SDK binds the stack's table and Region per call): a new thread
+        # starts with an empty context, and the model-limits read would otherwise
+        # use the ambient environment's table and Region.
+        binding = deployment_env.current()
+
+        def analyze(*args):
+            with deployment_env.restored(binding):
+                return self.analyze_cluster(*args)
+
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            # Each task runs in a copy of this thread's context, so a caller's
-            # `idp_common.deployment_env` scope (the SDK binds the stack's table
-            # and Region per call) reaches the workers: a new thread starts with
-            # an empty context, and the model-limits read would otherwise use the
-            # ambient environment's table and Region.
             future_to_idx = {
                 executor.submit(
-                    contextvars.copy_context().run,
-                    self.analyze_cluster,
+                    analyze,
                     cluster_id,
                     cluster_result,
                     images,

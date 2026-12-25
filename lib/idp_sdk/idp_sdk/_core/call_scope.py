@@ -1,20 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Run each public SDK operation in its own copy of the caller's context.
+"""Contain each public SDK operation's deployment binding to the call.
 
 The configuration operations bind the stack's configuration table, bucket and
 Region with ``idp_common.deployment_env.bind`` once they have looked the stack up
 (``ConfigOperation._configure_config_env``). That binding is a context variable,
 not an environment variable, so it is already private to the thread or asyncio
-task making the call. Running every public method in a copy of the caller's
-context also makes it end with the call: the caller's own context, and anything
-it reads through ``deployment_env`` afterwards, are as they were before.
-
-Standard library only, so applying it costs nothing at import time.
+task making the call. Running every public method inside
+``deployment_env.isolated()`` also makes it end with the call: the caller's own
+binding, and anything it reads through ``deployment_env`` afterwards, are as they
+were before.
 """
 
-import contextvars
 import functools
 import inspect
 from typing import Any, Callable, TypeVar
@@ -25,21 +23,29 @@ _C = TypeVar("_C", bound=type)
 def _isolated(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return contextvars.copy_context().run(fn, *args, **kwargs)
+        try:
+            from idp_common import deployment_env
+        except ImportError:
+            # Without idp_common nothing can bind, so there is nothing to
+            # contain, and an operation that answers a missing package itself
+            # (`config.validate`) must still be reached.
+            return fn(*args, **kwargs)
+
+        with deployment_env.isolated():
+            return fn(*args, **kwargs)
 
     return wrapper
 
 
 def isolated_calls(cls: _C) -> _C:
-    """Class decorator: every public method of ``cls`` runs in a copied context.
+    """Class decorator: every public method of ``cls`` runs isolated.
 
     Public means a plain function defined on the class whose name does not start
     with ``_``. Static and class methods are left alone (they take no ``self``,
     so they cannot reach the binding).
 
     A public generator or coroutine function is refused with ``TypeError`` when
-    the class is defined. Running its factory call in a copied context would not
-    contain it: the body runs later, at each ``next`` or ``await``, in whatever
+    the class is defined. Isolating its factory call would not contain it: the body runs later, at each ``next`` or ``await``, in whatever
     context the consumer has, so a binding it made would escape. Such a method
     needs its own scope (``idp_common.deployment_env.deployment_scope``) and a
     decision here, not a silent skip.

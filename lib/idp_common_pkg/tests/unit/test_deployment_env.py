@@ -196,3 +196,27 @@ def test_clear_drops_a_binding_left_in_the_current_context(ambient):
         assert deployment_env.bound_region() is None
     finally:
         deployment_env.reset(token)
+
+
+@pytest.mark.unit
+def test_isolated_undoes_a_bind_and_restored_carries_a_binding_to_a_thread(ambient):
+    with deployment_env.deployment_scope(
+        configuration_table="outer", region="us-east-1"
+    ):
+        with deployment_env.isolated():
+            deployment_env.bind(configuration_table="inner", region="eu-west-1")
+            assert deployment_env.getenv("CONFIGURATION_TABLE_NAME") == "inner"
+        assert deployment_env.getenv("CONFIGURATION_TABLE_NAME") == "outer"
+
+        binding = deployment_env.current()
+        seen = []
+
+        def worker():
+            seen.append(deployment_env.getenv("CONFIGURATION_TABLE_NAME"))
+            with deployment_env.restored(binding):
+                seen.append(deployment_env.getenv("CONFIGURATION_TABLE_NAME"))
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=10)
+    assert seen == ["ambient-table", "outer"]

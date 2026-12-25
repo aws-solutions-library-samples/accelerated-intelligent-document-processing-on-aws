@@ -2459,7 +2459,7 @@ class BlueprintService:
         # Submitted without copying the caller's context: the workers read only
         # values this instance captured in `__init__` (Region, configuration table
         # and manager). Anything added here that reads `deployment_env.getenv` must
-        # submit through `contextvars.copy_context().run`, as discovery does.
+        # enter `deployment_env.restored(...)` in each task, as discovery does.
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
                 executor.submit(

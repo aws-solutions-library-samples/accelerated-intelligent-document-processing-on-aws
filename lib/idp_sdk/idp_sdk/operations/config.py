@@ -70,7 +70,7 @@ def _failed_cleanup_arns(cleanup: dict) -> list:
 class ConfigOperation:
     """Configuration management operations.
 
-    Every public method runs in its own copy of the caller's context
+    Every public method runs inside ``deployment_env.isolated()``
     (``isolated_calls``), and the stack's configuration table, bucket and Region
     are bound there (``_configure_config_env``), never in ``os.environ``. So one
     process can run operations for several stacks or Regions, from several threads
@@ -188,8 +188,9 @@ class ConfigOperation:
         thread pool), and a process-wide variable written here was read by every
         other call in flight: one stack's save could land in the other stack's
         table, or cut its revision in the other stack's bucket. Every public method
-        of the operation classes that call this runs in a copy of its caller's
-        context (`idp_sdk._core.call_scope.isolated_calls`), so the binding ends when the call returns and the caller's context and
+        of the operation classes that call this runs inside
+        `deployment_env.isolated()` (`idp_sdk._core.call_scope.isolated_calls`),
+        so the binding ends when the call returns and the caller's context and
         environment are as they were.
 
         Table AND bucket, because revision history lives in two places: the
@@ -241,8 +242,8 @@ class ConfigOperation:
                 f"Stack '{stack_name}' has no ConfigurationBucket; configuration "
                 f"revision history is unavailable for this stack"
             )
-        # Bound in this call's own context: every public method that reaches here
-        # runs in a copy of its caller's (`isolated_calls`), which discards it.
+        # Undone when the call ends: every public method that reaches here runs
+        # inside `deployment_env.isolated()` (`isolated_calls`).
         deployment_env.bind(
             configuration_table=config_table,
             configuration_bucket=config_bucket,
