@@ -108,7 +108,7 @@ def test_the_module_under_test_is_the_one_in_this_checkout():
 
 
 @pytest.mark.unit
-def test_configure_config_env_bridges_the_region_for_deep_clients():
+def test_configure_config_env_binds_the_region_for_deep_clients():
     """The backstop for clients built too deep to be handed a region explicitly.
 
     `idp_common.bedrock.model_utils._load_model_limits_from_dynamodb` builds a
@@ -116,14 +116,15 @@ def test_configure_config_env_bridges_the_region_for_deep_clients():
     `config-upload`'s own validation path. Its failure is swallowed by a total
     `except`, so an out-of-region read degrades silently to the on-disk default
     limits and can reject a configuration that is legitimately above a default cap.
+    The Region is bound for the call (`idp_common.deployment_env.bind`), which
+    that manager reads, and never written into `os.environ`.
     """
     src = inspect.getsource(config_ops.ConfigOperation._configure_config_env)
-    assert 'os.environ["AWS_DEFAULT_REGION"] = region' in src, (
-        "_configure_config_env no longer bridges the resolved region into the "
-        "environment, so regionless clients deep in idp_common fall back to the "
-        "ambient region"
+    assert "deployment_env.bind(" in src and "region=" in src, (
+        "_configure_config_env no longer binds the resolved region, so regionless "
+        "clients deep in idp_common fall back to the ambient region"
     )
-    assert "if region:" in src, (
-        "the bridge must be conditional — writing AWS_DEFAULT_REGION "
-        "unconditionally would pin the process to an empty region"
+    assert "os.environ[" not in src, (
+        "_configure_config_env writes os.environ again, so two stacks or Regions "
+        "served by one process read each other's values"
     )

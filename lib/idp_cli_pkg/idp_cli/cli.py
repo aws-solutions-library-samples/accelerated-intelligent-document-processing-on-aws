@@ -7186,6 +7186,11 @@ def config_delete(
     Removes the specified configuration profile, and its revision history, from
     the stack. Cannot delete the 'default' profile or the currently active one.
 
+    Cannot delete a profile that a configuration prefix mapping or an attribute
+    mapping names, enabled or disabled: delete or repoint the mapping first. A
+    profile whose mappings cannot be read is refused too. The refusal is the Web
+    UI's, and nothing is deleted when it applies.
+
     A Bedrock Data Automation or Textract Insights project the profile links is
     deleted with it, as the Web UI deletes it: only when this deployment created
     it for the profile and no other profile links it. Its blueprints go with it
@@ -9609,16 +9614,19 @@ def bootstrap(
 
         client = IDPClient(stack_name=stack_name, region=region)
         # Table AND bucket: the bootstrap saves a configuration profile, and a
-        # save without CONFIGURATION_BUCKET cannot record the profile's revision
-        # (refused outright for a profile that already has history, #1778).
+        # save without the bucket cannot record the profile's revision (refused
+        # outright for a profile that already has history, #1778). Both are bound
+        # for this command's context, with the Region, never written to
+        # os.environ, and the table is also passed to the manager explicitly.
         config_table_name = client.config._configure_config_env(stack_name)
-        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table_name
 
         from idp_common.config.configuration_manager import ConfigurationManager
 
         # The table name above was resolved in `region`; the manager must read
         # and write it there too (see ConfigurationManager's region docstring).
-        config_manager = ConfigurationManager(region=region)
+        config_manager = ConfigurationManager(
+            table_name=config_table_name, region=region
+        )
         test_set_bucket = _os.environ.get("TEST_SET_BUCKET")
 
         result = bootstrap_mod.run_bootstrap(

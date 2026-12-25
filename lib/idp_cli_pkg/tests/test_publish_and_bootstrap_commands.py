@@ -1035,14 +1035,14 @@ class TestBootstrapStackMode:
         assert "Catalog match: invoice-template" in result.output
         assert "Test set: ts-123 (3 doc(s))" in result.output
 
-    def test_the_configuration_table_is_resolved_and_exported_for_the_manager(
+    def test_the_configuration_table_is_resolved_and_passed_to_the_manager(
         self, runner, monkeypatch
     ):
         """
-        The table name is resolved through the SDK and exported as
-        `CONFIGURATION_TABLE_NAME`, because `ConfigurationManager` reads it from the
-        environment. Both halves are asserted: the lookup uses the stack the user
-        named, and the manager is constructed for the same region the lookup used —
+        The table name is resolved through the SDK and handed to
+        `ConfigurationManager`, never exported as `CONFIGURATION_TABLE_NAME`. Both
+        halves are asserted: the lookup uses the stack the user named, and the
+        manager is constructed for that table in the same region the lookup used —
         a manager built in a different region reads a table that does not exist
         there, which surfaces as an empty configuration rather than an error.
         """
@@ -1071,8 +1071,10 @@ class TestBootstrapStackMode:
         client.discovery._get_config_table.assert_not_called()
         import os
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config-abc123"
-        manager.assert_called_once_with(region="eu-central-1")
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        manager.assert_called_once_with(
+            table_name="IDP-Config-abc123", region="eu-central-1"
+        )
 
     def test_the_test_set_bucket_comes_from_the_environment(self, runner, monkeypatch):
         monkeypatch.setenv("TEST_SET_BUCKET", "my-test-sets")
