@@ -1597,9 +1597,45 @@ the runtime always sets `AWS_REGION`. That exemption is decided by **directory**
 rather than by a list, so a new handler is covered automatically; the two
 library-internal exceptions are named there with a premise the file asserts.
 
-The precedence, stated once: an explicit `--region` (or `region=`) wins;
-otherwise boto3's own chain applies. No hardcoded region is substituted at any
-point in this layer.
+The precedence, stated once: an explicit `--region` (or `region=`) wins; then
+the Region a `deployment_env` scope binds (below); otherwise boto3's own chain
+applies. No hardcoded region is substituted at any point in this layer.
+
+### Several stacks in one process: `idp_common.deployment_env`
+
+A Lambda serves one stack and reads `CONFIGURATION_TABLE_NAME`,
+`CONFIGURATION_BUCKET` and `AWS_REGION` from its environment. The SDK, the CLI, a
+notebook or the MCP server can serve several stacks or Regions from one process,
+at once on different threads, where a process-wide variable carries one call's
+value into another call. So the readers of those variables in this library
+(`ConfigurationManager`, `ConfigRevisionStore`, `regional_models.stack_region`,
+`bedrock.model_utils`' model-limits read and its cache key, `BlueprintService`,
+`active_profile`, `hook_only`, the few-shot example builder, and the discovery
+classes' Region fallback in `ClassesDiscovery`, `RulesDiscovery` and
+`MultiDocumentDiscovery`, and `BedrockClient`'s) read them through
+`deployment_env.getenv`, which answers with the value a
+`deployment_env.deployment_scope(configuration_table=…, configuration_bucket=…,
+region=…)` binds for the current thread or task, and with the environment outside
+one. A bound empty bucket means "this stack has none" and does not fall through to
+the environment. The SDK's configuration operations bind a scope per call and do
+not write `os.environ`. Two SDK paths outside them still do: the publish sets
+`AWS_DEFAULT_REGION` for the tools it runs, and the agent chat processor
+(`idp_sdk/_core/chat_processor.py`) sets `AWS_REGION`, `CONFIGURATION_TABLE_NAME`
+and its other stack values for the agent tools it starts, so a process chatting
+with two stacks at once is not isolated by this. A scope does not reach boto3's
+own Region resolution, so a client built with no Region inside one uses the
+environment's. The reachable ones pass the Region explicitly:
+`ConfigurationManager`, `BlueprintService` and the bootstrap's test-set upload in
+`synthesis.packet_io` use `deployment_env.bound_region()` (the binding, or boto3's
+own resolution outside a scope), and `BedrockClient` and the discovery classes
+read `AWS_REGION` through `deployment_env.getenv` (the binding, or the process
+environment outside a scope).
+
+`ConfigurationManager(table_name=…, region=…, bucket=…)` and
+`BlueprintService(…, configuration_table_name=…, configuration_bucket=…)` take
+the values explicitly too. Both capture them at construction, which matters
+because a thread does not inherit its starter's scope: `BlueprintService` syncs
+classes on worker threads, and they use what the instance captured.
 
 ## Retired models
 

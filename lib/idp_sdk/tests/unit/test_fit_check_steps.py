@@ -313,7 +313,7 @@ def test_pricing_is_the_stacks_merged_table(monkeypatch):
     with patch("idp_common.config.configuration_manager.ConfigurationManager") as mgr:
         mgr.return_value.get_merged_pricing.return_value = merged
         assert op._pricing("S") == [{"name": "x", "units": []}]
-        mgr.assert_called_once_with(region="us-west-2")
+        mgr.assert_called_once_with(table_name="T", region="us-west-2")
         mgr.return_value.get_merged_pricing.return_value = None
         assert op._pricing("S") == []
 
