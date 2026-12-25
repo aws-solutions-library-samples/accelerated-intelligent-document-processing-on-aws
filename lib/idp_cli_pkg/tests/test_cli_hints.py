@@ -178,6 +178,11 @@ def test_command_names_the_stack_and_region_it_is_given(call, expected):
 def test_command_names_the_profile_main_recorded(monkeypatch):
     """`main()` takes --profile out of the arguments before Click sees them, and
     records it, so a printed command still names it."""
+    # main() sets AWS_DEFAULT_PROFILE in the process environment; registering it
+    # with monkeypatch first makes teardown remove it, so no later test on this
+    # worker builds a boto3 session for a profile that does not exist.
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "placeholder")
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE")
     monkeypatch.setattr("sys.argv", ["idp-cli", "status", "--profile", "acct-b"])
     with patch.object(cli_module, "cli"):
         cli_module.main()
