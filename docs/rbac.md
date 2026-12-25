@@ -1423,19 +1423,30 @@ A LambdaHook function is named in any of the forms Lambda accepts (a full ARN, a
 with an alias, a bare name, `name:alias`), and in every form its name must start with
 `GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to. A decision
 model whose backend is `lambda` follows the same rule for its `endpoint`. Both are
-checked when a profile is edited and saved from the web UI (an edit, Save as
-Profile, Save as Default), for an Admin as for an Author: a save that sets or changes
-one of them to a function without the prefix is refused as a `ValidationError`
-naming the setting, instead of being stored and failing on the first document. A
-value already stored in the profile is not re-checked by a save that leaves it
-unchanged. A save that writes the configuration somewhere new compares it with what
-is stored there instead: Save as Default with the stored `default`, and Save as
-Profile with the profile it copies (`copyOf`) or, when the request names none, with
-`default`. A non-prefixed value carried over is refused there until it is corrected,
-which keeps it from spreading to other profiles. A revision
-restore and Reset to default are not checked, because they are the ways back from a
-bad profile; for those, and for a CLI or SDK upload, the call itself still refuses
-such a name when a document is processed.
+checked when a profile is saved from the web UI, for an Admin as for an Author: a
+save that sets or changes one of them to a function without the prefix is refused as
+a `ValidationError` naming the setting and the reason, instead of being stored and
+failing on the first document. On an edit of a profile that already exists, a value
+already stored is not re-checked by a save that leaves it unchanged, so a profile
+saved before the rule stays editable. Save as Default compares with the stored
+`default`, so a non-prefixed value it would carry into `default` is refused until it
+is corrected.
+
+A save that creates a profile is checked in full: every LambdaHook and `lambda`
+decision-model function the new profile names must have the prefix, including one
+copied unchanged from another profile. That covers Save as Profile with or without a
+profile to copy, the PII anonymizer's pairing and the Custom Models create-profile
+flow, an ordinary save to a name that does not exist yet, and a CLI or SDK upload to
+a new profile name. A stored non-prefixed value therefore cannot spread to a new
+profile through any of these saves; Reset to default onto a new name is the one
+exception, below, and copies `default` as it is. When a refused value is the one stored in `default`, or in the profile
+Save as Profile copies, the refusal names that profile. A new profile
+starts from `default`, so while `default` names a function without the prefix, a
+new profile that keeps that setting is refused; an Admin corrects it in `default`. A
+revision restore and Reset to default are not checked, because they are
+the ways back from a bad profile; for those, and for a CLI or SDK upload to an
+existing profile, the call itself still refuses such a name when a document is
+processed.
 
 Each of these writes is conditional on the configuration the operation read. When
 another save lands between that read and the write, the change is applied again

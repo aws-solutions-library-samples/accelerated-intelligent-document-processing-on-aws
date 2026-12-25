@@ -1461,8 +1461,11 @@ class StackOperation:
 
         Identifies orphaned CloudFront distributions, CloudWatch log groups,
         AppSync APIs, IAM policies, CloudFront response headers policies,
-        CloudWatch Logs resource policies, S3 buckets, and DynamoDB tables
-        that belong to IDP stacks in DELETE_COMPLETE state.
+        CloudWatch Logs resource policies, S3 buckets, DynamoDB tables, and
+        the Lambda network interfaces a stack with ``DeployInVPC=true`` left in
+        its VPC, that belong to IDP stacks in DELETE_COMPLETE state. A result
+        type may carry ``warnings``: what could not be resolved, which does not
+        set ``has_errors``.
 
         Args:
             dry_run: Preview changes without making them (default: False)

@@ -3195,6 +3195,12 @@ class ConfigurationManager:
                     DEFAULT_VERSION,
                 )
                 write_guard(self._get_full_config_for_version(version), config, version)
+            # The profile is reset to the new default, which creates it when it
+            # does not exist yet.
+            if version != DEFAULT_VERSION:
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config
+                )
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -3252,6 +3258,9 @@ class ConfigurationManager:
                         full_config,
                         version,
                     )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, full_config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     full_config,
@@ -3283,6 +3292,9 @@ class ConfigurationManager:
                         config,
                         version,
                     )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     config,
@@ -3346,6 +3358,9 @@ class ConfigurationManager:
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
         if write_guard is not None:
             write_guard(before_config, updated_config, version)
+        self._reject_uninvokable_functions_in_new_profile(
+            token, version, updated_config
+        )
         self.save_configuration(
             CONFIG_TYPE_CONFIG,
             updated_config,
@@ -3523,6 +3538,48 @@ class ConfigurationManager:
             reject_hook_only_violations(config)
         except HookOnlyProfileError as e:
             raise ConfigurationValidationError(str(e)) from e
+
+    def _reject_uninvokable_functions_in_new_profile(
+        self,
+        token: ProfileToken,
+        profile: Optional[str],
+        config: IDPConfig,
+        copy_of: Any = None,
+    ) -> None:
+        """Refuse a save that creates ``profile`` naming a function the pipeline
+        cannot invoke.
+
+        Runs only when ``profile`` is named and ``token`` says it does not exist
+        yet (a save that names no profile does not create one), and then
+        checks every LambdaHook and ``lambda``-backend decision-model function the
+        new profile names, not only the ones the save changed, so a name copied
+        unchanged from another profile (Save as Profile with ``copyOf``, or any
+        create built from a whole configuration) is refused rather than spread.
+        An edit of an existing profile is held only to the changed-only rule the
+        API's write guard applies. Runs for every caller, with or without a write
+        guard. Reset to default and ``restore_revision`` do not run it. A
+        refused value that is the same in the stored ``default`` or in the
+        ``copy_of`` source is reported as coming from there. See
+        ``idp_common.config.hook_function_names``.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        if not profile or token.exists:
+            return
+        from .hook_function_names import (
+            check_new_profile_hook_function_names,
+            new_profile_hook_function_name_problems,
+        )
+
+        if not new_profile_hook_function_name_problems(config):
+            return
+        # Refused: read where the values came from, to say so in the message.
+        names = [DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in names:
+            names.append(copy_of)
+        sources = [(name, self._get_full_config_for_version(name)) for name in names]
+        check_new_profile_hook_function_names(profile, config, sources)
 
     @staticmethod
     def _validate_routing(
