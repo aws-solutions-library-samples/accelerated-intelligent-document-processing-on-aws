@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FormField, Textarea, Input } from '@cloudscape-design/components';
 import { ClassLike, formatValueForInput, parseInputValue, resolveAttributeType } from '../utils/schemaHelpers';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -18,6 +19,7 @@ interface MetadataFieldsProps {
 }
 
 const MetadataFields = ({ attribute, onUpdate, availableClasses }: MetadataFieldsProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   // Local state for buffering user input without immediate parsing
   const [examplesInput, setExamplesInput] = useState('');
   const [defaultValueInput, setDefaultValueInput] = useState('');
@@ -77,6 +79,7 @@ const MetadataFields = ({ attribute, onUpdate, availableClasses }: MetadataField
         description="Describe what information to extract and provide specific instructions for the LLM. Be clear about format, units, and any special handling needed."
       >
         <Textarea
+          readOnly={readOnly}
           value={attribute.description || ''}
           onChange={({ detail }) => onUpdate({ description: detail.value || undefined })}
           rows={3}
@@ -89,6 +92,7 @@ const MetadataFields = ({ attribute, onUpdate, availableClasses }: MetadataField
         description="Provide example values to guide extraction. This helps the LLM understand the expected format and content. Enter comma-separated values or a JSON array."
       >
         <Textarea
+          readOnly={readOnly}
           value={examplesInput}
           onChange={({ detail }) => setExamplesInput(detail.value)}
           onBlur={handleExamplesBlur}
@@ -102,6 +106,7 @@ const MetadataFields = ({ attribute, onUpdate, availableClasses }: MetadataField
         description="Fallback value to use if this field is not found or cannot be extracted from the document."
       >
         <Input
+          readOnly={readOnly}
           value={defaultValueInput}
           onChange={({ detail }) => setDefaultValueInput(detail.value)}
           onBlur={handleDefaultValueBlur}

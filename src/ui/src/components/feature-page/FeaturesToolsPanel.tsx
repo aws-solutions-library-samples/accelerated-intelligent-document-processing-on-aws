@@ -8,6 +8,7 @@ import { defineMessages, FormattedMessage, type MessageTag, type NoMessageValues
 import useCatalogFeatures from '../../hooks/use-catalog-features';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
+import { extensionDisplayName } from './catalog-translations';
 
 const DOCS_BASE_URL = 'https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws';
 
@@ -192,7 +193,7 @@ const FeaturesToolsPanel = (): React.JSX.Element => {
 
   let selected: React.ReactNode = null;
   if (featureId) {
-    const displayName = installed?.displayName ?? catalog?.displayName ?? featureId;
+    const displayName = extensionDisplayName(installed, catalog, featureId);
     const isMarketplace = catalog?.source === 'marketplace';
     const description = catalog?.description ?? null;
     const docsUrl = resolveFeatureDocsUrl(catalog ?? null);

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Container, ExpandableSection, FormField, Header, Input, SpaceBetween } from '@cloudscape-design/components';
 import { X_AWS_IDP_PAGE_CONTENT_REGEX } from '../../../constants/schemaConstants';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 export interface PageTypeEntry {
   id?: string;
@@ -24,6 +25,7 @@ interface PageTypesEditorProps {
  * absent from the section.
  */
 const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
 
   const handleAdd = (): void => {
@@ -62,9 +64,11 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
             {...({ variant: 'h4' } as Record<string, unknown>)}
             description="Declare page sub-types this class can include. Each entry's regex is matched against per-page OCR text to detect which pages were submitted. Properties can declare 'Source Page Types' referencing names defined here."
             actions={
-              <Button iconName="add-plus" onClick={handleAdd}>
-                Add Page Type
-              </Button>
+              readOnly ? undefined : (
+                <Button iconName="add-plus" onClick={handleAdd}>
+                  Add Page Type
+                </Button>
+              )
             }
           >
             Page Types ({pageTypes.length})
@@ -89,14 +93,16 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
             expanded={expanded[index] || false}
             onChange={() => toggle(index)}
             headerActions={
-              <Button
-                iconName="remove"
-                variant="icon"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDelete(index);
-                }}
-              />
+              readOnly ? undefined : (
+                <Button
+                  iconName="remove"
+                  variant="icon"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(index);
+                  }}
+                />
+              )
             }
           >
             <Container>
@@ -106,6 +112,7 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
                   description="Identifier referenced by properties' Source Page Types. Must be unique within this class."
                 >
                   <Input
+                    readOnly={readOnly}
                     value={entry.name || ''}
                     onChange={({ detail }) => handleUpdate(index, 'name', detail.value)}
                     placeholder="e.g., AccountSummary, TransactionsWorksheet"
@@ -114,6 +121,7 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
 
                 <FormField label="Description (Optional)" description="Human-readable note describing this page sub-type.">
                   <Input
+                    readOnly={readOnly}
                     value={entry.description || ''}
                     onChange={({ detail }) => handleUpdate(index, 'description', detail.value)}
                     placeholder="e.g., First page with account holder + summary"
@@ -125,6 +133,7 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
                   description="Regex matched against per-page OCR text. First match wins. Use case-insensitive flags like (?i) when needed."
                 >
                   <Input
+                    readOnly={readOnly}
                     value={(entry[X_AWS_IDP_PAGE_CONTENT_REGEX] as string) || ''}
                     onChange={({ detail }) => handleUpdate(index, X_AWS_IDP_PAGE_CONTENT_REGEX, detail.value)}
                     placeholder="e.g., (?i)account summary"

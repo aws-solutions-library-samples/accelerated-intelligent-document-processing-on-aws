@@ -4,7 +4,8 @@
 import { useEffect, useMemo } from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
-import type { InstalledFeature } from '../types/feature-platform';
+import type { CatalogFeature, InstalledFeature } from '../types/feature-platform';
+import { extensionDisplayName } from '../components/feature-page/catalog-translations';
 import { loadFeatureBundle, useFeatureRegistrations } from '../components/feature-page/feature-bundle';
 import { normalizeFeatureNav, type FeatureNavSource } from '../components/genaiidp-layout/feature-nav-sections';
 
@@ -22,8 +23,16 @@ const preloadAttempted = new Set<string>();
  * when its page is first opened. The landing feature's bundle is loaded here as
  * soon as the installed list names it, so its entries are there from sign-in on
  * every page.
+ *
+ * A section is titled with the extension's catalog name when the catalog translates
+ * it for the UI's language (`catalog`, from `useCatalogFeatures`), and otherwise with
+ * the name the extension registered.
  */
-const useFeatureNavSources = (installed: readonly InstalledFeature[], defaultFeatureId: string | undefined): FeatureNavSource[] => {
+const useFeatureNavSources = (
+  installed: readonly InstalledFeature[],
+  defaultFeatureId: string | undefined,
+  catalog: readonly CatalogFeature[] = [],
+): FeatureNavSource[] => {
   const registrations = useFeatureRegistrations();
   const landing = defaultFeatureId ? installed.find((f) => f.featureId === defaultFeatureId) : undefined;
   const landingBundlePath = landing?.uiBundlePath;
@@ -45,14 +54,16 @@ const useFeatureNavSources = (installed: readonly InstalledFeature[], defaultFea
       const registration = registrations.get(f.featureId);
       const nav = normalizeFeatureNav(registration?.nav);
       if (nav.length === 0) return [];
-      return [{ featureId: f.featureId, displayName: f.displayName || registration?.displayName || f.featureId, nav }];
+      const registered = f.displayName || registration?.displayName || f.featureId;
+      const entry = catalog.find((c) => c.featureId === f.featureId);
+      return [{ featureId: f.featureId, displayName: extensionDisplayName({ displayName: registered }, entry, f.featureId), nav }];
     });
     return sources.sort((a, b) => {
       if (a.featureId === defaultFeatureId) return -1;
       if (b.featureId === defaultFeatureId) return 1;
       return a.displayName.toLowerCase().localeCompare(b.displayName.toLowerCase());
     });
-  }, [installed, registrations, defaultFeatureId]);
+  }, [installed, registrations, defaultFeatureId, catalog]);
 };
 
 export default useFeatureNavSources;
