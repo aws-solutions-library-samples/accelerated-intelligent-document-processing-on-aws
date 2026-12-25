@@ -4828,3 +4828,21 @@ def test_an_assembled_comparison_over_the_budget_says_so_in_the_log(caplog):
         _compare(runs)
 
     assert any("the assembled reply is" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.unit
+class TestAsInt:
+    """DynamoDB returns a whole number as a ``Decimal``; the GraphQL ``Int`` field
+    needs an ``int``, so ``configRevision`` and ``testSetDraftVersion`` go through
+    ``_as_int``."""
+
+    @pytest.mark.parametrize(
+        "stored, expected", [(Decimal("7"), 7), (Decimal("0"), 0), (3, 3), ("12", 12)]
+    )
+    def test_a_whole_number_comes_back_as_an_int(self, stored, expected):
+        result = index._as_int(stored)
+        assert result == expected and type(result) is int
+
+    @pytest.mark.parametrize("stored", [None, "", "not a number"])
+    def test_a_missing_or_non_numeric_value_comes_back_as_none(self, stored):
+        assert index._as_int(stored) is None

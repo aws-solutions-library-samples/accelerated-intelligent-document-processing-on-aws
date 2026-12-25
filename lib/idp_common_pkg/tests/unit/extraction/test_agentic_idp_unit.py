@@ -656,6 +656,22 @@ class TestAstraAgenticPath:
         arf = config.get("additional_request_fields") or {}
         assert "reasoning" not in arf
 
+    @pytest.mark.parametrize("effort", [None, ""])
+    def test_no_effort_sends_no_reasoning_field_for_astra(self, effort):
+        """With no effort configured nothing is sent. ``str(None)`` is ``"none"``,
+        which is in Astra's vocabulary, so a branch taken without an effort would
+        send ``{"effort": "none"}`` and switch reasoning off."""
+        config = _build_model_config(
+            model_id=ASTRA_US,
+            max_tokens=None,
+            max_retries=3,
+            connect_timeout=10.0,
+            read_timeout=60.0,
+            reasoning_effort=effort,
+        )
+        arf = config.get("additional_request_fields") or {}
+        assert "reasoning" not in arf
+
     def test_effort_max_is_kept_for_astra_but_dropped_for_grok(self):
         """The concrete consequence of the two families sharing a carrier but not
         a vocabulary."""
