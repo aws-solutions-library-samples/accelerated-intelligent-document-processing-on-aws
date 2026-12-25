@@ -126,8 +126,13 @@ Worth knowing about, because both are account-global rather than stack-local:
   outright unless the account-level role is set, so the stack creates
   `AWS::ApiGateway::Account` — a per-account, per-region singleton. It is
   `DeletionPolicy: Retain`, so deleting this stack will *not* clear the setting out
-  from under other APIs in the account; the corollary is that a teardown leaves the
-  role behind by design.
+  from under other APIs in the account. After deleting the stack, run
+  `python3 tests/apigw_account_role.py settle --region <region> --stack-id <the deleted stack's id>`
+  from this directory, with the IDP SDK installed (`make setup`): it keeps the
+  retained role, and says so, while the setting names it, and deletes it once the
+  setting names another role or none, the decision `idp-cli delete` makes for a
+  deployment's logging role. It never clears the setting or moves it off a role
+  that exists. `tests/teardown_test_stack.sh` runs it for you.
 - **`InvokeRole: NONE`.** SAM would otherwise default the `AWS_IAM` authorizer to
   invoking the Lambda with *caller* credentials, which both conflicts with the
   resource policy (the deployment 400s) and could never work cross-account, since
@@ -521,7 +526,8 @@ Deliberately not per-commit, for reasons worth stating rather than discovering:
   again after the stack is deleted, can still finish the job. A recorded value
   naming an earlier run's role of the same stack is cleared rather than put back. With
   `--no-teardown` it prints the `restore` command to run before
-  `tests/teardown_test_stack.sh`.
+  `tests/teardown_test_stack.sh`. The teardown then settles the role as above,
+  which finds nothing to do once `restore` has deleted it.
 
 **Why not ZAP/DAST.** The goal — "hostile payloads must not elicit a response or
 break the service" — is right, and was a real bug here. But ZAP cannot reach the

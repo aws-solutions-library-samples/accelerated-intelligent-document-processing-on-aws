@@ -1190,7 +1190,12 @@ prints a warning saying so. Once the setting names another role, or none, the ro
 is deleted. If the setting names a role that no longer exists, it is pointed at this
 deployment's role (`apigateway:UpdateAccount`, which needs `iam:PassRole` on it),
 and the role is kept. The role is found by its logical id and its `DELETE_SKIPPED`
-status in the deleted `APIRESOLVERSTACK`, or from the Terraform state, never by name.
+status in the deleted stack or its `APIRESOLVERSTACK`, or from the Terraform state,
+never by name. A role someone has already deleted is not listed as retained, and if
+the setting still names it the command warns that API Gateway logging in the Region
+is not working. The warnings are printed once, whether this command started the
+delete, found one already in progress and watched it, or ran the second cleanup of
+`--force-delete-all`.
 [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role)
 has the table of cases and how to hand the setting to another role.
 

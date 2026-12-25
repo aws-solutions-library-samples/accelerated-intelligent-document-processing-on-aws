@@ -129,6 +129,14 @@ class StackMonitorResult(BaseModel):
         default=None,
         description="Failure reason string (only populated on failure)",
     )
+    warnings: List[str] = Field(
+        default_factory=list,
+        description=(
+            "After a DELETE: what the cleanup that follows it has to tell the user, "
+            "such as a retained role it kept (the same notes a waited delete puts "
+            "in StackDeletionResult.warnings)"
+        ),
+    )
 
 
 class StackStableStateResult(BaseModel):

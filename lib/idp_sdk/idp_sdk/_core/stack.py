@@ -30,12 +30,6 @@ DELETED_WITH_DEPLOYMENT: Dict[str, tuple] = {
     "DOCUMENTKB": ("DataSourceSchedulerRole", "StartIngestionJobFunctionRole"),
 }
 
-#: The main template's API resolver stack, and the role in it that the Region's
-#: API Gateway account setting names when the deployment manages that setting
-#: (``_settle_api_gateway_logging_role``).
-API_RESOLVER_STACK = "APIRESOLVERSTACK"
-API_GATEWAY_LOGGING_ROLE = "ApiGatewayCloudWatchRole"
-
 logger = logging.getLogger(__name__)
 
 
@@ -1198,7 +1192,7 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
-                notes = self.__dict__.pop("_delete_notes", None)
+                notes = self.take_delete_notes()
                 if notes:
                     result.setdefault("warnings", []).extend(notes)
 
@@ -1566,6 +1560,14 @@ class StackDeployer:
                                 retained_resources["log_groups"].append(resource_info)
                         # For other resources, use CF status
                         elif status not in ["DELETE_COMPLETE", "DELETE_IN_PROGRESS"]:
+                            # A retained role someone has deleted since is not
+                            # left over, whatever CloudFormation recorded.
+                            if (
+                                resource_type == "AWS::IAM::Role"
+                                and physical_id
+                                and not self._role_exists(physical_id)
+                            ):
+                                continue
                             resource_info = {
                                 "logical_id": resource.get("LogicalResourceId"),
                                 "physical_id": physical_id,
@@ -1623,6 +1625,17 @@ class StackDeployer:
             logger.warning(f"Error getting nested stacks for {stack_name}: {e}")
 
         return nested_stacks
+
+    def _role_exists(self, role_name: str) -> bool:
+        """Whether IAM role ``role_name`` exists. Only IAM's ``NoSuchEntity``
+        is an answer of no: a role that cannot be read is reported as left over,
+        which is the safe side."""
+        try:
+            boto3.client("iam", region_name=self.region).get_role(RoleName=role_name)
+        except Exception as e:  # noqa: BLE001 - classified below
+            code = ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code")
+            return code != "NoSuchEntity"
+        return True
 
     def _log_group_exists(self, log_group_name: str) -> bool:
         """
@@ -2418,62 +2431,50 @@ class StackDeployer:
 
     def _settle_api_gateway_logging_role(self, stack_identifier: str) -> None:
         """Keep, delete or repair with this deployment's retained
-        ``ApiGatewayCloudWatchRole`` (``apigw_logging_role.settle``).
+        ``ApiGatewayCloudWatchRole`` (``apigw_logging_role.settle_stack``).
 
-        The role is this deployment's when the deleted API resolver stack recorded
-        it, by logical id, as ``DELETE_SKIPPED``; never by its name. A deleted
-        role joins ``_deleted_retained_roles``, so the retained-resource report
-        leaves it out, and what the user must know joins ``_delete_notes``.
+        The role is this deployment's when the deleted stack, or its API resolver
+        stack, recorded it by logical id as ``DELETE_SKIPPED``; never by its
+        name. A role deleted here, or already gone, joins
+        ``_deleted_retained_roles``, so the retained-resource report leaves it
+        out, and what the user must know joins ``_delete_notes``
+        (:meth:`take_delete_notes`).
         """
         from idp_sdk._core import apigw_logging_role
 
-        try:
-            nested = next(
-                (
-                    r.get("PhysicalResourceId")
-                    for page in self.cfn.get_paginator("list_stack_resources").paginate(
-                        StackName=stack_identifier
-                    )
-                    for r in page.get("StackResourceSummaries", [])
-                    if r.get("LogicalResourceId") == API_RESOLVER_STACK
-                    and r.get("ResourceType") == "AWS::CloudFormation::Stack"
-                ),
-                None,
-            )
-            if not nested:
-                return
-            roles = [
-                r.get("PhysicalResourceId")
-                for page in self.cfn.get_paginator("list_stack_resources").paginate(
-                    StackName=nested
-                )
-                for r in page.get("StackResourceSummaries", [])
-                if r.get("LogicalResourceId") == API_GATEWAY_LOGGING_ROLE
-                and r.get("ResourceType") == "AWS::IAM::Role"
-                and r.get("ResourceStatus") == "DELETE_SKIPPED"
-                and r.get("PhysicalResourceId")
-            ]
-        except Exception as e:
-            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
-            return
         # setdefault: a deployer built without __init__ has neither attribute.
         settled_roles = self.__dict__.setdefault("_settled_logging_roles", set())
         notes = self.__dict__.setdefault("_delete_notes", [])
-        for role in roles:
-            if role in settled_roles:
-                continue
-            settled_roles.add(role)
-            settled = apigw_logging_role.settle(
+        try:
+            settlements = apigw_logging_role.settle_stack(
+                self.cfn,
                 boto3.client("apigateway", region_name=self.region),
                 boto3.client("iam", region_name=self.region),
-                role,
+                stack_identifier,
                 str(self.region or boto3.session.Session().region_name),
+                already=settled_roles,
             )
-            if settled.action == apigw_logging_role.DELETED:
-                self.__dict__.setdefault("_deleted_retained_roles", set()).add(role)
+        except Exception as e:
+            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
+            return
+        for settled in settlements:
+            settled_roles.add(settled.role_name)
+            if settled.action in (
+                apigw_logging_role.DELETED,
+                apigw_logging_role.ABSENT,
+            ):
+                self.__dict__.setdefault("_deleted_retained_roles", set()).add(
+                    settled.role_name
+                )
             if settled.note:
                 logger.warning(settled.note)
                 notes.append(settled.note)
+
+    def take_delete_notes(self) -> List[str]:
+        """What the cleanups so far have to tell the user, once: the notes are
+        handed over and forgotten, so a later cleanup run of the same delete
+        (``--force-delete-all``) returns only its own."""
+        return list(self.__dict__.pop("_delete_notes", None) or [])
 
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.

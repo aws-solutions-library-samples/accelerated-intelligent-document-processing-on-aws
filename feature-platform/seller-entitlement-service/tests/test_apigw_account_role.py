@@ -284,3 +284,175 @@ def test_a_recorded_role_from_an_earlier_run_of_this_stack_is_cleared(tmp_path):
     code, _ = run(aws, tmp_path, arn(earlier), {earlier})
     assert code == 0
     assert aws.updates == [""]
+
+
+# --- settle, after the stack is deleted --------------------------------------
+#
+# The decision `idp-cli delete` makes for a deployment's retained logging role
+# (idp_sdk._core.apigw_logging_role), here for this stack's delete path. IAM and
+# API Gateway are moto's; the deleted stack's resource list is a fake, because
+# moto records no DELETE_SKIPPED.
+
+STACK_ID = (
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/"  # arn-partition-ok: test fixture
+    f"{STACK}/1"
+)
+APIGW_TRUST = json.dumps(
+    {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "apigateway.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+            }
+        ],
+    }
+)
+
+
+class DeletedStack:
+    """``list_stack_resources`` of the deleted stack, by id."""
+
+    def __init__(self, status="DELETE_SKIPPED", error=None):
+        self.status = status
+        self.error = error
+
+    def get_paginator(self, name):
+        assert name == "list_stack_resources"
+        outer = self
+
+        class Paginator:
+            def paginate(self, StackName):  # noqa: N803 - boto3 casing
+                if outer.error:
+                    raise outer.error
+                assert StackName == STACK_ID
+                return [
+                    {
+                        "StackResourceSummaries": [
+                            {
+                                "LogicalResourceId": "ApiGatewayCloudWatchRole",
+                                "PhysicalResourceId": STACK_ROLE,
+                                "ResourceType": "AWS::IAM::Role",
+                                "ResourceStatus": outer.status,
+                            }
+                        ]
+                    }
+                ]
+
+        return Paginator()
+
+
+@pytest.fixture
+def moto_aws():
+    boto3 = pytest.importorskip("boto3")
+    moto = pytest.importorskip("moto")
+    with moto.mock_aws():
+        iam = boto3.client("iam", region_name="us-east-1")
+        apigateway = boto3.client("apigateway", region_name="us-east-1")
+
+        def role(name):
+            return iam.create_role(RoleName=name, AssumeRolePolicyDocument=APIGW_TRUST)[
+                "Role"
+            ]["Arn"]
+
+        def setting(value):
+            apigateway.update_account(
+                patchOperations=[
+                    {"op": "replace", "path": "/cloudwatchRoleArn", "value": value}
+                ]
+            )
+
+        def factory(cfn):
+            return lambda service: {
+                "iam": iam,
+                "apigateway": apigateway,
+                "cloudformation": cfn,
+            }[service]
+
+        def exists(name):
+            return any(r["RoleName"] == name for r in iam.list_roles()["Roles"])
+
+        def current():
+            return apigateway.get_account().get("cloudwatchRoleArn") or ""
+
+        yield role, setting, factory, exists, current
+
+
+def _settle(factory, cfn):
+    return subject.main(
+        ["settle", "--region", "us-east-1", "--stack-id", STACK_ID],
+        clients=factory(cfn),
+    )
+
+
+@pytest.mark.unit
+def test_settle_deletes_the_role_once_nothing_names_it(moto_aws, capsys):
+    role, setting, factory, exists, current = moto_aws
+    role(STACK_ROLE)
+    prior = role(PRIOR_ROLE)
+    setting(prior)
+    assert _settle(factory, DeletedStack()) == 0
+    assert not exists(STACK_ROLE)
+    assert current() == prior and exists(PRIOR_ROLE)
+    assert f"deleted the retained role {STACK_ROLE}" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_settle_keeps_the_role_the_setting_names_and_leaves_the_setting(
+    moto_aws, capsys
+):
+    """Never clear the setting or move it off a role that exists: the role is
+    kept, and the note says why and how to hand the setting over."""
+    role, setting, factory, exists, current = moto_aws
+    ours = role(STACK_ROLE)
+    setting(ours)
+    assert _settle(factory, DeletedStack()) == 0
+    assert exists(STACK_ROLE) and current() == ours
+    out = capsys.readouterr().out
+    assert f"Kept the retained role {STACK_ROLE}" in out and "update-account" in out
+
+
+@pytest.mark.unit
+def test_settle_touches_no_role_the_stack_did_not_retain(moto_aws):
+    role, _setting, factory, exists, _current = moto_aws
+    role(STACK_ROLE)
+    assert _settle(factory, DeletedStack(status="DELETE_COMPLETE")) == 0
+    assert exists(STACK_ROLE)
+
+
+@pytest.mark.unit
+def test_settle_after_a_restore_that_deleted_the_role_has_nothing_to_do(moto_aws):
+    _role, _setting, factory, _exists, _current = moto_aws
+    assert _settle(factory, DeletedStack()) == 0
+
+
+@pytest.mark.unit
+def test_settle_that_cannot_list_the_stack_is_a_problem(moto_aws, capsys):
+    role, _setting, factory, exists, _current = moto_aws
+    role(STACK_ROLE)
+    code = _settle(factory, DeletedStack(error=ClientError("Throttling", "slow")))
+    assert code == 1 and exists(STACK_ROLE)
+    assert "was not checked" in capsys.readouterr().err
+
+
+TEARDOWN = (HERE / "teardown_test_stack.sh").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_teardown_settles_the_role_by_the_stack_id_read_before_the_delete():
+    """A deleted stack answers only by id, so the id is read first."""
+    id_at = TEARDOWN.index("--query 'Stacks[0].StackId'")
+    delete_at = TEARDOWN.index("aws cloudformation delete-stack")
+    wait_at = TEARDOWN.index("aws cloudformation wait stack-delete-complete")
+    settle_at = TEARDOWN.index('apigw_account_role.py" settle')
+    assert id_at < delete_at < wait_at < settle_at
+    assert '--stack-id "$STACK_ID"' in TEARDOWN[settle_at : settle_at + 200]
+
+
+@pytest.mark.unit
+def test_stacktest_hands_its_interpreter_to_the_teardown():
+    body = STACKTEST[
+        STACKTEST.index("teardown() {") : STACKTEST.index("trap teardown EXIT")
+    ]
+    assert 'PYTHON="$PYTHON" "$HERE/teardown_test_stack.sh"' in body

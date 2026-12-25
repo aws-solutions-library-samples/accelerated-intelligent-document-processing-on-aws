@@ -20,20 +20,33 @@ gone the delete reads the setting and decides, for this deployment's role only:
 * the setting is empty: nothing uses this one either, so delete it;
 * the setting names a role that does not exist (logging is already broken in the
   Region): point it at this role, which is retained and works, and keep it;
-* the setting or a role cannot be read: keep it, and say what to check.
+* the setting or a role cannot be read: keep it, and say what to check;
+* the role is already gone (deleted by hand): nothing to do, unless the setting
+  still names it, which is said, because logging in the Region is then broken.
 
 No branch clears the setting or points it at a role it did not already name, other
 than repairing a setting that names a deleted role. So no branch can break logging
 for another deployment, whichever deployment owns the setting.
+
+:func:`settle_stack` finds the role a deleted CloudFormation stack retained, in
+the stack itself (the Seller Entitlement Service's template) or in its API
+resolver stack (the main template), and settles each one.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Collection, List, Optional
 
 logger = logging.getLogger(__name__)
+
+#: The main template's API resolver stack, and the logical id of the role the
+#: Region's API Gateway account setting names when a deployment manages it. The
+#: Seller Entitlement Service's template declares a role of the same logical id
+#: in its root stack.
+API_RESOLVER_STACK = "APIRESOLVERSTACK"
+API_GATEWAY_LOGGING_ROLE = "ApiGatewayCloudWatchRole"
 
 #: The settlement's outcomes (:attr:`Settlement.action`).
 IN_USE = "in_use"
@@ -45,11 +58,14 @@ ABSENT = "absent"
 
 @dataclass(frozen=True)
 class Settlement:
-    """What happened to the role. ``note`` is for the user when it is not None."""
+    """What happened to the role. ``note`` is for the user when it is not None.
+    ``setting`` is the role ARN the Region's account setting names once settled
+    (``""`` for none), or None when it was not read."""
 
     action: str
     role_name: str
     note: Optional[str] = None
+    setting: Optional[str] = None
 
     @property
     def kept(self) -> bool:
@@ -98,7 +114,7 @@ def settle(
         ours = iam.get_role(RoleName=role_name)["Role"]["Arn"]
     except Exception as e:  # noqa: BLE001 - reported, the delete is done
         if _code(e) == "NoSuchEntity":
-            return Settlement(ABSENT, role_name)
+            return _absent(apigateway, role_name, region)
         return Settlement(
             KEPT,
             role_name,
@@ -124,6 +140,7 @@ def settle(
             f"Logs role of {region} (`aws apigateway get-account`), which every REST "
             "API in the Region uses for execution and access logging. "
             + _hand_over(region),
+            current,
         )
     if current and _account(current) == _account(ours):
         try:
@@ -136,6 +153,7 @@ def settle(
                     f"Kept the retained role {role_name}: whether the role the API "
                     f"Gateway account setting of {region} names ({current}) exists "
                     f"could not be read ({_code(e) or e}).",
+                    current,
                 )
             return _repair(apigateway, role_name, ours, current, region)
     # The setting is empty or names another role: nothing assumes this one.
@@ -146,13 +164,14 @@ def settle(
             region,
             f"names {current}" if current else "names no role",
         )
-        return Settlement(DELETED, role_name)
+        return Settlement(DELETED, role_name, setting=current)
     return Settlement(
         KEPT,
         role_name,
         f"Kept the retained role {role_name}: it could not be deleted. Nothing uses "
         f"it: the API Gateway account setting of {region} "
         + (f"names {current}." if current else "names no role."),
+        current,
     )
 
 
@@ -173,6 +192,7 @@ def _repair(apigateway, role_name: str, ours: str, current: str, region: str):
             f"{region} names {current}, a role that no longer exists, so API Gateway "
             "logging in the Region is not working, and pointing it at this role was "
             f"refused ({_code(e) or e}).",
+            current,
         )
     return Settlement(
         REPAIRED,
@@ -181,4 +201,82 @@ def _repair(apigateway, role_name: str, ours: str, current: str, region: str):
         "no longer exists, so API Gateway logging in the Region was not working. It "
         f"now names the retained role {role_name}, which is kept. "
         + _hand_over(region),
+        ours,
     )
+
+
+def _absent(apigateway, role_name: str, region: str) -> Settlement:
+    """The role is already gone, deleted by hand: nothing is left to settle. If
+    the setting still names it, logging in the Region is broken, which is said;
+    the setting is not changed, since no role of this deployment is left to name."""
+    try:
+        current = apigateway.get_account().get("cloudwatchRoleArn") or ""
+    except Exception:  # noqa: BLE001 - the role is gone either way
+        return Settlement(ABSENT, role_name)
+    if current and _role_name(current) == role_name:
+        return Settlement(
+            ABSENT,
+            role_name,
+            f"The retained role {role_name} was already deleted, but the API Gateway "
+            f"account setting of {region} still names it ({current}), so API Gateway "
+            "execution and access logging in the Region is not working. Point the "
+            "setting at a role that apigateway.amazonaws.com can assume, with the "
+            "managed policy AmazonAPIGatewayPushToCloudWatchLogs: `aws apigateway "
+            f"update-account --region {region} --patch-operations "
+            "op=replace,path=/cloudwatchRoleArn,value=<role-arn>`, or deploy or "
+            "update a deployment with ManageApiGatewayAccountSettings=true.",
+            current,
+        )
+    return Settlement(ABSENT, role_name, setting=current)
+
+
+def stack_logging_roles(cfn, stack_identifier: str) -> List[str]:
+    """The logging roles a deleted stack retained: every ``AWS::IAM::Role`` of
+    logical id :data:`API_GATEWAY_LOGGING_ROLE` that CloudFormation recorded as
+    ``DELETE_SKIPPED`` in the stack itself or in its :data:`API_RESOLVER_STACK`
+    nested stack; never a role found by its name. Raises what CloudFormation
+    raises."""
+
+    def resources(stack: str):
+        for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack):
+            yield from page.get("StackResourceSummaries", [])
+
+    def skipped_roles(summaries) -> List[str]:
+        return [
+            str(r.get("PhysicalResourceId"))
+            for r in summaries
+            if r.get("LogicalResourceId") == API_GATEWAY_LOGGING_ROLE
+            and r.get("ResourceType") == "AWS::IAM::Role"
+            and r.get("ResourceStatus") == "DELETE_SKIPPED"
+            and r.get("PhysicalResourceId")
+        ]
+
+    root = list(resources(stack_identifier))
+    roles = skipped_roles(root)
+    for r in root:
+        if (
+            r.get("LogicalResourceId") == API_RESOLVER_STACK
+            and r.get("ResourceType") == "AWS::CloudFormation::Stack"
+            and r.get("PhysicalResourceId")
+        ):
+            roles += skipped_roles(resources(str(r["PhysicalResourceId"])))
+    return roles
+
+
+def settle_stack(
+    cfn,
+    apigateway,
+    iam,
+    stack_identifier: str,
+    region: str,
+    already: Collection[str] = (),
+    delete_role: Optional[Callable[[object, str], bool]] = None,
+) -> List[Settlement]:
+    """Settle every logging role the deleted stack ``stack_identifier`` (its
+    id: a deleted stack answers only by id) retained, skipping those in
+    ``already``. Raises when the stack's resources cannot be listed."""
+    return [
+        settle(apigateway, iam, role, region, delete_role)
+        for role in stack_logging_roles(cfn, stack_identifier)
+        if role not in already
+    ]
