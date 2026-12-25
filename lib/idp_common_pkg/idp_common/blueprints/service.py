@@ -179,6 +179,64 @@ def classes_not_sent(statuses: object) -> list:
     ]
 
 
+def missing_profile_refusal(
+    config_manager: Any, version: Optional[str], direction: str
+) -> Optional[str]:
+    """Why a blueprint operation on profile ``version`` must not run, or None.
+
+    Every blueprint operation reads the profile's classes, and
+    ``get_configuration`` answers ``None`` for a profile that does not exist,
+    which the callers used to reduce to an empty class list. An empty class list
+    from a profile that exists is a real instruction: keep nothing. From a profile
+    that does not exist it means "could not find out", and the two have opposite
+    safe actions. The orphaned-blueprint cleanup took the second for the first and
+    deleted every blueprint the stack owns; a sync created a project and a profile
+    record for a name no profile has, and in replace mode from the service wrote an
+    empty class list into it.
+
+    ``version`` falsy is refused too: ``get_configuration`` reads the bare
+    ``Config`` key for it, a record that describes no profile.
+
+    Reads only. Raises what ``get_configuration`` raises, which every caller
+    treats as a failed operation, so a profile whose existence cannot be read is
+    not operated on either.
+    """
+    if version and (
+        config_manager.get_configuration(config_type="Config", version=version)
+        is not None
+    ):
+        return None
+    return missing_profile_message(version, direction)
+
+
+def missing_profile_message(version: Optional[str], direction: str) -> str:
+    """The refusal :func:`missing_profile_refusal` gives, for a caller that has
+    already read the profile and found it absent."""
+    cleanup = direction == "cleanup_orphaned"
+    if not version:
+        return (
+            "Orphaned-blueprint cleanup needs a configuration profile: its classes "
+            "are what decide which blueprints are kept, and none was named. Running "
+            "without one would treat every blueprint the stack owns as an orphan "
+            "and delete it. No blueprint was deleted."
+            if cleanup
+            else "Blueprint sync needs a configuration profile, and none was named."
+        )
+    if cleanup:
+        return (
+            f"Configuration profile '{version}' does not exist on this stack, so "
+            "the orphaned-blueprint cleanup cannot tell which blueprints to keep "
+            "— it would treat every blueprint the stack owns as an orphan and "
+            "delete it, including the ones belonging to profiles that do exist. "
+            "No blueprint was deleted."
+        )
+    return (
+        f"Configuration profile '{version}' does not exist on this stack, so "
+        "there are no document classes to sync with a blueprint project. "
+        "Nothing was created or changed."
+    )
+
+
 def _has_visible_text(text: str) -> bool:
     """False for text that is empty, whitespace, or zero-width spaces only."""
     return bool(text.replace("\u200b", "").strip())
@@ -2913,10 +2971,19 @@ class BlueprintService:
                     f"Invalid sync_mode: {sync_mode}. Must be one of {valid_modes}"
                 )
 
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
+            # Refused before the project is read or the profile written: a profile
+            # that does not exist is not one with no classes (see
+            # `missing_profile_refusal`).
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
             )
-            classess = getattr(config_item, "classes", []) if config_item else []
+            if config_item is None:
+                raise ValueError(missing_profile_message(version, sync_direction))
+            classess = getattr(config_item, "classes", None) or []
 
             classess_status = []
 
@@ -3339,6 +3406,22 @@ class BlueprintService:
             )
 
         try:
+            # 0. The profile whose classes decide what is kept. Read first, so a
+            #    profile that does not exist is refused before anything else is
+            #    read or written; read as an empty class list it deleted every
+            #    blueprint the stack owns.
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
+            )
+            if config_item is None:
+                refusal = missing_profile_message(version, "cleanup_orphaned")
+                logger.warning(f"Rejecting orphaned blueprint cleanup: {refusal}")
+                return self._cleanup_answer(False, refusal)
+
             # 1. Ownership, from this stack's own records. A failed read raises
             #    into the "Cleanup failed" answer below.
             projects, recorded_orphans = self._recorded_ownership()
@@ -3383,13 +3466,10 @@ class BlueprintService:
                 or []
                 if bp and bp.get("blueprintArn")
             }
-            # 3. The profile's classes, sanitized as the creation path does, or a
-            #    class whose id needed sanitizing would never match its own
-            #    blueprint and cleanup would delete a live one.
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
-            )
-            current_classes = getattr(config_item, "classes", []) if config_item else []
+            # 3. The profile's classes (read in step 0), sanitized as the creation
+            #    path does, or a class whose id needed sanitizing would never match
+            #    its own blueprint and cleanup would delete a live one.
+            current_classes = getattr(config_item, "classes", None) or []
             expected_prefixes = set()
             for cls in current_classes:
                 doc_class = cls.get(ID_FIELD, cls.get(X_AWS_IDP_DOCUMENT_TYPE, ""))

@@ -338,8 +338,11 @@ class TestClient:
         }
 
 
-def _svc() -> ExtractionService:
-    svc = ExtractionService(config=IDPConfig(**{"extraction": {"mode": "simple"}}))
+def _svc(model: str | None = None) -> ExtractionService:
+    extraction: dict[str, Any] = {"mode": "simple"}
+    if model:
+        extraction["model"] = model
+    svc = ExtractionService(config=IDPConfig(**{"extraction": extraction}))
     svc._reset_context()
     svc._class_schema = SCHEMA
     return svc
@@ -358,7 +361,13 @@ def _section_info() -> SectionInfo:
     )
 
 
-def _streaming_invoke(text: str, stop_reason: str = "max_tokens"):
+def _streaming_invoke(
+    text: str,
+    stop_reason: str = "max_tokens",
+    *,
+    model: str | None = None,
+    content: list[dict[str, Any]] | None = None,
+):
     """``bedrock.invoke_model`` as the client runs a streamed call: the watch the
     caller passed (if any) reads the real stream assembler."""
 
@@ -378,12 +387,12 @@ def _streaming_invoke(text: str, stop_reason: str = "max_tokens"):
             },
         }
 
-    svc = _svc()
+    svc = _svc(model)
     with patch(
         "idp_common.extraction.service.bedrock.invoke_model", side_effect=invoke
     ):
         result = svc._invoke_extraction_model(
-            content=[{"text": "prompt"}],
+            content=content or [{"text": "prompt"}],
             system_prompt="sys",
             section_info=_section_info(),
         )
@@ -416,8 +425,58 @@ class TestExtraction:
             stopped["chars_received"] / STOPPED_OUTPUT_CHARS_PER_TOKEN
         )
         assert usage["outputTokens"] <= len(text) / 5 / STOPPED_OUTPUT_CHARS_PER_TOKEN
-        # The input figure is the prompt's text tokens, not the preflight total,
-        # whose image math overstates a Nova request many times over.
+        # A text-only prompt: the input figure is its text tokens.
+        assert usage["inputTokens"] == len("sys") // 4 + len("prompt") // 4
+
+    @pytest.mark.parametrize(
+        "model,image_tokens",
+        [
+            # Nova 2 bills a flat 232 per image (measured), so the estimate counts.
+            ("us.amazon.nova-2-lite-v1:0", 2 * 232),
+            # Claude's capped patches track the reported usage too.
+            ("us.anthropic.claude-sonnet-5", 2 * 4784),
+            # Nova 1's figure is an upper bound and an unknown model's is the
+            # legacy (w*h)/750, so neither is written into metering.
+            ("us.amazon.nova-lite-v1:0", 0),
+            ("us.xai.grok-4.6", 0),
+        ],
+    )
+    def test_the_stopped_input_counts_images_only_when_the_rule_is_exact(
+        self, model, image_tokens
+    ):
+        """A stopped call on two 300-dpi pages is metered at its text plus the
+        pages' image tokens when the model's rule tracks reported usage: 464 on
+        Nova 2 Lite, where the legacy figure would have added 22,440. The test
+        double meters every model under one key."""
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (2550, 3300), "white").save(buf, "PNG")
+        page = {"image": {"format": "png", "source": {"bytes": buf.getvalue()}}}
+        _, result = _streaming_invoke(
+            _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 37),
+            model=model,
+            content=[page, page, {"text": "prompt"}],
+        )
+        usage = result.metering["Extraction/bedrock/us.amazon.nova-2-lite-v1:0"]
+        text_tokens = len("sys") // 4 + len("prompt") // 4
+        assert usage["inputTokens"] == text_tokens + image_tokens
+        assert result.stopped_on_repetition["estimated_input_tokens"] == (
+            text_tokens + image_tokens
+        )
+
+    def test_an_unreadable_image_keeps_the_stopped_input_to_text(self):
+        """An image whose bytes do not decode is priced at the 1,600 sizing
+        reserve, which is no model's rule, so it is not metered even on Nova 2."""
+        page = {"image": {"format": "png", "source": {"bytes": b"not an image"}}}
+        _, result = _streaming_invoke(
+            _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 37),
+            model="us.amazon.nova-2-lite-v1:0",
+            content=[page, {"text": "prompt"}],
+        )
+        usage = result.metering["Extraction/bedrock/us.amazon.nova-2-lite-v1:0"]
         assert usage["inputTokens"] == len("sys") // 4 + len("prompt") // 4
 
     def test_a_long_genuine_list_is_read_to_its_end(self):
