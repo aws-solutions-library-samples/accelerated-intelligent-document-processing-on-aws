@@ -6281,6 +6281,17 @@ Resources:
       Description: Client value AllowedSignUpEmailDomain for idp-cli and the SDK (the parent's AllowedSignUpEmailDomain parameter).
       Value: !Ref AllowedSignUpEmailDomain
 
+  # Contract revision 7: the period the SDK's chat keeps the conversation memory
+  # it writes, the value this stack's chat functions get as DATA_RETENTION_DAYS.
+  HostClientDataRetentionInDaysParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/DataRetentionInDays'
+      Type: String
+      Description: Client value DataRetentionInDays for idp-cli and the SDK (the parent's DataRetentionInDays parameter).
+      Value: !Ref DataRetentionInDays
+
 Outputs:
   HttpApiEndpoint:
     Description: Base URL of the REST API transport (stage 'api')

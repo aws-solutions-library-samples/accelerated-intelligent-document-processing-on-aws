@@ -49,6 +49,7 @@ STACKS = {
         "LookupFunctionName": "a-lookup",
         "SettingsParameter": "a-settings",
         "ConfigurationBucket": "a-config-bucket",
+        "DataRetentionInDays": "7",
     },
     "StackB": {
         "region": "eu-west-1",
@@ -60,6 +61,7 @@ STACKS = {
         "LookupFunctionName": "b-lookup",
         "SettingsParameter": "b-settings",
         "ConfigurationBucket": "b-config-bucket",
+        "DataRetentionInDays": "90",
     },
 }
 
@@ -76,6 +78,7 @@ AMBIENT = {
     "ID_HELPER_CHAT_MEMORY_TABLE": "ambient-memory",
     "BEDROCK_REGION": "sa-east-1",
     "SETTINGS_PARAMETER_NAME": "ambient-settings",
+    "DATA_RETENTION_DAYS": "1",
 }
 
 
@@ -152,6 +155,34 @@ class _FakeStackInfo:
 
     def __init__(self, stack_name, region=None):
         self.values = STACKS[stack_name]
+        values = self.values
+
+        class _Cfn:
+            @staticmethod
+            def describe_stacks(StackName):
+                assert StackName == stack_name
+                return {
+                    "Stacks": [
+                        {
+                            "Parameters": [
+                                {
+                                    "ParameterKey": "DataRetentionInDays",
+                                    "ParameterValue": values["DataRetentionInDays"],
+                                }
+                            ]
+                        }
+                    ]
+                }
+
+        self.cfn = _Cfn()
+
+        class _Ssm:
+            # No contract value for the retention: DescribeStacks answers it.
+            @staticmethod
+            def get_parameters(Names):
+                return {"Parameters": []}
+
+        self.ssm = _Ssm()
 
     def get_resources(self):
         return {
@@ -213,6 +244,7 @@ class _Factory:
             "bedrock_region": deployment_env.getenv("BEDROCK_REGION"),
             "session_region": session.region_name,
             "athena_output": config["athena_output_location"],
+            "retention_days": deployment_env.getenv("DATA_RETENTION_DAYS"),
         }
         return _Orchestrator(built_with, self.rendezvous)
 
@@ -281,6 +313,7 @@ def _assert_turn_is(turn: dict, stack: str) -> None:
         "bedrock_region": v["region"],
         "session_region": v["region"],
         "athena_output": f"s3://{v['ReportingBucketName']}/athena-results/",
+        "retention_days": v["DataRetentionInDays"],
     }
 
 

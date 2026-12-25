@@ -24,7 +24,7 @@ import contextlib
 import logging
 import re
 import uuid
-from typing import TYPE_CHECKING, AsyncGenerator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 import boto3
 
@@ -53,6 +53,60 @@ SDK_MEMORY_OWNER = "sdk-local"
 
 #: Prefix of a generated session id, ``<prefix>-<12 hex>``.
 DEFAULT_SESSION_PREFIX = "sdk"
+
+#: The main stack's parameter whose value the chat Lambdas get as
+#: ``DATA_RETENTION_DAYS``, the period chat memory is kept after its last write.
+DATA_RETENTION_PARAMETER = "DataRetentionInDays"
+
+#: ``DataRetentionInDays``'s default in ``template.yaml``, bound when the stack's
+#: own value cannot be read, so memory the SDK writes still expires
+#: (``tests/unit/test_chat_memory_retention.py`` ties it to the template).
+DEFAULT_DATA_RETENTION_DAYS = "365"
+
+
+def _stack_retention_days(
+    stack_name: str, region: Optional[str], cfn: Any, ssm: Any
+) -> str:
+    """The stack's ``DataRetentionInDays``, or the template's default.
+
+    From the host's Parameter Store contract, which publishes it from revision 7
+    (``stack_info.DATA_RETENTION_REVISION``), otherwise from the stack's
+    parameters (``DescribeStacks``; a Terraform host's label stack shows the
+    module's parameters the same way). When neither answers, or the value is not a
+    positive whole number, the template's default is returned with a warning
+    naming the cause, never an empty value: an empty value would write memory
+    that never expires.
+    """
+    from idp_sdk._core.stack_info import stack_parameter
+
+    try:
+        value = stack_parameter(
+            stack_name, region, DATA_RETENTION_PARAMETER, cfn=cfn, ssm=ssm
+        )
+    except Exception as error:  # noqa: BLE001 - fail safe to the default below
+        logger.warning(
+            "Could not read %s of stack %s (%s); chat memory will expire after "
+            "the template's default of %s days",
+            DATA_RETENTION_PARAMETER,
+            stack_name,
+            error,
+            DEFAULT_DATA_RETENTION_DAYS,
+        )
+        return DEFAULT_DATA_RETENTION_DAYS
+    try:
+        if isinstance(value, str) and int(value) > 0:
+            return str(int(value))
+    except ValueError:
+        pass
+    logger.warning(
+        "Stack %s has no usable %s (%r); chat memory will expire after the "
+        "template's default of %s days",
+        stack_name,
+        DATA_RETENTION_PARAMETER,
+        value,
+        DEFAULT_DATA_RETENTION_DAYS,
+    )
+    return DEFAULT_DATA_RETENTION_DAYS
 
 
 class ChatProcessor:
@@ -142,6 +196,11 @@ class ChatProcessor:
             "CLOUDWATCH_LOG_GROUP_PREFIX": f"/aws/lambda/{self.stack_name}",
             "ENABLE_AGENT_MONITORING": "false",
             "STRANDS_LOG_LEVEL": "CRITICAL",
+            # How long the conversation memory this chat writes is kept, as the
+            # chat Lambdas get it from the stack (DataRetentionInDays).
+            "DATA_RETENTION_DAYS": _stack_retention_days(
+                self.stack_name, self.region, info.cfn, info.ssm
+            ),
         }
 
         if resolved_region:

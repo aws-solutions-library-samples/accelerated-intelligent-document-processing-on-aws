@@ -94,6 +94,7 @@ CLIENT_VALUE_NAMES = (
     "TestResultsResolverFunctionArn",
     "TestRunnerFunctionName",
     "TestSetResolverFunctionName",
+    "DataRetentionInDays",
 )
 #: The first revision of version 1 that publishes the client values the config,
 #: Test Studio, chat, attributes and tenancy commands read (issue 2963).
@@ -116,11 +117,22 @@ CONTRACT_STACK_RESOURCES: Dict[str, tuple] = {
     "UserPoolClient": ("UserPoolClientId", 1),
     "UsersTable": ("UsersTableName", 1),
 }
-#: Main-stack parameter -> contract name (revision 3), for :func:`stack_parameter`.
+#: The revision that adds the client value ``DataRetentionInDays``, the period the
+#: SDK's chat keeps the conversation memory it writes.
+DATA_RETENTION_REVISION = 7
+#: Main-stack parameter -> contract name, for :func:`stack_parameter`, each read
+#: from a host of revision :data:`CLIENT_VALUES_REVISION` or the later revision
+#: :data:`CONTRACT_STACK_PARAMETER_REVISIONS` names for it.
 CONTRACT_STACK_PARAMETERS: Dict[str, str] = {
     "AllowedSignUpEmailDomain": "AllowedSignUpEmailDomain",
+    "DataRetentionInDays": "DataRetentionInDays",
     "TenantGrantSource": "TenantGrantSource",
     "TenantIsolationMode": "TenantIsolationMode",
+}
+#: Main-stack parameter -> the first revision that publishes it, for a parameter
+#: added after :data:`CLIENT_VALUES_REVISION`.
+CONTRACT_STACK_PARAMETER_REVISIONS: Dict[str, int] = {
+    "DataRetentionInDays": DATA_RETENTION_REVISION,
 }
 #: Output of the API resolver nested stack -> contract name (revision 3), for
 #: ``resolver_invoke.api_resolver_stack_output``.
@@ -336,9 +348,10 @@ def stack_parameter(
     """A main-stack parameter's value, or None when the stack has no such parameter.
 
     From the Parameter Store contract (:data:`CONTRACT_STACK_PARAMETERS`, revision
-    :data:`CLIENT_VALUES_REVISION`) when it answers, where an optional name the
-    host does not publish is the empty value it stands for; otherwise from
-    ``DescribeStacks``.
+    :data:`CLIENT_VALUES_REVISION` or the one
+    :data:`CONTRACT_STACK_PARAMETER_REVISIONS` names) when it answers, where an
+    optional name the host does not publish is the empty value it stands for;
+    otherwise from ``DescribeStacks``.
     """
     name = CONTRACT_STACK_PARAMETERS.get(key)
     if name is not None:
@@ -346,7 +359,7 @@ def stack_parameter(
             ssm or _ssm_client(region),
             stack_name,
             [name],
-            CLIENT_VALUES_REVISION,
+            CONTRACT_STACK_PARAMETER_REVISIONS.get(key, CLIENT_VALUES_REVISION),
             optional=OPTIONAL_CONTRACT_NAMES,
         )
         if values is not None:

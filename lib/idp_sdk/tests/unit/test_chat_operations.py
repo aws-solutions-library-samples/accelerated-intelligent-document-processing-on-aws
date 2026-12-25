@@ -92,6 +92,16 @@ class TestChatProcessorSetupEnv:
         ]
         # A host that publishes no revision 3 contract: read through CloudFormation.
         mock_info.contract_values.return_value = None
+        mock_info.ssm.get_parameters.return_value = {"Parameters": []}
+        mock_info.cfn.describe_stacks.return_value = {
+            "Stacks": [
+                {
+                    "Parameters": [
+                        {"ParameterKey": "DataRetentionInDays", "ParameterValue": "30"}
+                    ]
+                }
+            ]
+        }
         mock_stack_info_cls.return_value = mock_info
 
         import os
@@ -108,6 +118,7 @@ class TestChatProcessorSetupEnv:
         assert env["CONFIGURATION_TABLE_NAME"] == "IDP-ConfigTable-ABC"
         assert env["TRACKING_TABLE_NAME"] == "IDP-TrackingTable-DEF"
         assert env["ATHENA_OUTPUT_LOCATION"] == "s3://reporting-bucket/athena-results/"
+        assert env["DATA_RETENTION_DAYS"] == "30"
         assert processor._env_ready is True
         assert dict(os.environ) == before
 
@@ -132,6 +143,14 @@ class TestChatProcessorSetupEnv:
             "ReportingDatabaseName": "idp_reporting_db_ssm",
         }
         mock_info.contract_values.return_value = published
+        # Revision 7 also publishes the retention period the chat keeps memory for.
+        mock_info.ssm.get_parameters.return_value = {
+            "Parameters": [
+                {"Name": "/idp/IDP/ContractVersion", "Value": "1"},
+                {"Name": "/idp/IDP/ContractRevision", "Value": "7"},
+                {"Name": "/idp/IDP/DataRetentionInDays", "Value": "14"},
+            ]
+        }
         mock_stack_info_cls.return_value = mock_info
 
         import os
@@ -152,8 +171,10 @@ class TestChatProcessorSetupEnv:
             env["ATHENA_OUTPUT_LOCATION"] == "s3://reporting-bucket-ssm/athena-results/"
         )
         assert dict(os.environ) == before
+        assert env["DATA_RETENTION_DAYS"] == "14"
         mock_info._get_stack_outputs.assert_not_called()
         mock_info.cfn.get_paginator.assert_not_called()
+        mock_info.cfn.describe_stacks.assert_not_called()
 
     @patch("idp_sdk._core.chat_processor.StackInfo")
     def test_with_no_region_the_agents_get_the_region_boto3_resolves(
