@@ -1301,8 +1301,10 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
   Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. That text includes the
-  configuration editor's help text;
+  item's edit page and on a test set's queue page in Review Studio. The configuration editor's
+  settings, help text and options are translated in French (Canada) and show their English in
+  Korean until they are translated; a setting the UI does not know, such as one an extension
+  adds, shows its English in every language;
 - `(Active)`, which marks the active configuration profile in the profile lists of the
   **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
@@ -1330,7 +1332,9 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names extensions are listed under.
+- extensions that do not translate their own text, and the names and descriptions extensions are
+  listed under in the extension catalog and the side navigation, which come from each extension's
+  catalog entry.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;

@@ -723,11 +723,10 @@ Resources:
         # IAM-authorized control endpoint (a Lambda function URL). The Lambda
         # Developer Guide ("Control access to Lambda function URLs", AWS_IAM auth
         # type) requires both lambda:InvokeFunctionUrl and lambda:InvokeFunction
-        # for such a call; docs/aws-services-and-roles.md records a live check in
-        # which the chat function URL accepted InvokeFunction alone. Granting both
-        # works under either reading. InvokeFunction also permits a direct Invoke
-        # of that one function; a simulator that wants URL calls only can say so
-        # in its resource policy (lambda:InvokedViaFunctionUrl). Scoped to the one
+        # for such a call, as CognitoAuthorizedRole's chat grant in the root
+        # template.yaml does. InvokeFunction also permits a direct Invoke of
+        # that one function; a simulator that wants URL calls only can say so in
+        # its resource policy (lambda:InvokedViaFunctionUrl). Scoped to the one
         # function ARN the operator names; absent when none is.
         - !If
           - HasSimulatorControlFunctionArn
