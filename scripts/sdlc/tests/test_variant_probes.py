@@ -16,8 +16,10 @@ verify the behaviors the harness is easy to regress on:
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -1285,7 +1287,10 @@ _APIGW_APIS = [{"name": "idp-s-api", "endpointConfiguration": {"types": ["REGION
 _APIGW_OUTPUTS = {
     "ApplicationWebURL": "https://abc123.execute-api.us-east-1.amazonaws.com/api"
 }
-_GOOD_CSP = "script-src 'self'; object-src 'none'; frame-ancestors 'none';"
+_GOOD_CSP = (
+    "script-src 'self'; object-src 'none'; default-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; frame-ancestors 'none';"
+)
 
 
 def _apigw_probe(
@@ -1420,12 +1425,119 @@ def test_apigw_global_hosting_fails_on_a_blanket_https_script_src(cbd, monkeypat
     assert "allows any origin via ['https:']" in res["error"]
 
 
-def test_apigw_global_hosting_accepts_an_https_host_source(cbd, monkeypatch):
-    """A `https://host` source must not trip the blanket-`https:` check."""
+def test_apigw_global_hosting_rejects_a_third_party_script_host(cbd, monkeypatch):
+    """The Web UI loads script from its own origin only, so a named host fails."""
     res = _apigw_probe(
-        cbd, monkeypatch, "script-src 'self' https://static.example.com/npm/;"
+        cbd,
+        monkeypatch,
+        "script-src 'self' https://static.example.com/npm/; default-src 'self'",
     )
-    assert res["success"] is True
+    assert res["success"] is False
+    assert "script-src names ['https://static.example.com/npm/']" in res["error"]
+
+
+def test_apigw_global_hosting_rejects_a_third_party_style_host(cbd, monkeypatch):
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        "script-src 'self'; style-src 'self' 'unsafe-inline' https://static.example.com/",
+    )
+    assert res["success"] is False
+    assert "style-src names ['https://static.example.com/']" in res["error"]
+
+
+def test_apigw_global_hosting_rejects_a_scheme_source(cbd, monkeypatch):
+    """`data:` names no host but still admits script that is not the UI's own."""
+    res = _apigw_probe(cbd, monkeypatch, "script-src 'self' data:; style-src 'self'")
+    assert res["success"] is False
+    assert "script-src names ['data:']" in res["error"]
+
+
+def test_apigw_global_hosting_reads_directive_names_case_insensitively(
+    cbd, monkeypatch
+):
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        "script-src 'self'; STYLE-SRC 'self' https://static.example.com/",
+    )
+    assert res["success"] is False
+    assert "style-src names" in res["error"]
+
+
+def test_apigw_global_hosting_judges_styles_by_default_src_without_style_src(
+    cbd, monkeypatch
+):
+    """With no style-src a browser applies default-src to styles."""
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        "script-src 'self'; default-src 'self' https://static.example.com/",
+    )
+    assert res["success"] is False
+    assert "default-src names" in res["error"]
+
+
+def test_apigw_global_hosting_fails_without_style_src_or_default_src(cbd, monkeypatch):
+    res = _apigw_probe(cbd, monkeypatch, "script-src 'self'; object-src 'none'")
+    assert res["success"] is False
+    assert "neither style-src nor default-src" in res["error"]
+
+
+def test_apigw_global_hosting_accepts_its_own_origin_as_a_host_source(cbd, monkeypatch):
+    """The UI's own origin written out is the same thing as 'self'."""
+    own = "https://abc123.execute-api.us-east-1.amazonaws.com"
+    res = _apigw_probe(
+        cbd, monkeypatch, f"script-src 'self' {own}; style-src 'self' {own}/"
+    )
+    assert res["success"] is True, res
+
+
+#: The policy 0.7.0 shipped in this hosting mode, before the editor was
+#: self-hosted. A stack still on it lists a third-party host in both directives.
+_V070_CSP = (
+    "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; "
+    "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
+    "default-src 'self'; worker-src 'self' blob:; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; "
+    "font-src 'self' data:"
+)
+
+
+def test_apigw_global_hosting_rejects_the_070_policy(cbd, monkeypatch):
+    res = _apigw_probe(cbd, monkeypatch, _V070_CSP)
+    assert res["success"] is False
+    assert "script-src names ['https://cdn.jsdelivr.net/npm/']" in res["error"]
+    style_only = _V070_CSP.replace(
+        "script-src 'self' https://cdn.jsdelivr.net/npm/", "script-src 'self'"
+    )
+    res = _apigw_probe(cbd, monkeypatch, style_only)
+    assert res["success"] is False
+    assert "style-src names ['https://cdn.jsdelivr.net/npm/']" in res["error"]
+
+
+def _shipped_api_gateway_csp():
+    """The policy this tree ships in APIGateway hosting, as the header carries it."""
+    root = Path(__file__).resolve().parents[3]
+    template = (root / "nested/api-resolvers/template.yaml").read_text()
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    mappings = yaml.load(template, Loader=_Loader)["Mappings"]
+    raw = mappings["WebUiSecurity"]["ContentSecurityPolicy"]["Value"]
+    # API Gateway strips the outer static-value quotes before sending the header.
+    assert raw.startswith("'") and raw.endswith("'")
+    return raw[1:-1]
+
+
+def test_apigw_global_hosting_accepts_the_shipped_policy(cbd, monkeypatch):
+    """The probe and the template agree, so the probe cannot fail every deploy."""
+    csp = _shipped_api_gateway_csp()
+    res = _apigw_probe(cbd, monkeypatch, csp)
+    assert res["success"] is True, res
+    assert res["csp"] == csp
 
 
 def test_apigw_global_hosting_fails_when_the_outer_quotes_survive(cbd, monkeypatch):
@@ -1444,15 +1556,17 @@ def test_apigw_global_hosting_accepts_reordered_script_src_sources(cbd, monkeypa
     res = _apigw_probe(
         cbd,
         monkeypatch,
-        "script-src 'unsafe-inline' https://static.example.com/npm/ 'self'; "
-        "frame-ancestors 'none'",
+        "script-src 'unsafe-inline' 'self'; "
+        "style-src 'unsafe-inline' 'self'; frame-ancestors 'none'",
     )
     assert res["success"] is True
 
 
 def test_apigw_global_hosting_accepts_a_policy_ending_in_a_keyword(cbd, monkeypatch):
     """A trailing `'none'` is not a leftover static-value quote."""
-    res = _apigw_probe(cbd, monkeypatch, "script-src 'self'; frame-ancestors 'none'")
+    res = _apigw_probe(
+        cbd, monkeypatch, "script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+    )
     assert res["success"] is True
 
 

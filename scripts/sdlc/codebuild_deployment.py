@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections import namedtuple
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -12465,6 +12466,42 @@ WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
 WEB_UI_PROXY_PROBE_ACCEPTS = ("*/*", "image/webp,*/*;q=0.8", "text/css", "")
 
 
+def _csp_directives(csp):
+    """Directive name (lowercased) -> list of sources, keeping the FIRST occurrence.
+
+    Browsers read directive names case-insensitively and enforce only the first
+    occurrence of a repeated directive, so the probe judges the same list.
+    """
+    directives = {}
+    for chunk in csp.split(";"):
+        words = chunk.split()
+        if words:
+            directives.setdefault(words[0].lower(), words[1:])
+    return directives
+
+
+def _url_origin(url):
+    """``scheme://host[:port]`` of ``url``, lowercased."""
+    parts = urllib.parse.urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+def _csp_foreign_sources(sources, own_origin):
+    """The sources in a CSP source list that admit content from another origin.
+
+    A single-quoted source ('self', 'none', 'unsafe-inline', a nonce or a hash)
+    names no host. The Web UI's own origin written out as a host source is the
+    same thing as 'self'. Every other source (a host, a wildcard, or a scheme
+    such as https: or data:) admits content from somewhere else.
+    """
+    return [
+        s
+        for s in sources
+        if not (len(s) > 1 and s.startswith("'") and s.endswith("'"))
+        and s.lower().rstrip("/") != own_origin
+    ]
+
+
 def validate_apigw_global_hosting(stack_name):
     """Assert the deployed stack serves the Web UI on a GLOBAL (REGIONAL) REST API.
 
@@ -12474,7 +12511,9 @@ def validate_apigw_global_hosting(stack_name):
     structurally and by actually fetching the UI:
       * the REST API "{stack}-api" has endpoint type REGIONAL,
       * the stack's ApplicationWebURL output is the execute-api /api URL, and
-      * an HTTP GET of that URL returns 200 with HTML (the S3-proxy served UI).
+      * an HTTP GET of that URL returns 200 with HTML (the S3-proxy served UI),
+        carrying a Content-Security-Policy whose script-src and style-src name
+        no origin but the Web UI's own.
     """
     apig = boto3.client("apigateway")
     cf = boto3.client("cloudformation")
@@ -12574,14 +12613,8 @@ def validate_apigw_global_hosting(stack_name):
                 f"static-value quotes, so its first directive is invalid: {csp!r}"
             ),
         }
-    script_src = next(
-        (
-            chunk.strip().split()[1:]
-            for chunk in csp.split(";")
-            if chunk.strip().split()[:1] == ["script-src"]
-        ),
-        None,
-    )
+    directives = _csp_directives(csp)
+    script_src = directives.get("script-src")
     if script_src is None:
         return {
             "success": False,
@@ -12605,6 +12638,35 @@ def validate_apigw_global_hosting(stack_name):
                 f"{csp!r}"
             ),
         }
+    # The Web UI loads its scripts and styles from its own origin only (the
+    # editor bundle is self-hosted), so script-src and style-src name no other
+    # origin. A style-src that is absent falls back to default-src, which is
+    # then the list a browser applies to styles.
+    own_origin = _url_origin(web_url)
+    for name in ("script-src", "style-src"):
+        sources = directives.get(name)
+        if sources is None and name == "style-src":
+            name, sources = "default-src", directives.get("default-src")
+        if sources is None:
+            return {
+                "success": False,
+                "error": (
+                    "Content-Security-Policy declares neither style-src nor "
+                    f"default-src, so styles may load from any origin: {csp!r}"
+                ),
+            }
+        foreign = _csp_foreign_sources(sources, own_origin)
+        if foreign:
+            return {
+                "success": False,
+                "error": (
+                    f"Content-Security-Policy {name} names {foreign}, which is not "
+                    f"the Web UI's own origin {own_origin!r}; the Web UI loads its "
+                    "scripts and styles from its own origin only, so a stack "
+                    "deployed from a release that still lists another host should "
+                    f"be updated: {csp!r}"
+                ),
+            }
 
     # 5. An asset that does not exist answers with the fixed error body, not
     # S3's error document. The offline test (test_web_ui_proxy_error_bodies.py)

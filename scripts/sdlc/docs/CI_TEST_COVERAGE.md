@@ -4078,9 +4078,17 @@ additions.
       a CSP, that `'self'` survived quoted among the `script-src` sources, that
       the header does not still begin with a leftover static-value quote (which
       would make the first directive invalid, so `script-src` would fall back to
-      `default-src 'self'` and the policy in force would not be the one written), and that `script-src` has not regained a blanket `https:`. Both
-      mis-parse shapes return HTTP 200 with a header present, so the earlier
-      status-code-only assertion could not see them. The template-side companion
+      `default-src 'self'` and the policy in force would not be the one written),
+      that `script-src` has not regained a blanket `https:`, and that neither
+      `script-src` nor `style-src` (or `default-src`, when `style-src` is absent)
+      names any source other than quoted keywords and the UI's own origin, because
+      the Web UI loads its scripts and styles, the editor bundle included, from its
+      own origin only. Both mis-parse shapes return HTTP 200 with a header
+      present, so the earlier status-code-only assertion could not see them. Run
+      against a stack deployed from 0.7.0 or earlier, which still lists a
+      third-party host in both directives, the probe fails and names that host;
+      the probe checks the policy of the release it ships with, and such a stack
+      passes once it is updated. The template-side companion
       is `scripts/tests/test_csp_policies_in_sync.py`, which keeps this mode's
       policy equal to the CloudFront one.
 - [ ] **Upgrade-in-place test. (HIGH VALUE.)** Deploy the previous released
