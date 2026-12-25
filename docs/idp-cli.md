@@ -4005,7 +4005,7 @@ idp-cli clean-test-run-reporting --stack-name my-stack --apply
 - Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject` on the reporting bucket and `dynamodb:GetItem` on the tracking table
 - Rows of a run that still exists, and of any document outside a run's folder, are never selected
 - An object whose name matches a deleted run but whose rows cannot be read is left in place and counted as unverified
-- Listing the whole bucket takes about a minute per hundred thousand objects; `--since` and `--until` narrow it
+- Listing the whole bucket takes about a minute per hundred thousand objects, and each object stored under an earlier release's name whose run is gone is read to confirm whose rows it holds, so a bucket with many such objects takes several minutes or more; `--since` and `--until` narrow both
 
 ---
 

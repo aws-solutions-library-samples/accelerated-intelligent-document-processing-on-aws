@@ -9449,7 +9449,7 @@ def _date_option(value: Optional[str], name: str):
     try:
         return _datetime.date.fromisoformat(value)
     except ValueError:
-        console.print(f"[red]✗ {name} must be a date in YYYY-MM-DD form[/red]")
+        console.print(f"[red]✗ {escape(name)} must be a date in YYYY-MM-DD form[/red]")
         sys.exit(1)
 
 
@@ -9529,13 +9529,13 @@ def clean_test_run_reporting(
 
     verb = "Deleted" if apply else "Would delete"
     console.print(
-        f"[green]✓ {verb} {result['deletedCount']} reporting object(s) of deleted "
-        f"test runs[/green] (listed {result['listedCount']} in "
+        f"[green]✓ {verb} {escape(str(result['deletedCount']))} reporting object(s) "
+        f"of deleted test runs[/green] (listed {escape(str(result['listedCount']))} in "
         f"{escape(str(result['reportingBucket']))})"
     )
     if result["unverifiedCount"]:
         console.print(
-            f"[yellow]  {result['unverifiedCount']} object(s) matched a deleted "
+            f"[yellow]  {escape(str(result['unverifiedCount']))} object(s) matched a deleted "
             "run's name but their rows could not be read to confirm it; they were "
             "left in place.[/yellow]"
         )
