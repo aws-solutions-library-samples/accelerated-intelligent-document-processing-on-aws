@@ -498,7 +498,7 @@ const messages = defineMessages<{
   divergenceProbe: {
     id: 'configuration.promptPreview.divergence.probe',
     defaultMessage:
-      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.',
+      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.',
     description:
       "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
   },
@@ -1411,10 +1411,12 @@ export const classPromptConfidenceFallback = (
  * - `probe` applies to the EXTRACTION step ONLY, in BOTH modes. Simple mode adds
  *   it in `ExtractionService._build_wire_schema`; Advanced mode adds it to the
  *   transport model of the single-agent call in
- *   `ExtractionService._agentic_probe_model` (#772). Advanced does NOT add it to a
- *   section split into page-range shards, and the preview cannot know whether a
- *   section will be sharded (that depends on its page count), so the bullet says
- *   so rather than the flag being dropped. Claiming it on the confidence step
+ *   `ExtractionService._agentic_probe_model`, and to every shard's model in
+ *   `ExtractionService._agentic_shard_model` when a section is split into
+ *   page-range shards (#772). A shard counts only its own pages, so the section
+ *   reports the largest shard answer as a lower bound, and the preview cannot know
+ *   whether a section will be sharded (that depends on its size), so the bullet
+ *   says both. Claiming it on the confidence step
  *   (assessment wraps but never augments) would state something false. It applies
  *   to every class when detection is on, not just a flagged one, which is why it
  *   comes from the config rather than the class.
