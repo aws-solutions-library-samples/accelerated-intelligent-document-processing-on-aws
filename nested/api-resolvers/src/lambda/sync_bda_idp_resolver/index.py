@@ -361,6 +361,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 "direction": sync_direction,
             }
 
+        # `manager` is not None from here on (refused above); the `if manager` tests
+        # below predate that refusal and are kept as defence in depth.
+
         # Resolve BDA project ARN using priority chain
         bda_project_arn = None
         arn_source = None

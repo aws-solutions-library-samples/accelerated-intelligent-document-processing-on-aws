@@ -2735,8 +2735,8 @@ all. The three sync directions refuse the same inputs, with `success=False` and 
 created or written: before 0.7.1 they created a blueprint project for the name, and
 `bda_to_idp` in `replace` mode wrote a profile record under it. The `syncBdaIdp` API
 operation refuses them too, in every direction and for an Admin as well, with the same
-message. The `syncBdaIdp` API operation with
-`direction: "cleanup_orphaned"` is the same operation through the resolver, and
+message, and with `direction: "cleanup_orphaned"` it is the same cleanup through the
+resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 

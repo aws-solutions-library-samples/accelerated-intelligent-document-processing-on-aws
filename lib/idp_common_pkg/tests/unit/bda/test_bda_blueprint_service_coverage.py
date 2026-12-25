@@ -3171,7 +3171,11 @@ class TestProjectArnIsRequiredWhereItIsUsed:
         """
         service = _service()
         service.dataAutomationProjectArn = None
-        service.config_manager.get_configuration.return_value = None
+        # A profile that exists, so a sync gets past the missing-profile refusal
+        # and the missing project ARN is what stops it.
+        config = MagicMock()
+        config.classes = [_idp_class()]
+        service.config_manager.get_configuration.return_value = config
         service.blueprint_creator.create_blueprint.return_value = {
             "status": "success",
             "blueprint": {
@@ -3212,7 +3216,9 @@ class TestProjectArnIsRequiredWhereItIsUsed:
             # straight: reverting phase 2's call site to the raw attribute also leaves
             # this green, but there the behaviour is genuinely preserved, by
             # `_retrieve_all_blueprints` raising `ValueError` on a falsy ARN. Two
-            # independent guards on one path is the reason, not an untested one.
+            # independent guards on one path is the reason, not an untested one. The
+            # profile exists (`_armless_service`), so the missing-profile refusal at
+            # the top of the method is not what stops it.
             pytest.param(
                 lambda s: s.create_blueprints_from_custom_configuration(
                     version="v1", sync_direction="idp_to_bda", sync_mode="replace"

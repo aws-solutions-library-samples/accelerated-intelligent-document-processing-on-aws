@@ -495,11 +495,10 @@ own branch to the same method. `idp-cli config-sync-blueprints --direction clean
 not a third caller: it goes through the SDK. So a change to this method's return shape
 has to be read against both.
 
-⚠️ **The two callers do not validate the profile the same way.** The SDK refuses a
-`version` that names no configuration profile before calling this method, because this
-method reduces a `get_configuration` answering `None` to an empty expected-prefix set
-and then deletes every blueprint the stack owns while returning `success=True`. The resolver has no such check. Do not read the SDK's refusal as a
-property of this method. The keys the callers subscript are `success`, `message`,
+**Both callers validate the profile, and so does this method.** `ConfigOperation.sync_bda`
+and the `syncBdaIdp` resolver call `missing_profile_refusal` before they resolve or create
+a project, and this method repeats the check for a caller that does neither; the SDK
+alone appends the `idp-cli config-list` hint. The keys the callers subscript are `success`, `message`,
 `deleted_count` and `failed_count`; the SDK reports the last two on
 `ConfigSyncBdaResult.cleanup_deleted_count` / `cleanup_failed_count` and deliberately
 not on `classes_synced` / `classes_failed`, since the cleanup processes no classes and a
