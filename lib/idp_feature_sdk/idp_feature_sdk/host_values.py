@@ -124,8 +124,9 @@ CONTRACT_REVISION_NAME = "ContractRevision"
 #: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host values
 #: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`) and
 #: ``TrackingIndexBackfillStateMachineArn``
-#: (:data:`TRACKING_INDEX_BACKFILL_REVISION`).
-CONTRACT_REVISION = "6"
+#: (:data:`TRACKING_INDEX_BACKFILL_REVISION`), and revision 7 the client value
+#: ``DataRetentionInDays`` (:data:`DATA_RETENTION_REVISION`).
+CONTRACT_REVISION = "7"
 #: The revision that added the host value ``LoggingBucketName``.
 LOGGING_BUCKET_REVISION = "4"
 #: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
@@ -146,6 +147,8 @@ TRACKING_INDEX_BACKFILL_REVISION = "6"
 #: An extension that calls ``caller_context.studio_run_submissions`` sets that
 #: variable from it, and needs ``states:ListExecutions`` on it.
 TRACKING_INDEX_BACKFILL_NAME = "TrackingIndexBackfillStateMachineArn"
+#: The revision that added the client value ``DataRetentionInDays``.
+DATA_RETENTION_REVISION = "7"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -177,6 +180,10 @@ CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "TestResultsResolverFunctionArn",
     "TestRunnerFunctionName",
     "TestSetResolverFunctionName",
+    # Revision 7: the host's DataRetentionInDays, the period the SDK's chat keeps
+    # the conversation memory it writes, as the host's chat functions do.
+    # Published by the API resolver stack.
+    "DataRetentionInDays",
 )
 #: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
 #: extension Terraform runner keeps each extension's state in. Published only by a

@@ -26,8 +26,9 @@ do carry it, which is how the agents' tools see the SDK chat's binding: Strands
 runs a tool with a copy of the context that invoked it.
 
 The agents of Agent Companion Chat read more than the configuration values: the
-stack name, tracking and memory tables, lookup function, settings parameter and
-Athena database among them (:data:`AGENT_VARIABLES`). The SDK's chat binds all of
+stack name, tracking and memory tables, lookup function, settings parameter,
+Athena database and data retention period among them
+(:data:`AGENT_VARIABLES`). The SDK's chat binds all of
 them with :func:`agent_scope`, so two stacks chatting in one process each read
 their own, and a client their tools build passes ``region_name=bound_region()``.
 """
@@ -68,6 +69,7 @@ AGENT_VARIABLES = (
     "CLOUDWATCH_LOG_GROUP_PREFIX",
     "ENABLE_AGENT_MONITORING",
     "STRANDS_LOG_LEVEL",
+    "DATA_RETENTION_DAYS",
 )
 
 #: Every variable :func:`bind_values` accepts.

@@ -2514,7 +2514,8 @@ Resources:
   # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
   # value LoggingBucketName (below), revision 5 the simulator control
   # endpoint below, and revision 6 the host values ReportingBucketKmsKeyArn and
-  # TrackingIndexBackfillStateMachineArn (below). Revisions add names within
+  # TrackingIndexBackfillStateMachineArn (below), and revision 7 the client
+  # value DataRetentionInDays the API resolver stack publishes. Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2523,7 +2524,7 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ContractRevision'
       Type: String
       Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
-      Value: '6'
+      Value: '7'
 
   # The marketplace simulator's IAM-authorized control endpoint
   # (idp_feature_sdk.host_values.SIMULATOR_CONTROL_ENDPOINT_NAME), which

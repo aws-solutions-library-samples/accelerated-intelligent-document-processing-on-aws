@@ -306,7 +306,12 @@ publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
 resolver functions), `reprocess` and the review queue commands, `chat` (its
 tables and the reporting database), and the tenancy commands (the tables, buckets,
 user pool and web API, and the stack parameters `TenantIsolationMode`,
-`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). `chat` also reads the stack
+parameter `DataRetentionInDays`, the period it keeps the conversation memory it
+writes, from a deployment that publishes `ContractRevision` `7` or later; from an
+earlier one it reads the stack's parameters with `cloudformation:DescribeStacks`,
+and where neither answers it keeps the memory for the template's default of 365
+days and logs a warning saying why. A Terraform deployment's
 contract also says Terraform deployed it, so the stack-status check above is
 skipped there: a label stack's status says nothing about the deployment.
 

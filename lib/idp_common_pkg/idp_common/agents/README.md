@@ -459,9 +459,15 @@ The flag lives as long as the owner row, whose expiry is the retention period pl
 an hour after the last turn. Memory items carry `ExpiresAfter` set to the
 retention period (`DATA_RETENTION_DAYS`) after their last write
 (`DynamoDBMemoryHookProvider(expires_after_seconds=...)`), so memory expires
-before the flag that describes it. An item past its `ExpiresAfter` is not read,
-since DynamoDB deletes expired items some time later and per table. Items written
-before the expiry existed carry none and are still read.
+before the flag that describes it. The factory reads `DATA_RETENTION_DAYS` through
+`idp_common.deployment_env.getenv`: a chat Lambda has it in its environment, set
+from the stack's `DataRetentionInDays`, and the SDK's chat binds its stack's value
+in `agent_scope`, read from the host's contract (revision 7) or the stack's
+parameters, or the template's default of 365 days when neither answers, so two
+stacks chatting in one process each write their own expiry. An item past its
+`ExpiresAfter` is not read, since DynamoDB deletes expired items some time later
+and per table. Items written before the expiry existed carry none and are still
+read.
 
 ### What the analytics agent's tools read
 
@@ -997,7 +1003,7 @@ This tests:
 #### AgentChatResolver
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
 - `AGENT_CHAT_PROCESSOR_FUNCTION`: Processor function name
-- `DATA_RETENTION_DAYS`: TTL for messages (default: 30)
+- `DATA_RETENTION_DAYS`: TTL for messages, the stack's `DataRetentionInDays` (the template's default is 365)
 
 #### AgentChatProcessor
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
@@ -1233,7 +1239,7 @@ Look for:
   ownership checks against the caller's Cognito `sub`. The REST authorizer only
   authenticates; it does not evaluate any group policy.
 - **Encryption**: KMS encryption for DynamoDB tables
-- **TTL**: Messages expire after 30 days (configurable)
+- **TTL**: Messages expire on the stack's retention period (`DataRetentionInDays`, default 365 days)
 - **VPC**: Not required (uses AWS service APIs)
 
 ## Monitoring
