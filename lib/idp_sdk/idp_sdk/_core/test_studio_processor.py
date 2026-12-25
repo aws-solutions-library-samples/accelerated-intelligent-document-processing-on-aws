@@ -451,8 +451,15 @@ class TestStudioProcessor:
             reporting_s3_client,
         )
 
-        outputs = self.stack_info._get_stack_outputs()
-        bucket = outputs.get("S3ReportingBucketName", "")
+        # The host's Parameter Store contract first, as the other stack-reading
+        # operations do, then the stack's outputs.
+        contract = self.stack_info.contract_values(
+            ["ReportingBucketName"], 1, optional=()
+        )
+        bucket = (contract or {}).get("ReportingBucketName", "")
+        if not bucket:
+            outputs = self.stack_info._get_stack_outputs()
+            bucket = outputs.get("S3ReportingBucketName", "")
         if not bucket:
             raise IDPResourceNotFoundError(
                 "The stack has no S3ReportingBucketName output, so its reporting "

@@ -65,9 +65,12 @@ def stack():
         with patch("idp_sdk._core.test_studio_processor.StackInfo") as info:
             instance = Mock()
             instance.region = REGION
+            # A host with no Parameter Store contract: the stack's outputs answer.
+            instance.contract_values.return_value = None
             instance._get_stack_outputs.return_value = {"S3ReportingBucketName": BUCKET}
             instance.get_resources.return_value = {"DocumentsTable": TABLE}
             info.return_value = instance
+            s3.stack_info = instance
             yield s3
 
 
@@ -182,3 +185,13 @@ def test_the_cli_says_when_pyarrow_is_missing():
     assert result.exit_code == 0, result.output
     assert "pyarrow is not installed" in result.output
     assert "lib/idp_common_pkg[reporting]" in result.output
+
+
+def test_the_sdk_reads_the_bucket_from_the_contract_first(stack):
+    from idp_sdk._core.test_studio_processor import TestStudioProcessor
+
+    stack.stack_info.contract_values.return_value = {"ReportingBucketName": BUCKET}
+    stack.stack_info._get_stack_outputs.side_effect = AssertionError("not read")
+    report = TestStudioProcessor("stack", REGION).delete_deleted_runs_reporting_rows()
+    assert report["reportingBucket"] == BUCKET
+    assert report["deleted"] == [_key(f"{GONE}/a.pdf")]

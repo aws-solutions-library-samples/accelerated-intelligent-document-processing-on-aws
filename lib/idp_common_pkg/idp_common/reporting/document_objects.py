@@ -428,7 +428,10 @@ def delete_deleted_runs_objects(
 
     For runs deleted before deleting a run removed its reporting rows. An object
     is chosen when every document it holds rows for is under a folder with the
-    run-id shape whose run ``run_exists`` says is gone. The match is by the
+    run-id shape whose run ``run_exists`` says is gone. An object under an
+    earlier release's name is read only when a run its name could carry is gone;
+    one named in the ``~h`` digest form, which hides its document id, is always
+    read. The match is by the
     folder's name shape: an upload folder named like a run, with no run record,
     is treated as a deleted run, which is why the default is a dry run and
     :attr:`CleanupResult.runs` lists the run ids found. The document comes from
