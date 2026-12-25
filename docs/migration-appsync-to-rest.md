@@ -144,9 +144,10 @@ incrementally:
 - **Auth:** the Function URL is `AuthType=AWS_IAM`; the browser SigV4-signs the
   request with the authenticated **Cognito Identity Pool** credentials, enforced
   by AWS at the function edge (no token-verification code to maintain). The
-  authenticated Cognito role is granted `lambda:InvokeFunction` on the streaming
-  function (a Function URL invocation requires `InvokeFunction`, *not*
-  `InvokeFunctionUrl`).
+  authenticated Cognito role is granted `lambda:InvokeFunctionUrl` and
+  `lambda:InvokeFunction` on the streaming function, the pair the
+  [Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html)
+  requires for an `AWS_IAM` function URL caller.
 - **Same event payloads.** The chat processors emit the **same event objects**
   they previously published as mutations; the UI consumes them through the same
   message-handling code, only sourced from the stream instead of a subscription —

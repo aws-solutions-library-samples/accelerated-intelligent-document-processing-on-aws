@@ -89,6 +89,8 @@ const messages = defineMessages<{
   detectedHeader: NoMessageValues;
   suspectedBody: { readonly count: number; readonly className: string };
   suspectedBodyNoClass: { readonly count: number };
+  suspectedBodyAtLeast: { readonly count: number; readonly className: string };
+  suspectedBodyAtLeastNoClass: { readonly count: number };
   detectedBody: { readonly count: number; readonly className: string };
   detectedBodyNoClass: { readonly count: number };
   suspectedHint: NoMessageValues;
@@ -155,6 +157,20 @@ const messages = defineMessages<{
       'These pages appear to contain {count} separate records, but only the first was extracted — the rest are not in the result.',
     description:
       "Text of the popover behind a section's record count when records may be missing, for a section without a class. {count} is the number of records the pages appear to contain (2 or more).",
+  },
+  suspectedBodyAtLeast: {
+    id: 'documents.sections.multiInstance.suspectedBodyAtLeast',
+    defaultMessage:
+      'These pages appear to contain at least {count} separate {className} records, but only the first was extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing and the count is a lower bound: the section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts (2 or more). {className} is the section's class.",
+  },
+  suspectedBodyAtLeastNoClass: {
+    id: 'documents.sections.multiInstance.suspectedBodyAtLeastNoClass',
+    defaultMessage:
+      'These pages appear to contain at least {count} separate records, but only the first was extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts (2 or more).",
   },
   detectedBody: {
     id: 'documents.sections.multiInstance.detectedBody',
@@ -418,7 +434,15 @@ const MultiInstanceBadge = ({ item }: { item: SectionItem }): React.JSX.Element 
     return null;
   }
 
-  const suspected = (item.ProcessingIssues ?? []).some((issue) => issue?.code === SUSPECTED_ISSUE_CODE);
+  const suspectedIssue = (item.ProcessingIssues ?? []).find((issue) => issue?.code === SUSPECTED_ISSUE_CODE);
+  const suspected = suspectedIssue !== undefined;
+  // #772: on a section Advanced extraction read in page-range shards, each shard
+  // counted only its own pages and the count is the largest of them, so the
+  // section holds AT LEAST that many. The issue's own message says "at least";
+  // the popover must not state the bound as an exact figure.
+  const atLeast = suspectedIssue?.lowerBound === true;
+  const suspectedBody = atLeast ? messages.suspectedBodyAtLeast : messages.suspectedBody;
+  const suspectedBodyNoClass = atLeast ? messages.suspectedBodyAtLeastNoClass : messages.suspectedBodyNoClass;
 
   return (
     <Popover
@@ -432,9 +456,9 @@ const MultiInstanceBadge = ({ item }: { item: SectionItem }): React.JSX.Element 
           {suspected ? (
             <Box variant="p">
               {item.Class ? (
-                <FormattedMessage {...messages.suspectedBody} values={{ count, className: item.Class }} />
+                <FormattedMessage {...suspectedBody} values={{ count, className: item.Class }} />
               ) : (
-                <FormattedMessage {...messages.suspectedBodyNoClass} values={{ count }} />
+                <FormattedMessage {...suspectedBodyNoClass} values={{ count }} />
               )}
             </Box>
           ) : (
