@@ -283,6 +283,14 @@ def handler(event, context):
         # External MCP agents send their query to a server outside the deployment.
         enable_external_mcp_agents = arguments.get("enableExternalMcpAgents") is True
         tool_metadata = arguments.get("toolMetadata")
+        # The language the caller's web UI is in. Passed on only as a short
+        # string; the processor uses it only when it is exactly one of the
+        # translated UI languages (idp_common.ui_language.resolve_ui_locale), so
+        # any other value reads as English there. The streaming route bounds it at
+        # the same 35 characters (chat_stream_processor/app.py, _ChatRequest).
+        locale = arguments.get("locale")
+        if not isinstance(locale, str) or len(locale) > 35:
+            locale = ""
 
         # Validate required parameters
         if not prompt:
@@ -445,6 +453,7 @@ def handler(event, context):
                         "timestamp": timestamp,
                         "enableCodeIntelligence": enable_code_intelligence,
                         "enableExternalMcpAgents": enable_external_mcp_agents,
+                        "locale": locale,
                         "callerSub": caller_sub,
                         # Group membership the caller was authorized under, so the
                         # processor can apply the same group gate at the point the

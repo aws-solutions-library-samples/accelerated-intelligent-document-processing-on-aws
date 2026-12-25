@@ -1982,6 +1982,7 @@ export type MutationSelectActiveTenantArgs = {
 export type MutationSendAgentChatMessageArgs = {
   enableCodeIntelligence?: InputMaybe<Scalars['Boolean']['input']>;
   enableExternalMcpAgents?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
@@ -1999,6 +2000,7 @@ export type MutationSendBackReviewItemArgs = {
 export type MutationSendChatDocumentMessageArgs = {
   content?: InputMaybe<Scalars['String']['input']>;
   isProcessing?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   modelId?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
@@ -4824,6 +4826,7 @@ export type SendAgentChatMessageMutationVariables = Exact<{
   enableCodeIntelligence?: InputMaybe<Scalars['Boolean']['input']>;
   enableExternalMcpAgents?: InputMaybe<Scalars['Boolean']['input']>;
   toolMetadata?: InputMaybe<ToolMetadataInput>;
+  locale?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 
@@ -4849,6 +4852,7 @@ export type SendChatDocumentMessageMutationVariables = Exact<{
   content?: InputMaybe<Scalars['String']['input']>;
   role?: InputMaybe<Scalars['String']['input']>;
   isProcessing?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 

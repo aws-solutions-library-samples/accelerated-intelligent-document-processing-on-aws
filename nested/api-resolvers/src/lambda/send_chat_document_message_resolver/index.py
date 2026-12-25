@@ -57,6 +57,7 @@ from chat_session_owner import claim_chat_session, has_stored_messages
 from idp_common import document_scope
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.ui_language import resolve_ui_locale
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -314,6 +315,9 @@ def handler(event, _context):  # noqa: ANN001
         raise ValueError("s3Uri is required for method='chat'")
 
     ui_model_id = str(args.get("modelId") or "").strip()
+    # The language the caller's web UI is in: passed on only when it is exactly
+    # one of the translated UI languages. The processor checks it again.
+    locale = resolve_ui_locale(args.get("locale")) or ""
 
     # RBAC: ensure only the session's owner may continue the session.
     _check_session_ownership(session_id, event)
@@ -357,6 +361,7 @@ def handler(event, _context):  # noqa: ANN001
                     "prompt": prompt,
                     "s3Uri": s3_uri,
                     "modelId": ui_model_id,
+                    "locale": locale,
                     # The claims the caller was authenticated with, so the
                     # processor resolves their config-version scope from an
                     # identity a transport verified rather than from anything the

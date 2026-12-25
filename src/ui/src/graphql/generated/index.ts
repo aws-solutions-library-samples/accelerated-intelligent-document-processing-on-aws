@@ -3761,8 +3761,8 @@ export const selectActiveTenant = /* GraphQL */ `
 ` as GeneratedMutation<SelectActiveTenantMutationVariables, SelectActiveTenantMutation>;
 
 export const sendAgentChatMessage = /* GraphQL */ `
-  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput) {
-    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata) {
+  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput, $locale: String) {
+    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata, locale: $locale) {
       role
       content
       timestamp
@@ -3801,6 +3801,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
     $content: String
     $role: String
     $isProcessing: Boolean
+    $locale: String
   ) {
     sendChatDocumentMessage(
       sessionId: $sessionId
@@ -3813,6 +3814,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
       content: $content
       role: $role
       isProcessing: $isProcessing
+      locale: $locale
     ) {
       sessionId
       role

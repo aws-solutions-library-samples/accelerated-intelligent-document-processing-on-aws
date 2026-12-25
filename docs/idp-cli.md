@@ -1526,6 +1526,19 @@ copied yet is shown as queued, so the monitor keeps waiting while the run is in
 progress; press Ctrl+C to stop watching, and the run continues. See
 [batch.get_status()](./idp-sdk.md#batchget_status).
 
+`--monitor` shows document progress only. A test run is scored after its
+documents finish, so a `--test-set` run ends, with or without `--monitor`, by
+printing the [`test-result`](#test-result) command that reads its scores, which
+takes the run's id as `--test-run-id`:
+
+```bash
+idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-20261225-042357 --wait
+```
+
+Every follow-up command the command prints (that one, and the `idp-cli status`
+commands shown when a watch stops) names the same stack and, when the command
+was given one, the same `--region`.
+
 **Examples:**
 
 ```bash
@@ -3199,8 +3212,8 @@ idp-cli remove-deleted-stack-resources [OPTIONS]
 This command safely identifies and removes ONLY resources belonging to IDP stacks that have been deleted:
 
 1. **Multi-region Stack Discovery** - Scans CloudFormation in multiple regions. ⚠️ The CLI's own default is `us-east-1,us-west-2,eu-central-1` only — narrower than the SDK's `IDP_REGIONS` list, which `discover_idp_stacks` falls back to when called directly — so a stack deployed anywhere else, **`ca-central-1` included**, is not scanned unless you name it in `--check-stack-regions`
-2. **IDP Stack Identification** - Identifies IDP stacks by their Description ("AWS GenAI IDP Accelerator") or naming patterns (IDP-*, PATTERN1/2/3)
-3. **Active Stack Protection** - Tracks both ACTIVE and DELETED stacks; resources from active stacks are NEVER touched
+2. **IDP Stack Identification** - A stack is an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", which the root stack and its processing, API, knowledge base, discovery and workflows nested stacks carry (the Feature Platform's nested stack and extension stacks do not, and are not treated as IDP stacks), and which CloudFormation keeps for a deleted stack. The stack's name plays no part, so a stack of another solution is never treated as an IDP stack whatever it is called, and a deleted IDP stack is found whatever it was called
+3. **Active Stack Protection** - Tracks both ACTIVE and DELETED stacks; resources from active stacks are NEVER touched. A live stack of any solution, not only an IDP one, protects the resources named after it, so a deleted IDP stack whose name another solution's live stack now holds has nothing removed by name
 4. **Safe Cleanup** - Only targets resources belonging to stacks in DELETE_COMPLETE state
 5. **Global Resource Check** - CloudFront distributions, response headers policies and IAM policies are global, and the S3 bucket listing is account-wide; all of them carry only the stack's name. So before deleting one the command asks every Region enabled for the account whether a stack of that name still exists there. This protects a stack deleted in a scanned Region and recreated under the same name in one `--check-stack-regions` does not name. If any Region cannot be read, the resource is left in place and reported under **Errors** with the reason, and the command exits 1. A resource left because its stack still exists in another Region is a deliberate skip: it is recorded in the SDK result's `skipped` list and listed under **Skipped** in the CLI summary
 
