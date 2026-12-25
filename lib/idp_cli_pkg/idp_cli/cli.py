@@ -6022,6 +6022,8 @@ def remove_residual_resources_from_deleted_stacks(
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
     - A live stack of any solution protects the resources named after it
+    - If a region's stack listing fails part-way, nothing whose owner
+      depends on that region is deleted; it is reported as an error
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
