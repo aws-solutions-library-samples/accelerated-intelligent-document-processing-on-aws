@@ -147,5 +147,5 @@ export const textAroundAgentResponse = (text: string, found: FoundAgentResponse)
     before = before.slice(0, fenceOpen.index);
     after = after.slice(fenceClose[0].length);
   }
-  return `${before.trimEnd()}\n\n${after.trimStart()}`.trim();
+  return [before.trim(), after.trim()].filter((part) => part.length > 0).join('\n\n');
 };
