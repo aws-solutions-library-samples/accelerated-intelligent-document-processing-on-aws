@@ -515,6 +515,8 @@ data are bounded in code rather than by the prompt:
   most, with short timeouts), so the prompt names the suffixed table of a class whose
   default name another class holds, quotes a name that needs quotes, and marks a
   table not created yet. Without the listing it names each class's default table.
+  A table created within the last minute can still be marked not created yet,
+  until the cached listing is read again.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The

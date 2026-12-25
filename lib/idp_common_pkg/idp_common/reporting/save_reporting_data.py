@@ -2045,6 +2045,15 @@ class SaveReportingData:
                 f"another document's rows",
             }
 
+        # A section that could not be read or written is a data set not saved,
+        # so the reporting Lambda reports it; the sections saved stay saved.
+        if sections_with_errors:
+            return {
+                "statusCode": 500,
+                "body": f"Saved {sections_processed} document sections; "
+                f"{sections_with_errors} not saved because of errors",
+            }
+
         if sections_processed == 0:
             return {
                 "statusCode": 200,

@@ -1220,7 +1220,7 @@ Table name: `attribute_evaluations` - Detailed attribute-level comparisons
 ## Critical Query Guidance
 
 ### Question-to-Table Mapping:
-- **"How many X documents?"** → Use `document_sections_x` table
+- **"How many X documents?"** → Use class X's table, by the exact name listed above
 - **"What document types processed?"** → Query multiple `document_sections_*` tables
 - **"Processing costs/volume?"** → Use `metering` table
 - **"Document accuracy?"** → Use evaluation tables (if available)

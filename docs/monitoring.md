@@ -774,7 +774,8 @@ that was not saved is therefore reported on its own:
 - An ERROR line in the function's log group, `Reporting data set '<data set>' was not
   saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
   declined, and the writer's own ERROR line just before it names the file it left in
-  place; a 500 is a write that failed.
+  place; a 500 is a write that failed, including a section that could not be read
+  or written while the document's other sections were saved.
 
 No alarm watches this metric. While it has data, the named data sets are missing from
 the reporting database for those documents: their rows do not appear in Athena, the

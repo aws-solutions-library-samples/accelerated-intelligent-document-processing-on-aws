@@ -415,9 +415,10 @@ class TestSaveReportingDataSections:
 
         result = reporter.save_document_sections(document_with_sections)
 
-        # Should still return success but with 0 sections processed due to errors
-        assert result["statusCode"] == 200
-        assert "No sections with extraction results found" in result["body"]
+        # A section that could not be read is a data set not saved, so the
+        # reporting Lambda can report it, not "no sections to save".
+        assert result["statusCode"] == 500
+        assert "not saved because of errors" in result["body"]
 
     @patch.object(SaveReportingData, "save_document_sections")
     def test_save_with_sections(
