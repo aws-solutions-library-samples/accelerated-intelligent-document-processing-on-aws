@@ -6077,6 +6077,7 @@ def remove_residual_resources_from_deleted_stacks(
        (exit 1).
 
     PERMISSIONS:
+    Discovery needs cloudformation:ListStacks in every region it checks.
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
     enabled region. The network interface cleanup needs
@@ -6089,6 +6090,9 @@ def remove_residual_resources_from_deleted_stacks(
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
     - A live stack of any solution protects the resources named after it
+    - If a region's stack listing fails part-way, nothing whose owner
+      depends on that region is deleted; it is reported as an error, or as
+      a warning when no deleted IDP stack was found
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
