@@ -12,10 +12,14 @@ Server-Sent-Events (SSE) body incrementally.
 
 Two routes:
   * ``POST /chat/document`` — Chat-with-Document. Body:
-    ``{sessionId, prompt, s3Uri, modelId, turnId?}``.
+    ``{sessionId, prompt, s3Uri, modelId, turnId?, locale?}``.
   * ``POST /chat/agent``    — Agent chat. Body:
     ``{sessionId, prompt, method?, enableCodeIntelligence?,
-    enableExternalMcpAgents?}``.
+    enableExternalMcpAgents?, locale?}``.
+
+``locale`` is the language the web UI is in. It is passed to the processor, which
+uses it only when it is exactly one of the translated UI languages
+(``idp_common.ui_language.resolve_ui_locale``).
 
 Each emitted event is written as one SSE frame::
 
@@ -135,6 +139,10 @@ class _ChatRequest(BaseModel):
 
     sessionId: str = Field(default="", max_length=128)
     prompt: str = Field(default="", max_length=100_000)
+    # The language the web UI is in (``fr-CA``). Bounded here; the processor uses
+    # it only when it is exactly one of the translated UI languages, so any other
+    # string reads as English.
+    locale: str = Field(default="", max_length=35)
 
 
 class DocumentChatRequest(_ChatRequest):
@@ -447,6 +455,7 @@ async def chat_document(
                     "prompt": body.prompt,
                     "s3Uri": body.s3Uri,
                     "modelId": body.modelId,
+                    "locale": body.locale,
                     # Claims from the verified ID token. The processor resolves
                     # the caller's allowedConfigVersions from them.
                     "identity": identity,
@@ -508,6 +517,7 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
                     # rejected with a 422 before reaching here.
                     "enableCodeIntelligence": body.enableCodeIntelligence,
                     "enableExternalMcpAgents": body.enableExternalMcpAgents,
+                    "locale": body.locale,
                     # The id the caller's session list is filed under, from the
                     # verified token. The processor files the turn there.
                     "callerSub": _session_user_id(claims),

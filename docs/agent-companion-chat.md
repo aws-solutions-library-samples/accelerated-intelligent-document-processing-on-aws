@@ -289,6 +289,13 @@ The Agent Companion Chat implements a security-first design:
 - Only calls each agent once per user query to prevent redundant calls
 - Automatically detects when Code Intelligence is disabled
 - Provides clear stopping criteria to avoid unnecessary tool usage
+- Answers in the language the web UI is in. In French (Canada) or Korean it writes its
+  replies in that language and names screens and settings as that language shows them
+  (for example **Configuration › Afficher/modifier la configuration** in French); tables
+  and charts are returned as the specialized agent built them. The chat sends the UI's
+  language with each message, and only an exact match for one of the UI's translated
+  languages changes the reply language; any other value is treated as English, and
+  English replies are unchanged
 
 ### Analytics Agent
 

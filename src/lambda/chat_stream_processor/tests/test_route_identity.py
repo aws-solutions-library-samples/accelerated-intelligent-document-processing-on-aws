@@ -544,3 +544,31 @@ def test_a_processor_failure_reaches_the_stream_as_a_request_id(env, monkeypatch
     assert "An unexpected server error occurred. Request ID: " in text
     assert "123456789012" not in text
     assert "assumed-role" not in text
+
+
+# --- the language the web UI is in ----------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("route", ["agent", "document"])
+def test_the_ui_language_reaches_the_processor(env, route):
+    # The route bounds the value and passes it on; the processor decides whether
+    # it is a translated UI language (idp_common.ui_language.resolve_ui_locale).
+    if route == "agent":
+        _agent(env, _as(A), sessionId="s-l", locale="fr-CA")
+        (event,) = env.agent.events
+    else:
+        _document(env, _as(A), sessionId="s-l", s3Uri="s3://b/k", locale="fr-CA")
+        (event,) = env.doc.events
+    assert event["locale"] == "fr-CA"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", ["AgentChatRequest", "DocumentChatRequest"])
+def test_an_overlong_ui_language_is_refused_by_the_request_model(env, model):
+    from pydantic import ValidationError
+
+    request_model = getattr(env.app, model)
+    assert request_model(prompt="hi").locale == ""
+    with pytest.raises(ValidationError):
+        request_model(prompt="hi", locale="x" * 36)

@@ -1311,8 +1311,12 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
-- agent and chat responses, which come from the model. A suggested prompt's label is
-  translated; the prompt it sends stays English;
+- a suggested chat prompt: its label is translated, and the prompt it sends stays
+  English. Quick Start, Agent Chat and the document chat answer in the chosen language
+  (French (Canada) or Korean), and Quick Start and Agent Chat name screens, settings and
+  extensions as the chosen language shows them (see
+  [Quick Start in French (Canada) or Korean](quick-start.md#in-french-canada-or-korean)).
+  A document chat profile's own system prompt can still ask for another language;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short

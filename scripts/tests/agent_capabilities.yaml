@@ -784,11 +784,17 @@ entries:
       Analytics and Error Analyzer results close the opt-in agents: text one
       opt-in agent returns does not, so in a session that opts in to both kinds
       the orchestrator can pass one external service's answer to the other.
+      On both Agent Chat routes the request carries the web UI's language
+      (locale); when it is exactly one of the translated UI languages
+      (resolve_ui_locale), the prompt gains a fixed block that sets the reply
+      language and lists, from the generated ui_language/labels.json, the labels
+      that user's screens show. Any other value adds nothing, so the request text
+      never reaches the prompt. The sub-agents are not given it.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles,
             section_vectors]
     inputs: [user_prompt, conversation_history, reporting_rows, logs_and_records,
-             remote_tool_results, configuration, section_search_hits]
+             remote_tool_results, configuration, section_search_hits, repository_text]
     outputs: [ui_rendered, deepwiki_mcp_server, external_mcp_server, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_session_owner.py::holds_session_row,
@@ -811,6 +817,8 @@ entries:
          limits: deepwiki_mcp_server}
       - {symbol: lib/idp_sdk/idp_sdk/_core/chat_processor.py::ChatProcessor.open_session,
          limits: external_mcp_server}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
@@ -830,6 +838,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestSelection::test_no_opt_in_means_no_opt_in_agent
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestGate::test_first_data_result_records_once_and_closes_opt_in_agents
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestRecheck::test_a_failed_recheck_closes_them
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_orchestrator_prompt_is_unchanged_for_english_and_unknown_values
       - *safe_markdown_test
       - *markdown_surfaces_test
       - *csp_test
@@ -869,6 +879,12 @@ entries:
       configuration bucket, and the sampledoc links the page builds from the
       model's keys are presigned only under samples/; list_available_extensions
       reads the Feature Platform's installed-extensions registry. Neither is private.
+      The request's locale (the web UI's language) adds, when it is exactly one of
+      the translated UI languages (resolve_ui_locale), a fixed block that sets the
+      reply language and maps each screen, setting and extension name the prompt
+      uses to the label that user sees, from the generated ui_language/labels.json
+      (the UI's message catalogs and the extension catalog's translations). Any
+      other value adds nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction]
     reads: [configuration_profiles, chat_memory]
     inputs: [user_prompt, conversation_history, configuration, document_content,
@@ -885,6 +901,8 @@ entries:
          limits: configuration_write}
       - {symbol: src/ui/src/components/agent-chat/panelContext.ts::contextClassNames,
          limits: document_content}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
     test:
       - *safe_markdown_test
       - *markdown_surfaces_test
@@ -894,6 +912,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestActivateConfigVersion::test_a_protected_profile_is_refused_before_anything_is_activated
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestRequestGenerationGuards::test_a_protected_profile_is_refused_before_anything_is_queued
       - "src/ui/src/components/agent-chat/__tests__/panelContext.test.ts::is applied to the names the chat layout sends"
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_quick_start_prompt_is_unchanged_for_english_and_unknown_values
 
   sample-calculator-agent:
     surfaces:
@@ -1191,19 +1211,27 @@ entries:
       document a Test Studio run submitted is answered as a key that tracks
       nothing, by the processor and by the model check before it, so the model
       never reads it.
+      The request's locale (the web UI's language) adds to the profile's system
+      prompt, when it is exactly one of the translated UI languages
+      (resolve_ui_locale), a fixed sentence that sets the reply language; any other
+      value adds nothing.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
-    inputs: [user_prompt, document_content, configuration]
+    inputs: [user_prompt, document_content, configuration, repository_text]
     outputs: [ui_rendered]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_models.py::check_requested_chat_model,
          limits: this_document}
       - {symbol: lib/idp_common_pkg/idp_common/document_scope.py::hides_test_run_document,
          limits: this_document}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/test_chat_models.py::TestCheck::test_anything_else_is_refused
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestUiLanguage::test_english_and_unknown_values_leave_the_profile_prompt_as_it_is
       - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorRBAC::test_a_test_run_document_is_answered_as_a_missing_one
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
       - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream

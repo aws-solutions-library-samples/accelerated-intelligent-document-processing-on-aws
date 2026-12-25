@@ -161,3 +161,23 @@ def test_the_streaming_route_declares_the_opt_in_strictly():
     flat = " ".join(source.split())
     assert "enableExternalMcpAgents: StrictBool = False" in flat
     assert '"enableExternalMcpAgents": body.enableExternalMcpAgents' in flat
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("fr-CA", "fr-CA"),
+        ("ko", "ko"),
+        (None, ""),
+        (5, ""),
+        (["fr-CA"], ""),
+        ("x" * 36, ""),
+    ],
+)
+def test_the_ui_language_is_passed_on_only_as_a_short_string(resolver, value, expected):
+    # The resolver bounds it; the processor checks it against the translated UI
+    # languages before any prompt uses it (test_quick_start_agent.py).
+    module, _ = resolver
+    _send(module, "s1", locale=value)
+    assert _payload(module)["locale"] == expected

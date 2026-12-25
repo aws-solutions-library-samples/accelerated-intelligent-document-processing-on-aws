@@ -44,6 +44,11 @@ this skill is the procedure.
    `make ui-i18n-drop-stale LOCALE=<locale>`. A missing translation never fails a job.
 7. `make check-ui-i18n-catalog` passes; `make ui-i18n-coverage` shows what is left in
    each catalog.
+8. When the change renames or retranslates a screen, menu or setting label the chat
+   agents name (`LABEL_IDS` in `scripts/generate_agent_ui_labels.py`), or an extension's
+   catalog name, run `python3 scripts/generate_agent_ui_labels.py` so Quick Start and
+   Agent Chat are given the label the screen shows; `scripts/tests/test_agent_ui_labels.py`
+   fails until it is run. A renamed English label is renamed in the agent's prompt too.
 
 Never edit `fr-CA.json` or `ko.json` by hand, their `sourceHash` values least of all,
 and do not use `make ui-i18n-translate` (Amazon Translate) in this flow: its drafts
