@@ -887,8 +887,11 @@ def correction_output_reserve(model_id: str | None, targets: int) -> int:
     model books less for its answer than a listed one. Its images are still priced
     by its own family's rule (a new Claude id with no row gets the Anthropic rule),
     so what keeps it inside its window is that the sizing assumes the fallback
-    window of 180,000 input tokens, which is smaller than the real window of every
-    current model.
+    window of 180,000 input tokens. That is smaller than most current models'
+    windows but not all of them: Amazon Nova Micro's is 128,000, so a model like it
+    reached through an id that names no model (an application inference profile
+    ARN) is sized above its real window, and only the 8,000-token output cap and
+    the context buffer bound its request.
     """
     _, max_out, _ = _resolve_limits(model_id)
     expected = (
