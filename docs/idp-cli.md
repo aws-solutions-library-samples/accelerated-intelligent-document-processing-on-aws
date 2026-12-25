@@ -4371,24 +4371,44 @@ and the outstanding work is a cleanup rather than a re-sync. Remove them with
 
 #### `--direction cleanup-orphaned`
 
-Not a sync. It deletes every BDA blueprint carrying the stack's name prefix that the
-named configuration profile's classes do not account for. That is an **account-wide**
-scan rather than a project-scoped one, which is exactly why it is the only thing that
-can reach a blueprint a replace-mode sync disassociated but could not delete — such a
-blueprint is invisible to every read that goes through the project.
+Not a sync. It deletes the blueprints this stack owns that the named configuration
+profile's classes do not account for. A blueprint is this stack's when the profile's
+project is one the stack created (its configuration table records it) and that project
+associates the blueprint, or when a replace-mode sync recorded it: such a sync removes a
+blueprint from the project before deleting it, so one whose delete failed is invisible
+to every read that goes through the project, and the sync records it in the stack's
+configuration table for this command to find.
 
 ```bash
 idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** A
-blueprint that another project uses is kept: one a profile links (`BdaProjectArn`) or
-one this deployment created and still records. When which blueprints those projects use
-cannot be read, nothing is deleted and the command fails. A blueprint carrying the
-stack's prefix that no such project uses, and the named profile's classes do not account
-for, is deleted, so naming the wrong profile, or letting it fall back to the active one
-when you meant another, can still delete blueprints you wanted. There is no dry run.
+⚠️ **The profile decides what survives.** Every blueprint deleted is also named
+`<stack>-`, is not AWS-managed, and is associated by no other project in the account in
+either stage (another profile's, another deployment's, or anyone else's). When the
+configuration table, the account's blueprints or the other projects cannot be read,
+nothing is deleted and the command fails. Within those limits, naming the wrong profile,
+or letting it fall back to the active one when you meant another, can still delete
+blueprints you wanted. There is no dry run.
+
+When the profile is linked to a project this stack did not create, the command examines
+none of that project's blueprints, deletes nothing and fails saying so; the sync records
+nothing for such a project either, so its orphans are yours to delete.
+
+Run with your own credentials, it needs `dynamodb:Scan` and `dynamodb:UpdateItem` on the
+stack's configuration table, `bedrock:ListBlueprints`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetDataAutomationProject`, `bedrock:UpdateDataAutomationProject` and
+`bedrock:DeleteBlueprint` for Bedrock Data Automation, and `textract:ListBlueprints`,
+`textract:ListProjects`, `textract:GetProject`, `textract:UpdateProject` and
+`textract:DeleteBlueprint` for Textract Insights. Without the listing permissions it
+fails and deletes nothing.
+
+A matching name alone is not enough, because `<stack>-` also starts the name of every
+blueprint of a stack whose name extends this one (`IDP1` and `IDP1-TF`). So a blueprint
+named for this stack that no project of this stack associates and no sync recorded, such
+as one left over from a release before 0.7.1, is left in place; delete it yourself once
+you have confirmed it is yours.
 
 Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
 parameter the service rejects, and reported none.
@@ -4402,14 +4422,14 @@ are still orphaned afterwards.
 typo in `--config-profile`, or a whitespace-only value — is refused with exit 1 and
 nothing is deleted, and so is having no profile at all (you named none and none is
 active). Either way the set of classes to keep would come out empty, which is
-indistinguishable from "keep nothing", so every prefixed blueprint in the account would
-be deleted — and the typo is the worse of the two, because those include the live
+indistinguishable from "keep nothing", so every blueprint the stack owns would be
+deleted — and the typo is the worse of the two, because those include the live
 blueprints of the profile you meant. Name the profile explicitly on a stack with no
 active configuration.
 
 A profile that exists and declares **no classes** is not refused: keeping nothing is a
-real instruction, and every prefixed blueprint is deleted. That is the one case where
-the account-wide sweep is the whole point.
+real instruction, and every blueprint the stack owns that no other project uses is
+deleted.
 
 The same operation is available as `config.sync_bda(direction="cleanup_orphaned")` in
 the SDK and as the `syncBdaIdp` API operation with direction `cleanup_orphaned`. The Web

@@ -4169,7 +4169,7 @@ Resources:
           - id: W92
             reason: Lambda function does not need reserved concurrency
           - id: W11
-            reason: CloudWatch does not support resource-level permissions
+            reason: CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
@@ -4298,6 +4298,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
+            # The orphaned-blueprint cleanup keeps any blueprint another project in
+            # the account associates, so it lists the account's projects. Both are
+            # collection operations with no resource to scope them to.
+            - Effect: Allow
+              Action:
+                - bedrock:ListDataAutomationProjects
+                - textract:ListProjects
+              Resource: "*"
         - Statement:
             # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).

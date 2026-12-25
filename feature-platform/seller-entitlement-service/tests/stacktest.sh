@@ -100,16 +100,44 @@ echo "Region:  $REGION"
 echo "Stack:   $STACK_NAME  (will be deleted)"
 echo
 
+# The template sets the Region-wide API Gateway account setting
+# (cloudwatchRoleArn) to the stack's own role and retains both on delete, which
+# is right for a seller's real deployment and wrong for this throwaway one
+# (issue #2924). Record the setting before the deploy overwrites it, and put it
+# back at teardown, on failure too. Refuse to deploy without the record: the
+# deploy overwrites the only copy of the value.
+APIGW_STATE="$(mktemp "${TMPDIR:-/tmp}/seller-stacktest-apigw.XXXXXX")" \
+  || die "could not create a state file for the API Gateway account setting"
+"$PYTHON" "$HERE/apigw_account_role.py" record --region "$REGION" \
+  --state-file "$APIGW_STATE" \
+  || die "could not record the Region's API Gateway account setting, so the
+  deploy would overwrite it with no way to put it back. Nothing was deployed."
+RESTORE_CMD="$PYTHON $HERE/apigw_account_role.py restore --region $REGION --state-file $APIGW_STATE --stack-name $STACK_NAME"
+
 teardown() {
+  local status=$?
   if [[ $NO_TEARDOWN -eq 1 ]]; then
-    warn "--no-teardown: leaving $STACK_NAME up. Clean up with:
+    warn "--no-teardown: leaving $STACK_NAME up, and the Region's API Gateway
+  account setting pointing at its role. Clean up with:
+  $RESTORE_CMD
   tests/teardown_test_stack.sh --stack-name $STACK_NAME --region $REGION --yes"
     return
   fi
   echo
+  info "restoring the Region's API Gateway account setting"
+  if "$PYTHON" "$HERE/apigw_account_role.py" restore --region "$REGION" \
+      --state-file "$APIGW_STATE" --stack-name "$STACK_NAME"; then
+    rm -f "$APIGW_STATE"
+  else
+    warn "the API Gateway account setting was not fully restored (see above);
+  the record is kept at $APIGW_STATE. Once the cause is fixed, finish with:
+  $RESTORE_CMD"
+    status=1
+  fi
   info "tearing down $STACK_NAME (including retained key + table)"
   "$HERE/teardown_test_stack.sh" --stack-name "$STACK_NAME" --region "$REGION" --yes \
     || warn "teardown reported a problem — check for leftover resources"
+  exit "$status"
 }
 trap teardown EXIT
 

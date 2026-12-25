@@ -98,8 +98,9 @@
 #                  `listDocuments` in the same module. S4 FAILs (rather than
 #                  passing quietly) when the entry point cannot be determined and
 #                  the file serves more than one declared op.
-#   ownership:     true  -> ANY-auth op further scoped to caller's own records
-#                  (chat sessions, agent jobs).
+#   ownership:     true  -> op further scoped to caller's own records (chat
+#                  sessions, agent jobs), whether its policy is ANY-auth or a
+#                  group list (discovery jobs, fine-tuning job deletes).
 #   schema_groups: set only when the code INTENTIONALLY enforces different
 #                  groups than the schema.graphql directive (documented drift).
 #   conditional:   circuit_breaker | feature_platform | mcp | workflows — op is only routable
@@ -539,7 +540,7 @@ operations:
     scope_enforced_in: handler
     args: { objectKeys: ["__nope__"] }
     note: >-
-      Queues documents to run again from startStep (the beginning when omitted), leaving out skipSteps. Returns how many were queued and a result for each document; a document that cannot run as asked is REFUSED in its own result and does not fail the call. A document or a profile outside the caller's scope refuses the whole call with a 403.
+      Queues documents to run again from startStep (the beginning when omitted), leaving out skipSteps. Returns how many were queued and a result for each document; a document that cannot run as asked is REFUSED in its own result and does not fail the call. A document or a profile outside the caller's scope refuses the whole call with a 403. A `revision` a caller who is not an Admin names is checked for every profile it would run on (ConfigurationManager.revision_run_refusal, through the service's revision_guard): another revision of `default` or a stack-managed profile than its published one refuses the whole call with a 403, as restoring that revision is Admin-only.
   getReprocessOptions:
     strict_refusal: unrecorded_object
     groups: [Admin, Author]
@@ -593,8 +594,12 @@ operations:
       `parsedResult.json`), refused with QUEUE_MANAGED (400) for a document in a
       review queue; section results are written through saveDocumentSectionEdits
       and refused here. An Evaluation Baseline key of a Test Studio run's document
-      is refused for every group, as copyToBaseline refuses it. The groups are
-      unchanged.
+      is refused for every group, as copyToBaseline refuses it. A `revision` is
+      checked with ConfigurationManager.revision_run_refusal for a caller who is
+      not an Admin (assert_revision_may_run): the profile's published revision is
+      open, another revision only of a profile the caller may write, so another
+      revision of `default` or a stack-managed profile is Admin-only (403). The
+      groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation
@@ -605,7 +610,8 @@ operations:
     args: { sampleId: "__nope__" }
     note: >
       The second caller-chosen-prefix writer into the Input bucket, so it carries
-      the identical resolved-profile scope check as uploadDocument above.
+      the identical resolved-profile scope check as uploadDocument above, and the
+      same revision rule.
   deleteDocumentVersion:
     groups: [Admin]
     kind: mutation
@@ -884,7 +890,7 @@ operations:
     scope_enforced_in: handler
     args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
-      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. A named `bdaProjectArn` writes every profile that uses the project, so for a caller who is not an Admin each other profile the deployment associates with it (ConfigurationManager.profiles_for_bda_project) must be inside their scope and one they may write, else the sync is refused (_named_project_refusal). The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
   syncBlueprints:
     groups: [Admin, Author]
     kind: mutation
@@ -893,7 +899,7 @@ operations:
     scope_enforced_in: handler
     args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
-      The current name of syncBdaIdp, routed to the same resolver through FIELD_ALIASES, which runs the same group and config-version-scope checks whichever name reached it; the groups and the reasoning are syncBdaIdp's. Every direction writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile; it has no blueprint project, so the unknown direction is answered with CONFIGURATION_ERROR before any service call.
+      The current name of syncBdaIdp, routed to the same resolver through FIELD_ALIASES, which runs the same group and config-version-scope checks whichever name reached it; the groups and the reasoning are syncBdaIdp's. Every direction writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, and a named project another profile the Author may not write uses is refused as on syncBdaIdp. The `args` profile is replaced with the harness profile; it has no blueprint project, so the unknown direction is answered with CONFIGURATION_ERROR before any service call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -1291,6 +1297,11 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     # schema: updateTestSet(input: UpdateTestSetInput!)
     args: { input: {} }
+    note: >-
+      `claimLeaseMinutes` is the queue's reminder time limit, which the Admin-only
+      updateTestSetQueue owns, so a caller who is not an Admin who sends it is
+      refused whole (ADMIN_ONLY_INPUTS); the description and document class stay
+      Admin and Author.
   deleteTestSets:
     groups: [Admin, Author]
     kind: mutation
@@ -2182,8 +2193,15 @@ operations:
   deleteFinetuningJob:
     groups: [Admin, Author]
     kind: mutation
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/finetuning_jobs_resolver/index.py
     args: { jobId: "__nope__" }
+    note: >-
+      Deletes the job and its custom model deployment. An Admin deletes any job; an
+      Author only a job whose createdBy is their verified Cognito sub, which
+      createFinetuningJob records. A job that records no starter is an Admin's to
+      delete, and anyone else is refused with a 403 (every signed-in user can list
+      the jobs, so the refusal says why rather than reporting the job missing).
   listFinetuningJobs:
     groups: ANY
     kind: read
