@@ -4,6 +4,7 @@
 """The type catalogue, and the guard that keeps register_type out of production."""
 
 import ast
+import functools
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from idp_common.notifications.catalogue import (
 )
 from idp_common.notifications.exceptions import UnknownNotificationTypeError
 from idp_common.notifications.models import NotificationType
+from tests.unit._source_scan import may_name
 
 _PKG_ROOT = Path(__file__).resolve().parents[3]
 _REPO_ROOT = _PKG_ROOT.parents[1]
@@ -91,8 +93,15 @@ class TestRegisterTypeGuard:
                     continue
                 scanned += 1
                 try:
-                    tree = ast.parse(path.read_text(encoding="utf-8"))
-                except (SyntaxError, UnicodeDecodeError):
+                    text = path.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    continue
+                # A call to register_type names it, and almost no file does.
+                if not may_name(text, ("register_type",)):
+                    continue
+                try:
+                    tree = ast.parse(text)
+                except SyntaxError:
                     continue
                 for node in ast.walk(tree):
                     if (
@@ -107,6 +116,18 @@ class TestRegisterTypeGuard:
 def _posted_type_ids() -> dict[str, list[str]]:
     """Every ``type_id="..."`` literal passed in production code, with its sites."""
     posted: dict[str, list[str]] = {}
+    for type_id, site in _posted_type_id_sites():
+        posted.setdefault(type_id, []).append(site)
+    return posted
+
+
+@functools.cache
+def _posted_type_id_sites() -> tuple[tuple[str, str], ...]:
+    """The scan behind :func:`_posted_type_ids`, done once per process.
+
+    Immutable, so the two tests that read it cannot change what the other sees.
+    """
+    sites: list[tuple[str, str]] = []
     for root in _SCANNED_ROOTS:
         for path in root.rglob("*.py"):
             if "tests" in path.parts or path == _CATALOGUE:
@@ -114,8 +135,15 @@ def _posted_type_ids() -> dict[str, list[str]]:
             if "node_modules" in path.parts or ".aws-sam" in path.parts:
                 continue
             try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-            except (SyntaxError, UnicodeDecodeError):
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            # The keyword is an identifier, so a file that passes one names it.
+            if not may_name(text, ("type_id",)):
+                continue
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
                 continue
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -126,10 +154,13 @@ def _posted_type_ids() -> dict[str, list[str]]:
                         and isinstance(kw.value, ast.Constant)
                         and isinstance(kw.value.value, str)
                     ):
-                        posted.setdefault(kw.value.value, []).append(
-                            f"{path.relative_to(_REPO_ROOT)}:{node.lineno}"
+                        sites.append(
+                            (
+                                kw.value.value,
+                                f"{path.relative_to(_REPO_ROOT)}:{node.lineno}",
+                            )
                         )
-    return posted
+    return tuple(sites)
 
 
 @pytest.mark.unit
