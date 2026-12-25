@@ -23,6 +23,7 @@ import boto3
 
 from idp_common import page_tokens
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.config_scope import caller_sub_from_claims
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -164,9 +165,15 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
         elif field_name == "validateTestSetForFinetuning":
             return validate_test_set_for_finetuning(arguments.get("testSetId"))
         elif field_name == "createFinetuningJob":
-            return start_finetuning_job(arguments.get("input", {}))
+            return start_finetuning_job(
+                arguments.get("input", {}), created_by=_caller_sub(event)
+            )
         elif field_name == "deleteFinetuningJob":
-            return delete_finetuning_job(arguments.get("jobId"))
+            return delete_finetuning_job(
+                arguments.get("jobId"),
+                caller_sub=_caller_sub(event),
+                caller_is_admin=_caller_is_admin(event),
+            )
         elif field_name == "updateFinetuningJobStatus":
             return update_finetuning_job_status(
                 arguments.get("jobId"),
@@ -184,6 +191,19 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
     except Exception as e:
         logger.error(f"Error handling {field_name}: {str(e)}", exc_info=True)
         raise
+
+
+def _caller_claims(event: Dict[str, Any]) -> Dict[str, Any]:
+    return (event.get("identity") or {}).get("claims") or {}
+
+
+def _caller_sub(event: Dict[str, Any]) -> str:
+    """The caller's verified Cognito ``sub``, or ``""``."""
+    return caller_sub_from_claims(_caller_claims(event)) or ""
+
+
+def _caller_is_admin(event: Dict[str, Any]) -> bool:
+    return "Admin" in groups_from_claim(_caller_claims(event).get("cognito:groups"))
 
 
 def _clamped_limit(requested: Any) -> int:
@@ -465,8 +485,14 @@ def validate_test_set_for_finetuning(test_set_id: str) -> Dict[str, Any]:
     }
 
 
-def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Start a new fine-tuning job."""
+def start_finetuning_job(
+    input_data: Dict[str, Any], created_by: str = ""
+) -> Dict[str, Any]:
+    """Start a new fine-tuning job.
+
+    ``created_by`` is the starter's verified Cognito ``sub``, recorded on the job
+    row so that only they, or an Admin, may delete the job.
+    """
     test_set_id = input_data.get("testSetId")
     base_model = input_data.get("baseModel")
     job_name = input_data.get("jobName")
@@ -524,6 +550,9 @@ def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
         "GSI1SK": f"{created_at}#{job_id}",
     }
 
+    if created_by:
+        job_item["createdBy"] = created_by
+
     table.put_item(Item=job_item)
 
     # Start Step Functions execution
@@ -554,8 +583,24 @@ def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
     return _format_job_for_graphql(job_item)
 
 
-def delete_finetuning_job(job_id: str) -> bool:
-    """Delete a fine-tuning job."""
+def _job_not_found(job_id: str) -> ValueError:
+    """The answer for a missing job, and for one the caller may not delete.
+
+    One message for both, so a refusal does not say whether the job exists.
+    """
+    return ValueError(f"Job not found: {job_id}")
+
+
+def delete_finetuning_job(
+    job_id: str, caller_sub: str = "", caller_is_admin: bool = False
+) -> bool:
+    """Delete a fine-tuning job and its custom model deployment.
+
+    An Admin deletes any job. Anyone else deletes only a job whose ``createdBy``
+    is their own verified Cognito ``sub``; a job that records no starter (one
+    started before the starter was recorded) is an Admin's to delete. A job the
+    caller may not delete is answered as not found.
+    """
     if not job_id:
         raise ValueError("jobId is required")
 
@@ -567,7 +612,12 @@ def delete_finetuning_job(job_id: str) -> bool:
     )
     item = response.get("Item")
     if not item:
-        raise ValueError(f"Job not found: {job_id}")
+        raise _job_not_found(job_id)
+    if not caller_is_admin and (
+        not caller_sub or item.get("createdBy") != caller_sub
+    ):
+        logger.warning("Denied deleteFinetuningJob: the caller did not start the job")
+        raise _job_not_found(job_id)
 
     status = item.get("status", "")
 
