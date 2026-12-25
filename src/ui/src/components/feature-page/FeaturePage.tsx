@@ -44,6 +44,7 @@ import {
   UpToDateBanner,
   UpdateAvailableBanner,
 } from './FeatureStateMessages';
+import { catalogSourceIs, deploymentToolIs, entitlementSourceIs } from '../../types/feature-platform';
 
 export interface FeaturePageProps {
   /**
@@ -153,7 +154,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       setLaunchUnavailable(null);
       try {
         const urlInfo = await fetchLaunchUrl(featureId);
-        if (urlInfo.deploymentTool === 'terraform') {
+        if (deploymentToolIs(urlInfo.deploymentTool, 'terraform')) {
           if (urlInfo.terraformUnavailable) {
             setLaunchUnavailable(urlInfo.terraformUnavailable);
             return;
@@ -284,7 +285,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // source='auto', covered separately for the installed banner). When the
   // catalog entry is missing we fall back to NOT treating it as OSS so the
   // marketplace-safe wording is the default.
-  const isOss = catalogEntry?.source === 'oss';
+  const isOss = catalogSourceIs(catalogEntry?.source, 'oss');
   const featureDescription = catalogEntry?.description ?? null;
   // "Learn more" link: docs-site slug/URL from the catalog, else the
   // marketplace listing. Null when neither is available.
@@ -410,7 +411,8 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // Admin-only (the server refuses anyone else), only for an extension that
   // Terraform installed, and only on a host that installs with Terraform: a
   // CloudFormation host serves no Terraform dialog, so the button would dead-end.
-  const canUninstall = isAdmin && installed.deployer === 'terraform' && catalogEntry?.installTool === 'terraform';
+  const canUninstall =
+    isAdmin && deploymentToolIs(installed.deployer, 'terraform') && deploymentToolIs(catalogEntry?.installTool, 'terraform');
 
   // --- EXPIRED + installed ------------------------------------------------
   if (state === 'EXPIRED') {
@@ -434,7 +436,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // `simulated` covers both seller-side modes (bundled simulator and
   // admin-supplied endpoint) — they were separate source values, and both are
   // cancellable through the simulator's admin API.
-  const canCancelSubscription = isAdmin && entitlement?.source === 'simulated';
+  const canCancelSubscription = isAdmin && entitlementSourceIs(entitlement?.source, 'simulated');
 
   // --- ACTIVE + installed --------------------------------------------------
   // Trust the server's `updateAvailable`, which compares SemVer properly and
@@ -488,7 +490,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       ) : (
         entitlement &&
         !isOss &&
-        entitlement.source !== 'auto' && (
+        !entitlementSourceIs(entitlement.source, 'auto') && (
           <ActiveSubscriptionBanner
             entitlement={entitlement}
             mismatchNote={licenseModeMismatchNote(entitlement, intl)}

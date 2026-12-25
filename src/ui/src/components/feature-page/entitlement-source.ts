@@ -3,12 +3,8 @@
 
 import { createIntl, defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
-import type {
-  FeatureEntitlement,
-  FeatureEntitlementSource,
-  FeatureEntitlementState,
-  FeatureLicenseMode,
-} from '../../types/feature-platform';
+import type { FeatureEntitlement, FeatureEntitlementSource, FeatureEntitlementState } from '../../types/feature-platform';
+import { entitlementSourceIs, licenseModeIs } from '../../types/feature-platform';
 
 /**
  * The wire value: a schema `String`, so any string. The tables and comparisons
@@ -16,10 +12,6 @@ import type {
  * is a compile error rather than a grant that silently reads as verified.
  */
 type Source = FeatureEntitlement['source'];
-
-const sourceIs = (source: Source | null | undefined, value: FeatureEntitlementSource): boolean => source === value;
-
-const licenseModeIs = (mode: string | null | undefined, value: FeatureLicenseMode): boolean => mode === value;
 
 /**
  * The only source that represents a **real** subscription check.
@@ -226,9 +218,9 @@ export function isUnverifiedGrant(state: FeatureEntitlementState | undefined, so
 
 /** Human-readable explanation of why a grant is unverified, in the UI's language when given `intl`. */
 export function unverifiedReason(source: Source | undefined, intl: Formatter = englishIntl): string {
-  if (sourceIs(source, 'auto')) return intl.formatMessage(messages.reasonAuto);
-  if (sourceIs(source, 'advisory')) return intl.formatMessage(messages.reasonAdvisory);
-  if (sourceIs(source, 'simulated')) return intl.formatMessage(messages.reasonSimulated);
+  if (entitlementSourceIs(source, 'auto')) return intl.formatMessage(messages.reasonAuto);
+  if (entitlementSourceIs(source, 'advisory')) return intl.formatMessage(messages.reasonAdvisory);
+  if (entitlementSourceIs(source, 'simulated')) return intl.formatMessage(messages.reasonSimulated);
   return intl.formatMessage(messages.reasonOther);
 }
 

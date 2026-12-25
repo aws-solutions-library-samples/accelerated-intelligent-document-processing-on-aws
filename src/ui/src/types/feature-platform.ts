@@ -182,6 +182,22 @@ export type ExtensionTerraformAction = 'install' | 'update' | 'uninstall';
 /** The state of one run of the extension Terraform runner. */
 export type ExtensionTerraformRunStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
 
+// --- Comparators: compare a schema string against the vocabulary ---
+// The API fields are plain strings, so `field === 'terraform'` compiles whatever is
+// misspelled. These take the vocabulary type, so a misspelled value is a compile error.
+
+type WireString = string | null | undefined;
+
+export const deploymentToolIs = (value: WireString, tool: FeatureDeploymentTool): boolean => value === tool;
+
+export const catalogSourceIs = (value: WireString, source: CatalogFeatureSource): boolean => value === source;
+
+export const licenseModeIs = (value: WireString, mode: FeatureLicenseMode): boolean => value === mode;
+
+export const entitlementSourceIs = (value: WireString, source: FeatureEntitlementSource): boolean => value === source;
+
+export const terraformRunStatusIs = (value: WireString, status: ExtensionTerraformRunStatus): boolean => value === status;
+
 // --- API types ---
 
 export type FeatureEntitlementState = GqlFeatureEntitlementState;
@@ -237,7 +253,9 @@ export type ExtensionTerraformRun = Pick<GqlExtensionTerraformRun, (typeof EXTEN
 /**
  * The Terraform root configuration and commands for one extension action on a
  * Terraform host (`getExtensionTerraformConfiguration`). Nothing is applied by
- * reading it. `activeRun` is a run for this extension that has not finished.
+ * reading it. `activeRun` is a run for this extension that has not finished; it is
+ * re-declared so that it follows `EXTENSION_TERRAFORM_RUN_FIELDS` (what the
+ * operation selects) rather than the full generated run type.
  */
 export type ExtensionTerraformConfiguration = Omit<
   Pick<GqlExtensionTerraformConfiguration, (typeof EXTENSION_TERRAFORM_CONFIGURATION_FIELDS)[number]>,

@@ -10,6 +10,7 @@ import type { FeatureEntitlement } from '../../types/feature-platform';
 import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
+import { deploymentToolIs, licenseModeIs } from '../../types/feature-platform';
 
 type Bold = { readonly b: MessageTag };
 type Named = { readonly b: MessageTag; readonly name: string };
@@ -517,7 +518,7 @@ export const SubscriptionRequired: React.FC<{
   subscribeError,
 }) => {
   const intl = useIntl();
-  const offerInUiSubscribe = canSubscribe && !!onSubscribe && licenseMode !== 'marketplace-live';
+  const offerInUiSubscribe = canSubscribe && !!onSubscribe && !licenseModeIs(licenseMode, 'marketplace-live');
   return (
     <Container
       header={
@@ -773,7 +774,7 @@ export const InstallPrompt: React.FC<{
           <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
             <TerraformUnavailableReason reason={terraformUnavailable} />
           </Alert>
-        ) : installTool === 'terraform' ? (
+        ) : deploymentToolIs(installTool, 'terraform') ? (
           <>
             {errorMessage && (
               <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
@@ -884,7 +885,7 @@ export const UpdateAvailableBanner: React.FC<{
     action={
       isAdmin && onUpdate ? (
         <Button ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
-          <FormattedMessage {...(installTool === 'terraform' ? terraformMessages.update : messages.updateButton)} />
+          <FormattedMessage {...(deploymentToolIs(installTool, 'terraform') ? terraformMessages.update : messages.updateButton)} />
         </Button>
       ) : undefined
     }

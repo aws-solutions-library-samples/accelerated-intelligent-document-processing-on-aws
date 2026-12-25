@@ -4,6 +4,7 @@
 import React from 'react';
 import { Box, Button, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { deploymentToolIs } from '../../types/feature-platform';
 
 const messages = defineMessages<{
   updateAvailable: { readonly version: string };
@@ -58,7 +59,7 @@ const LandingUpdateNotice = ({
       </StatusIndicator>
       {onUpdate && (
         <Button variant="inline-link" ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
-          <FormattedMessage {...(installTool === 'terraform' ? messages.updateWithTerraform : messages.update)} />
+          <FormattedMessage {...(deploymentToolIs(installTool, 'terraform') ? messages.updateWithTerraform : messages.update)} />
         </Button>
       )}
     </SpaceBetween>

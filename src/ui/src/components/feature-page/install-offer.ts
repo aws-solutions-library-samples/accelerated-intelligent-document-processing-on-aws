@@ -14,6 +14,7 @@
  */
 
 import type { CatalogFeature, FeatureEntitlementState, InstalledFeature } from '../../types/feature-platform';
+import { catalogSourceIs } from '../../types/feature-platform';
 
 /** The page's view of an extension that is not installed. */
 export type NotInstalledView = 'not-in-region' | 'subscription-required' | 'install-prompt' | 'awaiting-admin';
@@ -61,7 +62,7 @@ export function pageOffersInstall(input: InstallOfferInput): boolean {
 export function entitlementKnownFromCatalog(
   catalogEntry: Pick<CatalogFeature, 'source'> | null | undefined,
 ): FeatureEntitlementState | null {
-  return catalogEntry?.source === 'oss' ? 'ACTIVE' : null;
+  return catalogSourceIs(catalogEntry?.source, 'oss') ? 'ACTIVE' : null;
 }
 
 export interface UpdateOfferInput {

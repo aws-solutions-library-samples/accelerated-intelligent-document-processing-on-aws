@@ -11,6 +11,7 @@ import type { CatalogFeature, InstalledFeature } from '../../types/feature-platf
 import { featureDetailHref } from '../../routes/constants';
 import { extensionDisplayName } from './catalog-translations';
 import { availableRegionsOf } from './install-offer';
+import { catalogSourceIs } from '../../types/feature-platform';
 
 const messages = defineMessages<{
   updateAvailable: NoMessageValues;
@@ -115,7 +116,7 @@ function mergeCatalog(installed: InstalledFeature[], catalog: CatalogFeature[]):
       // A translated catalog name replaces the English name the extension registered.
       existing.displayName = extensionDisplayName(existing.installed, c, c.featureId);
       existing.description = c.description ?? null;
-      existing.source = c.source === 'marketplace' ? 'marketplace' : 'oss';
+      existing.source = catalogSourceIs(c.source, 'marketplace') ? 'marketplace' : 'oss';
       existing.availableRegions = availableRegions;
       // An already-installed extension keeps working even if the catalog no
       // longer lists this region, so don't flag an install we can see running.
@@ -125,7 +126,7 @@ function mergeCatalog(installed: InstalledFeature[], catalog: CatalogFeature[]):
         featureId: c.featureId,
         displayName: c.displayName,
         description: c.description ?? null,
-        source: c.source === 'marketplace' ? 'marketplace' : 'oss',
+        source: catalogSourceIs(c.source, 'marketplace') ? 'marketplace' : 'oss',
         installed: null,
         availableInRegion,
         availableRegions,
