@@ -3,8 +3,9 @@
 
 /**
  * A test run's status, as the user reads it. The status itself is the backend's value
- * (`idp_common.testrun_status`), compared and sorted as it is; only its display is
- * translated. A value this list does not know is shown as it is.
+ * (`idp_common.testrun_status`), compared and filtered as it is; its display is translated,
+ * and a list or column of statuses is ordered by that display text. A value this list does
+ * not know is shown as it is.
  */
 
 import React, { useCallback } from 'react';

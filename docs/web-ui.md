@@ -1298,6 +1298,10 @@ account.
 `1 234,50 US$`; in Korean a date reads `2026년 10월 30일`, a time `오후 5:40`, a number `1,234.56`
 and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
 
+**Sorting follows the language too.** A table column that shows a translated status, type,
+mode or source, such as a document's or a test run's **Status**, sorts by the text it shows,
+in that language's alphabetical order, not by the English value stored behind it.
+
 **What stays English.** These are not translated:
 
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
