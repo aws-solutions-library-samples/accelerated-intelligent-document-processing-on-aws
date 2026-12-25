@@ -48,7 +48,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
-from idp_common import document_scope, testrun_documents
+from idp_common import deployment_env, document_scope, testrun_documents
 from idp_common.config_scope import normalize_scope
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT, ITEM_TYPE_TEST_RUN
 
@@ -159,11 +159,11 @@ def _current_config_scope(record: _RecordedCaller) -> Optional[List[str]]:
 def _dynamodb():
     import boto3
 
-    return boto3.resource("dynamodb")
+    return boto3.resource("dynamodb", region_name=deployment_env.bound_region())
 
 
 def _tracking_table():
-    name = os.environ.get("TRACKING_TABLE_NAME", "")
+    name = deployment_env.getenv("TRACKING_TABLE_NAME", "")
     if not name:
         raise RuntimeError("TRACKING_TABLE_NAME is not configured")
     return _dynamodb().Table(name)  # type: ignore[attr-defined]
@@ -184,8 +184,10 @@ def authorize_document(object_key: str, item: Any = document_scope.ABSENT) -> No
 
     The two checks ``getDocument`` applies: the document's profile must be in the
     caller's scope, and a Test Studio run's document is refused to a caller with
-    no Test Studio group. ``item`` is the document's tracking row when the tool has
-    already read it (``None`` for no row), so it is not read twice.
+    no Test Studio group. A key no document is tracked under is refused to both
+    kinds of caller too, so a tool answers it as ``getDocument`` does. ``item`` is
+    the document's tracking row when the tool has already read it (``None`` for no
+    row), so it is not read twice.
     """
     record = _recorded()
     if record.operator:
@@ -323,7 +325,7 @@ class StudioRunsUnavailable(PermissionError):
 def _sfn():
     import boto3
 
-    return boto3.client("stepfunctions")
+    return boto3.client("stepfunctions", region_name=deployment_env.bound_region())
 
 
 def _assert_index_backfill_settled() -> None:

@@ -314,8 +314,9 @@ entries:
     endpoint: glue
     type: Interface
     boto3: [glue]
-    purpose: Reporting catalog partitions and data-mart rollup
+    purpose: Reporting catalog partitions, data-mart rollup and the analytics agent's table names
     used_by:
+      - lib/idp_common_pkg/idp_common/agents/analytics
       - lib/idp_common_pkg/idp_common/reporting
       - src/lambda/data_mart_rollup
     template: {parameter: CreateGlueEndpoint, default: false}
@@ -496,15 +497,6 @@ entries:
     create_script: optional
 
   # ── Endpoints neither tool creates ────────────────────────────────────────
-
-  - name: opensearchserverless
-    endpoint: aoss
-    type: Interface
-    boto3: [opensearchserverless]
-    purpose: OpenSearch Serverless index setup (optional knowledge base stack)
-    used_by:
-      - nested/bedrockkb/src/opensearch_index_custom_resource
-    not_offered: OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one.
 
   - name: ecs
     endpoint: ecs

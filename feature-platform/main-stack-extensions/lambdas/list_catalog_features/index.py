@@ -20,10 +20,11 @@ open-source features it builds with the curated closed-source list in
 `config_library/extensions-marketplace.yaml`. Shape:
 
     {
-      "schemaVersion": "1.0",
+      "schemaVersion": "1.2",
       "features": [
         { "featureId": "docs-by-status", "displayName": "...", "source": "oss",
-          "latestVersion": "1.0.2", "iconUrl": "" },
+          "latestVersion": "1.0.2", "iconUrl": "",
+          "translations": { "fr-CA": { "displayName": "...", "description": "..." } } },
         # Marketplace entries are a future capability (none published yet):
         { "featureId": "my-paid-extension", "displayName": "...", "source": "marketplace",
           "latestVersion": "1.0.0", "productCode": "...",
@@ -52,6 +53,7 @@ Environment:
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import boto3
@@ -73,6 +75,39 @@ _INSTALL_TOOL = (
 )
 
 _s3 = boto3.client("s3")
+
+# A language tag as the UI names its languages (fr-CA, ko). The same pattern as
+# ``idp_feature_sdk.translations.LOCALE_PATTERN``, which the publisher validates
+# against; this function cannot import the SDK.
+_LOCALE_PATTERN = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+_TRANSLATABLE_FIELDS = ("displayName", "description")
+
+
+def _translations(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Catalog schema 1.2's ``translations`` map as a list of
+    ``{locale, displayName, description}``, sorted by locale.
+
+    A catalog older than 1.2 has no map and gives ``[]``, so the UI shows the
+    English. The publisher validates the map, but this reads a file, so anything
+    that is not a language tag mapped to string fields is skipped rather than
+    failing the whole catalog; an entry left with neither field is dropped.
+    """
+    raw = entry.get("translations")
+    if not isinstance(raw, dict):
+        return []
+    out: List[Dict[str, Any]] = []
+    for locale, fields in raw.items():
+        if not isinstance(locale, str) or not _LOCALE_PATTERN.match(locale):
+            continue
+        if not isinstance(fields, dict):
+            continue
+        item: Dict[str, Any] = {"locale": locale}
+        for name in _TRANSLATABLE_FIELDS:
+            value = fields.get(name)
+            item[name] = (value.strip() or None) if isinstance(value, str) else None
+        if item["displayName"] or item["description"]:
+            out.append(item)
+    return sorted(out, key=lambda t: t["locale"])
 
 
 def _terraform_unavailable(entry: Dict[str, Any]) -> Optional[str]:
@@ -185,6 +220,9 @@ def _to_catalog_feature(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "latestVersion": entry.get("latestVersion") or "",
         "iconUrl": entry.get("iconUrl") or None,
         "description": entry.get("description") or None,
+        # The name and description in other languages (catalog schema 1.2), which
+        # the UI shows in place of the two above when it is in that language.
+        "translations": _translations(entry),
         "docsUrl": entry.get("docsUrl") or None,
         # Whether the feature gets its own Extensions nav entry before it's
         # installed (default True; the bundled samples publish False).

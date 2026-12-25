@@ -503,11 +503,15 @@ class ExtensionImages:
     # ------------------------------------------------------------------ #
 
     def apply_settings(self) -> Any:
-        """Resolve the mirror settings and export them, as ``idp-cli publish`` does.
+        """Resolve the mirror settings and export them to this process's environment.
 
         The tool environment (package indexes, npm registry, Node and Maven mirrors)
-        and ``BUILDKIT_IMAGE`` go into this process's environment, so every tool the
-        publish starts uses the same mirrors as the image build.
+        and ``BUILDKIT_IMAGE`` go into this process's environment because the
+        caller, ``idp-feature-cli publish`` (through ``publish.extension_images``),
+        runs the extension's own builds afterwards in this process with tools it
+        starts itself, and they must use the same mirrors as the image build.
+        ``idp-cli publish`` does not export them: it hands each tool it starts a
+        copy of the environment carrying them (``IDPPublisher.tool_environment``).
         """
         from .images import settings as image_settings
 

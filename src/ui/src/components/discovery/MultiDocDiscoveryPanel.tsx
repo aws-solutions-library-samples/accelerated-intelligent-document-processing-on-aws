@@ -16,6 +16,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { colorBackgroundCellShaded } from '@cloudscape-design/design-tokens';
 import {
   Button,
   Container,
@@ -50,6 +51,7 @@ import { DISCOVERY_JOB_PATH } from '../../routes/constants';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { isReplaceOnActive, REPLACE_ON_ACTIVE_MESSAGE } from './replaceGuard';
+import { sortJobs } from './sortJobs';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
 import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
@@ -511,7 +513,7 @@ const MultiDocDiscoveryPanel = () => {
                       fontSize: '12px',
                       maxHeight: '400px',
                       overflow: 'auto',
-                      background: '#f8f8f8',
+                      background: colorBackgroundCellShaded,
                       padding: '12px',
                       borderRadius: '4px',
                     }}
@@ -588,32 +590,8 @@ const MultiDocDiscoveryPanel = () => {
     );
   };
 
-  // Sort jobs by the selected column
-  const sortedJobs = [...jobs].sort((a, b) => {
-    const field = sortingColumn.sortingField as keyof MultiDocJob;
-    let valA = a[field];
-    let valB = b[field];
-
-    // Handle date fields
-    if (field === 'createdAt' || field === 'updatedAt') {
-      const dateA = valA ? new Date(valA as string).getTime() : 0;
-      const dateB = valB ? new Date(valB as string).getTime() : 0;
-      return sortingDescending ? dateB - dateA : dateA - dateB;
-    }
-
-    // Handle numeric fields
-    if (field === 'totalDocuments' || field === 'clustersFound') {
-      const numA = (valA as number) ?? 0;
-      const numB = (valB as number) ?? 0;
-      return sortingDescending ? numB - numA : numA - numB;
-    }
-
-    // Handle string fields
-    valA = (valA as string) || '';
-    valB = (valB as string) || '';
-    const cmp = (valA as string).localeCompare(valB as string);
-    return sortingDescending ? -cmp : cmp;
-  });
+  // Sort jobs by the selected column, text in the UI's language
+  const sortedJobs = sortJobs(jobs, sortingColumn.sortingField, sortingDescending, intl.locale, ['totalDocuments', 'clustersFound']);
 
   // Compute time range cutoff
   const timeRangeCutoff = selectedTimeRange.value === 'all' ? 0 : Date.now() - Number(selectedTimeRange.value) * 60 * 60 * 1000;

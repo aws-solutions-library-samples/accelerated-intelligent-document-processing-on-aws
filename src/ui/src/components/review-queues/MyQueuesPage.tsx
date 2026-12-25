@@ -10,7 +10,7 @@
 // to the caller so it shows in Home › Tasks.
 import React, { useCallback, useMemo, useState } from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { TableProps } from '@cloudscape-design/components';
 import { Alert, Badge, Box, Button, ContentLayout, Header, Link, Pagination, Table, TextFilter } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
@@ -19,6 +19,7 @@ import usePolling from '../../hooks/use-polling';
 import useUserRole from '../../hooks/use-user-role';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
 import { productionQueuePath, testSetQueuePath } from '../../routes/constants';
@@ -244,6 +245,11 @@ const MyQueuesPage = (): React.JSX.Element => {
         header: intl.formatMessage(messages.columnSource),
         width: 140,
         sortingField: 'source',
+        sortingComparator: compareByShownText(
+          (row: MyQueueRow) => workSourceLabel(row.source, intl),
+          intl.locale,
+          (row) => row.source,
+        ),
         cell: (row) => <Badge color={row.source === 'production' ? 'blue' : 'grey'}>{workSourceLabel(row.source, intl)}</Badge>,
       },
       { id: 'items', header: intl.formatMessage(messages.columnItems), cell: (row) => count(row.items), sortingComparator: byItems },
@@ -290,10 +296,12 @@ const MyQueuesPage = (): React.JSX.Element => {
       if (t.testSetId) tasksPerSet.set(t.testSetId, (tasksPerSet.get(t.testSetId) ?? 0) + 1);
     }
     const mineIn = (id: string): number | null => (reviewWork?.testSetTasks ? (tasksPerSet.get(id) ?? 0) : null);
+    // Highest priority first, then by name in the UI's language.
+    const byName = compareByShownText((row: { name: string }) => row.name, intl.locale);
     return [...(production ?? []).map(fromProductionQueue), ...(testSets ?? []).map((t) => fromTestSetQueue(t, mineIn(t.id)))].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name),
+      (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || byName(a, b),
     );
-  }, [production, testSets, reviewWork?.testSetTasks]);
+  }, [production, testSets, reviewWork?.testSetTasks, intl.locale]);
 
   const {
     items,
@@ -302,7 +310,7 @@ const MyQueuesPage = (): React.JSX.Element => {
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(rows, {
+  } = useLocaleCollection(rows, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit" padding="s">

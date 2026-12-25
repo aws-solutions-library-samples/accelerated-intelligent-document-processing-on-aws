@@ -656,6 +656,51 @@ class TestConfigVersionScope:
 
 
 @pytest.mark.unit
+class TestAMissingExecution:
+    """A name no execution has is answered, to a caller who can be refused an
+    execution, as an execution outside their scope, so the answer does not say
+    which executions exist."""
+
+    @staticmethod
+    def _missing(sfn):
+        from botocore.exceptions import ClientError
+
+        sfn.describe_execution.side_effect = ClientError(
+            {"Error": {"Code": "ExecutionDoesNotExist", "Message": "no such"}},
+            "DescribeExecution",
+        )
+
+    @pytest.mark.parametrize("groups", [["Viewer"], ["Reviewer"]])
+    def test_refused_like_a_withheld_one_without_test_studio(
+        self, sfn, scoped_caller, groups
+    ):
+        scoped_caller([])
+        self._missing(sfn)
+        with pytest.raises(PermissionError) as refused:
+            index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        assert str(refused.value) == (
+            "Unauthorized: Execution is outside your configuration scope"
+        )
+
+    def test_refused_like_an_out_of_scope_one_to_a_scoped_caller(
+        self, sfn, scoped_caller
+    ):
+        scoped_caller(["acme-*"])
+        self._missing(sfn)
+        with pytest.raises(PermissionError, match="outside your configuration scope"):
+            index.lambda_handler(_event(_execution_arn(), groups=["Author"]), None)
+
+    @pytest.mark.parametrize("groups", [["Admin"], ["Author"]])
+    def test_answered_as_missing_to_an_unrestricted_caller(
+        self, sfn, scoped_caller, groups
+    ):
+        scoped_caller([])
+        self._missing(sfn)
+        result = index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        assert result["status"] == "ERROR"
+
+
+@pytest.mark.unit
 class TestDenialShape:
     def test_denial_is_raised_not_returned_as_an_error_payload(self, sfn):
         """The catch-all returns HTTP 200 with an error string; a denial must not.

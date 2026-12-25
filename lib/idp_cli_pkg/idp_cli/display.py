@@ -23,6 +23,8 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
+from . import hints
+
 console = Console()
 
 # How many documents the monitoring hints name one by one; a reprocess of a few
@@ -486,30 +488,61 @@ def show_batch_submission_summary(results: Dict):
     console.print()
 
 
-def show_monitoring_instructions(stack_name: str, batch_id: str):
+def show_monitoring_instructions(
+    stack_name: str, batch_id: str, region: Optional[str] = None
+):
     """
     Show instructions for monitoring progress
 
     Args:
         stack_name: CloudFormation stack name
         batch_id: Batch identifier
+        region: The Region the command was given, named in the hint when set
     """
-    # Escaped: an id or stack name holding brackets would otherwise be read as a
-    # style tag and dropped from the command the user copies.
-    stack, batch = escape(str(stack_name)), escape(str(batch_id))
-    console.print("To monitor progress:")
-    console.print(
-        f"  [cyan]idp-cli status --stack-name {stack} --batch-id {batch}[/cyan]"
+    # hints.command names the Region (and AWS profile) the command was run with,
+    # and escapes the result, so an id or stack name holding brackets is not read
+    # as a style tag and dropped from the command the user copies.
+    status_command = hints.command(
+        "status", "--batch-id", batch_id, stack_name=stack_name, region=region
     )
+    console.print("To monitor progress:")
+    console.print(f"  [cyan]{status_command}[/cyan]", soft_wrap=True)
     console.print()
     console.print("Or to wait for completion:")
-    console.print(
-        f"  [cyan]idp-cli status --stack-name {stack} --batch-id {batch} --wait[/cyan]"
-    )
+    console.print(f"  [cyan]{status_command} --wait[/cyan]", soft_wrap=True)
     console.print()
 
 
-def show_document_monitoring_instructions(stack_name: str, document_ids: List[str]):
+def show_test_result_instructions(
+    stack_name: str, test_run_id: str, region: Optional[str] = None
+):
+    """
+    Show how to read a test run's results
+
+    A test run is scored after its documents finish, by ``test-result``, which
+    takes the run's id as ``--test-run-id``.
+
+    Args:
+        stack_name: CloudFormation stack name
+        test_run_id: The test run's id
+        region: The Region the command was given, named in the hint when set
+    """
+    command = hints.command(
+        "test-result",
+        "--test-run-id",
+        test_run_id,
+        "--wait",
+        stack_name=stack_name,
+        region=region,
+    )
+    console.print("To get the test run's results once it is evaluated:")
+    console.print(f"  [cyan]{command}[/cyan]", soft_wrap=True)
+    console.print()
+
+
+def show_document_monitoring_instructions(
+    stack_name: str, document_ids: List[str], region: Optional[str] = None
+):
     """
     Show how to check documents that were watched without a batch id
 
@@ -519,6 +552,7 @@ def show_document_monitoring_instructions(stack_name: str, document_ids: List[st
     Args:
         stack_name: CloudFormation stack name
         document_ids: The documents watched
+        region: The Region the command was given, named in the hint when set
     """
     shown = document_ids[:MAX_DOCUMENT_HINTS]
     console.print(
@@ -527,11 +561,14 @@ def show_document_monitoring_instructions(stack_name: str, document_ids: List[st
     for document_id in shown:
         # soft_wrap: a document id is long enough that a wrapped line would paste
         # as two commands.
-        console.print(
-            f"  [cyan]idp-cli status --stack-name {escape(str(stack_name))} "
-            f"--document-id {escape(document_id)}[/cyan]",
-            soft_wrap=True,
+        command = hints.command(
+            "status",
+            "--document-id",
+            document_id,
+            stack_name=stack_name,
+            region=region,
         )
+        console.print(f"  [cyan]{command}[/cyan]", soft_wrap=True)
     hidden = len(document_ids) - len(shown)
     if hidden > 0:
         console.print(f"  [dim]... and {escape(str(hidden))} more, the same way[/dim]")

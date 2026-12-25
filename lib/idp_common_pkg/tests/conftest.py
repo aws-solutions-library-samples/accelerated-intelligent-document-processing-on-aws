@@ -317,13 +317,13 @@ def reset_cached_aws_clients() -> int:
     Every one of these caches is ``if _x is None: _x = boto3.client(...)``, so
     setting it to ``None`` costs one reconstruction and nothing else. Detection
     is by **value type** rather than by name: a hardcoded list of module globals
-    rots silently the first time somebody adds a seventh cache, and a name
+    rots silently the first time somebody adds another cache, and a name
     pattern would also match unrelated caches like ``_settings_cache``.
 
     ⚠️ **What by-value detection does not cover.** It recognises a cache whose
     value IS a ``BaseClient``, ``Session`` or ``ServiceResource``. A cache
     holding a *wrapper* around one — a service class, a dataclass, a closure —
-    is invisible to it, so by-value is rot-resistant for the shape these six
+    is invisible to it, so by-value is rot-resistant for the shape these
     caches have and not a general guarantee. A module that grows such a cache
     needs its own reset called from here.
 
@@ -360,7 +360,68 @@ def reset_cached_aws_clients() -> int:
             if attr.startswith("_") and isinstance(value, frozen_credential_holders):
                 setattr(module, attr, None)
                 cleared += 1
+            # A per-Region cache (``stepfunctions_service._sf_clients``,
+            # ``metrics._cloudwatch_clients_by_region``): a dict of nothing but
+            # clients is emptied, which costs one reconstruction per Region.
+            elif (
+                attr.startswith("_")
+                and isinstance(value, dict)
+                and value
+                and all(
+                    isinstance(v, frozen_credential_holders) for v in value.values()
+                )
+            ):
+                value.clear()
+                cleared += 1
     return cleared
+
+
+#: Process-wide caches keyed by the stack (or settings parameter, database or
+#: secret) a ``deployment_env`` binding names, as ``(module, attribute)``. Their
+#: values are wrappers or plain data rather than boto3 objects, so the by-value
+#: detection in ``reset_cached_aws_clients`` does not see them, and an entry one
+#: test cached under a stack name another test reuses would answer that test.
+#: Each is a dict, emptied in place. A module that adds such a cache adds it here.
+PER_STACK_CACHES = (
+    ("idp_common.monitoring.cloudwatch_logs_service", "_scoped_settings_caches"),
+    ("idp_common.agents.analytics.schema_provider", "_section_table_cache"),
+    ("idp_common.agents.external_mcp.registration", "_AGENTS"),
+    ("idp_common.agents.external_mcp.registration", "_KEY_LOCKS"),
+)
+
+
+def reset_per_stack_caches() -> int:
+    """Empty every cache in :data:`PER_STACK_CACHES` whose module is imported.
+
+    Also drops ``cloudwatch_logs_service._settings_cache``, the unscoped
+    counterpart of its per-stack caches, which holds an SSM client inside a
+    ``SettingsCache`` wrapper. A module not imported yet has nothing cached, and
+    is not imported here. Returns how many caches were emptied.
+    """
+    cleared = 0
+    for module_name, attr in PER_STACK_CACHES:
+        module = sys.modules.get(module_name)
+        cache = getattr(module, attr, None) if module is not None else None
+        if isinstance(cache, dict):
+            cache.clear()
+            cleared += 1
+    logs = sys.modules.get("idp_common.monitoring.cloudwatch_logs_service")
+    if logs is not None and getattr(logs, "_settings_cache", None) is not None:
+        logs._settings_cache = None
+        cleared += 1
+    return cleared
+
+
+@pytest.fixture(autouse=True)
+def isolated_per_stack_caches():
+    """Start and end every test with the per-stack caches empty.
+
+    On both edges, so neither an entry a test inherits nor one it leaves can
+    answer another test that names the same stack, Region or secret.
+    """
+    reset_per_stack_caches()
+    yield
+    reset_per_stack_caches()
 
 
 @pytest.fixture(autouse=True)

@@ -381,10 +381,13 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The MeteringHour migration
-      Lambda needs kms:Decrypt/GenerateDataKey on this key to read historical metering parquet
-      files during upgrade. Leave blank if using the auto-created reporting bucket or if the
-      existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      key different from this stack's CustomerManagedEncryptionKey. The functions that write the
+      bucket's Parquet files and the ones that query it through Athena (the analytics agent, the
+      Test Results resolver) are granted kms:Decrypt/GenerateDataKey on this key, and the
+      reporting crawler kms:Decrypt, each only through Amazon S3. The key's policy must also
+      allow this account's IAM principals to use it. Leave blank if using the
+      auto-created reporting bucket or if the existing bucket uses SSE-S3 / a key this stack's
+      role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -3375,6 +3378,23 @@ Resources:
             # No s3:DeleteObject: nothing this function runs deletes an object. A
             # reprocess is the reprocess resolver's work, under its own role, and
             # the MCP content bucket expires its objects by lifecycle rule.
+            #
+            # An existing ReportingBucketName encrypted with a key of its own: the
+            # Analytics agent's Athena queries read the Parquet data and the query
+            # results with this function's credentials (kms:Decrypt) and write the
+            # results under the bucket's default encryption (kms:GenerateDataKey).
+            # S3 makes both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:GetTable
@@ -4559,8 +4579,8 @@ Resources:
           - UseCanadaKnowledgeBaseModel
           - "ca.amazon.nova-lite-v1:0"
           - !Ref KnowledgeBaseModelId
-        ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
-        ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
+        # TestResultsResolverFunction queries the reporting bucket through Athena.
+        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
         # Every function in this stack is an image ImageBootstrap has copied here.
         ImageRepositoryUri: !If
@@ -4664,7 +4684,7 @@ Resources:
         CalculateCapacityResolverFunctionArn: !GetAtt CalculateCapacityResolverFunction.Arn
         VersionCheckResolverFunctionArn: !GetAtt VersionCheckResolverFunction.Arn
 
-        # Feature-platform UI-field resolver ARNs. The 6 UI-facing feature
+        # Feature-platform UI-field resolver ARNs. The UI-facing feature
         # fields route through this HTTP API dispatcher; their resolver Lambdas
         # live in the FeaturePlatformStack nested stack, so the ARNs flow
         # FeaturePlatformStack Outputs -> here -> dispatcher FIELD_FUNCTION_MAP.
@@ -4728,7 +4748,7 @@ Resources:
   # bucket declared in config_library/extensions-marketplace.yaml.
 
   # Ordering note: APIRESOLVERSTACK now consumes FeaturePlatformStack's resolver
-  # function ARNs (the 6 UI fields) via !GetAtt FeaturePlatformStack.Outputs.*,
+  # function ARNs (the UI-facing feature fields) via !GetAtt FeaturePlatformStack.Outputs.*,
   # which makes APIRESOLVERSTACK implicitly depend on FeaturePlatformStack. The old
   # explicit "FeaturePlatformStack DependsOn APIRESOLVERSTACK" was for attaching
   # GraphQL resolvers to the main schema; with the GraphQL API gone it is removed (and
@@ -4794,6 +4814,19 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
+        # The key that encrypts the reporting bucket's objects, published as the
+        # host value ReportingBucketKmsKeyArn: this stack's key for the bucket it
+        # creates (ReportingBucket's KMSMasterKeyID), the given key for an
+        # existing bucket, and blank (not published) for an existing bucket given
+        # without one, whose key this stack does not know.
+        ReportingBucketKmsKeyArn: !If
+          - ShouldCreateReportingBucket
+          - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref ReportingBucketKmsKeyArn
+        # Published as the host value TrackingIndexBackfillStateMachineArn, the
+        # value the stack's own functions read as
+        # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.
+        TrackingIndexBackfillStateMachineArn: !Ref BackfillStateMachine
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.
@@ -7586,7 +7619,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7665,7 +7698,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -9129,6 +9162,18 @@ Resources:
                   - kms:Decrypt
                   - kms:DescribeKey
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              # An existing ReportingBucketName encrypted with a key of its own:
+              # the crawler reads the Parquet objects it catalogs and writes
+              # nothing there, so kms:Decrypt only, through S3 in this Region.
+              - !If
+                - HasReportingBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ReportingBucketKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
 
   EvaluationBaselineBucket:
     Type: AWS::S3::Bucket
@@ -11872,6 +11917,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # the writer reads earlier Parquet objects (GetObject, kms:Decrypt)
+            # and writes new ones under the bucket's default encryption
+            # (PutObject, kms:GenerateDataKey). Only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:CreateTable
@@ -14650,6 +14710,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -15071,6 +15147,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             # OpenAI GPT-5.x models are served via the bedrock-mantle endpoint.
             - Effect: Allow
@@ -16088,6 +16180,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:

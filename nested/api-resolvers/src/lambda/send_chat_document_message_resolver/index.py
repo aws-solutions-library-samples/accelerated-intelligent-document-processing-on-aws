@@ -11,9 +11,12 @@ Two call paths hit this resolver:
    band.
 
 2. **Processor Lambda → mutation (method in {"assistant_status",
-   "assistant_stream", "assistant_final", "assistant_error"})**: simply passes
-   the message through so the AppSync subscription fan-out delivers it to the
-   UI. The resolver does not invoke the processor again.
+   "assistant_stream", "assistant_final", "assistant_error"})**: passes the
+   message through so the AppSync subscription fan-out delivers it to the UI.
+   The resolver does not invoke the processor again. Only an invocation with no
+   identity at all is the processor's own; any other must carry a verifiable
+   ``sub`` and is refused unless the owner registry already records that user as
+   the session's owner. It never creates an owner record.
 
 Model choice:
   * ``modelId`` must be one of the chat models the configuration schema offers,
@@ -29,10 +32,14 @@ RBAC:
     the same session-id key. A message from a different user under that id is
     refused, as is a first message under an id that already has stored history
     and no owner (see ``chat_session_owner.py``).
-  * The processor enforces ``allowedConfigVersions`` scope before calling
-    Bedrock, resolved from the verified claims this resolver forwards as
-    ``identity`` — see ``_forwarded_identity`` here and
-    ``_allowed_config_versions_for_event`` in ``chat_with_document_processor``.
+  * The document the turn names must be one the caller may read: in their
+    ``allowedConfigVersions`` scope, and not a Test Studio run's document for a
+    caller without Test Studio. This resolver refuses any other with a 403 before
+    the processor is invoked (``_check_document_access``), and the processor
+    applies the scope again before calling Bedrock, resolved from the verified
+    claims this resolver forwards as ``identity`` — see ``_forwarded_identity``
+    here and ``_allowed_config_versions_for_event`` in
+    ``chat_with_document_processor``.
 
 Mirrors the pattern used by the ``agent_chat_resolver`` Lambda.
 """
@@ -50,8 +57,10 @@ import boto3
 from botocore.exceptions import ClientError
 from chat_session_owner import claim_chat_session, has_stored_messages
 
+from idp_common import document_scope
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.ui_language import resolve_ui_locale
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -65,10 +74,16 @@ SESSIONS_TABLE = os.environ.get("CHAT_DOCUMENT_SESSIONS_TABLE", "")
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
 MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE", "")
 PROCESSOR_FUNCTION_ARN = os.environ.get("CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "1"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 # Read to find a document's configuration profile, whose chat model is one of
 # the models a turn may name (idp_common.chat_models).
 TRACKING_TABLE = os.environ.get("TRACKING_TABLE_NAME", "")
+# Read for the caller's configuration scope (allowedConfigVersions), which the
+# document a turn names must be in before the turn is accepted.
+USERS_TABLE = os.environ.get("USERS_TABLE_NAME", "")
+
+# Per-container cache of resolved scopes; only successful lookups are stored.
+_user_scope_cache: dict = {}
 
 # Methods that are published *by the processor*. When we see these, we should
 # pass the message through for fan-out to subscribers but NOT invoke the
@@ -181,13 +196,18 @@ def _earlier_document_owner(session_id: str, caller_sub: str) -> bool:
     return bool(item) and item.get("ownerSub") == caller_sub
 
 
-def _check_session_ownership(session_id: str, event: dict) -> None:
+def _check_session_ownership(
+    session_id: str, event: dict, *, allow_new: bool = True
+) -> None:
     """Refuse a message under a session id another user owns.
 
-    Registers the id to the caller when nobody owns it and nothing is stored
-    under it. An identity-less invocation is the IAM-gated backend path and is
-    not checked. Fails **closed**: an unconfigured table, a caller with no
-    ``sub``, or a DynamoDB error refuses the turn.
+    With ``allow_new`` (a chat turn, which stores a message), registers the id to
+    the caller when nobody owns it and nothing is stored under it; without it (a
+    processor-method publish, which stores nothing), the check writes no owner
+    record: an id the registry does not already record the caller as owning is
+    refused. An identity-less invocation is the IAM-gated backend
+    path and is not checked. Fails **closed**: an unconfigured table, a caller
+    with no ``sub``, or a DynamoDB error refuses the turn.
     """
     if event.get("identity") is None:
         return
@@ -204,12 +224,16 @@ def _check_session_ownership(session_id: str, event: dict) -> None:
             session_id,
             caller_sub,
             expires_after=int(time.time()) + DATA_RETENTION_DAYS * 24 * 60 * 60,
-            allow_new=True,
+            allow_new=allow_new,
             has_stored_messages=lambda: has_stored_messages(
                 messages_table, session_id
             ),
-            holds_earlier_record=lambda: _earlier_document_owner(
-                session_id, caller_sub
+            # A pass-through claims nothing: only an owner already recorded in
+            # the registry is admitted.
+            holds_earlier_record=(
+                (lambda: _earlier_document_owner(session_id, caller_sub))
+                if allow_new
+                else (lambda: False)
             ),
         )
     except ClientError as e:
@@ -221,6 +245,28 @@ def _check_session_ownership(session_id: str, event: dict) -> None:
         raise ResourceAccessDenied(
             "Unauthorized: this chat session belongs to another user"
         )
+
+
+def _check_document_access(event: dict, object_key: str) -> None:
+    """Refuse a turn on a document the caller may not read, as ``getDocument`` does.
+
+    The caller's configuration scope must allow the document, and a caller without
+    Test Studio is refused a Test Studio run's document; a key no document is
+    tracked under is refused to either kind of caller, with the same message
+    (``idp_common.document_scope.authorize_document_read``). An identity-less
+    invocation is the IAM-gated backend path and is not checked, as the session
+    check above does not check it.
+    """
+    if event.get("identity") is None:
+        return
+    document_scope.authorize_document_read(
+        event,
+        object_key,
+        users_table_name=USERS_TABLE,
+        dynamodb=_dynamodb,
+        tracking_table=lambda: _dynamodb.Table(TRACKING_TABLE),
+        cache=_user_scope_cache,
+    )
 
 
 def _build_response(
@@ -254,8 +300,12 @@ def handler(event, _context):  # noqa: ANN001
 
     method = str(args.get("method") or "chat").strip() or "chat"
 
-    # --- Processor-originated publish: just pass through -----------------
+    # --- Processor-originated publish: pass through ----------------------
     if method in _PROCESSOR_METHODS:
+        # The owner check comes first, so a publish carrying a user identity can
+        # only reach a session the registry already records that caller as
+        # owning. It never creates an owner record.
+        _check_session_ownership(session_id, event, allow_new=False)
         return _build_response(
             session_id=session_id,
             role=str(args.get("role") or "assistant"),
@@ -281,17 +331,25 @@ def handler(event, _context):  # noqa: ANN001
         raise ValueError("s3Uri is required for method='chat'")
 
     ui_model_id = str(args.get("modelId") or "").strip()
+    # The language the caller's web UI is in: passed on only when it is exactly
+    # one of the translated UI languages. The processor checks it again.
+    locale = resolve_ui_locale(args.get("locale")) or ""
 
     # RBAC: ensure only the session's owner may continue the session.
     _check_session_ownership(session_id, event)
 
+    # The document must be one the caller may read, decided here so that a turn on
+    # a document getDocument refuses is refused with the same 403, rather than
+    # accepted and answered later by the processor (which checks again).
+    _check_document_access(event, s3_uri)
+
     # Only a model the chat panel offers: the schema's chat models or the
     # document's configured one. A ValueError here is the dispatcher's 400; the
     # processor applies the same check again before it calls Bedrock.
-    # A document withheld from this caller is answered as a key that tracks
-    # nothing, here and in the processor, so neither says whether it exists.
-    # An identity-less invocation (None) is served without that rule, as the
-    # processor serves it.
+    # A withheld or untracked document was already refused above, so the groups
+    # passed here only keep the two checks consistent; the processor applies the
+    # same rule when it is invoked directly. An identity-less invocation (None) is
+    # served without that rule, as the processor serves it.
     forwarded_identity = _forwarded_identity(event)
     check_requested_chat_model_for_document(
         ui_model_id,
@@ -319,6 +377,7 @@ def handler(event, _context):  # noqa: ANN001
                     "prompt": prompt,
                     "s3Uri": s3_uri,
                     "modelId": ui_model_id,
+                    "locale": locale,
                     # The claims the caller was authenticated with, so the
                     # processor resolves their config-version scope from an
                     # identity a transport verified rather than from anything the

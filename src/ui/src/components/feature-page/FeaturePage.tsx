@@ -28,7 +28,8 @@ import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
-import { installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
+import { extensionDisplayName } from './catalog-translations';
+import { availableRegionsOf, installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -43,6 +44,7 @@ import {
   UpToDateBanner,
   UpdateAvailableBanner,
 } from './FeatureStateMessages';
+import { catalogSourceIs, deploymentToolIs, entitlementSourceIs } from '../../types/feature-platform';
 
 export interface FeaturePageProps {
   /**
@@ -152,7 +154,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       setLaunchUnavailable(null);
       try {
         const urlInfo = await fetchLaunchUrl(featureId);
-        if (urlInfo.deploymentTool === 'terraform') {
+        if (deploymentToolIs(urlInfo.deploymentTool, 'terraform')) {
           if (urlInfo.terraformUnavailable) {
             setLaunchUnavailable(urlInfo.terraformUnavailable);
             return;
@@ -238,7 +240,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const terraformModal = terraformAction ? (
     <ExtensionTerraformModal
       featureId={featureId}
-      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      featureDisplayName={extensionDisplayName(installed, catalogEntry, featureId)}
       action={terraformAction}
       onDismiss={closeTerraformModal}
       onSucceeded={handleTerraformRunSucceeded}
@@ -246,7 +248,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   ) : null;
   const cloudFormationModal = cloudFormationLaunch ? (
     <ExtensionCloudFormationModal
-      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      featureDisplayName={extensionDisplayName(installed, catalogEntry, featureId)}
       action={cloudFormationLaunch.action}
       launch={cloudFormationLaunch.launch}
       onDismiss={closeCloudFormationModal}
@@ -273,17 +275,17 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   }
 
   const state = entitlement?.state ?? 'NONE';
-  // Prefer installed.displayName (most accurate — what the feature's own
-  // RegisterFeature custom resource wrote when it deployed). Fall back to
-  // catalog.displayName (what the UI's hardcoded feature registry lists).
-  // Fall back to raw featureId as a last resort so the page still renders.
-  const featureDisplayName = installed?.displayName ?? catalogEntry?.displayName ?? featureId;
+  // A translated catalog name first (the name an installed extension registered
+  // is its English one), then installed.displayName (what the feature's own
+  // RegisterFeature custom resource wrote when it deployed), then the catalog's
+  // English name, then the raw featureId so the page still renders.
+  const featureDisplayName = extensionDisplayName(installed, catalogEntry, featureId);
   // OSS features have no AWS Marketplace contract — drive the subscription
   // wording off the catalog `source` (auto-subscribe mode also reports
   // source='auto', covered separately for the installed banner). When the
   // catalog entry is missing we fall back to NOT treating it as OSS so the
   // marketplace-safe wording is the default.
-  const isOss = catalogEntry?.source === 'oss';
+  const isOss = catalogSourceIs(catalogEntry?.source, 'oss');
   const featureDescription = catalogEntry?.description ?? null;
   // "Learn more" link: docs-site slug/URL from the catalog, else the
   // marketplace listing. Null when neither is available.
@@ -303,7 +305,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         featureDisplayName={featureDisplayName}
         description={featureDescription}
         docsUrl={docsUrl}
-        availableRegions={catalogEntry?.availableRegions ?? []}
+        availableRegions={availableRegionsOf(catalogEntry)}
         currentRegion={awsRegion}
         marketplaceUrl={marketplaceUrl}
       />,
@@ -378,7 +380,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const context: FeatureHostContext = {
     featureId,
     installedVersion: installed.installedVersion,
-    featureApiEndpoint: installed.featureApiEndpoint,
+    featureApiEndpoint: installed.featureApiEndpoint ?? null,
     getAuthToken,
     mainStackName,
     uiAccessAllowed: state === 'ACTIVE',
@@ -409,7 +411,8 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // Admin-only (the server refuses anyone else), only for an extension that
   // Terraform installed, and only on a host that installs with Terraform: a
   // CloudFormation host serves no Terraform dialog, so the button would dead-end.
-  const canUninstall = isAdmin && installed.deployer === 'terraform' && catalogEntry?.installTool === 'terraform';
+  const canUninstall =
+    isAdmin && deploymentToolIs(installed.deployer, 'terraform') && deploymentToolIs(catalogEntry?.installTool, 'terraform');
 
   // --- EXPIRED + installed ------------------------------------------------
   if (state === 'EXPIRED') {
@@ -433,7 +436,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // `simulated` covers both seller-side modes (bundled simulator and
   // admin-supplied endpoint) — they were separate source values, and both are
   // cancellable through the simulator's admin API.
-  const canCancelSubscription = isAdmin && entitlement?.source === 'simulated';
+  const canCancelSubscription = isAdmin && entitlementSourceIs(entitlement?.source, 'simulated');
 
   // --- ACTIVE + installed --------------------------------------------------
   // Trust the server's `updateAvailable`, which compares SemVer properly and
@@ -487,7 +490,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       ) : (
         entitlement &&
         !isOss &&
-        entitlement.source !== 'auto' && (
+        !entitlementSourceIs(entitlement.source, 'auto') && (
           <ActiveSubscriptionBanner
             entitlement={entitlement}
             mismatchNote={licenseModeMismatchNote(entitlement, intl)}

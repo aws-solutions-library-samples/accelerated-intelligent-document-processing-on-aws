@@ -40,6 +40,7 @@ query GetDocumentVersion($objectKey: ID!, $runId: String!) {
         message
         rootCause
         lowerBound
+        extractedCount
       }
     }
     Pages {

@@ -912,7 +912,7 @@ wheels = [
 
 [[package]]
 name = "idp-common"
-version = "0.7.1.dev1"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },

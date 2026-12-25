@@ -28,6 +28,8 @@ import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessage
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { FEATURES_PATH_PREFIX, featureDetailHref } from '../../routes/constants';
 import { entitlementKnownFromCatalog, installedHasUpdate, pageOffersInstall, pageOffersUpdate } from '../feature-page/install-offer';
+import { extensionDisplayName } from '../feature-page/catalog-translations';
+import { catalogSourceIs } from '../../types/feature-platform';
 
 export const FEATURES_SECTION_ID = 'idp-feature-platform';
 
@@ -182,9 +184,9 @@ function mergeEntries(installed: InstalledFeature[], catalog: CatalogFeature[]):
     const c = catalogById.get(f.featureId);
     byId.set(f.featureId, {
       featureId: f.featureId,
-      displayName: f.displayName,
+      displayName: extensionDisplayName(f, c, f.featureId),
       description: c?.description ?? null,
-      source: c?.source === 'marketplace' ? 'marketplace' : 'oss',
+      source: catalogSourceIs(c?.source, 'marketplace') ? 'marketplace' : 'oss',
       installed: f,
       updateAvailable: installedHasUpdate(f),
       // An installed feature demonstrably works here, whatever the catalog now
@@ -204,7 +206,7 @@ function mergeEntries(installed: InstalledFeature[], catalog: CatalogFeature[]):
         featureId: c.featureId,
         displayName: c.displayName,
         description: c.description ?? null,
-        source: c.source === 'marketplace' ? 'marketplace' : 'oss',
+        source: catalogSourceIs(c.source, 'marketplace') ? 'marketplace' : 'oss',
         installed: null,
         updateAvailable: false,
         // Absent on an older host → treat as available rather than inventing a

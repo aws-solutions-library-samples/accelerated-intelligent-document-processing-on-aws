@@ -4,17 +4,27 @@
 """
 Chat Processor Module
 
-Sets up environment and runs the Agent Companion Chat orchestrator locally.
+Runs the Agent Companion Chat orchestrator locally, against one stack.
+
+The agents' tools read the stack's tables, buckets, Athena database and Region
+the way a Lambda's do, by name (``TRACKING_TABLE_NAME``, ``ATHENA_DATABASE``,
+``AWS_REGION``, ...), through ``idp_common.deployment_env.getenv``. A Lambda
+serves one stack and sets them in its environment. This process may chat with
+several stacks, or with stacks in several Regions, at once on different threads,
+so a :class:`ChatProcessor` never writes them into ``os.environ``: it binds its
+own stack's values with ``deployment_env.agent_scope`` around each piece of
+agent work it runs (building a session's orchestrator, and each step of a turn's
+stream), and a thread or task a tool starts inherits the binding through its
+copied context (Strands runs a tool with a copy of the invoking context).
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import re
 import uuid
-from typing import TYPE_CHECKING, AsyncGenerator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 import boto3
 
@@ -44,6 +54,60 @@ SDK_MEMORY_OWNER = "sdk-local"
 #: Prefix of a generated session id, ``<prefix>-<12 hex>``.
 DEFAULT_SESSION_PREFIX = "sdk"
 
+#: The main stack's parameter whose value the chat Lambdas get as
+#: ``DATA_RETENTION_DAYS``, the period chat memory is kept after its last write.
+DATA_RETENTION_PARAMETER = "DataRetentionInDays"
+
+#: ``DataRetentionInDays``'s default in ``template.yaml``, bound when the stack's
+#: own value cannot be read, so memory the SDK writes still expires
+#: (``tests/unit/test_chat_memory_retention.py`` ties it to the template).
+DEFAULT_DATA_RETENTION_DAYS = "365"
+
+
+def _stack_retention_days(
+    stack_name: str, region: Optional[str], cfn: Any, ssm: Any
+) -> str:
+    """The stack's ``DataRetentionInDays``, or the template's default.
+
+    From the host's Parameter Store contract, which publishes it from revision 7
+    (``stack_info.DATA_RETENTION_REVISION``), otherwise from the stack's
+    parameters (``DescribeStacks``; a Terraform host's label stack shows the
+    module's parameters the same way). When neither answers, or the value is not a
+    positive whole number, the template's default is returned with a warning
+    naming the cause, never an empty value: an empty value would write memory
+    that never expires.
+    """
+    from idp_sdk._core.stack_info import stack_parameter
+
+    try:
+        value = stack_parameter(
+            stack_name, region, DATA_RETENTION_PARAMETER, cfn=cfn, ssm=ssm
+        )
+    except Exception as error:  # noqa: BLE001 - fail safe to the default below
+        logger.warning(
+            "Could not read %s of stack %s (%s); chat memory will expire after "
+            "the template's default of %s days",
+            DATA_RETENTION_PARAMETER,
+            stack_name,
+            error,
+            DEFAULT_DATA_RETENTION_DAYS,
+        )
+        return DEFAULT_DATA_RETENTION_DAYS
+    try:
+        if isinstance(value, str) and int(value) > 0:
+            return str(int(value))
+    except ValueError:
+        pass
+    logger.warning(
+        "Stack %s has no usable %s (%r); chat memory will expire after the "
+        "template's default of %s days",
+        stack_name,
+        DATA_RETENTION_PARAMETER,
+        value,
+        DEFAULT_DATA_RETENTION_DAYS,
+    )
+    return DEFAULT_DATA_RETENTION_DAYS
+
 
 class ChatProcessor:
     """Runs the agent orchestrator locally for chat interactions."""
@@ -56,6 +120,9 @@ class ChatProcessor:
         self._agent_ids: list[str] = []
         self._agent_names: list[str] = []
         self._env_ready = False
+        #: The stack's values the agents read, bound around their work
+        #: (``deployment_env.agent_scope``), never written to ``os.environ``.
+        self._env: dict[str, str] = {}
         #: The opt-ins of every session this processor started or continued.
         self._session_opt_ins: dict[str, frozenset] = {}
         #: The orchestrator of every session started with an opt-in agent, kept
@@ -63,7 +130,14 @@ class ChatProcessor:
         self._opt_in_sessions: dict[str, _LiveSession] = {}
 
     def _setup_env(self):
-        """Discover stack resources and set env vars for idp_common agents."""
+        """Discover the stack's resources and record the values its agents read.
+
+        The values are held on this processor (``_env``) and bound with
+        ``idp_common.deployment_env.agent_scope`` around the agent work it runs;
+        ``os.environ`` is not changed. A value the stack has none of is recorded
+        as ``""``, which the agents read as "none" rather than falling through to
+        whatever the environment holds for another stack.
+        """
         if self._env_ready:
             return
 
@@ -109,9 +183,8 @@ class ChatProcessor:
 
         env = {
             "AWS_STACK_NAME": self.stack_name,
-            "AWS_REGION": resolved_region,
-            "BEDROCK_REGION": resolved_region,
             "CONFIGURATION_TABLE_NAME": table_map.get("ConfigurationTable", ""),
+            "CONFIGURATION_BUCKET": resources.get("ConfigurationBucket", ""),
             "TRACKING_TABLE_NAME": table_map.get("TrackingTable", ""),
             "LOOKUP_FUNCTION_NAME": resources.get("LookupFunctionName", ""),
             "SETTINGS_PARAMETER_NAME": resources.get("SettingsParameter", ""),
@@ -123,13 +196,27 @@ class ChatProcessor:
             "CLOUDWATCH_LOG_GROUP_PREFIX": f"/aws/lambda/{self.stack_name}",
             "ENABLE_AGENT_MONITORING": "false",
             "STRANDS_LOG_LEVEL": "CRITICAL",
+            # How long the conversation memory this chat writes is kept, as the
+            # chat Lambdas get it from the stack (DataRetentionInDays).
+            "DATA_RETENTION_DAYS": _stack_retention_days(
+                self.stack_name, self.region, info.cfn, info.ssm
+            ),
         }
 
-        for k, v in env.items():
-            if v:
-                os.environ[k] = v
+        if resolved_region:
+            env["AWS_REGION"] = resolved_region
+            env["BEDROCK_REGION"] = resolved_region
 
+        self._env = env
         self._env_ready = True
+
+    def _scope(self):
+        """Bind this processor's stack values for the block (see the module doc)."""
+        from idp_common import deployment_env
+
+        if not self._env:
+            return contextlib.nullcontext()
+        return deployment_env.agent_scope(self._env)
 
     def open_session(
         self,
@@ -234,13 +321,17 @@ class ChatProcessor:
         has just generated, so the memory the orchestrator loads is empty.
         """
         self._setup_env()
+        with self._scope():
+            self._build(session_id, opt_ins)
 
+    def _build(self, session_id: str, opt_ins: frozenset) -> None:
+        """:meth:`_start`'s work, inside this processor's stack binding."""
         from idp_common.agents.analytics.config import get_analytics_config
         from idp_common.agents.factory import agent_factory
         from idp_common.chat_session_agents import orchestrator_selection
 
         config = get_analytics_config()
-        session = boto3.Session(region_name=self.region)
+        session = boto3.Session(region_name=self._env.get("AWS_REGION") or self.region)
 
         registered = agent_factory.list_available_agents()
         agent_ids, session_gate = orchestrator_selection(
@@ -289,17 +380,21 @@ class ChatProcessor:
     def stream_events(self, prompt: str) -> AsyncGenerator[dict, None]:
         """The orchestrator events of one turn of the current session.
 
-        Each step of the stream runs inside ``caller_context.operator_scope``:
+        Each step of the stream runs inside this processor's stack binding
+        (``deployment_env.agent_scope``, see the module doc), so the turn's
+        tools read this stack's values whatever else the process is doing, and
+        inside ``caller_context.operator_scope``:
         the agents' tools run with this process's own AWS credentials, which can
         already read everything those tools read, so the turn is recorded as the
         operator's. No per-user limit applies, and a tool that refuses a turn
         with no recorded caller runs. The scope is entered and left within each
         step rather than held across a ``yield``, so it never covers the
-        caller's own code between events.
+        caller's own code between events. The stack binding is entered and
+        left the same way.
         """
         if self._orchestrator is None:
             raise RuntimeError("No chat session is open; call open_session first.")
-        return _operator_events(self._orchestrator, prompt)
+        return _operator_events(self._orchestrator, prompt, dict(self._env))
 
     def send_message(
         self,
@@ -383,27 +478,48 @@ def _describe(opt_ins: frozenset) -> str:
     return " and ".join(parts) if parts else "no opt-in agents"
 
 
-async def _operator_events(orchestrator, prompt: str) -> AsyncGenerator[dict, None]:
+async def _operator_events(
+    orchestrator, prompt: str, stack_values: Optional[dict] = None
+) -> AsyncGenerator[dict, None]:
     """``orchestrator.stream_async(prompt)``, each step under ``operator_scope``.
+
+    And under ``deployment_env.agent_scope(stack_values)``, the stack's values,
+    entered and left within the step like ``operator_scope``: the binding is a
+    context variable, so it is not carried across a ``yield`` into the caller's
+    code, and it must be entered again for each step because the consumer may
+    resume this generator from another context (another task, or a thread
+    running its own event loop). A task or thread a step starts copies the
+    context it was started in, binding included.
 
     The orchestrator's stream is closed when this one is, including when the
     caller stops reading early. Strands holds the agent's invocation lock until
     its stream is closed, so a stream left suspended makes every later turn of
     the session fail with ``ConcurrencyException``.
     """
+    from idp_common import deployment_env
     from idp_common.agents.common.caller_context import operator_scope
 
-    stream = orchestrator.stream_async(prompt)
+    values = stack_values or {}
+
+    def stack_scope():
+        # No recorded values (stack discovery skipped): bind nothing, so the
+        # readers see exactly what they would outside a chat.
+        return (
+            deployment_env.agent_scope(values) if values else contextlib.nullcontext()
+        )
+
+    with stack_scope(), operator_scope():
+        stream = orchestrator.stream_async(prompt)
     try:
         while True:
-            with operator_scope():
+            with stack_scope(), operator_scope():
                 try:
                     event = await stream.__anext__()
                 except StopAsyncIteration:
                     return
             yield event
     finally:
-        with operator_scope():
+        with stack_scope(), operator_scope():
             await stream.aclose()
 
 

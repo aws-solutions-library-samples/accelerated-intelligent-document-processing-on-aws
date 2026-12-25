@@ -6,13 +6,13 @@ DynamoDB tools for error analysis.
 """
 
 import logging
-import os
 from datetime import datetime, timedelta
 from typing import Any, Dict
 
 import boto3
 from strands import tool
 
+from idp_common import deployment_env
 from idp_common.stored_pages import expand_stored_item
 
 from ...common.caller_context import authorize_document, authorize_stack_wide_read
@@ -208,11 +208,11 @@ def _get_tracking_table():
     Returns:
         Tuple of (table_resource, table_name) or (None, None) if not configured
     """
-    table_name = os.environ.get("TRACKING_TABLE_NAME", "")
+    table_name = deployment_env.getenv("TRACKING_TABLE_NAME", "")
     if not table_name:
         return None, None
 
-    dynamodb = boto3.resource("dynamodb")
+    dynamodb = boto3.resource("dynamodb", region_name=deployment_env.bound_region())
     table = dynamodb.Table(table_name)  # type: ignore[attr-defined]
     return table, table_name
 

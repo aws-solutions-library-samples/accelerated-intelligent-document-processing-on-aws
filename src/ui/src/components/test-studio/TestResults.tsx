@@ -26,7 +26,7 @@ import {
   TextFilter,
   CollectionPreferences,
 } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 
 import yaml from 'js-yaml';
 import { generateClient } from '../../api/client-shim';
@@ -66,6 +66,7 @@ import {
 import type { GradedPacketMetrics } from '../../graphql/awsjson-types';
 import type { TestRunInput } from '../../graphql/generated/schema-types';
 import type { SelectProps } from '@cloudscape-design/components';
+import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -924,7 +925,7 @@ const messages = defineMessages<{
 });
 
 /** The grey metric-group prefix of a breakdown row name ("Extraction:"). */
-const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: '#687078' }}>{chunks}</span>;
+const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 const settingCode = (chunks: React.ReactNode[]): React.JSX.Element => <Box variant="code">{chunks}</Box>;
 
@@ -955,6 +956,471 @@ interface ComprehensiveBreakdownProps {
   averageWeightedScore: number | null;
   confidenceMetrics: unknown;
 }
+
+interface FieldMetricsSectionProps {
+  fieldMetrics: Record<string, unknown>;
+  confidenceMetrics: unknown;
+}
+
+// The per-field metrics table. It is a component of its own, rather than a callback
+// rendered inline, because it holds state: hooks called inside a conditional render
+// callback run on some renders and not others, which React refuses.
+const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSectionProps): React.JSX.Element => {
+  const { formatFixed, formatPercent, locale } = useFormatters();
+  const intl = useIntl();
+  const notAvailable = intl.formatMessage(messages.notAvailable);
+  // Initialize with all object fields expanded
+  const initialExpanded = new Set<string>();
+  Object.keys(fieldMetrics).forEach((fieldName) => {
+    // Check if this field has children
+    if (Object.keys(fieldMetrics).some((f) => f.startsWith(fieldName + '.'))) {
+      initialExpanded.add(fieldName);
+    }
+  });
+
+  const [expandedFields, setExpandedFields] = React.useState<Set<string>>(initialExpanded);
+  const [fieldMetricsPageSize, setFieldMetricsPageSize] = React.useState(10);
+  // Parse confidence metrics to enrich field-level data
+  // Backend now aggregates confidence metrics to match field_metrics structure
+  const parsedConfidenceMetrics = parseConfidenceMetrics(confidenceMetrics);
+  const hasConfidenceData = parsedConfidenceMetrics?.fields && Object.keys(parsedConfidenceMetrics.fields).length > 0;
+
+  const [fieldMetricsVisibleColumns, setFieldMetricsVisibleColumns] = React.useState([
+    'fieldName',
+    'accuracy',
+    // Directly after accuracy: a per-field accuracy measured on 3 observations
+    // and one measured on 300 read identically without them.
+    'observations',
+    'accuracyMargin',
+    'precision',
+    'recall',
+    ...(hasConfidenceData ? ['auroc', 'ecab30', 'ece', 'brier'] : []),
+    'tp',
+    'fp',
+    'tn',
+    'fn',
+  ]);
+
+  // Build hierarchical structure with confidence data
+  const allItems = Object.entries(fieldMetrics).map(([fieldName, metrics]) => {
+    const m = metrics as {
+      tp?: number;
+      fp?: number;
+      tn?: number;
+      fn?: number;
+      accuracy_observations?: number;
+      accuracy_margin?: number;
+      accuracy_low?: number;
+      accuracy_high?: number;
+    };
+    const tp = m.tp ?? 0;
+    const fp = m.fp ?? 0;
+    const tn = m.tn ?? 0;
+    const fn = m.fn ?? 0;
+    const total = tp + fp + tn + fn;
+    const interval = accuracyIntervalForField(m);
+
+    // Extract field-level confidence metrics (if available)
+    // Backend aggregates confidence to match field_metrics keys (pattern-based)
+    const fieldConfidence = parsedConfidenceMetrics?.fields?.[fieldName];
+    const auroc = fieldConfidence?.auroc?.value;
+    const ece = fieldConfidence?.ece?.value;
+    const brier = fieldConfidence?.brier?.value;
+
+    // Extract ECARB@30 (Error Capture at Review Budget 30%)
+    const ecab = (fieldConfidence?.error_capture_at_budget as { budgets?: Record<string, { pct_errors_caught?: number; gain?: number }> })
+      ?.budgets?.['0.30'];
+    const ecabPct = ecab?.pct_errors_caught;
+    const ecabGain = ecab?.gain;
+    const ecabDisplay =
+      ecabPct !== null && ecabPct !== undefined && ecabGain !== null && ecabGain !== undefined
+        ? intl.formatMessage(messages.ecarbValue, {
+            percent: formatPercent(ecabPct, { fractionDigits: 0 }),
+            gain: formatFixed(ecabGain, 1),
+          })
+        : notAvailable;
+
+    return {
+      fieldName,
+      tp,
+      fp,
+      tn,
+      fn,
+      accuracy: total > 0 ? formatFixed((tp + tn) / total, 3) : notAvailable,
+      observations: interval ? interval.observations : 0,
+      accuracyMargin: formatMargin(interval, locale),
+      // Sorting must key on the number: the displayed value is formatted, and
+      // "±10.2" sorts before "±5.9" as a string. The accuracy column gets away
+      // with a string because toFixed(3) is fixed-width; margins are not.
+      accuracyMarginValue: interval ? interval.margin : -1,
+      accuracyBounds: formatBounds(interval, locale),
+      lowEvidence: isLowEvidence(interval),
+      precision: tp + fp > 0 ? formatFixed(tp / (tp + fp), 3) : notAvailable,
+      recall: tp + fn > 0 ? formatFixed(tp / (tp + fn), 3) : notAvailable,
+      auroc: auroc !== null && auroc !== undefined ? formatFixed(auroc, 3) : notAvailable,
+      ece: ece !== null && ece !== undefined ? formatFixed(ece, 3) : notAvailable,
+      brier: brier !== null && brier !== undefined ? formatFixed(brier, 3) : notAvailable,
+      ecab30: ecabDisplay,
+      depth: (fieldName.match(/\./g) || []).length,
+    };
+  });
+
+  // Check if a field has children
+  const hasChildren = (fieldName: string) =>
+    allItems.some((item) => item.fieldName.startsWith(fieldName + '.') && item.depth === (fieldName.match(/\./g) || []).length + 1);
+
+  // Get parent field name
+  const getParent = (fieldName: string) => {
+    const parts = fieldName.split('.');
+    return parts.length > 1 ? parts.slice(0, -1).join('.') : null;
+  };
+
+  // Check if field should be visible
+  const isVisible = (item: { fieldName: string }) => {
+    let parent = getParent(item.fieldName);
+    while (parent) {
+      if (!expandedFields.has(parent)) return false;
+      parent = getParent(parent);
+    }
+    return true;
+  };
+
+  // Build display items
+  const displayItems = allItems.filter(isVisible).map((item) => ({
+    ...item,
+    hasChildren: hasChildren(item.fieldName),
+    isExpanded: expandedFields.has(item.fieldName),
+  }));
+
+  const toggleExpand = (fieldName: string) => {
+    setExpandedFields((prev) => {
+      const next = new Set(prev);
+      if (next.has(fieldName)) {
+        next.delete(fieldName);
+      } else {
+        next.add(fieldName);
+      }
+      return next;
+    });
+  };
+
+  const expandAll = () => {
+    const allParents = new Set<string>();
+    allItems.forEach((item) => {
+      if (hasChildren(item.fieldName)) allParents.add(item.fieldName);
+    });
+    setExpandedFields(allParents);
+  };
+
+  const collapseAll = () => {
+    setExpandedFields(new Set<string>());
+  };
+
+  const allExpanded = allItems.filter((item) => hasChildren(item.fieldName)).every((item) => expandedFields.has(item.fieldName));
+
+  const { items, collectionProps, paginationProps, filterProps } = useLocaleCollection(displayItems, {
+    filtering: {
+      empty: intl.formatMessage(messages.fieldMetricsEmpty),
+      noMatch: intl.formatMessage(messages.fieldMetricsNoMatch),
+    },
+    pagination: { pageSize: fieldMetricsPageSize },
+    sorting: { defaultState: { sortingColumn: { sortingField: 'fieldName' }, isDescending: false } },
+  });
+
+  const allColumnDefinitions = [
+    {
+      id: 'fieldName',
+      header: intl.formatMessage(messages.colFieldName),
+      cell: (item: (typeof displayItems)[0]) => {
+        const indent = item.depth * 20;
+        return (
+          <span
+            role={item.hasChildren ? 'button' : undefined}
+            tabIndex={item.hasChildren ? 0 : undefined}
+            style={{
+              cursor: item.hasChildren ? 'pointer' : 'default',
+              paddingLeft: `${indent}px`,
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+            onClick={() => item.hasChildren && toggleExpand(item.fieldName)}
+            onKeyDown={(e) => {
+              if (item.hasChildren && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                toggleExpand(item.fieldName);
+              }
+            }}
+          >
+            <span style={{ display: 'inline-block', width: '16px', flexShrink: 0 }}>
+              {item.hasChildren ? (item.isExpanded ? '▼' : '▶') : ''}
+            </span>
+            {item.fieldName}
+          </span>
+        );
+      },
+      sortingField: 'fieldName',
+      minWidth: 200,
+    },
+    {
+      id: 'accuracy',
+      header: (
+        <>
+          {intl.formatMessage(messages.colAccuracy)}
+          <MetricInfo metric="Accuracy" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.accuracy,
+      sortingField: 'accuracy',
+      minWidth: 150,
+    },
+    {
+      id: 'observations',
+      header: intl.formatMessage(messages.colObservations),
+      cell: (item: (typeof displayItems)[0]) => (item.observations > 0 ? item.observations : '—'),
+      sortingField: 'observations',
+      minWidth: 120,
+    },
+    {
+      id: 'accuracyMargin',
+      header: intl.formatMessage(messages.colMargin),
+      cell: (item: (typeof displayItems)[0]) =>
+        item.observations > 0 ? (
+          <Popover
+            dismissButton={false}
+            position="top"
+            size="small"
+            triggerType="text"
+            content={
+              <SpaceBetween size="xxs">
+                <Box variant="small">{intl.formatMessage(messages.confidenceInterval, { bounds: item.accuracyBounds })}</Box>
+                <Box variant="small" color="text-body-secondary">
+                  {intl.formatMessage(messages.intervalNote, { count: item.observations })}
+                </Box>
+              </SpaceBetween>
+            }
+          >
+            {/* Not colour alone: a subdued margin is a real statement about
+                evidence, so it carries text too. */}
+            <Box variant="span" color={item.lowEvidence ? 'text-status-inactive' : undefined}>
+              {item.lowEvidence ? intl.formatMessage(messages.marginLowEvidence, { margin: item.accuracyMargin }) : item.accuracyMargin}
+            </Box>
+          </Popover>
+        ) : (
+          '—'
+        ),
+      sortingField: 'accuracyMarginValue',
+      minWidth: 130,
+    },
+    {
+      id: 'precision',
+      header: (
+        <>
+          {intl.formatMessage(messages.colPrecision)}
+          <MetricInfo metric="Precision" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.precision,
+      sortingField: 'precision',
+      minWidth: 150,
+    },
+    {
+      id: 'recall',
+      header: (
+        <>
+          {intl.formatMessage(messages.colRecall)}
+          <MetricInfo metric="Recall" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.recall,
+      sortingField: 'recall',
+      minWidth: 140,
+    },
+    ...(hasConfidenceData
+      ? [
+          {
+            id: 'auroc',
+            header: (
+              <>
+                AUROC
+                <MetricInfo metric="AUROC" />
+              </>
+            ),
+            cell: (item: (typeof displayItems)[0]) => item.auroc,
+            sortingField: 'auroc',
+            minWidth: 145,
+          },
+          {
+            id: 'ece',
+            header: (
+              <>
+                ECE
+                <MetricInfo metric="ECE" />
+              </>
+            ),
+            cell: (item: (typeof displayItems)[0]) => item.ece,
+            sortingField: 'ece',
+          },
+          {
+            id: 'brier',
+            header: (
+              <>
+                {intl.formatMessage(messages.colBrier)}
+                <MetricInfo metric="Brier" />
+              </>
+            ),
+            cell: (item: (typeof displayItems)[0]) => item.brier,
+            sortingField: 'brier',
+          },
+          {
+            id: 'ecab30',
+            header: (
+              <>
+                ECARB@30
+                <MetricInfo metric="ECARB@30" />
+              </>
+            ),
+            cell: (item: (typeof displayItems)[0]) => item.ecab30,
+            sortingField: 'ecab30',
+            minWidth: 160,
+          },
+        ]
+      : []),
+    {
+      id: 'tp',
+      header: (
+        <>
+          TP
+          <MetricInfo metric="TP" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.tp,
+      sortingField: 'tp',
+    },
+    {
+      id: 'fp',
+      header: (
+        <>
+          FP
+          <MetricInfo metric="FP" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.fp,
+      sortingField: 'fp',
+    },
+    {
+      id: 'tn',
+      header: (
+        <>
+          TN
+          <MetricInfo metric="TN" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.tn,
+      sortingField: 'tn',
+    },
+    {
+      id: 'fn',
+      header: (
+        <>
+          FN
+          <MetricInfo metric="FN" />
+        </>
+      ),
+      cell: (item: (typeof displayItems)[0]) => item.fn,
+      sortingField: 'fn',
+    },
+  ];
+
+  return (
+    <Container header={<Header variant="h3">{intl.formatMessage(messages.fieldMetricsHeader)}</Header>}>
+      <ExpandableSection headerText={intl.formatMessage(messages.viewDetails)} defaultExpanded={false}>
+        <Table
+          {...collectionProps}
+          resizableColumns
+          visibleColumns={fieldMetricsVisibleColumns}
+          filter={
+            <TextFilter
+              filteringText={filterProps.filteringText}
+              onChange={filterProps.onChange}
+              filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
+              filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
+            />
+          }
+          items={items}
+          columnDefinitions={allColumnDefinitions}
+          pagination={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Pagination
+                currentPageIndex={paginationProps.currentPageIndex}
+                pagesCount={paginationProps.pagesCount}
+                onChange={paginationProps.onChange}
+              />
+            </SpaceBetween>
+          }
+          preferences={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                variant="icon"
+                iconName={allExpanded ? 'treeview-collapse' : 'treeview-expand'}
+                onClick={allExpanded ? collapseAll : expandAll}
+                ariaLabel={intl.formatMessage(allExpanded ? messages.collapseAll : messages.expandAll)}
+              />
+              <CollectionPreferences
+                title={intl.formatMessage(messages.preferencesTitle)}
+                confirmLabel={intl.formatMessage(messages.preferencesConfirm)}
+                cancelLabel={intl.formatMessage(messages.preferencesCancel)}
+                preferences={{
+                  pageSize: fieldMetricsPageSize,
+                  visibleContent: fieldMetricsVisibleColumns,
+                }}
+                onConfirm={({ detail }) => {
+                  if (detail.pageSize) setFieldMetricsPageSize(detail.pageSize);
+                  if (detail.visibleContent) setFieldMetricsVisibleColumns([...detail.visibleContent]);
+                }}
+                pageSizePreference={{
+                  title: intl.formatMessage(messages.pageSize),
+                  options: [10, 25, 50, 100].map((count) => ({
+                    value: count,
+                    label: intl.formatMessage(messages.pageSizeOption, { count }),
+                  })),
+                }}
+                visibleContentPreference={{
+                  title: intl.formatMessage(messages.visibleColumns),
+                  options: [
+                    {
+                      label: intl.formatMessage(messages.fieldMetricsColumns),
+                      options: [
+                        { id: 'fieldName', label: intl.formatMessage(messages.colFieldName), editable: false },
+                        { id: 'accuracy', label: intl.formatMessage(messages.colAccuracy) },
+                        { id: 'observations', label: intl.formatMessage(messages.colObservations) },
+                        { id: 'accuracyMargin', label: intl.formatMessage(messages.colMargin) },
+                        { id: 'precision', label: intl.formatMessage(messages.colPrecision) },
+                        { id: 'recall', label: intl.formatMessage(messages.colRecall) },
+                        ...(hasConfidenceData
+                          ? [
+                              { id: 'auroc', label: intl.formatMessage(messages.prefAuroc) },
+                              { id: 'ecab30', label: intl.formatMessage(messages.prefEcarb) },
+                              { id: 'ece', label: intl.formatMessage(messages.prefEce) },
+                              { id: 'brier', label: intl.formatMessage(messages.prefBrier) },
+                            ]
+                          : []),
+                        { id: 'tp', label: 'TP' },
+                        { id: 'fp', label: 'FP' },
+                        { id: 'tn', label: 'TN' },
+                        { id: 'fn', label: 'FN' },
+                      ],
+                    },
+                  ],
+                }}
+              />
+            </SpaceBetween>
+          }
+          variant="embedded"
+        />
+      </ExpandableSection>
+    </Container>
+  );
+};
 
 const ComprehensiveBreakdown = ({
   costBreakdown,
@@ -1155,7 +1621,7 @@ const ComprehensiveBreakdown = ({
                           items.push({
                             metric: (
                               <>
-                                <span style={{ color: '#687078' }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
+                                <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                                 {intl.formatMessage(messages.aurocIncludingEmpty)}
                                 <MetricInfo metric="AUROC_INCLUDING_EMPTY" />
                               </>
@@ -1174,7 +1640,7 @@ const ComprehensiveBreakdown = ({
                         items.push({
                           metric: (
                             <>
-                              <span style={{ color: '#687078' }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
+                              <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                               {intl.formatMessage(messages.emptyPredictions)}
                               <MetricInfo metric="EMPTY_PREDICTIONS" />
                             </>
@@ -1260,464 +1726,9 @@ const ComprehensiveBreakdown = ({
       )}
 
       {/* Field Metrics */}
-      {fieldMetrics &&
-        Object.keys(fieldMetrics).length > 0 &&
-        (() => {
-          // Initialize with all object fields expanded
-          const initialExpanded = new Set<string>();
-          Object.keys(fieldMetrics).forEach((fieldName) => {
-            // Check if this field has children
-            if (Object.keys(fieldMetrics).some((f) => f.startsWith(fieldName + '.'))) {
-              initialExpanded.add(fieldName);
-            }
-          });
-
-          const [expandedFields, setExpandedFields] = React.useState<Set<string>>(initialExpanded);
-          const [fieldMetricsPageSize, setFieldMetricsPageSize] = React.useState(10);
-          // Parse confidence metrics to enrich field-level data
-          // Backend now aggregates confidence metrics to match field_metrics structure
-          const parsedConfidenceMetrics = parseConfidenceMetrics(confidenceMetrics);
-          const hasConfidenceData = parsedConfidenceMetrics?.fields && Object.keys(parsedConfidenceMetrics.fields).length > 0;
-
-          const [fieldMetricsVisibleColumns, setFieldMetricsVisibleColumns] = React.useState([
-            'fieldName',
-            'accuracy',
-            // Directly after accuracy: a per-field accuracy measured on 3 observations
-            // and one measured on 300 read identically without them.
-            'observations',
-            'accuracyMargin',
-            'precision',
-            'recall',
-            ...(hasConfidenceData ? ['auroc', 'ecab30', 'ece', 'brier'] : []),
-            'tp',
-            'fp',
-            'tn',
-            'fn',
-          ]);
-
-          // Build hierarchical structure with confidence data
-          const allItems = Object.entries(fieldMetrics).map(([fieldName, metrics]) => {
-            const m = metrics as {
-              tp?: number;
-              fp?: number;
-              tn?: number;
-              fn?: number;
-              accuracy_observations?: number;
-              accuracy_margin?: number;
-              accuracy_low?: number;
-              accuracy_high?: number;
-            };
-            const tp = m.tp ?? 0;
-            const fp = m.fp ?? 0;
-            const tn = m.tn ?? 0;
-            const fn = m.fn ?? 0;
-            const total = tp + fp + tn + fn;
-            const interval = accuracyIntervalForField(m);
-
-            // Extract field-level confidence metrics (if available)
-            // Backend aggregates confidence to match field_metrics keys (pattern-based)
-            const fieldConfidence = parsedConfidenceMetrics?.fields?.[fieldName];
-            const auroc = fieldConfidence?.auroc?.value;
-            const ece = fieldConfidence?.ece?.value;
-            const brier = fieldConfidence?.brier?.value;
-
-            // Extract ECARB@30 (Error Capture at Review Budget 30%)
-            const ecab = (
-              fieldConfidence?.error_capture_at_budget as { budgets?: Record<string, { pct_errors_caught?: number; gain?: number }> }
-            )?.budgets?.['0.30'];
-            const ecabPct = ecab?.pct_errors_caught;
-            const ecabGain = ecab?.gain;
-            const ecabDisplay =
-              ecabPct !== null && ecabPct !== undefined && ecabGain !== null && ecabGain !== undefined
-                ? intl.formatMessage(messages.ecarbValue, {
-                    percent: formatPercent(ecabPct, { fractionDigits: 0 }),
-                    gain: formatFixed(ecabGain, 1),
-                  })
-                : notAvailable;
-
-            return {
-              fieldName,
-              tp,
-              fp,
-              tn,
-              fn,
-              accuracy: total > 0 ? formatFixed((tp + tn) / total, 3) : notAvailable,
-              observations: interval ? interval.observations : 0,
-              accuracyMargin: formatMargin(interval, locale),
-              // Sorting must key on the number: the displayed value is formatted, and
-              // "±10.2" sorts before "±5.9" as a string. The accuracy column gets away
-              // with a string because toFixed(3) is fixed-width; margins are not.
-              accuracyMarginValue: interval ? interval.margin : -1,
-              accuracyBounds: formatBounds(interval, locale),
-              lowEvidence: isLowEvidence(interval),
-              precision: tp + fp > 0 ? formatFixed(tp / (tp + fp), 3) : notAvailable,
-              recall: tp + fn > 0 ? formatFixed(tp / (tp + fn), 3) : notAvailable,
-              auroc: auroc !== null && auroc !== undefined ? formatFixed(auroc, 3) : notAvailable,
-              ece: ece !== null && ece !== undefined ? formatFixed(ece, 3) : notAvailable,
-              brier: brier !== null && brier !== undefined ? formatFixed(brier, 3) : notAvailable,
-              ecab30: ecabDisplay,
-              depth: (fieldName.match(/\./g) || []).length,
-            };
-          });
-
-          // Check if a field has children
-          const hasChildren = (fieldName: string) =>
-            allItems.some((item) => item.fieldName.startsWith(fieldName + '.') && item.depth === (fieldName.match(/\./g) || []).length + 1);
-
-          // Get parent field name
-          const getParent = (fieldName: string) => {
-            const parts = fieldName.split('.');
-            return parts.length > 1 ? parts.slice(0, -1).join('.') : null;
-          };
-
-          // Check if field should be visible
-          const isVisible = (item: { fieldName: string }) => {
-            let parent = getParent(item.fieldName);
-            while (parent) {
-              if (!expandedFields.has(parent)) return false;
-              parent = getParent(parent);
-            }
-            return true;
-          };
-
-          // Build display items
-          const displayItems = allItems.filter(isVisible).map((item) => ({
-            ...item,
-            hasChildren: hasChildren(item.fieldName),
-            isExpanded: expandedFields.has(item.fieldName),
-          }));
-
-          const toggleExpand = (fieldName: string) => {
-            setExpandedFields((prev) => {
-              const next = new Set(prev);
-              if (next.has(fieldName)) {
-                next.delete(fieldName);
-              } else {
-                next.add(fieldName);
-              }
-              return next;
-            });
-          };
-
-          const expandAll = () => {
-            const allParents = new Set<string>();
-            allItems.forEach((item) => {
-              if (hasChildren(item.fieldName)) allParents.add(item.fieldName);
-            });
-            setExpandedFields(allParents);
-          };
-
-          const collapseAll = () => {
-            setExpandedFields(new Set<string>());
-          };
-
-          const allExpanded = allItems.filter((item) => hasChildren(item.fieldName)).every((item) => expandedFields.has(item.fieldName));
-
-          const { items, collectionProps, paginationProps, filterProps } = useCollection(displayItems, {
-            filtering: {
-              empty: intl.formatMessage(messages.fieldMetricsEmpty),
-              noMatch: intl.formatMessage(messages.fieldMetricsNoMatch),
-            },
-            pagination: { pageSize: fieldMetricsPageSize },
-            sorting: { defaultState: { sortingColumn: { sortingField: 'fieldName' }, isDescending: false } },
-          });
-
-          const allColumnDefinitions = [
-            {
-              id: 'fieldName',
-              header: intl.formatMessage(messages.colFieldName),
-              cell: (item: (typeof displayItems)[0]) => {
-                const indent = item.depth * 20;
-                return (
-                  <span
-                    role={item.hasChildren ? 'button' : undefined}
-                    tabIndex={item.hasChildren ? 0 : undefined}
-                    style={{
-                      cursor: item.hasChildren ? 'pointer' : 'default',
-                      paddingLeft: `${indent}px`,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                    }}
-                    onClick={() => item.hasChildren && toggleExpand(item.fieldName)}
-                    onKeyDown={(e) => {
-                      if (item.hasChildren && (e.key === 'Enter' || e.key === ' ')) {
-                        e.preventDefault();
-                        toggleExpand(item.fieldName);
-                      }
-                    }}
-                  >
-                    <span style={{ display: 'inline-block', width: '16px', flexShrink: 0 }}>
-                      {item.hasChildren ? (item.isExpanded ? '▼' : '▶') : ''}
-                    </span>
-                    {item.fieldName}
-                  </span>
-                );
-              },
-              sortingField: 'fieldName',
-              minWidth: 200,
-            },
-            {
-              id: 'accuracy',
-              header: (
-                <>
-                  {intl.formatMessage(messages.colAccuracy)}
-                  <MetricInfo metric="Accuracy" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.accuracy,
-              sortingField: 'accuracy',
-              minWidth: 150,
-            },
-            {
-              id: 'observations',
-              header: intl.formatMessage(messages.colObservations),
-              cell: (item: (typeof displayItems)[0]) => (item.observations > 0 ? item.observations : '—'),
-              sortingField: 'observations',
-              minWidth: 120,
-            },
-            {
-              id: 'accuracyMargin',
-              header: intl.formatMessage(messages.colMargin),
-              cell: (item: (typeof displayItems)[0]) =>
-                item.observations > 0 ? (
-                  <Popover
-                    dismissButton={false}
-                    position="top"
-                    size="small"
-                    triggerType="text"
-                    content={
-                      <SpaceBetween size="xxs">
-                        <Box variant="small">{intl.formatMessage(messages.confidenceInterval, { bounds: item.accuracyBounds })}</Box>
-                        <Box variant="small" color="text-body-secondary">
-                          {intl.formatMessage(messages.intervalNote, { count: item.observations })}
-                        </Box>
-                      </SpaceBetween>
-                    }
-                  >
-                    {/* Not colour alone: a subdued margin is a real statement about
-                        evidence, so it carries text too. */}
-                    <Box variant="span" color={item.lowEvidence ? 'text-status-inactive' : undefined}>
-                      {item.lowEvidence
-                        ? intl.formatMessage(messages.marginLowEvidence, { margin: item.accuracyMargin })
-                        : item.accuracyMargin}
-                    </Box>
-                  </Popover>
-                ) : (
-                  '—'
-                ),
-              sortingField: 'accuracyMarginValue',
-              minWidth: 130,
-            },
-            {
-              id: 'precision',
-              header: (
-                <>
-                  {intl.formatMessage(messages.colPrecision)}
-                  <MetricInfo metric="Precision" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.precision,
-              sortingField: 'precision',
-              minWidth: 150,
-            },
-            {
-              id: 'recall',
-              header: (
-                <>
-                  {intl.formatMessage(messages.colRecall)}
-                  <MetricInfo metric="Recall" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.recall,
-              sortingField: 'recall',
-              minWidth: 140,
-            },
-            ...(hasConfidenceData
-              ? [
-                  {
-                    id: 'auroc',
-                    header: (
-                      <>
-                        AUROC
-                        <MetricInfo metric="AUROC" />
-                      </>
-                    ),
-                    cell: (item: (typeof displayItems)[0]) => item.auroc,
-                    sortingField: 'auroc',
-                    minWidth: 145,
-                  },
-                  {
-                    id: 'ece',
-                    header: (
-                      <>
-                        ECE
-                        <MetricInfo metric="ECE" />
-                      </>
-                    ),
-                    cell: (item: (typeof displayItems)[0]) => item.ece,
-                    sortingField: 'ece',
-                  },
-                  {
-                    id: 'brier',
-                    header: (
-                      <>
-                        {intl.formatMessage(messages.colBrier)}
-                        <MetricInfo metric="Brier" />
-                      </>
-                    ),
-                    cell: (item: (typeof displayItems)[0]) => item.brier,
-                    sortingField: 'brier',
-                  },
-                  {
-                    id: 'ecab30',
-                    header: (
-                      <>
-                        ECARB@30
-                        <MetricInfo metric="ECARB@30" />
-                      </>
-                    ),
-                    cell: (item: (typeof displayItems)[0]) => item.ecab30,
-                    sortingField: 'ecab30',
-                    minWidth: 160,
-                  },
-                ]
-              : []),
-            {
-              id: 'tp',
-              header: (
-                <>
-                  TP
-                  <MetricInfo metric="TP" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.tp,
-              sortingField: 'tp',
-            },
-            {
-              id: 'fp',
-              header: (
-                <>
-                  FP
-                  <MetricInfo metric="FP" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.fp,
-              sortingField: 'fp',
-            },
-            {
-              id: 'tn',
-              header: (
-                <>
-                  TN
-                  <MetricInfo metric="TN" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.tn,
-              sortingField: 'tn',
-            },
-            {
-              id: 'fn',
-              header: (
-                <>
-                  FN
-                  <MetricInfo metric="FN" />
-                </>
-              ),
-              cell: (item: (typeof displayItems)[0]) => item.fn,
-              sortingField: 'fn',
-            },
-          ];
-
-          return (
-            <Container header={<Header variant="h3">{intl.formatMessage(messages.fieldMetricsHeader)}</Header>}>
-              <ExpandableSection headerText={intl.formatMessage(messages.viewDetails)} defaultExpanded={false}>
-                <Table
-                  {...collectionProps}
-                  resizableColumns
-                  visibleColumns={fieldMetricsVisibleColumns}
-                  filter={
-                    <TextFilter
-                      filteringText={filterProps.filteringText}
-                      onChange={filterProps.onChange}
-                      filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
-                      filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
-                    />
-                  }
-                  items={items}
-                  columnDefinitions={allColumnDefinitions}
-                  pagination={
-                    <SpaceBetween direction="horizontal" size="xs">
-                      <Pagination
-                        currentPageIndex={paginationProps.currentPageIndex}
-                        pagesCount={paginationProps.pagesCount}
-                        onChange={paginationProps.onChange}
-                      />
-                    </SpaceBetween>
-                  }
-                  preferences={
-                    <SpaceBetween direction="horizontal" size="xs">
-                      <Button
-                        variant="icon"
-                        iconName={allExpanded ? 'treeview-collapse' : 'treeview-expand'}
-                        onClick={allExpanded ? collapseAll : expandAll}
-                        ariaLabel={intl.formatMessage(allExpanded ? messages.collapseAll : messages.expandAll)}
-                      />
-                      <CollectionPreferences
-                        title={intl.formatMessage(messages.preferencesTitle)}
-                        confirmLabel={intl.formatMessage(messages.preferencesConfirm)}
-                        cancelLabel={intl.formatMessage(messages.preferencesCancel)}
-                        preferences={{
-                          pageSize: fieldMetricsPageSize,
-                          visibleContent: fieldMetricsVisibleColumns,
-                        }}
-                        onConfirm={({ detail }) => {
-                          if (detail.pageSize) setFieldMetricsPageSize(detail.pageSize);
-                          if (detail.visibleContent) setFieldMetricsVisibleColumns([...detail.visibleContent]);
-                        }}
-                        pageSizePreference={{
-                          title: intl.formatMessage(messages.pageSize),
-                          options: [10, 25, 50, 100].map((count) => ({
-                            value: count,
-                            label: intl.formatMessage(messages.pageSizeOption, { count }),
-                          })),
-                        }}
-                        visibleContentPreference={{
-                          title: intl.formatMessage(messages.visibleColumns),
-                          options: [
-                            {
-                              label: intl.formatMessage(messages.fieldMetricsColumns),
-                              options: [
-                                { id: 'fieldName', label: intl.formatMessage(messages.colFieldName), editable: false },
-                                { id: 'accuracy', label: intl.formatMessage(messages.colAccuracy) },
-                                { id: 'observations', label: intl.formatMessage(messages.colObservations) },
-                                { id: 'accuracyMargin', label: intl.formatMessage(messages.colMargin) },
-                                { id: 'precision', label: intl.formatMessage(messages.colPrecision) },
-                                { id: 'recall', label: intl.formatMessage(messages.colRecall) },
-                                ...(hasConfidenceData
-                                  ? [
-                                      { id: 'auroc', label: intl.formatMessage(messages.prefAuroc) },
-                                      { id: 'ecab30', label: intl.formatMessage(messages.prefEcarb) },
-                                      { id: 'ece', label: intl.formatMessage(messages.prefEce) },
-                                      { id: 'brier', label: intl.formatMessage(messages.prefBrier) },
-                                    ]
-                                  : []),
-                                { id: 'tp', label: 'TP' },
-                                { id: 'fp', label: 'FP' },
-                                { id: 'tn', label: 'TN' },
-                                { id: 'fn', label: 'FN' },
-                              ],
-                            },
-                          ],
-                        }}
-                      />
-                    </SpaceBetween>
-                  }
-                  variant="embedded"
-                />
-              </ExpandableSection>
-            </Container>
-          );
-        })()}
+      {fieldMetrics && Object.keys(fieldMetrics).length > 0 && (
+        <FieldMetricsSection fieldMetrics={fieldMetrics} confidenceMetrics={confidenceMetrics} />
+      )}
 
       {/* Cost breakdown */}
       {costBreakdown && (
@@ -1829,7 +1840,7 @@ const ComprehensiveBreakdown = ({
                   <span
                     style={{
                       fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                      color: item.isTotal ? '#0073bb' : 'inherit',
+                      color: item.isTotal ? colorTextLinkDefault : 'inherit',
                     }}
                   >
                     {item.serviceApi}
@@ -1862,7 +1873,11 @@ const ComprehensiveBreakdown = ({
                 header: intl.formatMessage(messages.costEstimated),
                 cell: (item) => {
                   if (item.isSubtotal || item.isTotal) {
-                    return <span style={{ fontWeight: 'bold', color: item.isTotal ? '#0073bb' : 'inherit' }}>{item.estimatedCost}</span>;
+                    return (
+                      <span style={{ fontWeight: 'bold', color: item.isTotal ? colorTextLinkDefault : 'inherit' }}>
+                        {item.estimatedCost}
+                      </span>
+                    );
                   }
                   // Already formatted when the row was built; re-running toFixed(4)
                   // here is what turned a sub-cent row back into '$0.0000'.

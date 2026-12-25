@@ -67,7 +67,7 @@ CHAT_DOCUMENT_SESSIONS_TABLE = os.environ.get("CHAT_DOCUMENT_SESSIONS_TABLE")
 # Who each session id belongs to, keyed by sessionId — the one record every chat
 # path writes before it stores a message. See chat_session_owner.py.
 CHAT_SESSION_OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 # Feature flag: enforce that the calling Cognito user owns the session before
 # returning messages. Defaults to "true". An operator can set this to "false"

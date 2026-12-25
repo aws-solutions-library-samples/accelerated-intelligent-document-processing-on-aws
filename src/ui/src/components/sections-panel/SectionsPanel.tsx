@@ -14,7 +14,7 @@ import {
   Popover,
 } from '@cloudscape-design/components';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
@@ -34,6 +34,7 @@ import { getFilePresignedUrl } from '../../graphql/generated';
 import { isBaselineAvailable } from '../document-panel/document-export';
 import { actionReasonMessages } from '../document-actions/action-reasons';
 import { ColumnPreferences, fillTableColumns, useColumnPreferences } from '../common/detail-table-columns';
+import { colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('SectionsPanel');
@@ -91,6 +92,10 @@ const messages = defineMessages<{
   suspectedBodyNoClass: { readonly count: number };
   suspectedBodyAtLeast: { readonly count: number; readonly className: string };
   suspectedBodyAtLeastNoClass: { readonly count: number };
+  suspectedBodySome: { readonly count: number; readonly extracted: number; readonly className: string };
+  suspectedBodySomeNoClass: { readonly count: number; readonly extracted: number };
+  suspectedBodySomeAtLeast: { readonly count: number; readonly extracted: number; readonly className: string };
+  suspectedBodySomeAtLeastNoClass: { readonly count: number; readonly extracted: number };
   detectedBody: { readonly count: number; readonly className: string };
   detectedBodyNoClass: { readonly count: number };
   suspectedHint: NoMessageValues;
@@ -171,6 +176,34 @@ const messages = defineMessages<{
       'These pages appear to contain at least {count} separate records, but only the first was extracted — the rest are not in the result.',
     description:
       "Text of the popover behind a section's record count when records may be missing and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts (2 or more).",
+  },
+  suspectedBodySome: {
+    id: 'documents.sections.multiInstance.suspectedBodySome',
+    defaultMessage:
+      'Only {extracted} of the {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing and more than one record was extracted. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted}); {className} is the section's class.",
+  },
+  suspectedBodySomeNoClass: {
+    id: 'documents.sections.multiInstance.suspectedBodySomeNoClass',
+    defaultMessage:
+      'Only {extracted} of the {count} separate records these pages appear to contain were extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing and more than one record was extracted, for a section without a class. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted}).",
+  },
+  suspectedBodySomeAtLeast: {
+    id: 'documents.sections.multiInstance.suspectedBodySomeAtLeast',
+    defaultMessage:
+      'Only {extracted} of at least {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound: the section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more); {className} is the section's class.",
+  },
+  suspectedBodySomeAtLeastNoClass: {
+    id: 'documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass',
+    defaultMessage:
+      'Only {extracted} of at least {count} separate records these pages appear to contain were extracted — the rest are not in the result.',
+    description:
+      "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more).",
   },
   detectedBody: {
     id: 'documents.sections.multiInstance.detectedBody',
@@ -376,7 +409,7 @@ const ClassCell = ({
   if (item.Excluded) {
     return (
       <SpaceBetween direction="horizontal" size="xs">
-        <ClassNameText color="#5f6b7a">{item.Class}</ClassNameText>
+        <ClassNameText color={colorTextStatusInactive}>{item.Class}</ClassNameText>
         <Badge color="grey">
           {item.ExclusionReason ? (
             <FormattedMessage {...messages.skipped} values={{ reason: item.ExclusionReason }} />
@@ -441,8 +474,29 @@ const MultiInstanceBadge = ({ item }: { item: SectionItem }): React.JSX.Element 
   // section holds AT LEAST that many. The issue's own message says "at least";
   // the popover must not state the bound as an exact figure.
   const atLeast = suspectedIssue?.lowerBound === true;
-  const suspectedBody = atLeast ? messages.suspectedBodyAtLeast : messages.suspectedBody;
-  const suspectedBodyNoClass = atLeast ? messages.suspectedBodyAtLeastNoClass : messages.suspectedBodyNoClass;
+  // #753: how many records extraction returned. "Only the first was extracted"
+  // is true only when that is 1; a section that returned 2 of 4 must say so. An
+  // issue recorded before the field existed has no count, and keeps the
+  // "only the first" wording it always had.
+  const extracted = suspectedIssue?.extractedCount;
+  const some = typeof extracted === 'number' && extracted > 1 && extracted < count;
+  const suspectedText = item.Class ? (
+    some ? (
+      <FormattedMessage
+        {...(atLeast ? messages.suspectedBodySomeAtLeast : messages.suspectedBodySome)}
+        values={{ count, extracted, className: item.Class }}
+      />
+    ) : (
+      <FormattedMessage {...(atLeast ? messages.suspectedBodyAtLeast : messages.suspectedBody)} values={{ count, className: item.Class }} />
+    )
+  ) : some ? (
+    <FormattedMessage
+      {...(atLeast ? messages.suspectedBodySomeAtLeastNoClass : messages.suspectedBodySomeNoClass)}
+      values={{ count, extracted }}
+    />
+  ) : (
+    <FormattedMessage {...(atLeast ? messages.suspectedBodyAtLeastNoClass : messages.suspectedBodyNoClass)} values={{ count }} />
+  );
 
   return (
     <Popover
@@ -454,13 +508,7 @@ const MultiInstanceBadge = ({ item }: { item: SectionItem }): React.JSX.Element 
       content={
         <SpaceBetween size="xs">
           {suspected ? (
-            <Box variant="p">
-              {item.Class ? (
-                <FormattedMessage {...suspectedBody} values={{ count, className: item.Class }} />
-              ) : (
-                <FormattedMessage {...suspectedBodyNoClass} values={{ count }} />
-              )}
-            </Box>
+            <Box variant="p">{suspectedText}</Box>
           ) : (
             <Box variant="p">
               {item.Class ? (
@@ -845,7 +893,7 @@ const SectionsPanel = ({
   // sort: it honours BOTH `sortingField` and `sortingComparator` columns and owns
   // the direction, so every column that declares a sort works. Starts unsorted,
   // so the default view keeps its existing order.
-  const { items: sortedItems, collectionProps } = useCollection(tableItems, { sorting: {} });
+  const { items: sortedItems, collectionProps } = useLocaleCollection(tableItems, { sorting: {} });
   const columnOptions = SECTION_COLUMNS.map((id) => ({ id, label: intl.formatMessage(columnMessages[id]) }));
   const { preferences, setPreferences, visibleColumns } = useColumnPreferences('document-sections-columns', columnOptions);
 

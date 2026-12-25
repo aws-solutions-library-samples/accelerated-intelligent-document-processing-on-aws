@@ -12,10 +12,14 @@ Server-Sent-Events (SSE) body incrementally.
 
 Two routes:
   * ``POST /chat/document`` — Chat-with-Document. Body:
-    ``{sessionId, prompt, s3Uri, modelId, turnId?}``.
+    ``{sessionId, prompt, s3Uri, modelId, turnId?, locale?}``.
   * ``POST /chat/agent``    — Agent chat. Body:
     ``{sessionId, prompt, method?, enableCodeIntelligence?,
-    enableExternalMcpAgents?}``.
+    enableExternalMcpAgents?, locale?}``.
+
+``locale`` is the language the web UI is in. It is passed to the processor, which
+uses it only when it is exactly one of the translated UI languages
+(``idp_common.ui_language.resolve_ui_locale``).
 
 Each emitted event is written as one SSE frame::
 
@@ -83,6 +87,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from sse import now_iso, sse
 
+from idp_common import document_scope
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.chat_session_owner import (
@@ -106,7 +111,7 @@ _DONE = object()
 #: the SigV4 signature the Function URL itself checks.
 ID_TOKEN_HEADER = "x-idp-id-token"  # nosec B105 - HTTP header name, not a credential
 
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 # --- request schemas ---------------------------------------------------------
@@ -135,6 +140,11 @@ class _ChatRequest(BaseModel):
 
     sessionId: str = Field(default="", max_length=128)
     prompt: str = Field(default="", max_length=100_000)
+    # The language the web UI is in (``fr-CA``). Bounded here; the processor uses
+    # it only when it is exactly one of the translated UI languages, so any other
+    # string reads as English. The same 35-character bound is applied by
+    # nested/api-resolvers/src/lambda/agent_chat_resolver/index.py.
+    locale: str = Field(default="", max_length=35)
 
 
 class DocumentChatRequest(_ChatRequest):
@@ -267,6 +277,35 @@ def _check_chat_model_or_400(model_id: str, object_key: str, groups: list[str]) 
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+#: Per-container cache of resolved configuration scopes (successful lookups only).
+_user_scope_cache: dict = {}
+
+
+def _check_document_access_or_403(identity: dict, object_key: str) -> None:
+    """Refuse a document chat turn on a document the caller may not read, as a 403.
+
+    The REST route's resolver applies the same rule
+    (``idp_common.document_scope.authorize_document_read``): the caller's
+    configuration scope must allow the document, a caller without Test Studio is
+    refused a Test Studio run's document, and a key no document is tracked under
+    is refused to either kind of caller with the same message. Raised here, before
+    the stream is committed, so the refusal is a status and not a frame in a 200
+    body. The processor applies the scope again before it calls Bedrock.
+    """
+    try:
+        document_scope.authorize_document_read(
+            {"identity": identity},
+            object_key,
+            users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+            dynamodb=_dynamodb,
+            tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+            cache=_user_scope_cache,
+        )
+    except PermissionError as exc:
+        logger.warning("Rejecting document chat: %s", exc)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 def _dynamodb():
@@ -405,6 +444,7 @@ async def chat_document(
     identity = _caller_identity(claims)
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
+    _check_document_access_or_403(identity, body.s3Uri)
     _check_chat_model_or_400(
         body.modelId,
         body.s3Uri,
@@ -447,6 +487,7 @@ async def chat_document(
                     "prompt": body.prompt,
                     "s3Uri": body.s3Uri,
                     "modelId": body.modelId,
+                    "locale": body.locale,
                     # Claims from the verified ID token. The processor resolves
                     # the caller's allowedConfigVersions from them.
                     "identity": identity,
@@ -508,6 +549,7 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
                     # rejected with a 422 before reaching here.
                     "enableCodeIntelligence": body.enableCodeIntelligence,
                     "enableExternalMcpAgents": body.enableExternalMcpAgents,
+                    "locale": body.locale,
                     # The id the caller's session list is filed under, from the
                     # verified token. The processor files the turn there.
                     "callerSub": _session_user_id(claims),

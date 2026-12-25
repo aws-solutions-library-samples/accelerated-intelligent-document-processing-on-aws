@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { SelectProps } from '@cloudscape-design/components';
 import {
   Container,
@@ -37,6 +37,7 @@ import { testSetDetailHref, testSetAnnotateHref, testSetReviewedHref } from '../
 import { EDIT_GROUND_TRUTH_LABEL } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
+import { colorTextBodySecondary, colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -678,7 +679,7 @@ const TestSets = (): React.JSX.Element => {
    * being overridden by it — the headers carried chevrons but no handler, so
    * every click was a no-op.
    */
-  const { items: sortedTestSets, collectionProps } = useCollection(filteredTestSets, {
+  const { items: sortedTestSets, collectionProps } = useLocaleCollection(filteredTestSets, {
     sorting: { defaultState: { sortingColumn: { sortingComparator: compareByCreatedAt }, isDescending: true } },
   });
 
@@ -766,7 +767,7 @@ const TestSets = (): React.JSX.Element => {
       header: 'Version',
       cell: (item: TestSetItem) => {
         if (!item.latestVersion) {
-          return <span style={{ color: '#5f6b7a' }}>draft</span>;
+          return <span style={{ color: colorTextStatusInactive }}>draft</span>;
         }
         // Shows the active reference, which is what runs score against, and notes
         // when the latest published version is ahead of it.
@@ -776,7 +777,7 @@ const TestSets = (): React.JSX.Element => {
         return (
           <span>
             <Badge color="blue">{label}</Badge>
-            {behind && <span style={{ color: '#5f6b7a', fontSize: '0.85em' }}>{behind}</span>}
+            {behind && <span style={{ color: colorTextBodySecondary, fontSize: '0.85em' }}>{behind}</span>}
           </span>
         );
       },

@@ -2072,6 +2072,15 @@ class Translator:
             if not plan.virtual:
                 out.append(plan.address)
             out.extend(a for a in plan.extra_deps if not a.startswith("time_sleep."))
+            # What CloudFormation keeps as part of the resource and Terraform
+            # holds as separate resources: a retained role keeps its policies.
+            # These join retainedAddresses, so they are also protected on
+            # deploy (protected_addresses): a plan deleting one is refused as a
+            # plan deleting the role would be. That is intended, because the role
+            # without them is the role without its grants.
+            kept_with = getattr(self.mappers.get(plan.cfn_type), "retained_with", None)
+            if kept_with is not None and plan.kind == "aws":
+                out.extend(kept_with(plan))
         for name, child in self.children.items():
             out.extend(f"module.{name}.{a}" for a in child.retained_addresses())
         return sorted(set(out))

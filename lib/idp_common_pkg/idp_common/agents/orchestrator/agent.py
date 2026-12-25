@@ -16,6 +16,9 @@ import boto3
 import strands
 from strands import tool
 
+from idp_common import deployment_env
+
+from ...ui_language import language_instruction, resolve_ui_locale
 from ..common.config import DEFAULT_AGENT_MODEL_ID
 from ..common.cost_metrics import with_cost_hook
 from ..common.strands_bedrock_model import create_strands_bedrock_model
@@ -41,13 +44,24 @@ def create_orchestrator_agent(
             ``idp_common.chat_session_agents.SessionAgentGate`` for this turn: a
             data agent's tool reports its result to it before handing the result
             on, and an opt-in agent's tool asks it before running. It is not
-            forwarded to the sub-agents.
+            forwarded to the sub-agents. ``ui_locale``, the language the user's
+            web UI is in, adds :func:`idp_common.ui_language.language_instruction`
+            to the orchestrator's prompt, which writes every reply. A translated
+            language is also passed to each sub-agent as ``ui_locale``, so the
+            text a sub-agent streams into the tool-activity block is in it too:
+            the Analytics and Error Analyzer agents add
+            :func:`idp_common.ui_language.tool_agent_language_instruction`, which
+            keeps their tool calls as they are in English, and the Code
+            Intelligence and External MCP agents, whose queries go to services
+            outside the deployment, ignore it. For English nothing is passed.
 
     Returns:
         strands.Agent: Configured orchestrator agent instance
     """
 
     session_gate = kwargs.pop("session_gate", None)
+    ui_locale = kwargs.pop("ui_locale", None)
+    sub_agent_locale = resolve_ui_locale(ui_locale)
 
     # Create tool functions for each specialized agent
     tools = []
@@ -79,7 +93,9 @@ def create_orchestrator_agent(
 
                     # Create fresh boto3 session for each sub-agent to isolate connection pools
                     # This prevents connection pool conflicts between concurrent sub-agents
-                    sub_session = boto3.Session()
+                    sub_session = boto3.Session(
+                        region_name=deployment_env.bound_region()
+                    )
 
                     # Strip `hooks` and `session_id` — subagents don't
                     # inherit the orchestrator's hooks. The motivating case
@@ -104,6 +120,10 @@ def create_orchestrator_agent(
                         for k, v in kwargs.items()
                         if k not in ("session_id", "hooks")
                     }
+                    # Only a translated language, so an English sub-agent is
+                    # built with exactly the arguments it always was.
+                    if sub_agent_locale is not None:
+                        sub_kwargs["ui_locale"] = sub_agent_locale
                     # Stream sub-agent events with timeout per event
                     timeout_seconds = int(
                         os.environ.get("SUBAGENT_TIMEOUT_SECONDS", "120")
@@ -150,20 +170,50 @@ def create_orchestrator_agent(
                                     result = event["result"]
                                     response_text = str(result)
 
-                                    # Extract JSON from markdown code blocks if present
+                                    import json
+
                                     from ..common.response_utils import (
+                                        RESULT_FORMAT_AGENT_IDS,
                                         extract_json_from_markdown,
+                                        find_agent_response_json,
                                     )
 
-                                    cleaned_response = extract_json_from_markdown(
-                                        response_text
+                                    # For an agent told the result format, the
+                                    # result object wherever it is in the reply,
+                                    # so a sentence before it or a code fence
+                                    # around it does not hide it; another agent's
+                                    # prose may quote a format example, which must
+                                    # not replace its answer. With no valid
+                                    # result object, a reply that starts with a
+                                    # code fence or a brace and parses as JSON is
+                                    # handed on as that JSON, as
+                                    # parse_agent_response does, and any other
+                                    # reply as it is: the fence pattern matches
+                                    # every fence, so taking its body from any
+                                    # reply would hand on only the first code
+                                    # block of a prose answer.
+                                    found = (
+                                        find_agent_response_json(response_text)
+                                        if aid in RESULT_FORMAT_AGENT_IDS
+                                        else None
                                     )
+                                    parsed = found
+                                    cleaned_response = response_text
+                                    stripped = response_text.strip()
+                                    if found is not None:
+                                        cleaned_response = json.dumps(
+                                            found, ensure_ascii=False
+                                        )
+                                    elif stripped.startswith(("{", "```")):
+                                        extracted = extract_json_from_markdown(stripped)
+                                        try:
+                                            parsed = json.loads(extracted)
+                                            cleaned_response = extracted
+                                        except json.JSONDecodeError:
+                                            parsed = None
 
                                     # Check if this is structured data (table/plot)
                                     try:
-                                        import json
-
-                                        parsed = json.loads(cleaned_response)
                                         response_type = parsed.get("responseType")
 
                                         if response_type in ["table", "plotData"]:
@@ -260,7 +310,7 @@ def create_orchestrator_agent(
 
         from ..factory import agent_factory
 
-        info = agent_factory._registry[agent_id]
+        info = agent_factory.agent_info(agent_id)
         agent_name = info["agent_name"]
         agent_description = info["agent_description"]
         sample_queries = info["sample_queries"]
@@ -291,15 +341,10 @@ def create_orchestrator_agent(
 6. **Process** the responses and format your final answer appropriately
 
 # Agent Response Format
-Specialized agents return JSON responses in this structure:
-```json
-{{
-  "responseType": "text" | "table" | "plotData",
-  "content": "...",        // For text responses
-  "tableData": {{...}},    // For table responses  
-  "plotData": {{...}}      // For plot responses
-}}
-```
+Specialized agents return a JSON object whose `responseType` is "text", "table" or "plotData", with these fields:
+- Text: `{{"responseType": "text", "content": "..."}}`
+- Table: `{{"responseType": "table", "headers": [{{"id": "...", "label": "...", "sortable": true}}], "rows": [{{"id": "...", "data": {{...}}}}]}}`
+- Chart: `{{"responseType": "plotData", "data": {{"labels": [...], "datasets": [{{"label": "...", "data": [...]}}]}}, "options": {{...}}, "type": "bar"}}`, where `data` is Chart.js data holding the `datasets` list, and `options` and `type` are its Chart.js options and chart type
 
 # How to Format Your Final Response
 
@@ -326,8 +371,8 @@ When an agent returns structured data:
 - The UI will handle rendering
 
 Example:
-- Agent returns: `{{"responseType": "table", "tableData": {{...}}}}`
-- You respond: `{{"responseType": "table", "tableData": {{...}}}}`
+- Agent returns: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
+- You respond: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
 
 # Agent Selection Guidelines
 - Match the query to the agent whose description and sample queries are most relevant
@@ -363,6 +408,7 @@ Example:
 - If a subagent or several subagents result in error after 2 times of retry, reply gracefully by mentioning the error that has occurred and STOP retrying the agents.
 
 """
+    system_prompt += language_instruction(ui_locale)
 
     # Get model ID using modern configuration system (reads user-changed values from DynamoDB)
     try:

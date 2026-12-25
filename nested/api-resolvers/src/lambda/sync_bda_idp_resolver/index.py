@@ -11,6 +11,7 @@ from idp_common.blueprints.service import (
     EMPTY_BLUEPRINT_WARNING,
     BlueprintService,  # type: ignore[import-untyped]
     classes_not_sent,
+    missing_profile_refusal,
 )
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.blueprints.backend import (
@@ -144,6 +145,50 @@ def _require_own_bda_project_arn(arn: Any, context: Any) -> None:
             )
 
 
+#: The refusal for a named project that another profile the caller may not write
+#: uses. It names no other profile, since that profile may be outside the
+#: caller's scope.
+SHARED_PROJECT_REFUSAL = (
+    "Only an Admin can sync this profile with that blueprint project, because "
+    "another configuration profile uses it."
+)
+
+
+def _named_project_refusal(
+    manager: Optional[ConfigurationManager],
+    arn: str,
+    version_name: str,
+    allowed_versions: Any,
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not sync ``version_name`` with ``arn``.
+
+    A sync writes the project's blueprints, so naming a project is a write to
+    every profile that uses it: each profile this deployment associates with the
+    project (``ConfigurationManager.profiles_for_bda_project``) other than
+    ``version_name`` must be one the caller could write itself, inside their
+    configuration scope and not Admin-only (``profile_write_refusal``). A project
+    no other profile uses is the caller's to link. Fails closed when the
+    deployment's records cannot be read.
+    """
+    if manager is None:
+        return SHARED_PROJECT_REFUSAL
+    try:
+        others = [
+            profile
+            for profile in manager.profiles_for_bda_project(arn)
+            if profile != version_name
+        ]
+        for profile in others:
+            if not scope_allows(allowed_versions, profile):
+                return SHARED_PROJECT_REFUSAL
+            if manager.profile_write_refusal(profile):
+                return SHARED_PROJECT_REFUSAL
+    except Exception as e:  # noqa: BLE001 - cannot tell is a refusal
+        logger.error("Could not read which profiles use the named project: %s", e)
+        return SHARED_PROJECT_REFUSAL
+    return None
+
+
 def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     """
     Synchronous BDA/IDP sync resolver with bidirectional support.
@@ -209,6 +254,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # `allowedConfigVersions` must not be able to invoke syncBdaIdp
         # against a version (and its linked BDA project) outside their
         # scope. Admins are unrestricted.
+        allowed_versions = None
         if not caller["is_admin"]:
             # Fails CLOSED: a scope that cannot be *evaluated* is not a caller
             # without restrictions (AUTH.T07). The denial uses this resolver's
@@ -286,6 +332,38 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             ConfigurationManager(table_name=config_table) if config_table else None
         )
 
+        # The profile must exist before anything below reads its project or writes
+        # its tracking row, for every direction and every caller, Admins included.
+        # A profile that does not exist read as one with no classes: the cleanup
+        # then deleted every blueprint the stack owns, and a sync created a project
+        # and a tracking row for a name no profile has. The SDK refuses the same
+        # inputs with the same message (`missing_profile_refusal`).
+        # Without a configuration table nothing can say whether it exists, and the
+        # blueprint service reads that same table, so that is refused too.
+        if manager is None:
+            refusal_type = "CONFIGURATION_ERROR"
+            refusal = (
+                "The configuration table is not configured, so whether "
+                f"configuration profile '{versionName}' exists cannot be checked. "
+                "Nothing was changed."
+            )
+        else:
+            refusal_type = "NOT_FOUND"
+            refusal = missing_profile_refusal(manager, versionName, sync_direction)
+        if refusal:
+            logger.warning(
+                "Rejecting syncBdaIdp for versionName=%r: %s", versionName, refusal
+            )
+            return {
+                "success": False,
+                "error": {"type": refusal_type, "message": refusal},
+                "processedClasses": [],
+                "direction": sync_direction,
+            }
+
+        # `manager` is not None from here on (refused above); the `if manager` tests
+        # below predate that refusal and are kept as defence in depth.
+
         # Resolve BDA project ARN using priority chain
         bda_project_arn = None
         arn_source = None
@@ -308,6 +386,22 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # Priority 1: Explicit ARN from UI (skip if CREATE_NEW was requested)
         if explicit_bda_arn and not force_create_new:
             _require_own_bda_project_arn(explicit_bda_arn, context)
+            if not caller["is_admin"]:
+                refusal = _named_project_refusal(
+                    manager, explicit_bda_arn, versionName, allowed_versions
+                )
+                if refusal:
+                    logger.warning(
+                        "Rejecting syncBdaIdp into versionName=%r: the named "
+                        "project is used by a profile the caller may not write",
+                        versionName,
+                    )
+                    return {
+                        "success": False,
+                        "error": {"type": "Unauthorized", "message": refusal},
+                        "processedClasses": [],
+                        "direction": sync_direction,
+                    }
             bda_project_arn = explicit_bda_arn
             arn_source = "user-provided"
             logger.info(f"Using user-provided BDA project ARN: {bda_project_arn}")
@@ -427,7 +521,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
         # A replace-mode sync removes a blueprint from the project before deleting it,
         # so a delete that fails leaves one in the account that no project-scoped read
-        # can see and only the account-wide cleanup will find. It belongs to no
+        # can see. The sync records it on the profile's tracking row, and only the
+        # orphaned-blueprint cleanup, which reads that record, will find it. It belongs to no
         # document class, so it is absent from the per-class result above; without
         # this it reached CloudWatch and nowhere the user looks.
         #
@@ -449,8 +544,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 f". WARNING: {len(orphaned_arns)} blueprint(s) were removed from the "
                 f"{service} project but could not be deleted, so they remain in the "
                 f"account, "
-                f"count against the blueprint limit and can still be matched by name "
-                f"prefix. They are removed by the orphaned-blueprint cleanup — this "
+                f"and count against the blueprint limit. When this stack created the "
+                f"profile's project they are removed by the orphaned-blueprint "
+                f"cleanup — this "
                 f"same operation with direction 'cleanup_orphaned'. Affected: "
                 f"{listed}"
             )
@@ -640,8 +736,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             )
             orphan_note = (
                 f" WARNING: it also left {len(failed_orphans)} blueprint(s) removed "
-                f"from the {service} project but not deleted. Run this operation with "
-                f"direction 'cleanup_orphaned' to remove them."
+                f"from the {service} project but not deleted. When this stack created the "
+                f"profile's project, run this operation with direction "
+                f"'cleanup_orphaned' to remove them; otherwise delete them yourself."
             )
         return {
             "success": False,

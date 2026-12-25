@@ -256,3 +256,35 @@ describe('the Review Management help panel under en', () => {
     expect(screen.getByText('Production | Test Studio').tagName).toBe('B');
   });
 });
+
+/**
+ * The two tables open in name order, in the UI's language, below the priority order. French
+ * (Canada) orders accents from the end of the word, so "côte" before "coté"; the browser's
+ * English collation, which these lists used, puts them the other way round.
+ */
+describe('Review Management queue order under fr-CA', () => {
+  const rowNames = () =>
+    table()
+      .findRows()
+      .map((row) => row.find('a')?.getElement().textContent);
+
+  it('lists production queues of equal priority by name', async () => {
+    state.listReviewQueues.mockResolvedValue([def('q1', { name: 'coté' }), def('q2', { name: 'côte' })]);
+    state.fetchQueuesOverview.mockResolvedValue({ queues: [] });
+    await renderPage('Gestion des révisions', FR_CA);
+    expect(rowNames()).toEqual(['côte', 'coté']);
+  });
+
+  it('lists Test Studio queues by name', async () => {
+    state.listTestSetQueues.mockResolvedValue([
+      { id: 't1', name: 'coté', fileCount: 1, pendingDocs: 1 },
+      { id: 't2', name: 'côte', fileCount: 1, pendingDocs: 1 },
+    ]);
+    const AtTestView = ({ children }: { children: React.ReactNode }) => (
+      <MemoryRouter initialEntries={['/?view=test']}>{children}</MemoryRouter>
+    );
+    renderWithIntl(<QueuesPage />, { ...FR_CA, wrapper: AtTestView });
+    await waitFor(() => expect(table().findRows()).toHaveLength(2));
+    expect(rowNames()).toEqual(['côte', 'coté']);
+  });
+});

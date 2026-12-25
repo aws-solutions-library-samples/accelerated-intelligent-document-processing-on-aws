@@ -569,7 +569,44 @@ questions:
       - when: reviewers sign in through company single sign-on
         then: Map an identity-provider group to each review role.
         refs: [question:identity-federation]
-    follow_ups: [identity-federation, multi-tenant]
+    follow_ups: [identity-federation, multi-tenant, ui-language]
+
+  - id: ui-language
+    topic: Accuracy and review
+    text: >-
+      In which languages do the people who will use the web application, such as
+      reviewers and operators, need to work?
+    intent: >-
+      The web UI is offered in English, French (Canada) and Korean, with different
+      coverage per language; the language of the documents themselves is a separate
+      question.
+    answer_type: list
+    priority: could
+    phase: discovery
+    tests: [capability:web-ui, capability:agent-companion-chat]
+    implications:
+      - when: English or French (Canada)
+        then: >-
+          Both are offered from the language menu; French (Canada) translates every
+          message in the UI's catalog, while text not yet in the catalog, mostly on
+          admin, configuration and Test Studio screens, stays English. See
+          docs/web-ui.md#interface-language.
+        refs: [capability:web-ui]
+      - when: Korean
+        then: >-
+          Korean is offered from 0.7.1 with partial coverage: in that release its
+          catalog translates about 72% of the UI's messages, so screens such as the
+          configuration editor's settings, Test Studio's results and User Management
+          show partly in English. Show the users the screens they will work in before
+          relying on it. See docs/web-ui.md#interface-language.
+        refs: [capability:web-ui]
+      - when: any other language
+        then: >-
+          The UI shows English, and the chat and analytics agents are told to answer
+          in the UI's language only for French (Canada) and Korean. A translation is
+          an upstream contribution. See src/ui/src/i18n/README.md.
+        refs: [capability:agent-companion-chat, extension:contribute-upstream]
+    follow_ups: [languages-scripts]
 
   - id: business-rules
     topic: Accuracy and review
@@ -724,6 +761,14 @@ questions:
       - when: groups are mapped to roles
         then: Configure the identity provider to send the group attribute for every federated user, including users in no group. See docs/external-idp.md.
         refs: [question:reviewer-roles]
+      - when: application accounts for more than a few new users a day
+        then: >-
+          Cognito's own email allows only a small number of emails a day, and creating
+          a user fails once it is used up; set CognitoEmailSesIdentityArn to send
+          invitations and resets through a verified Amazon SES identity, with the
+          account out of the SES sandbox. See
+          docs/deployment.md#sending-cognitos-emails-through-amazon-ses.
+        refs: [deployment:cloudformation, capability:web-ui]
     follow_ups: [reviewer-roles, multi-tenant]
 
   - id: pii
@@ -816,6 +861,13 @@ questions:
       - when: review queues are on
         then: Consumers should read review/status.json or its EventBridge event rather than poll for COMPLETED. See docs/review-queues.md.
         refs: [capability:hitl-review-queues]
+      - when: a system reacts as soon as a document finishes
+        then: >-
+          Subscribe to the IDP Document Status Change event on the default EventBridge
+          bus, published after the final status is written, rather than to the Step
+          Functions status event, which can arrive before it. See
+          docs/document-status-events.md.
+        refs: [extension:downstream-integration]
     follow_ups: [operating-team]
 
   - id: operating-team

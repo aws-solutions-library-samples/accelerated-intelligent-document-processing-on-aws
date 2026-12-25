@@ -1382,7 +1382,9 @@ class ExtractionService:
         """``extraction.agentic.single_agent_token_limit``, clamped to the model (#2873).
 
         0 means off. A positive limit is lowered to the page-text room the
-        extraction model's context window leaves (the shard budget's derivation,
+        extraction model's context window leaves, and never above the window less
+        the prompt and the page images at their real cost (the shard budget's
+        derivation,
         ignoring any ``shard_token_budget`` override, which bounds a SHARD and is
         not a statement about what one agent can read), so a configured 150,000
         on a 200K-context model does not send one agent more than it can read.
@@ -1393,11 +1395,15 @@ class ExtractionService:
             return 0
         try:
             plan = self._get_sizing_plan()
-            room = (
+            room = min(
                 int(plan.max_input_tokens * (1.0 - plan.context_buffer))
                 - plan.output_reserve_tokens
                 - plan.image_reserve_tokens
-                - plan.prompt_overhead_tokens
+                - plan.prompt_overhead_tokens,
+                # The window itself, less the images at their real cost.
+                plan.max_input_tokens
+                - plan.image_window_tokens
+                - plan.prompt_overhead_tokens,
             )
         except Exception as e:  # noqa: BLE001 - sizing must never break extraction
             logger.warning(
@@ -3233,11 +3239,15 @@ class ExtractionService:
         token figures because a request can be rejected for either reason, and the
         failure message has to be able to tell them apart (#994).
         """
+        from idp_common.bedrock.model_utils import image_token_estimate_is_exact
         from idp_common.bedrock.sizing import _TOKENS_PER_IMAGE
 
         text_tokens = estimate_tokens(system_prompt or "")
         images = 0
         image_tokens = 0
+        # An image whose bytes cannot be read is priced at the sizing reserve,
+        # which is no model's rule, so the total is then not written as metering.
+        image_fallback = False
         max_image_dimension = 0
         image_encoded_bytes = image.request_image_encoded_bytes(
             [{"content": content or []}]
@@ -3255,6 +3265,8 @@ class ExtractionService:
                 size = self._image_dimensions(block["image"])
                 if size:
                     max_image_dimension = max(max_image_dimension, size[0], size[1])
+                else:
+                    image_fallback = True
         estimate = text_tokens + image_tokens
         max_input = 0
         try:
@@ -3265,6 +3277,10 @@ class ExtractionService:
         self._last_simple_input_estimate = {
             "estimated_input_tokens": estimate,
             "estimated_text_tokens": text_tokens,
+            "estimated_image_tokens": image_tokens,
+            "image_tokens_exact": (
+                image_token_estimate_is_exact(model_id) and not image_fallback
+            ),
             "max_input_tokens": max_input,
             "pages": pages,
             "images": images,
@@ -3311,11 +3327,14 @@ class ExtractionService:
     ) -> int:
         """Tokens one image block costs, from its pixel dimensions.
 
-        Delegates to ``bedrock.model_utils.estimate_image_tokens``, which applies
-        Claude's 28px-patch math and the per-model visual-token CAP. The older
-        uncapped (w*h)/750 figure over-stated a full-page scan by ~2.4x, which is
-        what made a per-image dimension rejection look like a context-window
-        overflow (#994). Falls back to ``fallback`` when the bytes are unreadable.
+        Delegates to ``bedrock.model_utils.estimate_image_tokens``, which prices
+        the image by the model family's documented rule (Claude's capped 28px
+        patches, Nova 2's flat per-image figure, Nova 1's largest documented
+        figure, OpenAI's 32px patches). The uncapped (w*h)/750 figure it replaced
+        for these families over-stated a full-page scan by ~2.4x on Claude, which
+        made a per-image dimension rejection look like a context-window overflow
+        (#994), and a Nova 2 Lite request by 15x. Falls back to ``fallback`` when
+        the bytes are unreadable.
         """
         from idp_common.bedrock.model_utils import estimate_image_tokens
 
@@ -8532,10 +8551,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         - output: the characters received over
           :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
-        - input: the text tokens of this call's preflight estimate, a lower
-          bound. Its image figure is left out: for a model other than Claude it
-          is the legacy (width x height)/750 per image, which overstated a Nova 2
-          Lite request of 7,750 input tokens as 116,678.
+        - input: this call's preflight estimate. Its image tokens are included
+          only when the model's image rule tracks reported usage
+          (``image_token_estimate_is_exact``: Claude, Nova 2, and the OpenAI
+          models with a documented rule); for Nova 1 the image figure is an upper
+          bound, for any other OpenAI model the largest OpenAI rule's figure, and
+          for an unknown model the legacy (width x height)/750, so there only the
+          text tokens are written, a lower bound.
         """
         from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
 
@@ -8546,12 +8568,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         output_tokens = math.ceil(
             len(extracted_text or "") / STOPPED_OUTPUT_CHARS_PER_TOKEN
         )
-        input_tokens = int(
-            (getattr(self, "_last_simple_input_estimate", None) or {}).get(
-                "estimated_text_tokens"
-            )
-            or 0
-        )
+        preflight = getattr(self, "_last_simple_input_estimate", None) or {}
+        input_tokens = int(preflight.get("estimated_text_tokens") or 0)
+        if preflight.get("image_tokens_exact"):
+            input_tokens += int(preflight.get("estimated_image_tokens") or 0)
         evidence["chars_received"] = len(extracted_text or "")
         evidence["estimated_output_tokens"] = output_tokens
         evidence["estimated_input_tokens"] = input_tokens
@@ -10464,29 +10484,38 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             merged=extracted_fields,
             conflicts=conflicts,
         )
-        from idp_common.bedrock.model_utils import (
-            get_model_max_input_tokens,
-            get_model_max_output_tokens,
-        )
-        from idp_common.bedrock.sizing import image_reserve_tokens
+        from idp_common.bedrock.sizing import correction_pass_room
 
-        try:
-            window = get_model_max_input_tokens(model)
-            room = (
-                int(window * (1.0 - self.config.extraction.context_buffer))
-                - get_model_max_output_tokens(model)
-                - image_reserve_tokens(cp.MAX_PAGE_IMAGES)
-            )
-        except Exception as e:  # noqa: BLE001 - an unknown model is not sized
-            logger.debug("Could not size the correction pass for %s: %s", model, e)
-            room = None
+        # Sized for what the pass needs (#3161): the expected answer rather than
+        # the model's output cap, the page images at their real cost, the prompt
+        # at the most it can really count, and a model with no limits row on the
+        # fallback limits.
         size = cp.prompt_tokens(prompt)
-        if room is not None and size > room:
-            outcome.reason = (
-                f"its prompt (~{size:,} tokens) does not fit what {model}'s context "
-                f"window leaves (~{max(0, room):,} tokens)"
+        try:
+            fit = correction_pass_room(
+                model_id=model,
+                prompt_tokens=size,
+                targets=cp.correction_targets(extracted_fields, conflicts),
+                images=cp.MAX_PAGE_IMAGES,
+                context_buffer=self.config.extraction.context_buffer,
             )
-            logger.info("Correction pass skipped: %s", outcome.reason)
+        except Exception as e:  # noqa: BLE001 - the pass never fails the section
+            # A prompt that cannot be sized is not sent.
+            outcome.reason = (
+                f"it could not be sized ({type(e).__name__}: {str(e)[:200]})"
+            )
+            logger.warning(
+                "Correction pass skipped, the merge is kept: %s", outcome.reason
+            )
+            return extracted_fields, None
+        if not fit.fits:
+            outcome.reason = fit.describe()
+            logger.warning(
+                "Correction pass skipped, the merge is kept: %s. A model with a "
+                "larger window in extraction.agentic.correction_pass.model_id "
+                "would hold it.",
+                outcome.reason,
+            )
             return extracted_fields, None
 
         agent_config = self.config.model_copy(deep=True)

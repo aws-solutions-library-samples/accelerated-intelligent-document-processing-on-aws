@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from botocore.exceptions import ClientError
 from deepdiff import DeepDiff
@@ -126,6 +126,15 @@ _WHOLE_NUMBERS_HINT = "(whole numbers)"
 # blueprint would have had no properties (see _skip_if_nothing_to_send).
 EMPTY_BLUEPRINT_WARNING = "empty_blueprint"
 
+#: The tracking-row attribute (``BdaProject#<version>``,
+#: ``TextractInsightsProject#<version>``) recording the blueprints a replace-mode
+#: sync removed from that project but could not delete. It is what ties such a
+#: blueprint to this stack once no project associates it any more.
+ORPHANED_BLUEPRINTS_ATTRIBUTE = "OrphanedBlueprintArns"
+
+#: An AWS-managed (public) blueprint's ARN carries this; one is never deleted.
+AWS_MANAGED_BLUEPRINT_MARKER = ":aws:blueprint/"
+
 
 def collapse_nullable_types(node: Any) -> None:
     """Replace every list-valued ``type`` with a single type, in place.
@@ -168,6 +177,64 @@ def classes_not_sent(statuses: object) -> list:
             for w in entry.get("warnings") or []
         )
     ]
+
+
+def missing_profile_refusal(
+    config_manager: Any, version: Optional[str], direction: str
+) -> Optional[str]:
+    """Why a blueprint operation on profile ``version`` must not run, or None.
+
+    Every blueprint operation reads the profile's classes, and
+    ``get_configuration`` answers ``None`` for a profile that does not exist,
+    which the callers used to reduce to an empty class list. An empty class list
+    from a profile that exists is a real instruction: keep nothing. From a profile
+    that does not exist it means "could not find out", and the two have opposite
+    safe actions. The orphaned-blueprint cleanup took the second for the first and
+    deleted every blueprint the stack owns; a sync created a project and a profile
+    record for a name no profile has, and in replace mode from the service wrote an
+    empty class list into it.
+
+    ``version`` falsy is refused too: ``get_configuration`` reads the bare
+    ``Config`` key for it, a record that describes no profile.
+
+    Reads only. Raises what ``get_configuration`` raises, which every caller
+    treats as a failed operation, so a profile whose existence cannot be read is
+    not operated on either.
+    """
+    if version and (
+        config_manager.get_configuration(config_type="Config", version=version)
+        is not None
+    ):
+        return None
+    return missing_profile_message(version, direction)
+
+
+def missing_profile_message(version: Optional[str], direction: str) -> str:
+    """The refusal :func:`missing_profile_refusal` gives, for a caller that has
+    already read the profile and found it absent."""
+    cleanup = direction == "cleanup_orphaned"
+    if not version:
+        return (
+            "Orphaned-blueprint cleanup needs a configuration profile: its classes "
+            "are what decide which blueprints are kept, and none was named. Running "
+            "without one would treat every blueprint the stack owns as an orphan "
+            "and delete it. No blueprint was deleted."
+            if cleanup
+            else "Blueprint sync needs a configuration profile, and none was named."
+        )
+    if cleanup:
+        return (
+            f"Configuration profile '{version}' does not exist on this stack, so "
+            "the orphaned-blueprint cleanup cannot tell which blueprints to keep "
+            "— it would treat every blueprint the stack owns as an orphan and "
+            "delete it, including the ones belonging to profiles that do exist. "
+            "No blueprint was deleted."
+        )
+    return (
+        f"Configuration profile '{version}' does not exist on this stack, so "
+        "there are no document classes to sync with a blueprint project. "
+        "Nothing was created or changed."
+    )
 
 
 def _has_visible_text(text: str) -> bool:
@@ -223,6 +290,8 @@ class BlueprintService:
         region: Optional[str] = None,
         backend: Optional[str] = None,
         stack_name: Optional[str] = None,
+        configuration_table_name: Optional[str] = None,
+        configuration_bucket: Optional[str] = None,
     ):
         """
         Args:
@@ -238,7 +307,20 @@ class BlueprintService:
                 serving several stacks in one process (the SDK) passes it, because
                 a process-wide variable would carry one stack's name into the next
                 stack's call.
+            configuration_table_name: The configuration table this service reads
+                and writes, both through its ``ConfigurationManager`` and directly
+                (the ``BdaProject#`` records). When omitted it is
+                ``CONFIGURATION_TABLE_NAME`` as ``idp_common.deployment_env.getenv``
+                reads it. Captured here, once, because the per-class sync runs on
+                worker threads, which do not inherit a caller's scope.
+            configuration_bucket: The configuration bucket for the revisions the
+                manager cuts, on the same terms.
         """
+        from idp_common import deployment_env
+
+        # The Region a caller's deployment scope binds when none is passed (the
+        # SDK binds one per call); outside a scope ``None``, boto3's own answer.
+        region = region or deployment_env.bound_region()
         self.dataAutomationProjectArn = dataAutomationProjectArn
         self.region = region
         self.backend = (
@@ -256,7 +338,16 @@ class BlueprintService:
         # configuration table, so the region matters as much here as on the read:
         # `idp-cli config-sync-blueprints --region eu-west-1` resolved the table name in
         # eu-west-1 and used to write the classes to the ambient region.
-        self.config_manager = ConfigurationManager(region=region)
+        self.configuration_table_name = (
+            configuration_table_name
+            or deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+            or None
+        )
+        self.config_manager = ConfigurationManager(
+            table_name=self.configuration_table_name,
+            region=region,
+            bucket=configuration_bucket,
+        )
         self.max_workers = int(os.environ.get("BDA_SYNC_MAX_WORKERS", "5"))
         # Every property the transform has dropped on this instance, in the order it
         # was dropped, for diagnostics. What a caller is *reported* comes from the
@@ -407,7 +498,7 @@ class BlueprintService:
         """
         import boto3
 
-        table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+        table_name = self.configuration_table_name
         if not table_name:
             # Reaching this means the object was built without the table this
             # method reads, which `__init__` already refuses: it constructs a
@@ -536,16 +627,19 @@ class BlueprintService:
                 f"No projectArn returned when creating BDA project for version '{version_name}'"
             )
 
-        # Store the project ARN in DynamoDB
+        # Store the project ARN in DynamoDB. The orphans the previous project's
+        # sync recorded are carried over: they are still this stack's, and the
+        # record is the only thing that lets the cleanup find them.
+        row = {
+            "Configuration": db_key,
+            "ProjectArn": project_arn,
+            "ProjectName": project_name,
+            "VersionName": version_name,
+        }
+        if item and item.get(ORPHANED_BLUEPRINTS_ATTRIBUTE):
+            row[ORPHANED_BLUEPRINTS_ATTRIBUTE] = item[ORPHANED_BLUEPRINTS_ATTRIBUTE]
         try:
-            table.put_item(
-                Item={
-                    "Configuration": db_key,
-                    "ProjectArn": project_arn,
-                    "ProjectName": project_name,
-                    "VersionName": version_name,
-                }
-            )
+            table.put_item(Item=row)
             logger.info(
                 f"Stored BDA project ARN for version '{version_name}': {project_arn}"
             )
@@ -2432,6 +2526,10 @@ class BlueprintService:
         classes_modified = False
         status_lock = threading.Lock()
 
+        # Submitted without copying the caller's context: the workers read only
+        # values this instance captured in `__init__` (Region, configuration table
+        # and manager). Anything added here that reads `deployment_env.getenv` must
+        # enter `deployment_env.restored(...)` in each task, as discovery does.
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
                 executor.submit(
@@ -2873,10 +2971,19 @@ class BlueprintService:
                     f"Invalid sync_mode: {sync_mode}. Must be one of {valid_modes}"
                 )
 
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
+            # Refused before the project is read or the profile written: a profile
+            # that does not exist is not one with no classes (see
+            # `missing_profile_refusal`).
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
             )
-            classess = getattr(config_item, "classes", []) if config_item else []
+            if config_item is None:
+                raise ValueError(missing_profile_message(version, sync_direction))
+            classess = getattr(config_item, "classes", None) or []
 
             classess_status = []
 
@@ -3070,13 +3177,19 @@ class BlueprintService:
                 if sync_mode == "replace":
                     # A blueprint that could not be deleted is already out of the
                     # project by the time the delete is attempted, so nothing
-                    # project-scoped will offer it again and only an account-wide
+                    # project-scoped will offer it again and only the orphaned-blueprint
                     # cleanup will remove it. Recorded for the caller to surface: a
                     # failure that reaches only CloudWatch is a failure the user who
                     # asked for the sync never learns about.
                     self.orphaned_blueprint_arns = self._synchronize_deletes(
                         existing_blueprints=existing_blueprints,
                         blueprints_updated=blueprints_updated,
+                    )
+                    # The record is what lets the cleanup tell this stack's
+                    # orphan from another stack's of the same name prefix.
+                    self._record_orphaned_blueprints(
+                        f"{self._tracking_prefix()}{version}",
+                        self.orphaned_blueprint_arns,
                     )
                 else:
                     logger.info(
@@ -3133,7 +3246,7 @@ class BlueprintService:
             logger.info(f"Successfully deleted BDA project from AWS: {project_arn}")
 
             # Clean up DynamoDB tracking entry
-            configuration_table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+            configuration_table_name = self.configuration_table_name
             if configuration_table_name:
                 try:
                     # See get_or_create_project_for_version: a direct read of the
@@ -3177,213 +3290,300 @@ class BlueprintService:
             logger.error(f"Failed to delete BDA project {project_arn}: {e}")
             return False
 
-    def cleanup_orphaned_blueprints(self, version: str) -> dict:
+    def _recorded_ownership(self):
+        """What this stack's configuration table records as its own: the
+        projects it created (``ProjectArn`` of every tracking row of this
+        service) and the blueprints a replace-mode sync removed from one of them
+        but could not delete (``OrphanedBlueprintArns``), each mapped to the rows
+        that record it. Consistent reads; raises when the table cannot be read.
         """
-        Delete all BDA blueprints with the stack prefix that are NOT in current IDP config.
+        prefix = self._tracking_prefix()
+        projects: Dict[str, List[str]] = {}
+        orphans: Dict[str, List[str]] = {}
+        scan_kwargs: Dict[str, Any] = {
+            "ConsistentRead": True,
+            "FilterExpression": "begins_with(#c, :p)",
+            "ExpressionAttributeNames": {"#c": "Configuration"},
+            "ExpressionAttributeValues": {":p": prefix},
+        }
+        while True:
+            response = self.config_manager.table.scan(**scan_kwargs)
+            for item in response.get("Items", []):
+                key = str(item.get("Configuration") or "")
+                if not key.startswith(prefix):
+                    continue
+                if item.get("ProjectArn"):
+                    projects.setdefault(str(item["ProjectArn"]), []).append(key)
+                for arn in item.get(ORPHANED_BLUEPRINTS_ATTRIBUTE) or ():
+                    orphans.setdefault(str(arn), []).append(key)
+            last_key = response.get("LastEvaluatedKey")
+            if not isinstance(last_key, dict) or not last_key:
+                return projects, orphans
+            scan_kwargs["ExclusiveStartKey"] = last_key
 
-        This is useful for cleaning up orphaned blueprints that remain in BDA after
-        document classes have been removed from the IDP configuration.
+    def _record_orphaned_blueprints(self, key: str, arns: list) -> None:
+        """Record on tracking row ``key`` the blueprints removed from this
+        stack's project but not deleted, which is what lets
+        ``cleanup_orphaned_blueprints`` tell them apart from another stack's.
+
+        Only when the row records the project this service runs against, so a
+        profile linked to a project this stack did not create records nothing.
+        Never raises: the ARNs have already been reported to the caller.
+        """
+        if not arns:
+            return
+        try:
+            self.config_manager.table.update_item(
+                Key={"Configuration": key},
+                UpdateExpression="ADD #o :a",
+                ConditionExpression="ProjectArn = :p",
+                ExpressionAttributeNames={"#o": ORPHANED_BLUEPRINTS_ATTRIBUTE},
+                ExpressionAttributeValues={
+                    ":a": set(arns),
+                    ":p": self._project_arn,
+                },
+            )
+        except Exception as e:  # noqa: BLE001 - reported, the sync result stands
+            logger.warning(
+                f"Could not record the orphaned blueprints {arns} on {key}, so "
+                f"the orphaned-blueprint cleanup will not delete them: {e}"
+            )
+
+    def _forget_orphaned_blueprint(self, arn: str, rows: List[str]) -> None:
+        for key in rows:
+            try:
+                self.config_manager.table.update_item(
+                    Key={"Configuration": key},
+                    UpdateExpression="DELETE #o :a",
+                    ExpressionAttributeNames={"#o": ORPHANED_BLUEPRINTS_ATTRIBUTE},
+                    ExpressionAttributeValues={":a": {arn}},
+                )
+            except Exception as e:  # noqa: BLE001 - a stale record deletes nothing
+                logger.warning(f"Could not clear {arn} from {key}: {e}")
+
+    @staticmethod
+    def _cleanup_answer(success: bool, message: str, **extra: Any) -> dict:
+        answer = {
+            "success": success,
+            "message": message,
+            "deleted_count": 0,
+            "failed_count": 0,
+            "details": [],
+        }
+        answer.update(extra)
+        return answer
+
+    def cleanup_orphaned_blueprints(self, version: str) -> dict:
+        """Delete the blueprints this stack owns that profile ``version``'s
+        classes no longer account for.
+
+        A blueprint is deleted only when all of these hold (#3101):
+
+        * this stack owns it: the profile's project is one this stack's
+          configuration table records and that project associates it, or a
+          replace-mode sync recorded it as removed from such a project but not
+          deleted (``OrphanedBlueprintArns`` on the tracking row);
+        * its name starts with ``<stack>-`` and it is not AWS-managed;
+        * no class of the profile accounts for it;
+        * no other project in the account associates it, in either stage.
+
+        A name prefix alone is not ownership: ``<stack>-`` also starts every
+        blueprint of a stack whose name extends this one (``IDP1`` and
+        ``IDP1-TF``). Whatever cannot be read deletes nothing.
+
         Args:
             version: config version name
         Returns:
             dict: Status information with deleted_count, failed_count, and details
         """
-        logger.info(
-            f"Starting orphaned blueprint cleanup with prefix: {self.blueprint_name_prefix}"
-        )
+        prefix = self.blueprint_name_prefix
+        logger.info(f"Starting orphaned blueprint cleanup for stack {prefix}")
+        if not prefix:
+            return self._cleanup_answer(
+                False,
+                "The stack name is not known, so this stack's blueprints cannot "
+                "be told apart; no blueprint was deleted",
+            )
 
         try:
-            # Get all blueprints with our prefix from BDA (account-wide, not project-specific)
-            # `<stack>-`, as the blueprints are named (and as the profile delete
-            # lists them): the bare stack name also matches another stack whose
-            # name starts with this one's. Strict, so a listing that failed is
-            # reported as a failed cleanup rather than as no orphans (#3030).
-            if not self.blueprint_name_prefix:
-                return {
-                    "success": False,
-                    "message": (
-                        "The stack name is not known, so this stack's blueprints "
-                        "cannot be told apart; no blueprint was deleted"
-                    ),
-                    "deleted_count": 0,
-                    "failed_count": 0,
-                    "details": [],
-                }
-            # A failed listing raises into the "Cleanup failed" answer below.
-            all_bda_blueprints = self.blueprint_creator.list_all_blueprints_with_prefix(
-                f"{self.blueprint_name_prefix}-", strict=True
+            # 0. The profile whose classes decide what is kept. Read first, so a
+            #    profile that does not exist is refused before anything else is
+            #    read or written; read as an empty class list it deleted every
+            #    blueprint the stack owns.
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
             )
+            if config_item is None:
+                refusal = missing_profile_message(version, "cleanup_orphaned")
+                logger.warning(f"Rejecting orphaned blueprint cleanup: {refusal}")
+                return self._cleanup_answer(False, refusal)
 
-            if not all_bda_blueprints:
-                logger.info("No blueprints found with prefix, nothing to clean up")
-                return {
-                    "success": True,
-                    "message": "No orphaned blueprints found",
-                    "deleted_count": 0,
-                    "failed_count": 0,
-                    "details": [],
-                }
+            # 1. Ownership, from this stack's own records. A failed read raises
+            #    into the "Cleanup failed" answer below.
+            projects, recorded_orphans = self._recorded_ownership()
+            project_arn = self.dataAutomationProjectArn
+            candidates: Dict[str, Any] = {}
+            project_blueprints: List[Dict[str, Any]] = []
+            if project_arn and project_arn in projects:
+                listing = (
+                    self.blueprint_creator.list_blueprints(project_arn, "LIVE") or {}
+                )
+                project_blueprints = list(listing.get("blueprints") or [])
+                for item in project_blueprints:
+                    if item.get("blueprintArn"):
+                        candidates[item["blueprintArn"]] = item.get("blueprintVersion")
+            elif project_arn:
+                # A profile can link any project in the account, so this one's
+                # blueprints cannot be told apart from another stack's. Said
+                # rather than answered as "nothing to clean up".
+                logger.info(
+                    f"Project {project_arn} is not one stack {prefix} recorded, so "
+                    "none of its blueprints is a candidate"
+                )
+                return self._cleanup_answer(
+                    False,
+                    f"The profile's project {project_arn} was not created by this "
+                    "stack, so its blueprints were not examined and none was "
+                    "deleted. Delete that project's orphaned blueprints yourself",
+                )
+            for arn in recorded_orphans:
+                candidates.setdefault(arn, None)
 
-            # Get current IDP configuration classes
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
-            )
-            current_classes = getattr(config_item, "classes", []) if config_item else []
+            if not candidates:
+                return self._cleanup_answer(True, "No orphaned blueprints found")
 
-            # Build set of expected blueprint name prefixes from current config
+            # 2. Names: `<stack>-`, read from the account listing (strict, so a
+            #    failed listing is a failed cleanup rather than no orphans).
+            named = {
+                bp.get("blueprintArn"): bp
+                for bp in self.blueprint_creator.list_all_blueprints_with_prefix(
+                    f"{prefix}-", strict=True
+                )
+                or []
+                if bp and bp.get("blueprintArn")
+            }
+            # 3. The profile's classes (read in step 0), sanitized as the creation
+            #    path does, or a class whose id needed sanitizing would never match
+            #    its own blueprint and cleanup would delete a live one.
+            current_classes = getattr(config_item, "classes", None) or []
             expected_prefixes = set()
             for cls in current_classes:
                 doc_class = cls.get(ID_FIELD, cls.get(X_AWS_IDP_DOCUMENT_TYPE, ""))
                 if doc_class:
-                    # Must sanitize identically to the creation path, or a
-                    # class whose id needed sanitizing would never match its
-                    # own blueprint and cleanup would delete a live one.
                     expected_prefixes.add(
-                        f"{self.blueprint_name_prefix}-"
-                        f"{self._sanitize_class_name(doc_class)}"
+                        f"{prefix}-{self._sanitize_class_name(doc_class)}"
                     )
-
             logger.info(
                 f"Found {len(expected_prefixes)} expected class prefixes from IDP config"
             )
 
-            # Find orphaned blueprints (not matching any expected prefix)
             orphaned_blueprints = []
-            for blueprint in all_bda_blueprints:
-                blueprint_name = blueprint.get("blueprintName", "")
-                is_orphaned = True
-                for prefix in expected_prefixes:
-                    if blueprint_name.startswith(prefix):
-                        is_orphaned = False
-                        break
-                if is_orphaned:
-                    orphaned_blueprints.append(blueprint)
-
-            # A blueprint another project associates is not an orphan, whatever the
-            # named profile's classes say: another profile's project, or one this
-            # deployment created and still tracks (#3030). The same rule the
-            # profile delete applies, read the same way; when it cannot be read,
-            # nothing is deleted. This listing found no BDA blueprint at all until
-            # #3030 corrected its parameter, so the rule arrives with it.
-            if orphaned_blueprints:
-                from idp_common.blueprints.profile_delete import (
-                    blueprints_in_use_elsewhere,
+            for arn, project_version in candidates.items():
+                blueprint = named.get(arn)
+                if not blueprint or AWS_MANAGED_BLUEPRINT_MARKER in arn:
+                    continue
+                name = blueprint.get("blueprintName", "")
+                if any(name.startswith(p) for p in expected_prefixes):
+                    continue
+                orphaned_blueprints.append(
+                    {
+                        "blueprintArn": arn,
+                        "blueprintName": name,
+                        "blueprintVersion": blueprint.get("blueprintVersion")
+                        or project_version
+                        or "1",
+                    }
                 )
 
+            # 4. A blueprint any other project in the account associates, in
+            #    either stage, is not an orphan whatever the profile says. When
+            #    that cannot be read, nothing is deleted.
+            if orphaned_blueprints:
                 try:
-                    in_use = blueprints_in_use_elsewhere(
-                        self.config_manager,
-                        self.dataAutomationProjectArn,
-                        region=getattr(self, "region", None),
-                        stack_name=getattr(self, "blueprint_name_prefix", None) or None,
+                    in_use = self.blueprint_creator.blueprints_associated_by_projects(
+                        except_live_of=project_arn if project_arn in projects else None
                     )
                 except Exception as e:  # noqa: BLE001 - fail closed
                     logger.warning(
                         f"Could not read which blueprints the other projects use: {e}"
                     )
-                    return {
-                        "success": False,
-                        "message": (
-                            "Could not read which blueprints the other projects "
-                            "use, so no blueprint was deleted"
-                        ),
-                        "deleted_count": 0,
-                        "failed_count": 0,
-                        "details": [],
-                    }
+                    return self._cleanup_answer(
+                        False,
+                        "Could not read which blueprints the other projects use, "
+                        "so no blueprint was deleted",
+                    )
                 orphaned_blueprints = [
-                    bp
-                    for bp in orphaned_blueprints
-                    if bp.get("blueprintArn") not in in_use
+                    bp for bp in orphaned_blueprints if bp["blueprintArn"] not in in_use
                 ]
 
             logger.info(
                 f"Found {len(orphaned_blueprints)} orphaned blueprints to delete"
             )
-
             if not orphaned_blueprints:
-                return {
-                    "success": True,
-                    "message": "No orphaned blueprints found",
-                    "deleted_count": 0,
-                    "failed_count": 0,
-                    "details": [],
-                }
+                return self._cleanup_answer(True, "No orphaned blueprints found")
 
-            # First, remove orphaned blueprints from the BDA project (if associated)
-            try:
-                response = self.blueprint_creator.list_blueprints(
-                    self._project_arn, "LIVE"
-                )
-                project_blueprints = (response or {}).get("blueprints", [])
-                orphaned_arns = {bp.get("blueprintArn") for bp in orphaned_blueprints}
-
-                # Filter out orphaned blueprints from project
-                updated_blueprints = [
-                    bp
-                    for bp in project_blueprints
-                    if bp.get("blueprintArn") not in orphaned_arns
-                ]
-
-                if len(updated_blueprints) < len(project_blueprints):
-                    logger.info(
-                        f"Removing {len(project_blueprints) - len(updated_blueprints)} orphaned blueprints from project"
+            # 5. Remove them from the profile's project first: BDA refuses to
+            #    delete an associated blueprint. The listing read in step 1 is
+            #    the one the candidates came from, so it is the one rewritten.
+            orphaned_arns = {bp["blueprintArn"] for bp in orphaned_blueprints}
+            if project_arn and project_arn in projects:
+                try:
+                    updated_blueprints = [
+                        bp
+                        for bp in project_blueprints
+                        if bp.get("blueprintArn") not in orphaned_arns
+                    ]
+                    if len(updated_blueprints) < len(project_blueprints):
+                        logger.info(
+                            f"Removing {len(project_blueprints) - len(updated_blueprints)} orphaned blueprints from project"
+                        )
+                        self.blueprint_creator.update_project_with_custom_configurations(
+                            project_arn,
+                            customConfiguration={"blueprints": updated_blueprints},
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"Could not update project to remove orphaned blueprints: {e}"
                     )
-                    self.blueprint_creator.update_project_with_custom_configurations(
-                        self._project_arn,
-                        customConfiguration={"blueprints": updated_blueprints},
-                    )
-            except Exception as e:
-                logger.warning(
-                    f"Could not update project to remove orphaned blueprints: {e}"
-                )
 
-            # Delete the orphaned blueprints
+            # 6. Delete them.
             deleted_count = 0
             failed_count = 0
             details = []
-
             for blueprint in orphaned_blueprints:
-                blueprint_arn = blueprint.get("blueprintArn")
-                blueprint_name = blueprint.get("blueprintName")
-                blueprint_version = blueprint.get("blueprintVersion", "1")
-
+                blueprint_arn = blueprint["blueprintArn"]
+                blueprint_name = blueprint["blueprintName"]
+                entry = {"name": blueprint_name, "arn": blueprint_arn}
                 try:
                     success = self.blueprint_creator.delete_blueprint(
-                        blueprint_arn, blueprint_version
+                        blueprint_arn, blueprint["blueprintVersion"]
                     )
-                    if success:
-                        deleted_count += 1
-                        details.append(
-                            {
-                                "name": blueprint_name,
-                                "arn": blueprint_arn,
-                                "status": "deleted",
-                            }
-                        )
-                        logger.info(f"Deleted orphaned blueprint: {blueprint_name}")
-                    else:
-                        failed_count += 1
-                        details.append(
-                            {
-                                "name": blueprint_name,
-                                "arn": blueprint_arn,
-                                "status": "failed",
-                            }
-                        )
                 except Exception as e:
-                    failed_count += 1
-                    details.append(
-                        {
-                            "name": blueprint_name,
-                            "arn": blueprint_arn,
-                            "status": "failed",
-                            "error": str(e),
-                        }
-                    )
+                    success = False
+                    entry["error"] = str(e)
                     logger.error(
                         f"Failed to delete orphaned blueprint {blueprint_name}: {e}"
                     )
+                if success:
+                    deleted_count += 1
+                    details.append({**entry, "status": "deleted"})
+                    logger.info(f"Deleted orphaned blueprint: {blueprint_name}")
+                    if blueprint_arn in recorded_orphans:
+                        self._forget_orphaned_blueprint(
+                            blueprint_arn, recorded_orphans[blueprint_arn]
+                        )
+                else:
+                    failed_count += 1
+                    details.append({**entry, "status": "failed"})
+                    if project_arn and project_arn in projects:
+                        # Out of the project now, so only the record ties it to
+                        # this stack for the next cleanup.
+                        for key in projects[project_arn]:
+                            self._record_orphaned_blueprints(key, [blueprint_arn])
 
             message = f"Deleted {deleted_count} orphaned blueprints"
             if failed_count > 0:
@@ -3399,13 +3599,7 @@ class BlueprintService:
 
         except Exception as e:
             logger.error(f"Error during orphaned blueprint cleanup: {e}", exc_info=True)
-            return {
-                "success": False,
-                "message": f"Cleanup failed: {str(e)}",
-                "deleted_count": 0,
-                "failed_count": 0,
-                "details": [],
-            }
+            return self._cleanup_answer(False, f"Cleanup failed: {str(e)}")
 
     def _remove_aws_standard_blueprints_from_project(self):
         """
@@ -3451,9 +3645,10 @@ class BlueprintService:
             removed from the project — BDA refuses to delete an associated
             blueprint, so disassociation has to come first — which means a
             failure here leaves an orphan that the project-scoped retrieval can no
-            longer see. ``cleanup_orphaned_blueprints`` lists account-wide and
-            will still find it, so the ARNs are returned and logged rather than
-            discarded.
+            longer see. The caller records them on the tracking row
+            (``_record_orphaned_blueprints``), which is how
+            ``cleanup_orphaned_blueprints`` finds them, and they are returned and
+            logged rather than discarded.
         """
         # remove all blueprints which are not in custom class
         blueprints_to_delete = []
@@ -3463,7 +3658,10 @@ class BlueprintService:
             blueprint_arn = blueprint.get("blueprintArn", "")
             if blueprint_arn in blueprints_updated:
                 continue
-            if blueprint_name.startswith(self.blueprint_name_prefix):
+            # `<stack>-`: the bare stack name also starts another stack's.
+            if self.blueprint_name_prefix and blueprint_name.startswith(
+                f"{self.blueprint_name_prefix}-"
+            ):
                 # delete detected - remove the blueprint
                 blueprints_to_delete.append(blueprint)
                 blueprints_arn_to_delete.append(blueprint_arn)

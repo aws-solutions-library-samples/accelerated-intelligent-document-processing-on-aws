@@ -126,11 +126,19 @@ Parameters:
   TestSetBucketName:
     Type: String
   
+  # The parent passes the bucket in use, the one it created or the existing one
+  # it was given, so this stack reads either name as is.
   EvaluationBaselineBucketName:
     Type: String
-  
+
   ReportingBucketName:
     Type: String
+
+  # KMS key of an existing ReportingBucketName encrypted with a key of its own
+  # (the parent's ReportingBucketKmsKeyArn); empty when there is none.
+  ReportingBucketKmsKeyArn:
+    Type: String
+    Default: ""
   
   WorkingBucketName:
     Type: String
@@ -224,6 +232,7 @@ Parameters:
   
   DataRetentionInDays:
     Type: Number
+    Description: Number of days to retain documents, tracking records and chat history, passed from the main stack's DataRetentionInDays
 
   MaxConcurrentWorkflows:
     Type: Number
@@ -250,14 +259,6 @@ Parameters:
   KnowledgeBaseModelId:
     Type: String
     Description: Model ID for Knowledge Base queries
-  
-  ShouldCreateEvaluationBaselineBucket:
-    Type: String
-    AllowedValues: ["true", "false"]
-  
-  ShouldCreateReportingBucket:
-    Type: String
-    AllowedValues: ["true", "false"]
   
   # Every function here is a container image the main stack's ImageBootstrap
   # has copied into this repository before this stack starts.
@@ -523,8 +524,7 @@ Conditions:
   HasS3EndpointUrl: !Not [!Equals [!Ref S3EndpointUrl, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasGuardrail: !Equals [!Ref HasGuardrailConfig, "true"]
-  ShouldCreateEvaluationBaselineBucket: !Equals [!Ref ShouldCreateEvaluationBaselineBucket, "true"]
-  ShouldCreateReportingBucket: !Equals [!Ref ShouldCreateReportingBucket, "true"]
+  HasReportingBucketKmsKey: !Not [!Equals [!Ref ReportingBucketKmsKeyArn, ""]]
   HasTestExecutionAggregationFunction: !Not [!Equals [!Ref TestExecutionAggregationFunctionArn, ""]]
   IsPrivateApi: !Equals [!Ref UsePrivateApi, "true"]
   # WAF is enabled unless the IP allow-list is the allow-all default. CFN can't
@@ -916,9 +916,24 @@ Resources:
           CHAT_MESSAGES_TABLE: !Ref ChatMessagesTableName
           CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN: !Ref ChatWithDocumentProcessorFunctionArn
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
+          # The caller's allowedConfigVersions, which the document a turn names
+          # must be in before the turn is accepted.
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
       LoggingConfig:
         LogGroup: !Ref SendChatDocumentMessageResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions.
+        # The lookup fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
         # Read only: the Schema record and the document's profile (model check).
@@ -1956,10 +1971,7 @@ Resources:
           # Listed to find documents stored beneath a key, whose outputs a copy
           # leaves out.
           INPUT_BUCKET: !Ref InputBucketName
-          EVALUATION_BASELINE_BUCKET: !If
-            - ShouldCreateEvaluationBaselineBucket
-            - !Ref EvaluationBaselineBucketName
-            - !Ref EvaluationBaselineBucketName
+          EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
           # The document's tracking row: read to confirm it exists and is in a
           # copyable status, and its EvaluationStatus written.
           TRACKING_TABLE: !Ref TrackingTableName
@@ -1986,10 +1998,7 @@ Resources:
               Action: s3:ListBucket
               Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         - S3CrudPolicy:
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         # Reads the document's row (and a test run's metadata row), and writes
         # EvaluationStatus (BASELINE_COPYING -> BASELINE_AVAILABLE/BASELINE_ERROR)
         # to it.
@@ -2345,7 +2354,7 @@ Resources:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
+    # checkov:skip=CKV_AWS_116: "A synchronous resolver; its asynchronous self-invocation only deletes a deleted run's reporting rows, which idp-cli clean-test-run-reporting removes if that event is lost"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
       PackageType: Image
@@ -2363,8 +2372,8 @@ Resources:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to delete test runs via GraphQL API
-      MemorySize: 512
-      Timeout: 60
+      MemorySize: 1024
+      Timeout: 300
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2373,10 +2382,9 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          BASELINE_BUCKET: !If
-            - ShouldCreateEvaluationBaselineBucket
-            - !Ref EvaluationBaselineBucketName
-            - !Ref EvaluationBaselineBucketName
+          BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
+          # A deleted run's rows are removed from the reporting database too.
+          REPORTING_BUCKET: !Ref ReportingBucketName
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
@@ -2394,15 +2402,44 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - S3CrudPolicy:
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         - Statement:
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
               Resource: !GetAtt DeleteDocumentResolverFunction.Arn
+        # Invoke itself asynchronously to delete a deleted run's reporting rows,
+        # which can outlast the API's read window.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*-DeleteTests*"
+        # A deleted run's reporting rows: list the bucket to find the objects the
+        # writer named for the run's documents, read an object stored under an
+        # earlier release's name to confirm whose rows it holds, and delete them.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/*"
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # reading an object's rows decrypts it, through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -2834,7 +2871,10 @@ Resources:
           OUTPUT_BUCKET: !Ref OutputBucketName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
-          REPORTING_BUCKET: !Ref ReportingBucketName
+          # REPORTING_BUCKET is deliberately not set: nothing the web UI opens
+          # is in the reporting bucket, and the role holds no grant on it, so
+          # allow-listing it only turned a read there into a server fault.
+          #
           # Test Studio's test set browser reads source docs + ground truth
           # (baseline result.json) from the TestSetBucket via this resolver.
           TEST_SET_BUCKET: !Ref TestSetBucketName
@@ -2871,11 +2911,7 @@ Resources:
         LogGroup: !Ref GetFileContentsResolverFunctionLogGroup
       Policies:
         - S3ReadPolicy:
-
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         - S3ReadPolicy:
             BucketName: !Ref InputBucketName
         - S3ReadPolicy:
@@ -4154,7 +4190,7 @@ Resources:
           - id: W92
             reason: Lambda function does not need reserved concurrency
           - id: W11
-            reason: CloudWatch does not support resource-level permissions
+            reason: CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
@@ -4283,6 +4319,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
+            # The orphaned-blueprint cleanup keeps any blueprint another project in
+            # the account associates, so it lists the account's projects. Both are
+            # collection operations with no resource to scope them to.
+            - Effect: Allow
+              Action:
+                - bedrock:ListDataAutomationProjects
+                - textract:ListProjects
+              Resource: "*"
         - Statement:
             # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
@@ -4345,10 +4389,7 @@ Resources:
           ATHENA_DATABASE: !Ref ReportingDatabaseName
           ATHENA_OUTPUT_LOCATION: !Sub
             - "s3://${Bucket}/athena-results/"
-            - Bucket: !If
-                - ShouldCreateReportingBucket
-                - !Ref ReportingBucketName
-                - !Ref ReportingBucketName
+            - Bucket: !Ref ReportingBucketName
           TEST_EXECUTION_AGGREGATION_FUNCTION_ARN: !Ref TestExecutionAggregationFunctionArn
           MLFLOW_LOGGER_FUNCTION_ARN: !If [HasMLflowLoggerFunction, !Ref MLflowLoggerFunctionArn, ""]
       Events:
@@ -4386,10 +4427,23 @@ Resources:
                 - s3:PutObjectAcl
               Resource: !Sub
                 - "${BucketArn}/athena-results/*"
-                - BucketArn: !If
-                    - ShouldCreateReportingBucket
-                    - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
-                    - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+                - BucketArn: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - SQSSendMessagePolicy:
             QueueName: !Ref TestResultCacheUpdateQueueName
         - Statement:
@@ -4512,10 +4566,7 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           INPUT_BUCKET: !Ref InputBucketName
-          BASELINE_BUCKET: !If
-            - ShouldCreateEvaluationBaselineBucket
-            - !Ref EvaluationBaselineBucketName
-            - !Ref EvaluationBaselineBucketName
+          BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
           CONFIG_TABLE: !Ref ConfigurationTableName
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
@@ -4563,10 +4614,7 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref InputBucketName
         - S3CrudPolicy:
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         - SQSSendMessagePolicy:
             QueueName: !Ref TestFileCopyQueueName
         - Statement:
@@ -4662,10 +4710,7 @@ Resources:
           # saveTestSetDocumentSection and saveTestSetDocumentSectionDraft hold labels to
           # their class schema, read from the profile the labels were written under.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
-          BASELINE_BUCKET: !If
-            - ShouldCreateEvaluationBaselineBucket
-            - !Ref EvaluationBaselineBucketName
-            - !Ref EvaluationBaselineBucketName
+          BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
           S3_ENDPOINT_URL: !If [HasS3EndpointUrl, !Ref S3EndpointUrl, !Ref AWS::NoValue]
       LoggingConfig:
         LogGroup: !Ref TestSetResolverFunctionLogGroup
@@ -4680,10 +4725,7 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucketName
         - S3ReadPolicy:
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         - SQSSendMessagePolicy:
             QueueName: !Ref TestSetFileCopyQueueName
         # The draft-label harvester reads the pipeline's section extraction
@@ -4887,10 +4929,7 @@ Resources:
                 - s3:ListBucket
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
         - S3WritePolicy:
-            BucketName: !If
-              - ShouldCreateEvaluationBaselineBucket
-              - !Ref EvaluationBaselineBucketName
-              - !Ref EvaluationBaselineBucketName
+            BucketName: !Ref EvaluationBaselineBucketName
         # No write on the Configuration or Test Set bucket: neither is a destination
         # of any operation this function serves. Test-set ground truth is saved by
         # the test-set operations, which write it server-side.
@@ -6242,6 +6281,17 @@ Resources:
       Type: String
       Description: Client value AllowedSignUpEmailDomain for idp-cli and the SDK (the parent's AllowedSignUpEmailDomain parameter).
       Value: !Ref AllowedSignUpEmailDomain
+
+  # Contract revision 7: the period the SDK's chat keeps the conversation memory
+  # it writes, the value this stack's chat functions get as DATA_RETENTION_DAYS.
+  HostClientDataRetentionInDaysParameter:
+    Type: AWS::SSM::Parameter
+    Condition: PublishClientValuesCondition
+    Properties:
+      Name: !Sub '/idp/${StackName}/DataRetentionInDays'
+      Type: String
+      Description: Client value DataRetentionInDays for idp-cli and the SDK (the parent's DataRetentionInDays parameter).
+      Value: !Ref DataRetentionInDays
 
 Outputs:
   HttpApiEndpoint:

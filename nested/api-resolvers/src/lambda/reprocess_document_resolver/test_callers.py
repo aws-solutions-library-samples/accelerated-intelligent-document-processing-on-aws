@@ -353,3 +353,66 @@ class TestTheField:
 
         assert index.handler(event, None)["queued"] == 1
         assert len(service.reprocessed) == 1
+
+
+class _Manager:
+    """``ConfigurationManager.revision_run_refusal``: refuses ``default`` only."""
+
+    def __init__(self):
+        self.asked = []
+
+    def revision_run_refusal(self, profile, revision):
+        self.asked.append((profile, revision))
+        return "Only an Admin can run that" if profile == "default" else None
+
+
+class TestTheRevisionGuard:
+    """Who has the revision they name checked before anything is queued."""
+
+    @pytest.fixture
+    def manager(self, monkeypatch):
+        recorder = _Manager()
+        monkeypatch.setattr(index, "_configuration_manager", lambda: recorder)
+        return recorder
+
+    def test_an_authors_guard_refuses_what_the_manager_refuses(
+        self, service, scope, manager
+    ):
+        index.handler(rest_event(["Author"], revision=2), None)
+        guard = _passed(service)["revision_guard"]
+
+        guard("lending", 2)
+        with pytest.raises(PermissionError, match="Only an Admin can run that"):
+            guard("default", 2)
+        assert manager.asked == [("lending", 2), ("default", 2)]
+
+    def test_an_admin_has_no_guard(self, service, scope, manager):
+        index.handler(rest_event(["Admin"], revision=2), None)
+
+        assert "revision_guard" not in _passed(service)
+
+    def test_a_direct_invoke_has_no_guard(self, service, scope, manager):
+        index.handler(direct_event(revision=2), None)
+
+        assert "revision_guard" not in _passed(service)
+
+    def test_a_direct_invoke_for_an_author_is_guarded(self, service, scope, manager):
+        index.handler(direct_event(acting=acting_caller(["Author"]), revision=2), None)
+        guard = _passed(service)["revision_guard"]
+
+        with pytest.raises(PermissionError):
+            guard("default", 2)
+
+    def test_a_direct_invoke_for_an_admin_has_no_guard(self, service, scope, manager):
+        index.handler(direct_event(acting=acting_caller(["Admin"]), revision=2), None)
+
+        assert "revision_guard" not in _passed(service)
+
+    def test_without_a_configuration_table_an_author_is_refused(
+        self, service, scope, monkeypatch
+    ):
+        monkeypatch.setattr(index, "_configuration_manager", lambda: None)
+        index.handler(rest_event(["Author"], revision=2), None)
+
+        with pytest.raises(PermissionError):
+            _passed(service)["revision_guard"]("lending", 2)

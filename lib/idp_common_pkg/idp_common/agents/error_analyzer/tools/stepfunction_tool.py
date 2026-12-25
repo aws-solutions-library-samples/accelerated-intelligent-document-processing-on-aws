@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 from strands import tool
 
+from idp_common import deployment_env
 from idp_common.monitoring.stepfunctions_service import (
     failed_child_execution,
     terminal_map_run_arn,
@@ -203,7 +204,9 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     well. The flag is read only to explain an unidentified state, so narrowing it to
     exactly that case keeps the explanation and drops the noise.
     """
-    stepfunctions_client = boto3.client("stepfunctions")
+    stepfunctions_client = boto3.client(
+        "stepfunctions", region_name=deployment_env.bound_region()
+    )
 
     execution_response = stepfunctions_client.describe_execution(
         executionArn=execution_arn
@@ -301,7 +304,9 @@ def _attach_failed_child(
     max_pages = max(1, int(get_ea_param("max_stepfunction_history_pages", 10)))
     try:
         child = failed_child_execution(
-            boto3.client("stepfunctions"), events, max_pages=max_pages
+            boto3.client("stepfunctions", region_name=deployment_env.bound_region()),
+            events,
+            max_pages=max_pages,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning(

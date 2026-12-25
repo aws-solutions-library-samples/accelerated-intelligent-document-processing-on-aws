@@ -80,8 +80,15 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "OutputBucketName",
     "PoliciesTableName",
     "ReportingBucketArn",
+    # Revision 6: the KMS key that encrypts the reporting bucket's objects, for an
+    # extension that reads them or writes Athena query results there.
+    "ReportingBucketKmsKeyArn",
     "ReportingBucketName",
     "TestSetBucketName",
+    # Revision 6: the state machine that backfills the tracking table's index on
+    # an upgrade, for an extension that lists Test Studio runs through
+    # idp_common.agents.common.caller_context.studio_run_submissions.
+    "TrackingIndexBackfillStateMachineArn",
     "TrackingTableArn",
     "TrackingTableName",
     "UserPoolClientId",
@@ -113,13 +120,35 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
 #: The revision a host of this release publishes. Revision 4 adds the host value
-#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), and revision 5
-#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
-CONTRACT_REVISION = "5"
+#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), revision 5
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host values
+#: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`) and
+#: ``TrackingIndexBackfillStateMachineArn``
+#: (:data:`TRACKING_INDEX_BACKFILL_REVISION`), and revision 7 the client value
+#: ``DataRetentionInDays`` (:data:`DATA_RETENTION_REVISION`).
+CONTRACT_REVISION = "7"
 #: The revision that added the host value ``LoggingBucketName``.
 LOGGING_BUCKET_REVISION = "4"
 #: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
 LOGGING_BUCKET_NAME = "LoggingBucketName"
+#: The revision that added the host value ``ReportingBucketKmsKeyArn``.
+REPORTING_BUCKET_KMS_KEY_REVISION = "6"
+#: ``/idp/<host>/ReportingBucketKmsKeyArn``: the KMS key that encrypts the
+#: reporting bucket's objects: the host's own key for the bucket it creates, or
+#: the host's ``ReportingBucketKmsKeyArn`` parameter for an existing bucket.
+#: Not published for an existing bucket given without that parameter, whose key
+#: the host does not know (it may use SSE-S3).
+REPORTING_BUCKET_KMS_KEY_NAME = "ReportingBucketKmsKeyArn"
+#: The revision that added the host value ``TrackingIndexBackfillStateMachineArn``.
+TRACKING_INDEX_BACKFILL_REVISION = "6"
+#: ``/idp/<host>/TrackingIndexBackfillStateMachineArn``: the state machine that
+#: backfills the tracking table's ``TypeDateIndex`` after an upgrade, the value the
+#: host sets on its own functions as ``TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN``.
+#: An extension that calls ``caller_context.studio_run_submissions`` sets that
+#: variable from it, and needs ``states:ListExecutions`` on it.
+TRACKING_INDEX_BACKFILL_NAME = "TrackingIndexBackfillStateMachineArn"
+#: The revision that added the client value ``DataRetentionInDays``.
+DATA_RETENTION_REVISION = "7"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -151,6 +180,10 @@ CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "TestResultsResolverFunctionArn",
     "TestRunnerFunctionName",
     "TestSetResolverFunctionName",
+    # Revision 7: the host's DataRetentionInDays, the period the SDK's chat keeps
+    # the conversation memory it writes, as the host's chat functions do.
+    # Published by the API resolver stack.
+    "DataRetentionInDays",
 )
 #: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
 #: extension Terraform runner keeps each extension's state in. Published only by a
@@ -785,6 +818,31 @@ def published_logging_bucket(ssm: Any, host: str) -> Optional[str]:
     if published_contract_revision(ssm, host) < int(LOGGING_BUCKET_REVISION):
         return None
     return _read_optional(ssm, parameter_name(host, LOGGING_BUCKET_NAME))
+
+
+def published_reporting_bucket_kms_key(ssm: Any, host: str) -> Optional[str]:
+    """The KMS key that encrypts the host's reporting bucket (the host value
+    ``ReportingBucketKmsKeyArn``), or None when the host does not publish it: a host
+    of a contract revision earlier than :data:`REPORTING_BUCKET_KMS_KEY_REVISION`,
+    one with no reporting bucket, or one given an existing bucket without its key.
+    Read only from a host whose
+    ``ContractRevision`` is that revision or later, as the compatibility rule says.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(REPORTING_BUCKET_KMS_KEY_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, REPORTING_BUCKET_KMS_KEY_NAME))
+
+
+def published_tracking_index_backfill(ssm: Any, host: str) -> Optional[str]:
+    """The host's tracking-index backfill state machine (the host value
+    ``TrackingIndexBackfillStateMachineArn``), or None when the host does not
+    publish it: a host of a contract revision earlier than
+    :data:`TRACKING_INDEX_BACKFILL_REVISION`, or one deployed without it. Read only
+    from a host whose ``ContractRevision`` is that revision or later. Raises
+    :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(TRACKING_INDEX_BACKFILL_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, TRACKING_INDEX_BACKFILL_NAME))
 
 
 def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:

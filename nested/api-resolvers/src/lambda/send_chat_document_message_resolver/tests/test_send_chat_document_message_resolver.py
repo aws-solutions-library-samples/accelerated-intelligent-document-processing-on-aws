@@ -321,8 +321,9 @@ class TestResolverProcessorPassthrough:
                         "role": "assistant",
                         "isProcessing": True,
                     },
-                    sub="",  # IAM/system call, no Cognito sub
-                ),
+                    sub=None,  # IAM/system call, no Cognito identity
+                )
+                | {"identity": None},
                 None,
             )
 
@@ -357,11 +358,112 @@ class TestResolverProcessorPassthrough:
                         "content": "answer",
                         "status": "COMPLETE",
                     },
-                    sub="",
-                ),
+                    sub=None,
+                )
+                | {"identity": None},
                 None,
             )
 
+        assert result["isProcessing"] is False
+
+
+class TestResolverProcessorPassthroughOwnership:
+    """A pass-through carrying a user identity is held to the session-owner rule
+    before anything is published, and never registers an id."""
+
+    _ARGS = {
+        "sessionId": "s-1",
+        "prompt": "",
+        "method": "assistant_final",
+        "content": "answer",
+        "status": "COMPLETE",
+    }
+
+    def _run(self, index, table, event):
+        dyn = MagicMock()
+        dyn.Table.return_value = table
+        lam = MagicMock()
+        with patch.object(index, "_dynamodb", dyn), patch.object(index, "_lambda", lam):
+            result = index.handler(event, None)
+        lam.invoke.assert_not_called()
+        return result
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "method",
+        ["assistant_status", "assistant_stream", "assistant_final", "assistant_error"],
+    )
+    def test_another_users_session_is_refused(self, method):
+        import index
+
+        table = MagicMock()
+        table.get_item.return_value = {"Item": {"sessionId": "s-1", "ownerSub": "a"}}
+        with pytest.raises(PermissionError, match="another user"):
+            self._run(
+                index,
+                table,
+                _make_event(dict(self._ARGS, method=method), sub="someone-else"),
+            )
+
+    @pytest.mark.unit
+    def test_an_unowned_session_is_refused_and_not_registered(self):
+        import index
+
+        table = MagicMock()
+        table.get_item.return_value = {}
+        table.query.return_value = {"Items": []}
+        with pytest.raises(PermissionError, match="another user"):
+            self._run(index, table, _make_event(dict(self._ARGS)))
+        table.put_item.assert_not_called()
+
+    @pytest.mark.unit
+    def test_an_earlier_ownership_record_is_not_turned_into_an_owner_record(
+        self, monkeypatch
+    ):
+        """A chat turn registers a caller the earlier table names; a pass-through
+        claims nothing, so it is refused and writes no owner record."""
+        import index
+
+        monkeypatch.setattr(index, "SESSIONS_TABLE", "earlier-sessions")
+        owners, earlier, messages = MagicMock(), MagicMock(), MagicMock()
+        owners.get_item.return_value = {}
+        earlier.get_item.return_value = {
+            "Item": {"sessionId": "s-1", "ownerSub": "caller-sub"}
+        }
+        messages.query.return_value = {"Items": [{"PK": "s-1"}]}
+        tables = {
+            index.OWNERS_TABLE: owners,
+            "earlier-sessions": earlier,
+            index.MESSAGES_TABLE: messages,
+        }
+        dyn = MagicMock()
+        dyn.Table.side_effect = lambda name: tables[name]
+        with (
+            patch.object(index, "_dynamodb", dyn),
+            patch.object(index, "_lambda", MagicMock()),
+            pytest.raises(PermissionError, match="another user"),
+        ):
+            index.handler(_make_event(dict(self._ARGS)), None)
+        owners.put_item.assert_not_called()
+        owners.update_item.assert_not_called()
+
+    @pytest.mark.unit
+    def test_an_identity_without_a_sub_is_refused(self):
+        import index
+
+        with pytest.raises(PermissionError, match="cannot be verified"):
+            self._run(index, MagicMock(), _make_event(dict(self._ARGS), sub=""))
+
+    @pytest.mark.unit
+    def test_the_owner_is_passed_through(self):
+        import index
+
+        table = MagicMock()
+        table.get_item.return_value = {
+            "Item": {"sessionId": "s-1", "ownerSub": "caller-sub"}
+        }
+        result = self._run(index, table, _make_event(dict(self._ARGS)))
+        assert result["content"] == "answer"
         assert result["isProcessing"] is False
 
 

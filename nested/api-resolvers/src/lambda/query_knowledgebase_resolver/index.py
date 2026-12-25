@@ -76,7 +76,7 @@ KB_CLIENT = (
 # (_owner_key): this resolver reads and writes only rows under that prefix, so no
 # chat session row can open a knowledge base session.
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 _dynamodb = boto3.resource("dynamodb")
 
@@ -511,8 +511,13 @@ def _apply_document_rules(event, kb_response, scope):
                     document_id = extract_document_id(uri)
                     if document_id not in test_run_hidden:
                         try:
+                            # A cited object need not be a tracked document,
+                            # so only the test-run rule applies here.
                             assert_not_hidden_test_run_document(
-                                claims, document_id, tracking_table=_tracking_table
+                                claims,
+                                document_id,
+                                tracking_table=_tracking_table,
+                                refuse_untracked=False,
                             )
                             test_run_hidden[document_id] = False
                         except PermissionError:

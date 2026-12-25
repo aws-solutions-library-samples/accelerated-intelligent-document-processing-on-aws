@@ -50,6 +50,7 @@ from idp_common.config.hook_only import (
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.ui_language import resolve_ui_locale
 
 # Import Bedrock error handling
 try:
@@ -95,7 +96,7 @@ def _caller_error_details(error) -> str:
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE")
 _CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
 _CHAT_SESSION_OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE")
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 # Agent Chat is available to Admin/Author/Viewer. This deployment declares FIVE
 # Cognito groups (Admin, Annotator, Author, Reviewer, Viewer — see the
@@ -1350,6 +1351,7 @@ def _handle_turn(event, context):
             - prompt: The user's message
             - method: The message method (default: "chat")
             - timestamp: The message timestamp
+            - locale: The language the caller's web UI is in (optional)
         context: The Lambda context
         
     Returns:
@@ -1411,6 +1413,10 @@ def _handle_turn(event, context):
             enable_external_mcp_agents=enable_external_mcp_agents,
         )
         method = event.get("method", "chat")
+        # The language the caller's web UI is in. The request body is untrusted,
+        # so only an exact member of the translated UI languages is used; any
+        # other value, English included, leaves the agents' prompts as they are.
+        ui_locale = resolve_ui_locale(event.get("locale"))
         # False when invoked by the agent_chat resolver (non-streaming path),
         # which already stored the user message + session metadata itself.
         persist_user_message = event.get("persistUserMessage", True)
@@ -1511,6 +1517,7 @@ def _handle_turn(event, context):
                 config=config,
                 session=session,
                 user_id=owner_sub,
+                ui_locale=ui_locale,
             )
             logger.info(f"Conversational Quick Start agent created for session {session_id}")
         else:
@@ -1523,6 +1530,7 @@ def _handle_turn(event, context):
                 session=session,
                 user_id=owner_sub,
                 session_gate=session_gate,
+                ui_locale=ui_locale,
             )
             logger.info(f"Conversational orchestrator created for session {session_id}")
         

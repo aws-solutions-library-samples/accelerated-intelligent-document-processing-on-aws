@@ -276,6 +276,14 @@ export type CatalogFeature = {
   showInNav?: Maybe<Scalars['Boolean']['output']>;
   source?: Maybe<Scalars['String']['output']>;
   terraformUnavailable?: Maybe<Scalars['String']['output']>;
+  translations?: Maybe<Array<CatalogFeatureTranslation>>;
+};
+
+/** A catalog feature's name and description in one other language. */
+export type CatalogFeatureTranslation = {
+  description?: Maybe<Scalars['String']['output']>;
+  displayName?: Maybe<Scalars['String']['output']>;
+  locale: Scalars['String']['output'];
 };
 
 export type ChatDocumentMessage = {
@@ -1974,6 +1982,7 @@ export type MutationSelectActiveTenantArgs = {
 export type MutationSendAgentChatMessageArgs = {
   enableCodeIntelligence?: InputMaybe<Scalars['Boolean']['input']>;
   enableExternalMcpAgents?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
@@ -1991,6 +2000,7 @@ export type MutationSendBackReviewItemArgs = {
 export type MutationSendChatDocumentMessageArgs = {
   content?: InputMaybe<Scalars['String']['input']>;
   isProcessing?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   modelId?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
@@ -2407,6 +2417,7 @@ export type ProcessChangesResponse = {
 
 export type ProcessingIssue = {
   code?: Maybe<Scalars['String']['output']>;
+  extractedCount?: Maybe<Scalars['Int']['output']>;
   lowerBound?: Maybe<Scalars['Boolean']['output']>;
   message?: Maybe<Scalars['String']['output']>;
   rootCause?: Maybe<Scalars['String']['output']>;
@@ -3087,6 +3098,7 @@ export type QuerySearchCasesArgs = {
 
 export type QuerySubmitAgentQueryArgs = {
   agentIds: Array<Scalars['String']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   query: Scalars['String']['input'];
 };
 

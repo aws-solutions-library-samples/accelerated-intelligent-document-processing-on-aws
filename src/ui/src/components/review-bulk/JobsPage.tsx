@@ -5,7 +5,7 @@
 // the Inbox (find, pagination, settings). A Reviewer sees their own; an Admin sees
 // every job. Each row's menu cancels a queued or running job, or deletes a finished one.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -27,6 +27,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { describeApiError } from '../../hooks/utils/graphql-error';
 import { jobDetailHref } from '../../routes/constants';
 import { formatDateTime } from '../../utils/date-time';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import type { BulkReviewJob } from '../../graphql/generated/schema-types';
 import { usePaginationLabels } from '../common/labels';
@@ -389,7 +390,7 @@ const JobsPage = (): React.JSX.Element => {
     }
   }, []);
 
-  const { items, collectionProps, filterProps, filteredItemsCount, paginationProps, actions } = useCollection(jobs ?? [], {
+  const { items, collectionProps, filterProps, filteredItemsCount, paginationProps, actions } = useLocaleCollection(jobs ?? [], {
     filtering: {
       empty: (
         <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyDescription)} />
@@ -449,9 +450,34 @@ const JobsPage = (): React.JSX.Element => {
       header: intl.formatMessage(messages.columnType),
       cell: (j) => jobTypeLabel(j.jobType, intl),
       sortingField: 'jobType',
+      sortingComparator: compareByShownText(
+        (j: BulkReviewJob) => jobTypeLabel(j.jobType, intl),
+        intl.locale,
+        (j) => j.jobType,
+      ),
     },
-    { id: 'status', header: intl.formatMessage(messages.columnStatus), cell: (j) => <JobStatus job={j} />, sortingField: 'status' },
-    { id: 'mode', header: intl.formatMessage(messages.columnMode), cell: (j) => jobModeLabel(j.mode, intl), sortingField: 'mode' },
+    {
+      id: 'status',
+      header: intl.formatMessage(messages.columnStatus),
+      cell: (j) => <JobStatus job={j} />,
+      sortingField: 'status',
+      sortingComparator: compareByShownText(
+        (j: BulkReviewJob) => jobStatusView(j.status, intl).label,
+        intl.locale,
+        (j) => j.status,
+      ),
+    },
+    {
+      id: 'mode',
+      header: intl.formatMessage(messages.columnMode),
+      cell: (j) => jobModeLabel(j.mode, intl),
+      sortingField: 'mode',
+      sortingComparator: compareByShownText(
+        (j: BulkReviewJob) => jobModeLabel(j.mode, intl),
+        intl.locale,
+        (j) => j.mode,
+      ),
+    },
     { id: 'profile', header: intl.formatMessage(messages.columnProfile), cell: (j) => j.profile ?? '-', sortingField: 'profile' },
     { id: 'requestedBy', header: intl.formatMessage(messages.columnRequestedBy), cell: (j) => j.requestedBy, sortingField: 'requestedBy' },
     {

@@ -20,6 +20,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from idp_sdk._core.call_scope import isolated_calls
+
 # The state backup directory is shared with the deploy's move of a local state
 # into S3 (terraform_deploy.migrate_local_state), so it lives there.
 from idp_sdk._core.terraform_deploy import private_directory as _private_directory
@@ -1292,6 +1294,7 @@ def _read_module_manifest(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+@isolated_calls
 class GenaiIdpTerraformMigration:
     """Move a ``genai-idp-terraform`` deployment onto the built-in module in place.
 

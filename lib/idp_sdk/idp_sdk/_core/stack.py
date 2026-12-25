@@ -141,6 +141,12 @@ class StackDeployer:
         #: the cleanup, and ``cleanup_retained_resources`` runs it again, when the
         #: roles are already gone.
         self._deleted_retained_roles: set = set()
+        #: Retained API Gateway logging roles already settled by this deployer
+        #: (``_settle_api_gateway_logging_role``), so the second cleanup run does
+        #: not settle or report one again.
+        self._settled_logging_roles: set = set()
+        #: What a cleanup has to tell the user (``result["warnings"]``).
+        self._delete_notes: List[str] = []
 
     def deploy_stack(
         self,
@@ -1186,6 +1192,9 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+                notes = self.take_delete_notes()
+                if notes:
+                    result.setdefault("warnings", []).extend(notes)
 
                 self._delete_owned_bda_projects(
                     stack_name, bda_projects, result.get("status")
@@ -1551,6 +1560,14 @@ class StackDeployer:
                                 retained_resources["log_groups"].append(resource_info)
                         # For other resources, use CF status
                         elif status not in ["DELETE_COMPLETE", "DELETE_IN_PROGRESS"]:
+                            # A retained role someone has deleted since is not
+                            # left over, whatever CloudFormation recorded.
+                            if (
+                                resource_type == "AWS::IAM::Role"
+                                and physical_id
+                                and not self._role_exists(physical_id)
+                            ):
+                                continue
                             resource_info = {
                                 "logical_id": resource.get("LogicalResourceId"),
                                 "physical_id": physical_id,
@@ -1608,6 +1625,17 @@ class StackDeployer:
             logger.warning(f"Error getting nested stacks for {stack_name}: {e}")
 
         return nested_stacks
+
+    def _role_exists(self, role_name: str) -> bool:
+        """Whether IAM role ``role_name`` exists. Only IAM's ``NoSuchEntity``
+        is an answer of no: a role that cannot be read is reported as left over,
+        which is the safe side."""
+        try:
+            boto3.client("iam", region_name=self.region).get_role(RoleName=role_name)
+        except Exception as e:  # noqa: BLE001 - classified below
+            code = ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code")
+            return code != "NoSuchEntity"
+        return True
 
     def _log_group_exists(self, log_group_name: str) -> bool:
         """
@@ -2401,6 +2429,53 @@ class StackDeployer:
                     deleted.append(role)
         return deleted
 
+    def _settle_api_gateway_logging_role(self, stack_identifier: str) -> None:
+        """Keep, delete or repair with this deployment's retained
+        ``ApiGatewayCloudWatchRole`` (``apigw_logging_role.settle_stack``).
+
+        The role is this deployment's when the deleted stack, or its API resolver
+        stack, recorded it by logical id as ``DELETE_SKIPPED``; never by its
+        name. A role deleted here, or already gone, joins
+        ``_deleted_retained_roles``, so the retained-resource report leaves it
+        out, and what the user must know joins ``_delete_notes``
+        (:meth:`take_delete_notes`).
+        """
+        from idp_sdk._core import apigw_logging_role
+
+        # setdefault: a deployer built without __init__ has neither attribute.
+        settled_roles = self.__dict__.setdefault("_settled_logging_roles", set())
+        notes = self.__dict__.setdefault("_delete_notes", [])
+        try:
+            settlements = apigw_logging_role.settle_stack(
+                self.cfn,
+                boto3.client("apigateway", region_name=self.region),
+                boto3.client("iam", region_name=self.region),
+                stack_identifier,
+                str(self.region or boto3.session.Session().region_name),
+                already=settled_roles,
+            )
+        except Exception as e:
+            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
+            return
+        for settled in settlements:
+            settled_roles.add(settled.role_name)
+            if settled.action in (
+                apigw_logging_role.DELETED,
+                apigw_logging_role.ABSENT,
+            ):
+                self.__dict__.setdefault("_deleted_retained_roles", set()).add(
+                    settled.role_name
+                )
+            if settled.note:
+                logger.warning(settled.note)
+                notes.append(settled.note)
+
+    def take_delete_notes(self) -> List[str]:
+        """What the cleanups so far have to tell the user, once: the notes are
+        handed over and forgotten, so a later cleanup run of the same delete
+        (``--force-delete-all``) returns only its own."""
+        return list(self.__dict__.pop("_delete_notes", None) or [])
+
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.
 
@@ -2638,6 +2713,14 @@ class StackDeployer:
                             )
             except Exception as e:
                 logger.warning(f"Failed to cleanup IAM custom policies: {e}")
+
+            # The retained API Gateway logging role: kept while the Region's
+            # account setting names it, deleted once nothing does. Last, so its
+            # reads of the deleted stacks cannot come before another step's.
+            try:
+                self._settle_api_gateway_logging_role(stack_identifier)
+            except Exception as e:
+                logger.warning(f"Failed to settle the API Gateway logging role: {e}")
 
             # The stack's Bedrock Data Automation projects and blueprints are
             # not cleaned up here: this runs after the configuration table that

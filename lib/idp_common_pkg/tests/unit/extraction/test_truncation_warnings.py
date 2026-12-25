@@ -1947,11 +1947,23 @@ class TestInputPreflight:
             )
             == 4784
         )
-        # Non-Claude families keep the deliberately generous legacy figure.
+        # Every other family is priced by its own documented rule: Nova 1 at
+        # its largest measured figure, Nova 2 at its flat per-image figure. The
+        # legacy (w*h)/750, 6,000 here, is kept only for a model with no rule.
         assert (
             ExtractionService._image_token_estimate(
-                block, 1600, "us.amazon.nova-pro-v1"
+                block, 1600, "us.amazon.nova-pro-v1:0"
             )
+            == 2610
+        )
+        assert (
+            ExtractionService._image_token_estimate(
+                block, 1600, "us.amazon.nova-2-lite-v1:0"
+            )
+            == 232
+        )
+        assert (
+            ExtractionService._image_token_estimate(block, 1600, "us.xai.grok-4.6")
             == 6000
         )
         assert (

@@ -212,7 +212,10 @@ def test_the_npm_registry_defaults_from_its_environment_variable(project, monkey
     publisher = make_publisher()
     publisher.check_parameters(["bucket", "prefix", "us-east-1"])
     publisher.apply_mirror_settings()
-    assert os.environ["npm_config_registry"] == "https://env.example.com/"
+    assert publisher.tool_environment()["npm_config_registry"] == (
+        "https://env.example.com/"
+    )
+    assert "npm_config_registry" not in os.environ
 
 
 def test_the_index_and_node_flags_are_exported_for_every_tool(project):
@@ -228,9 +231,13 @@ def test_the_index_and_node_flags_are_exported_for_every_tool(project):
             "https://o",
         ]
     )
+    before = dict(os.environ)
     publisher.apply_mirror_settings()
-    assert os.environ["UV_INDEX_URL"] == os.environ["PIP_INDEX_URL"] == "https://p"
-    assert os.environ["NODE_MIRROR"] == "https://o"
+    tools = publisher.tool_environment()
+    assert tools["UV_INDEX_URL"] == tools["PIP_INDEX_URL"] == "https://p"
+    assert tools["NODE_MIRROR"] == "https://o"
+    # Handed to every tool through tool_environment(), never this process's.
+    assert dict(os.environ) == before
 
 
 def test_the_builder_is_created_from_the_pinned_buildkit_image(project):
@@ -239,7 +246,11 @@ def test_the_builder_is_created_from_the_pinned_buildkit_image(project):
     publisher.check_parameters(["bucket", "prefix", "us-east-1"])
     publisher.apply_mirror_settings()
     pinned = lock["images"]["buildkit"]
-    assert os.environ["BUILDKIT_IMAGE"] == f"{pinned['ref']}@{pinned['digest']}"
+    assert (
+        publisher.tool_environment()["BUILDKIT_IMAGE"]
+        == f"{pinned['ref']}@{pinned['digest']}"
+    )
+    assert "BUILDKIT_IMAGE" not in os.environ
 
 
 def test_a_registry_mirror_rewrites_the_buildkit_image_and_keeps_its_digest(project):
@@ -257,7 +268,7 @@ def test_a_registry_mirror_rewrites_the_buildkit_image_and_keeps_its_digest(proj
     publisher.apply_mirror_settings()
     digest = lock["images"]["buildkit"]["digest"]
     assert (
-        os.environ["BUILDKIT_IMAGE"]
+        publisher.tool_environment()["BUILDKIT_IMAGE"]
         == f"hub.example.com/moby/buildkit:v0.35.2@{digest}"
     )
 
@@ -267,7 +278,10 @@ def test_an_explicit_buildkit_image_is_kept(project, monkeypatch):
     publisher = make_publisher()
     publisher.check_parameters(["bucket", "prefix", "us-east-1"])
     publisher.apply_mirror_settings()
-    assert os.environ["BUILDKIT_IMAGE"] == "mirror.example.com/buildkit:v0.20.0"
+    assert (
+        publisher.tool_environment()["BUILDKIT_IMAGE"]
+        == "mirror.example.com/buildkit:v0.20.0"
+    )
 
 
 def test_a_malformed_registry_mirror_stops_the_publish(project):

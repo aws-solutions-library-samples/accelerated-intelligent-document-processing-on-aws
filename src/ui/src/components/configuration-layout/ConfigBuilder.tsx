@@ -3,7 +3,7 @@
 
 /* eslint-disable react/no-array-index-key */
 
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   SpaceBetween,
@@ -47,6 +47,8 @@ import { hookOnlyFieldMessages, hookOnlyOptionMessage, hookOnlySettingMessage } 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
   generateWritersOnly: NoMessageValues;
+  adminOnlySection: NoMessageValues;
+  adminOnlyField: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
   generateTestSet: NoMessageValues;
@@ -54,7 +56,6 @@ const messages = defineMessages<{
   constraintMax: { readonly value: string };
   nameRequired: NoMessageValues;
   nameExists: NoMessageValues;
-  adminOnlySettings: NoMessageValues;
   collapseSection: NoMessageValues;
   expandSection: NoMessageValues;
   collapseList: NoMessageValues;
@@ -104,6 +105,19 @@ const messages = defineMessages<{
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
   },
+  adminOnlySection: {
+    id: 'configuration.builder.adminOnlySection',
+    defaultMessage:
+      'Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.',
+    description:
+      'Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings).',
+  },
+  adminOnlyField: {
+    id: 'configuration.builder.adminOnlyField',
+    defaultMessage: 'Only Admins can change this setting, because it names what the pipeline runs.',
+    description:
+      'Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks.',
+  },
   generateWritersOnly: {
     id: 'configuration.builder.generateWritersOnly',
     defaultMessage: 'Generating a test set is available to Admins and Authors.',
@@ -136,12 +150,6 @@ const messages = defineMessages<{
     defaultMessage: 'An item with this name already exists',
     description:
       'Error in the dialog that adds an entry to a list of the configuration editor, when the list already has an entry of that name.',
-  },
-  adminOnlySettings: {
-    id: 'configuration.builder.adminOnlySettings',
-    defaultMessage: 'Only Admins can change review queue settings.',
-    description:
-      'Notice above the review queue settings of the configuration editor, shown to a user who is not an Admin; the settings below it are read-only.',
   },
   collapseSection: {
     id: 'configuration.builder.collapseSection',
@@ -298,6 +306,26 @@ const messages = defineMessages<{
     description: 'Button that closes the large editor for a prompt setting of the configuration editor.',
   },
 });
+
+// A setting only an Admin may change, shown read-only to anyone else, with a note. The
+// API marks these in the schema (`adminOnly`) from the same definition its write guard
+// refuses an Author's change to them with (idp_common.config.admin_settings); the
+// controls inside are rendered read-only by renderField.
+const AdminOnlySetting = ({ group, children }: { group: boolean; children: React.ReactNode }): React.JSX.Element => (
+  <SpaceBetween size="xxs">
+    {group && (
+      <Alert type="info">
+        <FormattedMessage {...messages.adminOnlySection} />
+      </Alert>
+    )}
+    <div data-admin-only="true">{children}</div>
+    {!group && (
+      <Box variant="small" color="text-body-secondary">
+        <FormattedMessage {...messages.adminOnlyField} />
+      </Box>
+    )}
+  </SpaceBetween>
+);
 
 const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
   const intl = useIntl();
@@ -497,7 +525,8 @@ interface SchemaProperty {
   // "Split and classify together (one call)"). A value with no entry shows as
   // itself.
   enumLabels?: Record<string, string>;
-  // Only Admins may change this object: other users see its fields read-only.
+  // Only Admins may change this setting: other users see it, and everything inside
+  // it, read-only. Set by the API on the schema it serves, never in the template.
   adminOnly?: boolean | string;
   // For nested sectionLabel objects: auto-expand the collapsible section when a
   // sibling field matches (e.g. expand "Agentic Extraction" when enabled=true).
@@ -766,160 +795,6 @@ export const enumOptionLabel = (property: { enumLabels?: Record<string, string> 
   return typeof label === 'string' && label ? label : value;
 };
 
-interface ResizableColumnsProps {
-  columns: number;
-  children?: React.ReactNode;
-  columnSpacing?: string;
-}
-
-const _ResizableColumns = ({ columns, children = null, columnSpacing = '8px' }: ResizableColumnsProps): React.JSX.Element => {
-  const [columnWidths, setColumnWidths] = useState<string[]>([]);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const resizingRef = useRef<{ index: number; startX: number; initialWidths: string[] } | null>(null);
-
-  // Initialize column widths
-  useEffect(() => {
-    if (containerRef.current) {
-      // Initialize with equal width columns
-      const initialWidth = `${100 / columns}%`;
-      setColumnWidths(Array(columns).fill(initialWidth));
-    }
-  }, [columns]);
-
-  // Start resizing
-  const startResize = (index: number, e: React.MouseEvent): void => {
-    e.preventDefault();
-    resizingRef.current = {
-      index,
-      startX: e.clientX,
-      initialWidths: [...columnWidths],
-    };
-
-    document.addEventListener('mousemove', handleResize);
-    document.addEventListener('mouseup', stopResize);
-  };
-
-  // Handle resize
-  const handleResize = (e: MouseEvent): void => {
-    if (!resizingRef.current || !containerRef.current) return;
-
-    const { index, startX, initialWidths } = resizingRef.current;
-    const containerWidth = containerRef.current.offsetWidth;
-    const deltaPixels = e.clientX - startX;
-    const deltaPercent = (deltaPixels / containerWidth) * 100;
-
-    // Calculate new widths
-    const newWidths = [...initialWidths];
-    newWidths[index] = `calc(${initialWidths[index]} + ${deltaPercent}%)`;
-    if (index + 1 < columns) {
-      newWidths[index + 1] = `calc(${initialWidths[index + 1]} - ${deltaPercent}%)`;
-    }
-
-    setColumnWidths(newWidths);
-  };
-
-  // Stop resizing
-  const stopResize = () => {
-    resizingRef.current = null;
-    document.removeEventListener('mousemove', handleResize);
-    document.removeEventListener('mouseup', stopResize);
-  };
-
-  // Create column containers with proper distribution
-  const columnElements = [];
-
-  // Prepare to distribute children into columns - properly group elements
-  const childrenArray = React.Children.toArray(children);
-
-  // Calculate how many items should go in each column
-  const itemsPerColumn = Math.ceil(childrenArray.length / columns);
-
-  // Create columns with their children
-  for (let i = 0; i < columns; i += 1) {
-    // Calculate which children go in this column
-    const startIndex = i * itemsPerColumn;
-    const endIndex = Math.min(startIndex + itemsPerColumn, childrenArray.length);
-    const columnChildren = childrenArray.slice(startIndex, endIndex);
-
-    // Only create columns that have children or are the first column
-    columnElements.push(
-      <ExtBox
-        key={i}
-        style={{
-          width: columnWidths[i] || `${100 / columns}%`,
-          padding: `0 ${columnSpacing}`,
-          transition: 'none',
-          position: 'relative',
-        }}
-      >
-        {columnChildren}
-
-        {i < columns - 1 && (
-          <ExtBox
-            style={{
-              position: 'absolute',
-              right: '0',
-              top: '0',
-              width: '8px',
-              height: '100%',
-              cursor: 'col-resize',
-              zIndex: 1,
-              touchAction: 'none',
-            }}
-            onMouseDown={(e) => startResize(i, e)}
-          >
-            <ExtBox
-              style={{
-                position: 'absolute',
-                right: '3px',
-                top: '0',
-                width: '2px',
-                height: '100%',
-                backgroundColor: 'var(--color-border-divider-default, #e9ebed)',
-              }}
-            />
-            {/* Visual indicator on hover */}
-            <ExtBox
-              style={{
-                position: 'absolute',
-                right: '3px',
-                top: '50%',
-                marginTop: '-10px',
-                width: '4px',
-                height: '20px',
-                backgroundColor: 'var(--color-border-control-default, #aab7b8)',
-                borderRadius: '2px',
-                opacity: 0,
-                transition: 'opacity 0.2s',
-              }}
-              className="resize-handle-indicator"
-            />
-          </ExtBox>
-        )}
-      </ExtBox>,
-    );
-  }
-
-  return (
-    <div ref={containerRef} style={{ display: 'flex', width: '100%', position: 'relative' }}>
-      {columnElements}
-      <style>
-        {`
-          .resize-handle-indicator {
-            opacity: 0;
-          }
-          *:hover > .resize-handle-indicator {
-            opacity: 0.5;
-          }
-          *:active > .resize-handle-indicator {
-            opacity: 0.8;
-          }
-        `}
-      </style>
-    </div>
-  );
-};
-
 interface ConfigBuilderProps {
   schema?: Record<string, unknown>;
   formValues?: Record<string, unknown>;
@@ -957,8 +832,9 @@ interface ConfigBuilderProps {
   routingServerError?: string | null;
   /**
    * Show the settings without letting them change: every input of the Processing Settings tab
-   * is read-only, and the list buttons and Restore default are not offered. For a profile
-   * that cannot be saved (`default` and the stack-managed profiles), whose page says why.
+   * is read-only, and the list buttons and Restore default are not offered; the Document
+   * Schema and Policy Schema editors are read-only too. For a profile that cannot be saved
+   * (`default` and the stack-managed profiles), whose page says why.
    */
   readOnly?: boolean;
 }
@@ -992,14 +868,26 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
-  readOnly = false,
+  readOnly: readOnlyProfile = false,
 }: ConfigBuilderProps): React.JSX.Element => {
   const intl = useIntl();
   // The schema's labels, help text and option names in the UI's language (issue #3061).
   const schema = useMemo(() => localizeConfigSchema(sourceSchema, intl), [sourceSchema, intl]);
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
-  const { isAdmin, canWrite } = useUserRole();
+  const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
+  // Whether the controls being rendered are read-only: the whole profile is
+  // (`readOnly`), or, while renderField renders an Admin-only setting for a caller who
+  // is not an Admin, that setting is. The render helpers run synchronously, so
+  // renderField sets and restores it around the subtree, and every control inside
+  // picks it up the way it already honours a read-only profile: not editable, but
+  // still focusable and read out, with its expand controls working.
+  let readOnly = readOnlyProfile;
+  // The paths of the Admin-only settings rendered read-only, so updateValue refuses a
+  // change under one even from a control that fires onChange while read-only.
+  const adminReadOnlyPaths = new Set<string>();
+  const isUnderAdminReadOnly = (path: string): boolean =>
+    [...adminReadOnlyPaths].some((p) => path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`));
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -1026,7 +914,7 @@ const ConfigBuilder = ({
 
   // State for the "expand editor" modal used to edit large text (e.g. prompts) in a
   // roomy full-height textarea instead of the cramped inline field.
-  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string } | null>(null);
+  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string; readOnly: boolean } | null>(null);
 
   // State for tab selection - use controlled props if provided, otherwise local state
   const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
@@ -1200,7 +1088,7 @@ const ConfigBuilder = ({
   };
 
   const updateValue = (path: string, value: unknown): void => {
-    if (readOnly) return;
+    if (readOnlyProfile || isUnderAdminReadOnly(path)) return;
     // Don't create properties for empty/meaningless values, BUT preserve empty arrays
     // as they represent intentional user deletions of list items
     // IMPORTANT: Don't filter out boolean false values - they are meaningful!
@@ -1428,30 +1316,30 @@ const ConfigBuilder = ({
       }
     }
 
-    if (property.type === 'list' || property.type === 'array') {
-      return renderListField(key, property, currentPath);
+    // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
+    const adminReadOnly = (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading;
+    const enclosingReadOnly = readOnly;
+    if (adminReadOnly) {
+      readOnly = true;
+      adminReadOnlyPaths.add(currentPath);
     }
-
-    if (property.type === 'object') {
-      const rendered = renderObjectField(key, property, path);
-      if (rendered && property.adminOnly && !isAdmin) {
-        // A disabled fieldset makes every control inside it read-only; the server
-        // refuses the change anyway, this keeps the UI from offering it.
-        return (
-          <SpaceBetween size="xs">
-            <Alert type="info">
-              <FormattedMessage {...messages.adminOnlySettings} />
-            </Alert>
-            <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-              {rendered}
-            </fieldset>
-          </SpaceBetween>
-        );
+    let rendered: React.JSX.Element | null;
+    try {
+      if (property.type === 'list' || property.type === 'array') {
+        rendered = renderListField(key, property, currentPath);
+      } else if (property.type === 'object') {
+        rendered = renderObjectField(key, property, path);
+      } else {
+        rendered = renderInputField(key, property, value, currentPath);
       }
-      return rendered;
+    } finally {
+      readOnly = enclosingReadOnly;
     }
-
-    return renderInputField(key, property, value, currentPath);
+    if (rendered && adminReadOnly) {
+      // The server refuses the change anyway; this keeps the editor from offering it.
+      return <AdminOnlySetting group={property.type === 'object'}>{rendered}</AdminOnlySetting>;
+    }
+    return rendered;
   }
 
   function renderObjectField(key: string, property: SchemaProperty, path: string): React.JSX.Element | null {
@@ -2069,15 +1957,18 @@ const ConfigBuilder = ({
   }
 
   function renderInputField(key: string, property: SchemaProperty, value: unknown, path: string): React.JSX.Element {
+    // `readOnly` is restored once renderField returns, so a handler that runs later
+    // reads this copy, taken while the field renders.
+    const readOnlyAtRender = readOnly;
     // Special handling for fields with default values
     let displayValue = value;
 
-    // Handle attributeType field default - just for display, actual update handled by useEffect
+    // Show attributeType as "simple" when unset. Display only: the stored value is not changed
     if (key === 'attributeType' && (value === undefined || value === null || value === '')) {
       displayValue = 'simple';
     }
 
-    // Handle boolean fields with default values - just for display, actual update handled by useEffect
+    // Show a boolean field's schema default when unset. Display only: the stored value is not changed
     if (property.type === 'boolean' && property.default !== undefined && (value === undefined || value === null)) {
       displayValue = property.default;
     }
@@ -2235,7 +2126,7 @@ const ConfigBuilder = ({
               <Button
                 variant="inline-link"
                 iconName="expand"
-                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property) })}
+                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property), readOnly: readOnlyAtRender })}
               >
                 <FormattedMessage {...messages.expandEditor} />
               </Button>
@@ -2513,6 +2404,7 @@ const ConfigBuilder = ({
                       initialSchema={extractionSchema as Record<string, unknown> | null}
                       onChange={onSchemaChange}
                       onValidate={onSchemaValidate}
+                      readOnly={readOnly}
                     />
                   </HookOnlyProfileContext.Provider>
                 </ExtBox>
@@ -2534,6 +2426,7 @@ const ConfigBuilder = ({
                         isRuleSchema={true}
                         highlightClassName={highlightClassName}
                         policyRuleFindings={policyRuleFindings}
+                        readOnly={readOnly}
                       />
                     </ExtBox>
                   ),
@@ -2667,7 +2560,7 @@ const ConfigBuilder = ({
             })()}
             onChange={({ detail }) => updateValue(expandEditor.path, detail.value)}
             rows={28}
-            readOnly={readOnly}
+            readOnly={readOnlyProfile || expandEditor.readOnly}
           />
         )}
       </Modal>

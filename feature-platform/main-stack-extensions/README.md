@@ -8,8 +8,9 @@ Nothing here modifies the existing main stack; this directory is self-contained 
 | Piece | Purpose |
 |-------|---------|
 | `InstalledFeatures` DDB table | One row per installed feature stack. pk = `featureId`. Holds stackName, version, uiBundlePath, featureApiEndpoint, installedBy, installedAt, and the feature's Workflow API service-role registration when it has one (`workflowServicePrincipals`, `workflowServiceRolesStatus`; see [Workflow API: who the caller is](../../docs/workflows-api.md#who-the-caller-is)). |
-| 6 UI-facing resolver Lambdas | `listCatalogFeatures`, `listInstalledFeatures`, `checkFeatureEntitlement`, `getFeatureLaunchUrl`, `subscribeFeature`, `unsubscribeFeature`. Their ARNs are plain (un-exported) stack Outputs that the main `template.yaml` forwards into the host REST dispatcher's field→function map, so the UI reaches them at `POST /op/<field>` on the host's API Gateway REST API. |
-| 3 install-hook resolver Lambdas | `registerFeature`/`unregisterFeature`, `registerFeatureHooks`/`unregisterFeatureHooks`, `applyFeatureConfigPreset`/`removeFeatureConfigPreset` (one Lambda per pair). These are **not** reachable through the REST dispatcher — a feature stack's own `ui-deployer` custom resource invokes them directly with `lambda:InvokeFunction`. Each has a fixed name, `<MainStackName>-fp-register-feature`, `-fp-register-feature-hooks` and `-fp-apply-feature-config-preset`, which extensions resolve when they run, and each removal ignores a `featureVersion` older than the one registered. |
+| UI-facing resolver Lambdas | One Lambda per field for `listCatalogFeatures`, `listInstalledFeatures`, `checkFeatureEntitlement`, `getFeatureLaunchUrl`, `subscribeFeature` and `unsubscribeFeature`. On a Terraform host only (the `IsTerraformHost` condition), one more, `ExtensionTerraformFunction` (`lambdas/extension_terraform/`), serves the three admin-only fields `getExtensionTerraformConfiguration`, `startExtensionTerraformRun` and `getExtensionTerraformRun`; the last two start and read the extension Terraform runner below. Their ARNs are plain (un-exported) stack Outputs, the `*FunctionArn` Outputs of this directory's `template.yaml` that carry no `Export`, which the main `template.yaml` forwards into the host REST dispatcher's field→function map, so the UI reaches them at `POST /op/<field>` on the host's API Gateway REST API. `ExtensionTerraformFunctionArn` is empty on a CloudFormation host, so the dispatcher routes the three Terraform fields nowhere there. The fields the dispatcher routes to this stack are the `FeaturePlatformStack.Outputs` entries the main `template.yaml` passes to the `APIRESOLVERSTACK`. |
+| Extension Terraform runner | On a Terraform host with `EnableExtensionTerraformRunner=true` (the `IsExtensionTerraformRunner` condition): an ECS Fargate task (`terraform_runner/runner.py`) that installs, updates or uninstalls an extension's published Terraform module in this account, with a runs table and a state bucket. `startExtensionTerraformRun` starts one run, and `getExtensionTerraformRun` reads its status and log. |
+| Install-hook resolver Lambdas | `registerFeature`/`unregisterFeature`, `registerFeatureHooks`/`unregisterFeatureHooks`, `applyFeatureConfigPreset`/`removeFeatureConfigPreset` (one Lambda per pair). These are **not** reachable through the REST dispatcher — a feature stack's own `ui-deployer` custom resource invokes them directly with `lambda:InvokeFunction`. Each has a fixed name, `<MainStackName>-fp-register-feature`, `-fp-register-feature-hooks` and `-fp-apply-feature-config-preset`, which extensions resolve when they run, and each removal ignores a `featureVersion` older than the one registered. |
 | `WebUIBucket` prefix-scoped policy | Allow same-account principals with session tag `idp:feature-id=<id>` to write under `features/<id>/*`. Used by the feature-stack's UI-deployer custom resource. |
 | Extra stack Exports | The three install-hook function ARNs (`<MainStackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn`, `-ApplyFeatureConfigPresetFunctionArn`), built from the fixed names so that their values cannot change again and kept for extensions written before the fixed names (this release's extensions import none of the three), plus re-exports of host resources feature stacks need: `-UserPoolId`, `-UserPoolClientId`, `-WebUIBucketName`/`-WebUIBucketArn`, `-InstalledFeaturesTableName`/`-InstalledFeaturesTableArn`, `-TrackingTableName`/`-TrackingTableArn`, `-ConfigurationTableName`/`-ConfigurationTableArn`, `-ConfigurationBucketName` (for a feature that saves configuration profiles and so must record their revisions), `-CustomerManagedEncryptionKeyArn`, and the Input/Output/Working/Discovery/Reporting/TestSet bucket and UsersTable names. |
 
@@ -18,18 +19,21 @@ Nothing here modifies the existing main stack; this directory is self-contained 
 ```
 main-stack-extensions/
 ├── template.yaml                    Self-contained nested stack (parameters reference existing main-stack resources)
-├── appsync/                         Vestigial directory name — AppSync itself was removed
-│   └── feature-platform.graphql     Schema fragment (merged into the schema of record with marker comments)
 ├── lambdas/
 │   ├── list_catalog_features/
 │   ├── list_installed_features/
 │   ├── check_feature_entitlement/
+│   ├── extension_terraform/         Terraform host only: the three extension Terraform fields
 │   ├── get_feature_launch_url/
 │   ├── subscribe_feature/
 │   ├── unsubscribe_feature/
 │   ├── register_feature/
 │   ├── register_feature_hooks/
 │   └── apply_feature_config_preset/
+├── terraform_runner/                The extension Terraform runner's task (Terraform host only)
+│   ├── runner.py
+│   └── requirements.txt
+├── conftest.py
 ├── tests/                           Pytest unit tests (moto-based)
 ├── apply-to-main-stack.md           Step-by-step instructions to wire these in
 └── README.md                        (this file)
@@ -137,6 +141,6 @@ helper-side description in the
 
 ## Why additive + flag-gated?
 
-The main `template.yaml` declares an `EnableFeaturePlatform` parameter (default `'true'`), and everything in this directory is deployed (or not) by a single nested-stack `AWS::CloudFormation::Stack` resource — `FeaturePlatformStack` — guarded by the `IsFeaturePlatformEnabled` condition. The GraphQL schema fragment in `appsync/feature-platform.graphql` — a vestigial directory name, kept only so existing references still resolve — is merged into `nested/api-resolvers/src/api/schema.graphql`, wrapped in clearly-marked `# === Feature Platform (optional) ===` block comments so it can be lifted back out if needed. That schema file is no longer served by AppSync — AppSync was removed — but it remains the authoritative baseline for field-level RBAC (`scripts/sdlc/scan_api_rbac.py`) and for the dispatcher's argument validation spec (`scripts/sdlc/generate_api_validation_spec.py`), so a new feature field still has to be declared there.
+The main `template.yaml` declares an `EnableFeaturePlatform` parameter (default `'true'`), and everything in this directory is deployed (or not) by a single nested-stack `AWS::CloudFormation::Stack` resource — `FeaturePlatformStack` — guarded by the `IsFeaturePlatformEnabled` condition. The feature platform's GraphQL types live in the schema of record, `nested/api-resolvers/src/api/schema.graphql`, wrapped in clearly-marked `# === Feature Platform (optional) ===` block comments so they can be lifted back out if needed; its Query and Mutation fields are inlined into the main `type Query` and `type Mutation` declarations, under the `Feature Platform (optional) — queries` and `— mutations` markers. This directory holds no copy of them, so that file is the only place to change. That schema file is no longer served by AppSync — AppSync was removed — but it remains the authoritative baseline for field-level RBAC (`scripts/sdlc/scan_api_rbac.py`) and for the dispatcher's argument validation spec (`scripts/sdlc/generate_api_validation_spec.py`), so a new feature field still has to be declared there.
 
 See [`apply-to-main-stack.md`](apply-to-main-stack.md) for exact integration steps.

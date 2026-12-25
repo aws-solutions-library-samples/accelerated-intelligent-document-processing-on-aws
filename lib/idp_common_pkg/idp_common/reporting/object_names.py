@@ -41,6 +41,7 @@ Section tables
 
 import hashlib
 import re
+from typing import Mapping, Optional, Tuple
 
 # Characters a file-name component keeps as they are.
 _NAME_KEPT = frozenset(
@@ -58,6 +59,10 @@ _LEGACY_PREFIX = re.compile(r"[/\\:*?\"<>|]")
 _LEGACY_TABLE = re.compile(r"[/\\:*?\"<>|-]")
 
 SECTION_TABLE_PREFIX = "document_sections_"
+
+# The S3 metadata key the writer records the SHA-256 of an object's document id
+# under, which the readers that delete a document's objects check.
+OWNER_METADATA_KEY = "idp-document-id-sha256"
 
 # The longest encoded file-name part kept as is. S3 keys are at most 1,024
 # bytes, and the rest of a reporting key takes well under 200.
@@ -115,3 +120,64 @@ def alternate_section_table_name(section_type: str) -> str:
     digest = hashlib.sha256(section_type.lower().encode("utf-8")).hexdigest()[:12]
     base = re.sub(r"[^a-z0-9_]", "_", legacy_section_table_name(section_type))
     return f"{base}_{digest}"
+
+
+def section_table_location_path(section_type: str) -> str:
+    """The key path, under the reporting bucket, of a class's section data."""
+    return f"document_sections/{section_type_prefix(section_type)}"
+
+
+def section_table_candidates(section_type: str) -> Tuple[str, str]:
+    """The table names a class may use, in the order the writer tries them."""
+    return (
+        legacy_section_table_name(section_type),
+        alternate_section_table_name(section_type),
+    )
+
+
+def location_key_path(location: str) -> str:
+    """The key path of an ``s3://bucket/path/`` location, without the bucket."""
+    path = location.split("://", 1)[-1]
+    return path.split("/", 1)[1].rstrip("/") if "/" in path else ""
+
+
+def table_belongs_to_class(location: object, section_type: str) -> bool:
+    """Whether a table stored at ``location`` holds ``section_type``'s data.
+
+    A table with no recorded location is treated as the class's own, as the
+    writer treats it. Only the key path counts, so a table keeps belonging to
+    its class after the reporting bucket is replaced.
+    """
+    if not isinstance(location, str) or not location:
+        return True
+    return location_key_path(location) == section_table_location_path(section_type)
+
+
+def resolve_section_table_name(
+    section_type: str, table_locations: Optional[Mapping[str, object]] = None
+) -> Optional[str]:
+    """The table that holds, or will hold, a class's section data.
+
+    ``table_locations`` maps the section tables that exist to their storage
+    locations. A table of either candidate name that already holds the class's
+    data is returned first. Otherwise the result is the name the writer would
+    create: the first candidate that does not exist. None means both names
+    hold other classes' data, in which case the writer creates no table.
+    With no listing, the legacy name is returned, which is the writer's choice
+    whenever another class does not hold it.
+    """
+    candidates = section_table_candidates(section_type)
+    if table_locations is None:
+        return candidates[0]
+    for name in candidates:
+        if name in table_locations and table_belongs_to_class(
+            table_locations[name], section_type
+        ):
+            return name
+    # First come, first served, as in the writer: two colliding classes with
+    # no table yet both get the first free name here, and which of them owns
+    # it is settled when the writer creates it.
+    for name in candidates:
+        if name not in table_locations:
+            return name
+    return None

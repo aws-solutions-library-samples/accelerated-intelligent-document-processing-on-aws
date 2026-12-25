@@ -272,6 +272,12 @@ type ProcessingIssue @aws_cognito_user_pools @aws_iam {
   # Advanced extraction read in page-range shards, where each shard counted only
   # its own pages and the section reports the largest count. Null otherwise.
   lowerBound: Boolean
+  # How many records extraction returned for an issue that reports records
+  # missing from a section (extraction_multi_instance_suspected): the count the
+  # issue states is how many the pages appear to hold, and this is how many are
+  # in the result. Null for every other issue, and for an issue recorded before
+  # the field existed.
+  extractedCount: Int
 }
 
 type Page @aws_cognito_user_pools @aws_iam {
@@ -3160,6 +3166,10 @@ type Mutation {
     enableCodeIntelligence: Boolean
     enableExternalMcpAgents: Boolean
     toolMetadata: ToolMetadataInput
+    # The language the web UI is in (fr-CA, ko). The processor answers in it only
+    # when it is exactly one of the translated UI languages; anything else reads
+    # as English.
+    locale: String
   ): AgentChatMessage
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
     @aws_iam
@@ -3323,6 +3333,7 @@ type Mutation {
     content: String           # used by processor publishes (delta/final/error/status)
     role: String
     isProcessing: Boolean
+    locale: String            # the web UI's language; the reply is in it when it is a translated one
   ): ChatDocumentMessage
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
@@ -3902,7 +3913,10 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 
   # Agent query system - Admin, Author, Viewer (not Reviewer)
-  submitAgentQuery(query: String!, agentIds: [String!]!): AgentJob
+  # locale: the language the web UI is in (fr-CA, ko). Optional; the agents answer
+  # in it only when it is exactly one of the translated UI languages, and any
+  # other value, or none, reads as English.
+  submitAgentQuery(query: String!, agentIds: [String!]!, locale: String): AgentJob
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
   getAgentJobStatus(jobId: ID!): AgentJob
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
@@ -4268,6 +4282,10 @@ type CatalogFeature @aws_cognito_user_pools {
   # Short human-readable description shown in the UI (nav hover tooltip and the
   # not-yet-installed feature page). Sourced from the feature's manifest.
   description: String
+  # The name and description in other languages, one item per language tag
+  # (catalog schema 1.2). The UI shows the item for its language in place of
+  # displayName and description, field by field. Empty when the catalog has none.
+  translations: [CatalogFeatureTranslation!]
   # "Learn more" doc link. For OSS features this is a docs-site slug (e.g.
   # "extensions/sample-document-status") the UI resolves against the published docs
   # site; may also be an absolute URL. Empty for marketplace features (the UI
@@ -4310,6 +4328,16 @@ type CatalogFeature @aws_cognito_user_pools {
   # On a Terraform host: why this release cannot be installed there (it
   # publishes no Terraform module), or null.
   terraformUnavailable: String
+}
+
+"""A catalog feature's name and description in one other language."""
+type CatalogFeatureTranslation @aws_cognito_user_pools {
+  # Language tag, such as fr-CA or ko.
+  locale: String!
+  # Null when this language translates only the description.
+  displayName: String
+  # Null when this language translates only the name.
+  description: String
 }
 
 """Subscription / entitlement state for a feature."""

@@ -35,6 +35,7 @@ query GetDocument($objectKey: ID!) {
         message
         rootCause
         lowerBound
+        extractedCount
       }
     }
     Pages {

@@ -31,10 +31,13 @@ exclude = [
 "idp_common.discovery.prompts" = ["*.jinja2"]
 "idp_common.review_queues" = ["status_object.schema.json"]
 "idp_common.rule_validation.z3.config" = ["*.yaml"]
+# The web UI labels the chat agents name, per UI language
+# (scripts/generate_agent_ui_labels.py writes it).
+"idp_common.ui_language" = ["labels.json"]
 
 [project]
 name = "idp_common"
-version = "0.7.1.dev1"
+version = "0.7.1"
 description = "Common utilities for GenAI IDP Accelerator patterns"
 authors = [{ name = "AWS", email = "noreply@amazon.com" }]
 requires-python = ">=3.12,<3.14"

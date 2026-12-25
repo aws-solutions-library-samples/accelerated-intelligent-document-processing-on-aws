@@ -623,6 +623,7 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
   - **Statistics** — attribute counts and type distribution for the selected class.
 - **Export**: download the schema as JSON — **Export all** (every document type) or **Export "&lt;class&gt;"** (the currently-selected document type plus only the shared classes it references).
 - **Reorder / edit / remove**: drag attributes to reorder; click any class or attribute to edit its properties, constraints, few-shot examples, and per-class overrides in the inspector.
+- **Read-only profiles**: on `default` and the stack-managed profiles, which cannot be saved, and for a role that cannot change configuration, the builder is read-only. Its fields can be read and focused but not changed, and **Add Class**, **Add Attribute**, **Wipe All**, the class edit and delete buttons, the attribute drag handles and remove buttons, and the add and remove buttons of few-shot examples and page types are not shown. Selecting, expanding, **Show Preview** and **Export** still work. Make an editable copy with **Save as Profile** to change the schema.
 - **References that resolve to nothing**: the inspector warns about an attribute whose `$ref` nothing in the configuration defines, or that is not a `#/$defs/` reference, because neither the editor nor extraction can tell what such an attribute holds. A `#/$defs/` reference that names neither a definition of the class nor a class of the configuration also blocks saving the whole configuration, whichever class is being edited, with a message naming the class, the reference and its location, until it points at a class that exists or is removed.
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
@@ -1297,6 +1298,15 @@ account.
 `1 234,50 US$`; in Korean a date reads `2026년 10월 30일`, a time `오후 5:40`, a number `1,234.56`
 and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
 
+**Sorting follows the language too.** A table column that shows a translated status, type,
+mode, source or role, such as a document's or a test run's **Status**, sorts by the text it
+shows, in that language's alphabetical order, not by the English value stored behind it. A
+column of names, e-mail addresses or file names is in that language's alphabetical order as
+well, rather than the browser's (French (Canada) puts `côte` before `coté`, for one). Numbers
+and dates keep their numeric and chronological order. Switching the language while a table is
+sorted can return the table to its default order; click the column header again to sort it
+once more.
+
 **What stays English.** These are not translated:
 
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
@@ -1305,20 +1315,29 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   settings, help text and options are translated in French (Canada) and show their English in
   Korean until they are translated; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
-- `(Active)`, which marks the active configuration profile in the profile lists of the
-  **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page, and the error shown when the grouping cannot be saved on the document page
   or on a document's edit page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
-- agent and chat responses, which come from the model. A suggested prompt's label is
-  translated; the prompt it sends stays English;
+- the prompt a suggested chat prompt sends (its label is translated);
+- in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
+  external MCP agents, which send their queries to services outside the deployment; the reply
+  itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
+  language, as described after this list;
+- the answer on the **Document Analytics** page when the only agent selected is the Code
+  Intelligence agent or an external MCP agent. Those agents are not given the UI's language,
+  because their queries go to services outside the deployment, so the answer is in English
+  unless the question asks for another language. With any other agent selected as well, the
+  answer is written in the chosen language;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
-  fallbacks shown when an error has no text of its own, such as `Unknown error`;
+  fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
+  the per-run detail after a Test Studio abort that could not confirm every document stopped:
+  the warning's first sentence is translated, and the list of runs and reasons after it is the
+  backend's;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types and for the review queues, such as the **Default** queue;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
@@ -1332,14 +1351,29 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names and descriptions extensions are
-  listed under in the extension catalog and the side navigation, which come from each extension's
-  catalog entry.
+- extensions that do not translate their own text, and the name and description of an extension
+  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  side navigation list each extension under the name and description in its catalog entry, in
+  the chosen language where the entry translates them; the extensions bundled with the solution
+  have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
+  English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
+  whose names are kept as their AWS Marketplace listings give them.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;
 - document data, always: extracted values, document class names, configuration content and file
   names appear as they were written.
+
+**Agent answers follow the language.** Quick Start, Agent Chat and the document chat answer in
+the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as
+that language shows them (see
+[Quick Start in French (Canada) or Korean](quick-start.md#in-french-canada-or-korean)). A
+document chat profile's own system prompt can still ask for another language. The answers on
+the **Document Analytics** page and in the **Troubleshoot** dialog are in the chosen language
+too: a text answer, the titles, axis labels and column headings of a chart or table, and the
+Troubleshoot analysis with its section headings. The queries the agents run, and the values
+they return (document IDs, class names, dates, log lines and error messages), are as they are
+in English (see [Agent Analysis in French (Canada) or Korean](agent-analysis.md#in-french-canada-or-korean)).
 
 A message without a translation in the chosen language is shown in English;
 `make ui-i18n-coverage` lists those messages by id, per language.

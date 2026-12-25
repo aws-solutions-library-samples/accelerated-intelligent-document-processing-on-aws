@@ -437,6 +437,28 @@ mode complete correctly on the first try:
    an escalation model with a smaller cap than the primary, whose batch keeps the
    one-row floor.
 
+   The same split is made when a top-level list in the fixed part is longer than
+   the batch the model's capacity would give it on its own (the operator's
+   `list_batch_size` is not the measure) (`split_stats["separated_lists"]` names it).
+   Sent unsliced with every batch, such a list is re-emitted by every call and
+   escapes the per-call row limit: the reliability ceiling every model gets
+   (`_ABS_MAX_LIST_BATCH`) and, on Amazon Nova Lite and Micro, the loop ceiling
+   (`bedrock.sizing.model_list_batch_ceiling`), past which Nova Lite repeats rows
+   to its output budget instead of ending the list. On a 51-page
+   settlement with a 192-row and a 99-row list, every call, one-row slices
+   included, ran to the budget (about 9,700 tokens and 65 seconds), so the splitter
+   bisected every batch to single rows and reported an 83-character row as too
+   large for the model. In its own scope the list is batched like any other. A
+   list no longer than its own batch still rides every batch, because a call of
+   its own would repeat the page images.
+
+   `reconcile_assessment_to_data` also replaces a list-row column the model
+   answered with a bare value (`"hour_ref": "TS09-20270211-HE22"`) instead of a
+   confidence object with a null-confidence leaf whose reason says so. Nova Lite
+   did that to a key column across whole 12-row batches while scoring the other
+   columns, and the row then read as scored, so no recovery rung asked for it
+   again. As a null leaf it is retried like any other unscored row.
+
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
    1-column list, 13 for 3 columns and 5 for 8 (Nova Lite: 12, 12 and 5, because

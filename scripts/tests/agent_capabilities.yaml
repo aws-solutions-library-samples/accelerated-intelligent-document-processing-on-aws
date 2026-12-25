@@ -534,21 +534,32 @@ entries:
       Agent Analysis page) runs it directly on the user's own question. Its system
       prompt carries the database overview, and get_table_info returns each
       document-class table's class name and description and the path and
-      description of each of its attributes, all built from the active
-      configuration profile (schema_provider.py, get_config). Every query runs
+      description of each of its attributes, built from the active
+      configuration profile (schema_provider.py, get_config); each table's name
+      comes from the reporting writer's naming rule applied to the section
+      tables glue:GetTables lists in ATHENA_DATABASE (the default name when the
+      listing fails), and a table not created yet is marked so. Every query runs
       within the limits of the caller the turn answers (caller_context.reporting_limits):
       for a caller with a configuration-profile scope or without Test Studio,
       query_scope.scope_query parses the statement with sqlglot, replaces each
       reporting table with a subquery keeping only the caller's rows (profile in
       scope; no Test Studio run's documents, read from the tracking table's
-      TypeDateIndex), sends the statement generated from the rewritten tree, and
+      TypeDateIndex, and no row whose key's first folder has a run id's shape, which
+      covers a run since deleted), sends the statement generated from the rewritten tree, and
       refuses a statement, table or clause it cannot limit. With no recorded caller,
       an unresolvable scope or an unreadable run list, nothing runs.
+      The web UI's language (the submitAgentQuery locale, or the Agent Chat
+      orchestrator's own ui_locale) adds, when it is exactly one of the translated
+      UI languages (resolve_ui_locale), a fixed block
+      (tool_agent_language_instruction) that writes the text the user reads in that
+      language and keeps tool arguments, SQL and Python identifiers and result-format
+      keys as in English. Any other value, or none (the MCP search tool and other
+      programmatic callers), adds nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
             AgentCoreMCPHandlerFunction]
     reads: [reporting_tables, configuration_profiles, section_vectors]
     inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration,
-             section_search_hits]
+             section_search_hits, repository_text]
     outputs: [ui_rendered, code_interpreter_sandbox, sub_agent, mcp_client]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_validation.py::validate_read_only_query,
@@ -587,8 +598,13 @@ entries:
          limits: mcp_client}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::with_provenance,
          limits: mcp_client}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
     test:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::test_refused
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_the_tool_agent_block_is_empty_for_anything_else
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_analytics_prompt_is_unchanged_for_english_and_unknown_values
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agent_processor_ui_language.py::test_no_locale_or_any_other_value_builds_the_english_agent
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::TestRunAthenaQueryRefusesBeforeCallingAthena::test_refused_query_makes_no_athena_call
       - &scoped_rows_test lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheRowsAQueryReturns::test_every_form_of_table_reference_is_limited
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestRefusals::test_refused_for_a_limited_caller
@@ -668,9 +684,16 @@ entries:
       maximum (168 hours, 50 groups, 50 events). analyze_system_performance
       clamps its trace window to 1-24 hours, reads at most five pages of trace
       summaries and marks the counts truncated when more remain.
+      The web UI's language (the submitAgentQuery locale from the Troubleshoot
+      dialog or the Agent Analysis page, or the Agent Chat orchestrator's own
+      ui_locale) appends to the configured prompt, when it is exactly one of the
+      translated UI languages (resolve_ui_locale), a fixed block
+      (tool_agent_language_instruction) that writes the analysis in that language
+      and keeps tool arguments as in English; any other value, or none, adds
+      nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [tracking_and_logs, configuration_profiles]
-    inputs: [user_prompt, orchestrator_query, logs_and_records, configuration]
+    inputs: [user_prompt, orchestrator_query, logs_and_records, configuration, repository_text]
     outputs: [ui_rendered, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_document,
@@ -683,10 +706,14 @@ entries:
          limits: tracking_and_logs}
       - {symbol: lib/idp_common_pkg/idp_common/monitoring/cloudwatch_logs_service.py::_names_document,
          limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestNoRecordedCaller::test_every_document_tool_refuses_without_a_caller
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_the_tool_agent_block_is_empty_for_anything_else
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_error_analyzer_prompt_is_the_configured_one_for_english_and_unknown_values
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_viewer_is_refused_a_test_run_document
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_scoped_caller_reads_only_their_profiles_documents
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentScopedReadsStopBeforeAnyAwsCall::test_refused_without_calling_lambda_xray_or_logs
@@ -731,7 +758,7 @@ entries:
 
   external-mcp-agent:
     surfaces:
-      - "agent:<dynamic: create_mcp_agent_wrapper()>"
+      - "agent:<dynamic: _creator(mcp_config)>"
       - construct:lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py::create_external_mcp_agent::Agent
       - construct:lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py::_create_mcp_client_with_transport::MCPClient
     note: >-
@@ -742,9 +769,10 @@ entries:
       caller supplies one, and neither the orchestrator nor the submitAgentQuery
       processor does, so create_external_mcp_agent connects, lists the server's
       tools and then raises "model_id parameter is required", which it reports as a
-      failure to connect. Registration does run (registry.py, at import, with a
-      placeholder model id), on the cold start of every function that imports the
-      agent registry, whether or not a request opts in: it reads the secret,
+      failure to connect. Registration does run (external_mcp/registration.py,
+      with a placeholder model id), once per stack and process, the first time a
+      call serving that stack lists the registered agents or looks up one that is
+      not built in, whether or not a request opts in: it reads that stack's secret,
       obtains a Cognito token when the entry carries all four Cognito fields, and
       lists each server's tools. The remote tool names and the administrator's
       agent_description become the agent's description, which the orchestrator's
@@ -781,11 +809,20 @@ entries:
       Analytics and Error Analyzer results close the opt-in agents: text one
       opt-in agent returns does not, so in a session that opts in to both kinds
       the orchestrator can pass one external service's answer to the other.
+      On both Agent Chat routes and on submitAgentQuery the request carries the web
+      UI's language (locale); when it is exactly one of the translated UI languages
+      (resolve_ui_locale), the prompt gains a fixed block that sets the reply
+      language and lists, from the generated ui_language/labels.json, the labels
+      that user's screens show. Any other value adds nothing, so the request text
+      never reaches the prompt. The resolved value, and only a translated one, is
+      passed on to each sub-agent as ui_locale (see analytics-agent and
+      error-analyzer-agent); the Code Intelligence and External MCP agents ignore
+      it.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles,
             section_vectors]
     inputs: [user_prompt, conversation_history, reporting_rows, logs_and_records,
-             remote_tool_results, configuration, section_search_hits]
+             remote_tool_results, configuration, section_search_hits, repository_text]
     outputs: [ui_rendered, deepwiki_mcp_server, external_mcp_server, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_session_owner.py::holds_session_row,
@@ -808,6 +845,8 @@ entries:
          limits: deepwiki_mcp_server}
       - {symbol: lib/idp_sdk/idp_sdk/_core/chat_processor.py::ChatProcessor.open_session,
          limits: external_mcp_server}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
@@ -827,6 +866,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestSelection::test_no_opt_in_means_no_opt_in_agent
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestGate::test_first_data_result_records_once_and_closes_opt_in_agents
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestRecheck::test_a_failed_recheck_closes_them
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_orchestrator_prompt_is_unchanged_for_english_and_unknown_values
       - *safe_markdown_test
       - *markdown_surfaces_test
       - *csp_test
@@ -866,6 +907,12 @@ entries:
       configuration bucket, and the sampledoc links the page builds from the
       model's keys are presigned only under samples/; list_available_extensions
       reads the Feature Platform's installed-extensions registry. Neither is private.
+      The request's locale (the web UI's language) adds, when it is exactly one of
+      the translated UI languages (resolve_ui_locale), a fixed block that sets the
+      reply language and maps each screen, setting and extension name the prompt
+      uses to the label that user sees, from the generated ui_language/labels.json
+      (the UI's message catalogs and the extension catalog's translations). Any
+      other value adds nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction]
     reads: [configuration_profiles, chat_memory]
     inputs: [user_prompt, conversation_history, configuration, document_content,
@@ -882,6 +929,8 @@ entries:
          limits: configuration_write}
       - {symbol: src/ui/src/components/agent-chat/panelContext.ts::contextClassNames,
          limits: document_content}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
     test:
       - *safe_markdown_test
       - *markdown_surfaces_test
@@ -891,6 +940,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestActivateConfigVersion::test_a_protected_profile_is_refused_before_anything_is_activated
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestRequestGenerationGuards::test_a_protected_profile_is_refused_before_anything_is_queued
       - "src/ui/src/components/agent-chat/__tests__/panelContext.test.ts::is applied to the names the chat layout sends"
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_quick_start_prompt_is_unchanged_for_english_and_unknown_values
 
   sample-calculator-agent:
     surfaces:
@@ -1184,23 +1235,34 @@ entries:
       profile's chat.model_lambda_hook_arn names instead of to Bedrock
       (chat_models.invoke_chat_lambda_hook), and its reply is rendered as a model's.
       With chat.enabled false the processor refuses the turn before any model or
-      hook is called. For a caller holding none of Admin, Author and Annotator, a
-      document a Test Studio run submitted is answered as a key that tracks
-      nothing, by the processor and by the model check before it, so the model
-      never reads it.
+      hook is called. Both routes refuse a turn on a document the caller may not
+      read before the processor runs, as getDocument refuses it
+      (document_scope.authorize_document_read: the caller's configuration scope,
+      and for a caller holding none of Admin, Author and Annotator a document a
+      Test Studio run submitted), with one 403 for an out-of-scope, withheld or
+      untracked document; the processor answers such a document as a key that
+      tracks nothing, so the model never reads it.
+      The request's locale (the web UI's language) adds to the profile's system
+      prompt, when it is exactly one of the translated UI languages
+      (resolve_ui_locale), a fixed sentence that sets the reply language; any other
+      value adds nothing.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
-    inputs: [user_prompt, document_content, configuration]
+    inputs: [user_prompt, document_content, configuration, repository_text]
     outputs: [ui_rendered]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/chat_models.py::check_requested_chat_model,
          limits: this_document}
       - {symbol: lib/idp_common_pkg/idp_common/document_scope.py::hides_test_run_document,
          limits: this_document}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/test_chat_models.py::TestCheck::test_anything_else_is_refused
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestUiLanguage::test_english_and_unknown_values_leave_the_profile_prompt_as_it_is
       - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorRBAC::test_a_test_run_document_is_answered_as_a_missing_one
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
       - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream

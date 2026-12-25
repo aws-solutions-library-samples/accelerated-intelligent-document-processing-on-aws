@@ -757,6 +757,31 @@ own — an agent's context-manager exit waits for it, for two seconds, and repor
 it could not finish
 ([#1110](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1110)).
 
+### Reporting Data Not Saved
+
+The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for each
+document in one call: `metering`, `sections`, `evaluation_results`,
+`rule_validation_results` and `document_reviews`. A writer can decline a data set,
+because the file it would replace holds another document's rows, or fail to write it.
+The call still answers the workflow 200, because the workflow tracker records an
+execution's metering as reported only on a 200, so a failure there would leave
+metering that was written unrecorded and let a redelivery count it twice. A data set
+that was not saved is therefore reported on its own:
+
+- **`ReportingDataNotSaved`**, in the stack's own namespace (`<StackName>`), with a
+  `DataSet` dimension naming the data set, value `1` per data set not saved. No data
+  means every data set was saved.
+- An ERROR line in the function's log group, `Reporting data set '<data set>' was not
+  saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
+  declined, and the writer's own ERROR line just before it names the file it left in
+  place; a 500 is a write that failed, including a section that could not be read
+  or written while the document's other sections were saved.
+
+No alarm watches this metric. While it has data, the named data sets are missing from
+the reporting database for those documents: their rows do not appear in Athena, the
+Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+See [Reporting Database](reporting-database.md#object-and-table-names).
+
 ## Log Groups
 
 The solution creates centralized logging across all components:
@@ -873,8 +898,33 @@ has. Nothing else in the stack uses that role.
 - **Deleting the managing deployment leaves the setting working.** Both the role
   and the setting are retained on stack deletion (`DeletionPolicy: Retain`), and
   so on switching a stack from `true` to `false`, so the setting keeps naming the
-  retained role and the remaining deployments keep logging. What breaks logging
-  for everyone in the Region is deleting that retained role afterwards.
+  retained role and the remaining deployments keep logging. On Terraform the
+  role's `AmazonAPIGatewayPushToCloudWatchLogs` attachment is retained with it,
+  as CloudFormation keeps a retained role's policies. What breaks logging for
+  everyone in the Region is deleting that retained role, or detaching its policy,
+  while the setting still names it.
+- **`idp-cli delete` and `idp-cli delete --terraform` decide what the retained
+  role becomes.** Once the deployment is gone they read the Region's setting and
+  act on this deployment's role only:
+
+  | The setting names | What the delete does |
+  |---|---|
+  | this deployment's role | Keeps the role and says so: it is the Region's logging role. Hand the setting to another role before deleting it (below) |
+  | another role that exists | Deletes this deployment's role, which nothing uses |
+  | no role | Deletes this deployment's role, which nothing uses |
+  | a role that no longer exists | Points the setting at this deployment's retained role, which repairs logging in the Region, and keeps it |
+  | something it cannot read | Keeps the role and says what to check |
+
+  A role someone has already deleted is not reported as retained. If the setting
+  still names it, the delete says that logging in the Region is not working and
+  how to point the setting at a working role; it does not change the setting.
+
+  No case clears the setting or moves it off a role that exists, so a delete
+  cannot stop logging for another deployment. The Seller Entitlement Service's
+  test teardown, `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh`,
+  makes the same decision for that stack's own retained role. A delete from the
+  CloudFormation console runs none of this: the role and the setting are retained, and the role
+  stays until you delete it once `aws apigateway get-account` names another.
 - **To hand ownership to another deployment**, update that deployment to
   `ManageApiGatewayAccountSettings=true` (it creates its own role and points the
   setting at it), then update or delete the old owner. Only after the setting

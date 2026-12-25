@@ -23,6 +23,7 @@ from idp_common.agents.common.caller_context import (
     caller_scope,
 )
 from idp_common.agents.common.config import configure_logging
+from idp_common.agents.common.response_utils import RESULT_FORMAT_AGENT_IDS
 from idp_common.agents.factory import agent_factory
 from idp_common.api_adapter import caller_safe_error_summary
 from idp_common.chat_session_agents import orchestrator_selection, requested_agents
@@ -31,6 +32,7 @@ from idp_common.config.hook_only import (
     HookOnlyPolicyUnconfirmed,
     refuse_if_active_profile_is_hook_only,
 )
+from idp_common.ui_language import resolve_ui_locale
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging for both application and Strands framework
@@ -104,7 +106,13 @@ def validate_job_ownership(table, user_id, job_id):
         raise ValueError(error_msg)
 
 
-def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id: str = None) -> dict:
+def process_agent_query(
+    query: str,
+    agent_ids: list,
+    job_id: str = None,
+    user_id: str = None,
+    ui_locale: str = None,
+) -> dict:
     """
     Process an agent query using either a single agent or orchestrator.
     
@@ -113,6 +121,9 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
         agent_ids: List of agent IDs to use
         job_id: Agent job ID for monitoring (optional)
         user_id: User ID for monitoring (optional)
+        ui_locale: The language the caller's web UI is in, already resolved with
+            ``resolve_ui_locale`` (optional; ``None``, the default, is English and
+            leaves every prompt unchanged)
         
     Returns:
         Dict containing the agent result
@@ -162,19 +173,29 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
             # agent run alone hands its result to nothing else.
             agent_id = agent_ids[0]
             logger.info(f"Using single agent: {agent_id}")
-            
+            # Only an agent told the result format has its reply searched for
+            # the result object; another agent's prose may quote an example.
+            find_result_anywhere = agent_id in RESULT_FORMAT_AGENT_IDS
+
             agent = agent_factory.create_agent(
                 agent_id=agent_id,
                 config=config,
                 session=session,
                 job_id=job_id,
-                user_id=user_id
+                user_id=user_id,
+                ui_locale=ui_locale,
             )
             logger.info("Single agent created successfully")
         else:
             # Multiple agents - use orchestrator
             logger.info(f"Using orchestrator with {len(agent_ids)} agents: {agent_ids}")
-            
+            # Not searched: the orchestrator writes a text answer as prose, which
+            # can relay a format example another agent quoted. Its prompt tells
+            # it to pass a table or chart through as the raw JSON, which the
+            # default path parses; a reply that puts a sentence before that JSON
+            # is still shown as text.
+            find_result_anywhere = False
+
             agent = agent_factory.create_orchestrator_agent(
                 agent_ids=agent_ids,
                 config=config,
@@ -182,6 +203,7 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
                 job_id=job_id,
                 user_id=user_id,
                 session_gate=session_gate,
+                ui_locale=ui_locale,
             )
             logger.info("Orchestrator agent created successfully")
         
@@ -220,7 +242,9 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
         
         # Parse the response using the new parsing function
         try:
-            result = parse_agent_response(response)
+            result = parse_agent_response(
+                response, find_result_anywhere=find_result_anywhere
+            )
             logger.info(f"Parsed response with type: {result.get('responseType', 'unknown')}")
             return result
         except (json.JSONDecodeError, ValueError) as e:
@@ -334,6 +358,12 @@ def handler(event, context):
                 "body": str(e)
             }
         
+        # The language the caller's web UI is in. The event is built from an
+        # untrusted request, so only an exact member of the translated UI
+        # languages is used; any other value, English or none included, leaves
+        # the agents' prompts as they are.
+        ui_locale = resolve_ui_locale(event.get("locale"))
+
         # Update the job status to PROCESSING
         update_job_status(job_id, "PROCESSING", user_id)
         logger.info(f"Updated job status to PROCESSING: {job_id}")
@@ -371,7 +401,8 @@ def handler(event, context):
                         job_record.get("query"),
                         agent_ids,
                         job_id,
-                        user_id
+                        user_id,
+                        ui_locale=ui_locale,
                     )
                 logger.info(f"Successfully processed agent query on attempt {attempt + 1}: {job_id}")
                 break  # Success, exit retry loop

@@ -431,9 +431,13 @@ still present, since deleting it leaves every gate green.
 `_synchronize_deletes` removes the blueprints to be deleted from the project first —
 BDA refuses to delete an associated blueprint — and then deletes them one at a time,
 returning the ARNs it could not delete. Those are orphans that the project-scoped
-retrieval can no longer see; `cleanup_orphaned_blueprints` lists account-wide and will
-still find them. Note that `BDABlueprintCreator.delete_blueprint` reports failure by
-returning `False` rather than raising, so its return value is the signal to read.
+retrieval can no longer see, so the sync records them on the profile's tracking row
+(`OrphanedBlueprintArns` on `BdaProject#<version>` or `TextractInsightsProject#<version>`,
+only when that row records the project the sync ran against), and
+`cleanup_orphaned_blueprints` reads that record to find them. Note that
+`BDABlueprintCreator.delete_blueprint` reports failure by returning `False` rather than
+raising, so its return value is the signal to read. Only a blueprint named `<stack>-`
+is a delete candidate, with the hyphen.
 
 `create_blueprints_from_custom_configuration` puts that list on
 `self.orphaned_blueprint_arns`, clearing it at the start of every sync so a caller cannot
@@ -444,6 +448,46 @@ which is what stops the UI auto-dismissing the message), and the SDK returns it 
 `ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
 `config-activate` print.
 
+### A profile that does not exist is refused, not read as empty
+
+`get_configuration` answers `None` for a profile that does not exist, and the blueprint
+operations used to read that as a profile with no classes. For
+`cleanup_orphaned_blueprints` an empty class list means "keep nothing", so a mistyped
+profile name deleted every blueprint the stack owns and reported success; a sync created
+a project for the name, and `bda_to_idp` in replace mode wrote a profile record under
+it. Both methods now read the profile first and refuse a missing one, or a falsy
+`version` (which reads the bare `Config` key): the cleanup with a `success: False`
+answer that deletes nothing, the sync by raising. `missing_profile_refusal(manager,
+version, direction)` is the same check for a caller that has not built a service yet, and
+returns the message; the `syncBdaIdp` resolver and `ConfigOperation.sync_bda` call it
+before they resolve or create a project, so all three give the same message for a named
+profile (the SDK words the no-profile case itself, since it means none is active). A profile
+that exists and declares no classes is not refused.
+
+### The orphaned-blueprint cleanup deletes only what the stack owns
+
+`cleanup_orphaned_blueprints(version)` deletes a blueprint only when all of these hold:
+
+- this stack owns it: the profile's project is one a tracking row of this stack's
+  configuration table records and that project associates the blueprint in its LIVE
+  stage, or a tracking row records it in `OrphanedBlueprintArns`;
+- its name starts with `<stack>-` and it is not AWS-managed;
+- no class of the profile accounts for it;
+- no other project in the account associates it, in either stage
+  (`blueprints_associated_by_projects` on the backend, which lists every BDA project
+  with `projectStageFilter=ALL`, or every Textract Insights project).
+
+A name prefix alone is not ownership: `IDP1-` also starts every blueprint of a stack
+named `IDP1-TF`, and the cleanup used to delete those (#3101). A blueprint named for this
+stack that neither an owned project associates nor a row records is therefore left in
+place, because nothing that can be read ties it to this stack rather than to one whose
+name extends it. Every read the decision needs fails the cleanup closed: nothing is
+deleted. When the profile's project is not one the stack recorded (a profile can link
+any project in the account), the cleanup refuses with `success: False` and examines none
+of its blueprints, and the sync records nothing for it, so its orphans are the user's to
+delete. A recorded orphan is cleared from the row once it is deleted, and one whose
+delete fails is recorded again.
+
 ⚠️ **`cleanup_orphaned_blueprints` is reached by a direction that is not a sync, and it
 has two callers now rather than one.** `ConfigOperation.sync_bda` takes
 `direction="cleanup_orphaned"` and branches to it *in process*, the same way it reaches
@@ -452,12 +496,10 @@ own branch to the same method. `idp-cli config-sync-blueprints --direction clean
 not a third caller: it goes through the SDK. So a change to this method's return shape
 has to be read against both.
 
-⚠️ **The two callers do not validate the profile the same way.** The SDK refuses a
-`version` that names no configuration profile before calling this method, because this
-method reduces a `get_configuration` answering `None` to an empty expected-prefix set
-and then deletes every prefixed blueprint in the account while returning
-`success=True`. The resolver has no such check. Do not read the SDK's refusal as a
-property of this method. The keys the callers subscript are `success`, `message`,
+**Both callers validate the profile, and so does this method.** `ConfigOperation.sync_bda`
+and the `syncBdaIdp` resolver call `missing_profile_refusal` before they resolve or create
+a project, and this method repeats the check for a caller that does neither; the SDK
+alone appends the `idp-cli config-list` hint. The keys the callers subscript are `success`, `message`,
 `deleted_count` and `failed_count`; the SDK reports the last two on
 `ConfigSyncBdaResult.cleanup_deleted_count` / `cleanup_failed_count` and deliberately
 not on `classes_synced` / `classes_failed`, since the cleanup processes no classes and a

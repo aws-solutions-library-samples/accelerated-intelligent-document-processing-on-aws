@@ -161,12 +161,38 @@ def env(monkeypatch):
             ],
             BillingMode="PAY_PER_REQUEST",
         )
+        # Where the document route resolves a caller's configuration scope; a
+        # caller with no row in it is unrestricted.
+        users = ddb.create_table(
+            TableName="users",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+                {"AttributeName": "email", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "EmailIndex",
+                    "KeySchema": [{"AttributeName": "email", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        monkeypatch.delenv("TENANT_ISOLATION_MODE", raising=False)
         for k, v in {
             "COGNITO_ISSUER": ISSUER,
             "USER_POOL_CLIENT_ID": CLIENT_ID,
             "CHAT_SESSION_OWNERS_TABLE": "owners",
             "CHAT_MESSAGES_TABLE": "messages",
             "CHAT_SESSIONS_TABLE": "sessions",
+            "USERS_TABLE_NAME": "users",
+            # Document rows are put in the messages table: same key schema.
+            "TRACKING_TABLE_NAME": "messages",
         }.items():
             monkeypatch.setenv(k, v)
 
@@ -207,6 +233,7 @@ def env(monkeypatch):
             owners=owners,
             messages=messages,
             sessions=sessions,
+            users=users,
         )
 
 
@@ -471,10 +498,10 @@ def test_an_unoffered_document_chat_model_is_a_400_before_the_stream(env, monkey
 def test_a_withheld_documents_configured_model_is_answered_as_a_missing_ones(
     env, monkeypatch, marker
 ):
-    """A Test Studio run's document has no configured model for a Viewer, so the
-    route answers the request as for a key that tracks nothing; an Author is
-    served the document's model. The row is read through moto, so the projection
-    the check asks for is what decides."""
+    """A Test Studio run's document is refused to a Viewer with the answer a key
+    that tracks nothing gets, before the model is looked at; an Author is served
+    the document's model. The row is read through moto, so the projection the
+    check asks for is what decides."""
     import idp_common.config
     from idp_common import chat_models
 
@@ -510,7 +537,7 @@ def test_a_withheld_documents_configured_model_is_answered_as_a_missing_ones(
         return refused.value.status_code, refused.value.detail
 
     assert ask("uploads/run.pdf", ("Viewer",)) == ask("uploads/none.pdf", ("Viewer",))
-    assert ask("uploads/run.pdf", ("Viewer",))[0] == 400
+    assert ask("uploads/run.pdf", ("Viewer",))[0] == 403
     assert not env.doc.events
 
     _document(
@@ -544,3 +571,69 @@ def test_a_processor_failure_reaches_the_stream_as_a_request_id(env, monkeypatch
     assert "An unexpected server error occurred. Request ID: " in text
     assert "123456789012" not in text
     assert "assumed-role" not in text
+
+
+# --- which documents a turn may name --------------------------------------------
+
+
+@pytest.mark.unit
+def test_document_chat_refuses_a_document_getdocument_refuses_before_the_stream(env):
+    """The route applies the document readers' rule before the stream opens: a
+    scoped caller is refused a document outside their configuration scope and a
+    key no document has, with one 403; a document in scope is served."""
+    env.users.put_item(
+        Item={
+            "PK": "USER#s",
+            "SK": "USER#s",
+            "email": A["email"],
+            "allowedConfigVersions": ["lending"],
+        }
+    )
+    env.messages.put_item(
+        Item={"PK": "doc#in/a.pdf", "SK": "none", "ConfigVersion": "lending"}
+    )
+    env.messages.put_item(
+        Item={"PK": "doc#out/a.pdf", "SK": "none", "ConfigVersion": "payroll"}
+    )
+
+    def refused(key):
+        with pytest.raises(HTTPException) as exc:
+            _document(env, _as(A, groups=("Viewer",)), sessionId="s-scope", s3Uri=key)
+        return exc.value.status_code, exc.value.detail
+
+    assert refused("out/a.pdf") == refused("missing/a.pdf")
+    assert refused("out/a.pdf") == (
+        403,
+        "Unauthorized: you are not permitted to act on that document.",
+    )
+    assert not env.doc.events
+    _document(env, _as(A, groups=("Viewer",)), sessionId="s-scope", s3Uri="in/a.pdf")
+    assert env.doc.events[-1]["s3Uri"] == "in/a.pdf"
+
+
+# --- the language the web UI is in ----------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("route", ["agent", "document"])
+def test_the_ui_language_reaches_the_processor(env, route):
+    # The route bounds the value and passes it on; the processor decides whether
+    # it is a translated UI language (idp_common.ui_language.resolve_ui_locale).
+    if route == "agent":
+        _agent(env, _as(A), sessionId="s-l", locale="fr-CA")
+        (event,) = env.agent.events
+    else:
+        _document(env, _as(A), sessionId="s-l", s3Uri="s3://b/k", locale="fr-CA")
+        (event,) = env.doc.events
+    assert event["locale"] == "fr-CA"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", ["AgentChatRequest", "DocumentChatRequest"])
+def test_an_overlong_ui_language_is_refused_by_the_request_model(env, model):
+    from pydantic import ValidationError
+
+    request_model = getattr(env.app, model)
+    assert request_model(prompt="hi").locale == ""
+    with pytest.raises(ValidationError):
+        request_model(prompt="hi", locale="x" * 36)

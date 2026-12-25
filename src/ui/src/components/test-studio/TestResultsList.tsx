@@ -14,7 +14,8 @@ import {
   CollectionPreferences,
 } from '@cloudscape-design/components';
 import type { IconProps } from '@cloudscape-design/components';
-import { useCollection, type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import { type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
@@ -25,7 +26,7 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
-import TestRunStatusLabel from './TestRunStatusLabel';
+import TestRunStatusLabel, { useTestRunStatusLabel } from './TestRunStatusLabel';
 import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -44,6 +45,8 @@ import {
   serializeRunFilter,
   type RunFilterKey,
 } from './runFilter';
+import { compareByShownText } from '../../i18n/collate';
+import { colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -168,7 +171,7 @@ const TestRunIdCell = ({ item, onSelect }: { item: TestRunItem; onSelect: (testR
     type="button"
     style={{
       cursor: 'pointer',
-      color: '#0073bb',
+      color: colorTextLinkDefault,
       textDecoration: 'underline',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
@@ -469,6 +472,7 @@ const TestResultsList = ({
   const paginationLabels = usePaginationLabels();
   const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
   const valuesLabel = usePropertyFilterValuesLabel();
+  const statusLabel = useTestRunStatusLabel();
   const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -557,9 +561,14 @@ const TestResultsList = ({
       ),
     [intl, valuesLabel],
   );
-  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+  // A status suggestion reads as the Status column shows it, in that text's order for the UI's
+  // language; the filter matches the value.
+  const filteringOptions = useMemo(
+    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }, intl.locale),
+    [testRuns, statusLabel, intl.locale],
+  );
 
-  const list = useCollection(testRuns, {
+  const list = useLocaleCollection(testRuns, {
     propertyFiltering: {
       filteringProperties,
       defaultQuery: parseRunFilter(urlFilter) ?? EMPTY_RUN_FILTER,
@@ -582,7 +591,7 @@ const TestResultsList = ({
     const loaded = new Map(testRuns.map((run) => [run.testRunId, run]));
     return selectedItems.map((item) => loaded.get(item.testRunId) ?? item);
   }, [testRuns, selectedItems]);
-  const selectedOnly = useCollection(selectedRuns, {
+  const selectedOnly = useLocaleCollection(selectedRuns, {
     pagination: { pageSize },
     sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
   });
@@ -794,7 +803,7 @@ const TestResultsList = ({
 
       const abortResult = result.data.abortTestRuns;
       if (abortResult.success) {
-        const { success, warning } = abortSuccessMessages(abortResult);
+        const { success, warning } = abortSuccessMessages(abortResult, intl);
         setSuccessMessage(success);
         if (warning) {
           // Documents the abort could not confirm stopped may still be running.
@@ -964,6 +973,14 @@ const TestResultsList = ({
             header: intl.formatMessage(column('status')),
             cell: getStatusCell,
             sortingField: 'status',
+            // By the status label in the UI's language, not by the stored code. That label is what the
+            // column shows once a run has finished; a running run sorts by its status label too, not by
+            // the live progress text it shows meanwhile, which changes on every poll.
+            sortingComparator: compareByShownText(
+              (item: TestRunItem) => statusLabel(item.status),
+              intl.locale,
+              (item) => item.status ?? '',
+            ),
             width: 200,
           },
           {

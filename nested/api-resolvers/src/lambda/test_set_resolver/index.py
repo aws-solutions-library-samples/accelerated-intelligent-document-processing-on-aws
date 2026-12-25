@@ -393,6 +393,33 @@ GROUND_TRUTH_WRITE_FIELDS = (
 )
 
 
+# Inputs only an Admin may send to an operation an Author may otherwise call, by
+# operation. Each writes a setting an ADMIN_ONLY_FIELDS operation owns:
+# `claimLeaseMinutes` on updateTestSet is the reminder time limit that
+# updateTestSetQueue (HITL › Queue Management's queue settings) writes as
+# `timeLimitMinutes`. A non-Admin request that sends one, with any value but null,
+# is refused whole, before anything is written. An operation that gains an input
+# writing an Admin-only setting belongs here.
+ADMIN_ONLY_INPUTS = {
+    "updateTestSet": ("claimLeaseMinutes",),
+}
+
+
+def _admin_only_inputs_sent(field_name, arguments):
+    """The ADMIN_ONLY_INPUTS of ``field_name`` this request sends, in order."""
+    names = ADMIN_ONLY_INPUTS.get(field_name, ())
+    if not names:
+        return []
+    arguments = arguments or {}
+    nested = arguments.get("input")
+    sources = [arguments] + ([nested] if isinstance(nested, dict) else [])
+    return [
+        name
+        for name in names
+        if any(source.get(name) is not None for source in sources)
+    ]
+
+
 # Admin and Annotator, not Author: the Test Studio queues (Admins see every set, an
 # Annotator only the sets whose queue lists them: Home › Queues).
 ADMIN_AND_ANNOTATOR_FIELDS = ("listTestSetQueues",)
@@ -449,6 +476,16 @@ def _dispatch(event, context):
             raise PermissionError(
                 f"Unauthorized: '{field_name}' requires "
                 f"{' or '.join(allowed_groups)} group"
+            )
+        admin_only = _admin_only_inputs_sent(field_name, event.get("arguments"))
+        if admin_only and not _caller_in_groups(event, ("Admin",)):
+            logger.warning(
+                f"Forbidden: caller sent Admin-only input to '{field_name}': "
+                f"{', '.join(admin_only)}"
+            )
+            raise PermissionError(
+                f"Unauthorized: only an Admin can set {', '.join(admin_only)} "
+                f"with '{field_name}'"
             )
 
     if field_name == "addTestSet":

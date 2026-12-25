@@ -97,6 +97,9 @@ participants:
   extension-terraform-runner:
     name: Extension Terraform runner (a Terraform host's in-account installs)
     docs: docs/feature-platform.md
+  orphan-sweep:
+    name: Deleted-stack resource sweep (idp-cli remove-deleted-stack-resources)
+    docs: docs/idp-cli.md
 
 contracts:
   registry-lookup: >-
@@ -667,7 +670,9 @@ edges:
           module (terraform_unavailable_reason, and _terraform_unavailable in the
           catalog and launch-URL Lambdas), whose sentence the web UI recognises to
           show it in the UI's language (pinned by
-          test_the_web_ui_recognises_the_unavailable_reason_it_translates)
+          test_the_web_ui_recognises_the_unavailable_reason_it_translates), as it
+          recognises load_verified_module's sentence for a missing module pointer
+          (pinned by test_the_web_ui_recognises_the_missing_pointer_reason_it_translates)
     sides:
       feature-sdk:
         - lib/idp_sdk/idp_sdk/operations/terraform.py
@@ -932,6 +937,75 @@ edges:
     flows:
       - QS.1
 
+  agents-name-screens-in-the-ui-language:
+    between: [quick-start, navigation]
+    summary: >-
+      For a French (Canada) or Korean turn, Quick Start and the Agent Chat
+      orchestrator are given the label the UI shows for each screen, menu item and
+      setting their prompts name, and the catalog name of each extension, from
+      idp_common/ui_language/labels.json. scripts/generate_agent_ui_labels.py writes
+      that file from the UI's message catalogs and from the translations in each
+      catalogued extension's feature.yaml and in extensions-marketplace.yaml, so
+      renaming or retranslating one of those labels, or changing an extension's
+      catalog name or translations, needs the script run again, and a renamed
+      English label needs the prompt changed too.
+    contract:
+      - kind: prompt
+        detail: >-
+          the agents' prompts name screens and extensions in English, and the
+          language block maps each to the label the UI shows in that language
+    sides:
+      quick-start:
+        - lib/idp_common_pkg/idp_common/agents/quick_start/agent.py
+        - lib/idp_common_pkg/idp_common/agents/orchestrator/agent.py
+        - lib/idp_common_pkg/idp_common/ui_language/**
+        - scripts/generate_agent_ui_labels.py
+      navigation:
+        - src/ui/src/i18n/*.json
+        - src/ui/src/i18n/locales.ts
+        - feature-platform/*/feature.yaml
+        - config_library/extensions-marketplace.yaml
+        - config_library/extensions-oss.yaml
+    docs:
+      - docs/quick-start.md#in-french-canada-or-korean
+    tests:
+      - scripts/tests/test_agent_ui_labels.py
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py
+    stories:
+      - draft-setup-from-a-description
+
+  analytics-agents-answer-in-the-ui-language:
+    between: [agent-analysis, navigation]
+    summary: >-
+      The Document Analytics page and the Troubleshoot dialog send the UI's language
+      with submitAgentQuery, and for a French (Canada) or Korean request the
+      Analytics and Error Analyzer agents (directly, or as Agent Chat's sub-agents)
+      add tool_agent_language_instruction, which translates only the text the user
+      reads. Which languages count is the set of translated UI locales recorded in
+      idp_common/ui_language/labels.json, so a change to that set changes what these
+      agents accept, while the two dialogs send whatever locale the UI is in and need
+      no change, and a change to the result format or the error
+      analyzer's output format has to keep the instruction's split between translated
+      labels and English keys and identifiers true.
+    contract:
+      - kind: prompt
+        detail: >-
+          the agents keep tool arguments, SQL and Python identifiers and result-format
+          keys in English and write labels, titles and prose in the UI language
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/agent.py
+        - lib/idp_common_pkg/idp_common/agents/error_analyzer/agent.py
+        - src/lambda/agent_processor/index.py
+        - nested/api-resolvers/src/lambda/agent_request_handler/index.py
+      navigation:
+        - lib/idp_common_pkg/idp_common/ui_language/**
+    docs:
+      - docs/agent-analysis.md#in-french-canada-or-korean
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agent_processor_ui_language.py
+
   section-search-vectors-follow-documents:
     between: [processing-pipeline, agent-analysis, profile-scoping, test-studio]
     summary: >-
@@ -1004,17 +1078,59 @@ edges:
     contract:
       - kind: shared-record
         detail: the reporting tables' names and their profile and document-key columns
+      - kind: shared-rule
+        detail: >-
+          how a class's section table is named, including the suffixed name a class
+          gets when another class holds its default one (object_names
+          resolve_section_table_name, used by the writer and the schema prompt)
     sides:
       agent-analysis:
         - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/analytics/schema_provider.py
       reporting:
         - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+        - lib/idp_common_pkg/idp_common/reporting/object_names.py
         - src/lambda/data_mart_rollup/index.py
     docs:
       - docs/rbac.md#analytics-queries-return-only-the-callers-rows
       - docs/reporting-sql-layer.md#consumer-contract
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_table_names.py
+
+  test-run-deletion-removes-reporting-rows:
+    between: [test-studio, reporting]
+    summary: >-
+      Deleting a Test Studio run deletes the reporting objects the reporting writer
+      wrote for the run's documents, found by the file names the writer gives each
+      document, its owner metadata, the date= partition layout and the Athena
+      result folders; idp-cli clean-test-run-reporting finds the rows of runs
+      deleted earlier the same way. A change to any of those in the writer leaves a
+      deleted run's rows in place, reported as unverified or not found at all.
+    contract:
+      - kind: naming-convention
+        detail: >-
+          the encoded document id that begins every reporting file name, followed by
+          _ or .parquet (object_names encode_name_component and legacy_document_name),
+          and the date= partition folders
+      - kind: metadata-value
+        detail: the owner metadata key the writer stamps (object_names OWNER_METADATA_KEY)
+      - kind: shared-record
+        detail: the document_id column read to confirm an object under an earlier name
+    sides:
+      test-studio:
+        - nested/api-resolvers/src/lambda/delete_tests/index.py
+        - lib/idp_sdk/idp_sdk/_core/test_studio_processor.py
+      reporting:
+        - lib/idp_common_pkg/idp_common/reporting/document_objects.py
+        - lib/idp_common_pkg/idp_common/reporting/object_names.py
+        - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+    docs:
+      - docs/test-studio.md#deleting-test-runs
+    tests:
+      - lib/idp_common_pkg/tests/unit/reporting/test_document_objects.py
+      - lib/idp_common_pkg/tests/unit/test_delete_tests.py
+      - lib/idp_cli_pkg/tests/test_clean_test_run_reporting.py
 
   analytics-queries-hide-test-studio-runs:
     between: [agent-analysis, test-studio]
@@ -1208,3 +1324,31 @@ edges:
       - lib/idp_sdk/tests/unit/test_host_value_drift.py
       - lib/idp_sdk/tests/unit/test_upgrade_host_values.py
       - lib/idp_feature_sdk/tests/test_host_values.py
+
+  orphan-sweep-leaves-extension-log-groups:
+    between: [orphan-sweep, idp-data-generator, confbench-testset]
+    summary: >-
+      The sweep attributes a log group to a stack by the stack name it starts
+      with. The Test Set Generator and the confbench test set name a log group
+      after the main stack (<MainStackName>-<FeatureId>-runtime-manager and
+      <MainStackName>-feature-<FeatureId>-ingest) although it belongs to the
+      extension's stack, so the sweep must not accept those names after the main
+      stack's, or a live extension's log group would go once the main stack is
+      deleted. The sweep also reads the Feature Platform nested stack's
+      FeaturePlatformStack name as nested in its root.
+    contract:
+      - kind: naming-convention
+        detail: the main-stack-named log groups in the extension templates, which
+          LOG_GROUP_FUNCTION_SUFFIXES and LOG_GROUP_STATE_MACHINE_SUFFIXES must not
+          accept
+    sides:
+      orphan-sweep:
+        - lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py
+      idp-data-generator:
+        - feature-platform/idp-data-generator/template.yaml
+      confbench-testset:
+        - feature-platform/confbench-testset/template.yaml
+    docs:
+      - docs/idp-cli.md#remove-deleted-stack-resources
+    tests:
+      - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py

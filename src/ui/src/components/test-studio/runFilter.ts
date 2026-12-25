@@ -210,13 +210,31 @@ export const runFilteringProperties = (labels: RunFilterLabels, dateForm: Proper
     return { key, propertyLabel, groupValuesLabel: labels.valuesOf(propertyLabel), operators };
   });
 
-/** The distinct values of the suggested fields across the loaded runs. */
-export const runFilteringOptions = (runs: readonly Record<string, unknown>[]): { propertyKey: string; value: string }[] =>
-  SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) =>
-    [...new Set(runs.map((run) => asText(run[propertyKey])).filter((value) => value !== ''))]
-      .sort((a, b) => a.localeCompare(b))
-      .map((value) => ({ propertyKey, value })),
-  );
+/** How a suggested value reads, when it is not the value itself (a run status in the UI's language). */
+export type RunFilterValueLabels = Partial<Record<(typeof SUGGESTED_RUN_FILTER_KEYS)[number], (value: string) => string>>;
+
+/**
+ * The distinct values of the suggested fields across the loaded runs. A field in `labels`
+ * shows each value through it, and the filter still matches the value itself.
+ *
+ * Each field's values are in the order the user reads them: by the text shown (the label
+ * where there is one), collated for `locale`, the UI's language. Ordering by the stored value
+ * would list French statuses in the order of their English codes.
+ */
+export const runFilteringOptions = (
+  runs: readonly Record<string, unknown>[],
+  labels: RunFilterValueLabels = {},
+  locale?: string,
+): { propertyKey: string; value: string; label?: string }[] => {
+  const collator = new Intl.Collator(locale);
+  return SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) => {
+    const labelOf = labels[propertyKey];
+    return [...new Set(runs.map((run) => asText(run[propertyKey])).filter((value) => value !== ''))]
+      .map((value) => ({ value, shown: labelOf ? labelOf(value) : value }))
+      .sort((a, b) => collator.compare(a.shown, b.shown) || collator.compare(a.value, b.value))
+      .map(({ value, shown }) => (labelOf ? { propertyKey, value, label: shown } : { propertyKey, value }));
+  });
+};
 
 // ---------------------------------------------------------------------------
 // The filter in the URL

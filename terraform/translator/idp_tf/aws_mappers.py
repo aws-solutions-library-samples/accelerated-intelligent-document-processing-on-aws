@@ -189,8 +189,8 @@ class SpecMapper:
     #: Provider arguments emitted with ``ignore_changes``, and why. Only for an
     #: argument the service cannot change after creation, where a difference
     #: could only ever replace the resource and lose what it holds, or one the
-    #: template leaves unset that is written at run time and that the provider
-    #: cannot set back, where a difference could only fail the apply.
+    #: service writes itself that the template leaves unset and the provider
+    #: cannot set back.
     ignore_changes: tuple[str, ...] = ()
     ignore_reason: str = ""
     #: The import id of this mapper's one resource, as a template over the state
@@ -622,6 +622,18 @@ class IamRoleMapper:
         if self._has_managed(plan):
             out.append(f"aws_iam_role_policy_attachment.{plan.name}")
         return out
+
+    def retained_with(self, plan: Plan) -> list[str]:
+        """The addresses a retained role keeps with it (``retainedAddresses``).
+
+        CloudFormation's ``DeletionPolicy: Retain`` on a role keeps its inline
+        and managed policies, which are properties of the role. Here each is its
+        own resource, so a delete that kept only the role would destroy them and
+        leave a role that can do nothing: for ``ApiGatewayCloudWatchRole``, the
+        role the Region's API Gateway account setting still names, which then
+        stops execution and access logging for every REST API in the Region.
+        """
+        return self._policy_addresses(plan)
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = {
