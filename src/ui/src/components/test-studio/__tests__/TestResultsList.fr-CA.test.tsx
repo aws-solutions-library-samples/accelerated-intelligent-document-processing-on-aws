@@ -5,7 +5,7 @@
  * The Test Studio run list's filter under French (Canada), with the real catalog: the
  * statuses it suggests read as the Status column shows them (TERMINÉE, ÉCHEC), where they
  * were the backend values in every language (#3061), and choosing one still filters on the
- * value itself.
+ * value itself. The Status column sorts by that text too.
  */
 
 import { act, render, waitFor } from '@testing-library/react';
@@ -86,6 +86,9 @@ describe('the run filter in French (Canada)', () => {
       .map((option) => option.getElement().textContent ?? '');
     expect(suggestions).toEqual(expect.arrayContaining([expect.stringContaining('TERMINÉE'), expect.stringContaining('ÉCHEC')]));
     expect(suggestions.join(' ')).not.toMatch(/COMPLETE|FAILED/);
+    // In the order the French reads (ÉCHEC before TERMINÉE), not the English codes' order.
+    const statusSuggestions = suggestions.filter((text) => /TERMINÉE|ÉCHEC/.test(text));
+    expect(statusSuggestions.map((text) => (text.includes('ÉCHEC') ? 'ÉCHEC' : 'TERMINÉE'))).toEqual(['ÉCHEC', 'TERMINÉE']);
 
     const failed = suggestions.findIndex((text) => text.includes('ÉCHEC'));
     act(() => filter.selectSuggestion(failed + 1, { expandToViewport: true }));
@@ -93,5 +96,25 @@ describe('the run filter in French (Canada)', () => {
       .findRows()
       .map((row) => row.find('button')?.getElement().textContent ?? '');
     expect(shown).toEqual(['run-bad']);
+  });
+
+  it('sorts the Status column by the status shown', async () => {
+    graphql.mockResolvedValue({ data: { getTestRuns: [run('run-1-ok', 'COMPLETE'), run('run-2-bad', 'FAILED')] } });
+    render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={FR_CA}>
+        <MemoryRouter initialEntries={['/test-studio?tab=executions']}>
+          <List />
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    await waitFor(() => expect(table().findRows()).toHaveLength(2));
+
+    // Column 6: the selection column, then Test run ID, Test set, Files, Profile, Status.
+    act(() => table().findColumnSortingArea(6)!.click());
+    const shown = table()
+      .findRows()
+      .map((row) => row.find('button')?.getElement().textContent ?? '');
+    // ÉCHEC before TERMINÉE, where the codes (and the run ids) put COMPLETE first.
+    expect(shown).toEqual(['run-2-bad', 'run-1-ok']);
   });
 });

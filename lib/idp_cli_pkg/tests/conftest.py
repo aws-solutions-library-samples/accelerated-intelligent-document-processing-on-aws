@@ -74,20 +74,28 @@ def unstyled_cli_console():
     two streams combined, so an unpinned stderr console would put escapes into the
     text most of this suite asserts on, in exactly the way this fixture exists to
     prevent.
+
+    `idp_cli.display` builds a console of its own at import, and the follow-up
+    commands a command prints (the monitoring and `test-result` hints) come from
+    it, so it is pinned too. A test that captures it pins it again over this.
     """
     from rich.console import Console
 
     from idp_cli import cli as cli_module
+    from idp_cli import display as display_module
 
     original = cli_module.console
     original_err = cli_module.err_console
+    original_display = display_module.console
     cli_module.console = Console(width=200, force_terminal=False)
     cli_module.err_console = Console(stderr=True, width=200, force_terminal=False)
+    display_module.console = Console(width=200, force_terminal=False)
     try:
         yield cli_module.console
     finally:
         cli_module.console = original
         cli_module.err_console = original_err
+        display_module.console = original_display
 
 
 @pytest.fixture(autouse=True)
@@ -117,6 +125,24 @@ def hermetic_aws_environment(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_deployment_binding():
+    """Start every test with no stack bound through `idp_common.deployment_env`.
+
+    A public SDK operation restores the previous binding when it returns
+    (`idp_sdk._core.call_scope.isolated_calls` wraps each one in
+    `idp_common.deployment_env.isolated()`), so nothing it bound outlives the call.
+    A test that drives a private helper directly (`_configure_config_env`,
+    `_run_with_stack`, ...), or a CLI command run in-process, binds in the test's
+    own context with nothing to undo it, and the next test on the same worker
+    would read that stack's values.
+    """
+    from idp_common import deployment_env
+
+    deployment_env.clear()
+    yield
 
 
 @pytest.fixture(autouse=True)

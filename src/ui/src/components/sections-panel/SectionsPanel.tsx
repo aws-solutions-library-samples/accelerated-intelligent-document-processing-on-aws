@@ -34,6 +34,7 @@ import { getFilePresignedUrl } from '../../graphql/generated';
 import { isBaselineAvailable } from '../document-panel/document-export';
 import { actionReasonMessages } from '../document-actions/action-reasons';
 import { ColumnPreferences, fillTableColumns, useColumnPreferences } from '../common/detail-table-columns';
+import { colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('SectionsPanel');
@@ -408,7 +409,7 @@ const ClassCell = ({
   if (item.Excluded) {
     return (
       <SpaceBetween direction="horizontal" size="xs">
-        <ClassNameText color="#5f6b7a">{item.Class}</ClassNameText>
+        <ClassNameText color={colorTextStatusInactive}>{item.Class}</ClassNameText>
         <Badge color="grey">
           {item.ExclusionReason ? (
             <FormattedMessage {...messages.skipped} values={{ reason: item.ExclusionReason }} />

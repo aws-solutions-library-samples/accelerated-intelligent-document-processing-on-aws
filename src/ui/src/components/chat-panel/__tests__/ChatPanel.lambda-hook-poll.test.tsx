@@ -50,7 +50,7 @@ describe('the chat panel on the polling path with a Lambda function', () => {
 
     await waitFor(() => expect(screen.getByText('The total is 42.')).toBeInTheDocument());
     expect(state.graphql).toHaveBeenCalledTimes(1);
-    expect(state.graphql.mock.calls[0][0].variables).toMatchObject({ s3Uri: 'in/a.pdf', modelId: '' });
+    expect(state.graphql.mock.calls[0][0].variables).toMatchObject({ s3Uri: 'in/a.pdf', modelId: '', locale: 'en' });
     expect(screen.getByText(/LambdaHook$/)).toBeInTheDocument();
   });
 });

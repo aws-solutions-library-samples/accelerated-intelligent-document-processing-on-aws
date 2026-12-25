@@ -7,6 +7,12 @@ import { CSS } from '@dnd-kit/utilities';
 import { getTypeColor, getTypeBadgeText } from './utils/badgeHelpers';
 import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings, type SpecificityFlag } from './utils/specificity';
 import { X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
+import {
+  colorBackgroundItemSelected,
+  colorBorderDividerDefault,
+  colorBorderItemSelected,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
 import { useSchemaBuilderReadOnly } from '../../contexts/schema-builder-read-only';
 
 const messages = defineMessages<{ readOnlyAttributes: NoMessageValues; readOnlyRules: NoMessageValues }>({
@@ -228,11 +234,15 @@ const SortableAttributeItem = ({
         <Box padding={{ left: 'l' }}>
           <SpaceBetween size="xs">
             {Object.entries(attribute.properties as Record<string, SchemaAttribute>).map(([propName, propValue]) => (
-              <Box key={propName} padding="xs" {...({ style: { borderLeft: '2px solid #ddd' } } as Record<string, unknown>)}>
+              <Box
+                key={propName}
+                padding="xs"
+                {...({ style: { borderLeft: `2px solid ${colorBorderDividerDefault}` } } as Record<string, unknown>)}
+              >
                 <div style={{ fontSize: '12px' }}>
                   <strong>{propName}</strong>:{' '}
                   <Badge color={getTypeColor(propValue.type) as 'blue' | 'green' | 'grey' | 'red'}>{propValue.type}</Badge>
-                  {propValue.description && <div style={{ color: '#666', marginTop: '2px' }}>{propValue.description}</div>}
+                  {propValue.description && <div style={{ color: colorTextBodySecondary, marginTop: '2px' }}>{propValue.description}</div>}
                 </div>
               </Box>
             ))}
@@ -251,7 +261,7 @@ const SortableAttributeItem = ({
       const schemas = attribute[compositionKey] as Record<string, unknown>[];
       return (
         <Box padding={{ left: 'l' }}>
-          <div style={{ fontSize: '12px', borderLeft: '2px solid #ddd', paddingLeft: '8px' }}>
+          <div style={{ fontSize: '12px', borderLeft: `2px solid ${colorBorderDividerDefault}`, paddingLeft: '8px' }}>
             <strong>{compositionKey}:</strong> {schemas.length} schemas
           </div>
         </Box>
@@ -261,7 +271,7 @@ const SortableAttributeItem = ({
     if (hasConditional) {
       return (
         <Box padding={{ left: 'l' }}>
-          <div style={{ fontSize: '12px', borderLeft: '2px solid #ddd', paddingLeft: '8px' }}>
+          <div style={{ fontSize: '12px', borderLeft: `2px solid ${colorBorderDividerDefault}`, paddingLeft: '8px' }}>
             <strong>Conditional:</strong> if/then{attribute.else ? '/else' : ''}
           </div>
         </Box>
@@ -293,8 +303,8 @@ const SortableAttributeItem = ({
             cursor: 'pointer',
             padding: '12px',
             borderRadius: '8px',
-            border: isSelected ? '2px solid #0972d3' : '2px solid transparent',
-            backgroundColor: isSelected ? '#e8f4fd' : 'transparent',
+            border: isSelected ? `2px solid ${colorBorderItemSelected}` : '2px solid transparent',
+            backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
             transition: 'all 0.2s ease',
           }}
         >

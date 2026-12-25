@@ -108,19 +108,45 @@ STACK = "idp-cfg"
 
 @pytest.fixture
 def config_env(monkeypatch):
-    """Contain the environment variables the operations write.
+    """Start each test with none of the variables a stack's values could live in.
 
-    `_configure_config_env` sets `CONFIGURATION_TABLE_NAME`,
-    `CONFIGURATION_BUCKET` and (via `activate`/`sync_bda`) `STACK_NAME` with a
-    bare `os.environ[...] = ...`, which no fixture would otherwise undo. Setting
-    each one through `monkeypatch` first makes monkeypatch record the prior state
-    — including its absence — so teardown restores it. Without this, one test's
-    table name leaks into the next and a later test can pass by reading the
-    earlier test's table.
+    The operations bind the stack's table, bucket and Region per call
+    (`idp_common.deployment_env`) and write none of them to `os.environ`; the
+    tests that call `_configure_config_env` directly run it through `_bound`, so
+    nothing is left bound in the test's context either. Clearing the variables
+    here means a test cannot pass by reading a value another test or the shell
+    left behind.
     """
     for name in ("CONFIGURATION_TABLE_NAME", "CONFIGURATION_BUCKET", "STACK_NAME"):
-        monkeypatch.setenv(name, "set-by-fixture-so-teardown-restores-it")
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
+
+
+def _bound(operation, stack: str = STACK):
+    """Run `_configure_config_env` in a copied context and return what it bound.
+
+    Returns `(table, values)`, where `values` is what `idp_common.deployment_env`
+    answers for each scoped variable inside that context. The copy is discarded,
+    so the test's own context is left as it was.
+    """
+    import contextvars
+
+    from idp_common import deployment_env
+
+    def run():
+        table = operation._configure_config_env(stack)
+        return table, {
+            name: deployment_env.getenv(name)
+            for name in deployment_env.SCOPED_VARIABLES
+        }
+
+    return contextvars.copy_context().run(run)
+
+
+def _physical_id(region: str, stack: str, logical_id: str) -> str:
+    """A stack resource's physical id, for tests with more than one stack."""
+    return boto3.client("cloudformation", region_name=region).describe_stack_resource(
+        StackName=stack, LogicalResourceId=logical_id
+    )["StackResourceDetail"]["PhysicalResourceId"]
 
 
 def _create_stack(region: str, template: dict = STACK_TEMPLATE, name: str = STACK):
@@ -809,7 +835,7 @@ class TestStackResourceResolution:
 
     @mock_aws
     def test_a_missing_configuration_bucket_is_a_warning_not_a_failure(
-        self, aws_credentials, config_env, caplog
+        self, aws_credentials, config_env, caplog, monkeypatch
     ):
         """History is optional; the table is not.
 
@@ -821,29 +847,37 @@ class TestStackResourceResolution:
         _create_stack(aws_credentials, STACK_TEMPLATE_NO_BUCKET)
         import os
 
+        # A bucket left in the environment by another stack must not be used.
+        monkeypatch.setenv("CONFIGURATION_BUCKET", "another-stacks-bucket")
         with caplog.at_level("WARNING"):
-            table = _client(aws_credentials).config._configure_config_env(STACK)
+            table, bound = _bound(_client(aws_credentials).config)
 
         assert table == _table(aws_credentials).name
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
-        assert "CONFIGURATION_BUCKET" not in os.environ
+        assert bound["CONFIGURATION_TABLE_NAME"] == table
+        assert bound["CONFIGURATION_BUCKET"] == ""
+        assert os.environ["CONFIGURATION_BUCKET"] == "another-stacks-bucket"
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
         assert "revision history is unavailable" in caplog.text
 
     @mock_aws
-    def test_both_the_table_and_the_bucket_are_exported(
+    def test_the_table_the_bucket_and_the_region_are_bound_not_exported(
         self, aws_credentials, config_env, monkeypatch
     ):
         _create_stack(aws_credentials)
         import os
 
-        # Unset, so the assertion below can only pass through the bridge.
+        # Unset, so the Region below can only come from the binding.
         monkeypatch.delenv("AWS_DEFAULT_REGION")
-        _client(aws_credentials).config._configure_config_env(STACK)
+        _, bound = _bound(_client(aws_credentials).config)
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == _table(aws_credentials).name
+        assert bound["CONFIGURATION_TABLE_NAME"] == _table(aws_credentials).name
         buckets = boto3.client("s3", region_name=aws_credentials).list_buckets()
-        assert os.environ["CONFIGURATION_BUCKET"] == buckets["Buckets"][0]["Name"]
-        assert os.environ["AWS_DEFAULT_REGION"] == aws_credentials
+        assert bound["CONFIGURATION_BUCKET"] == buckets["Buckets"][0]["Name"]
+        assert bound["AWS_DEFAULT_REGION"] == aws_credentials
+        assert bound["AWS_REGION"] == aws_credentials
+        for name in ("CONFIGURATION_TABLE_NAME", "CONFIGURATION_BUCKET"):
+            assert name not in os.environ
+        assert "AWS_DEFAULT_REGION" not in os.environ
 
     @mock_aws
     def test_a_stack_with_no_configuration_table_fails_the_env_setup(
@@ -867,9 +901,9 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
     `RegionalModelDefaults` fills an absent model key with the declared default
     translated for `idp_common.regional_models.stack_region()`, which reads
-    `AWS_REGION` before `AWS_DEFAULT_REGION`. The SDK's bridge used to set only the
-    second, so a shell whose `AWS_REGION` named another Region downloaded `us.`
-    profiles from an EU stack. A BDA-mode configuration carries no chat or
+    `AWS_REGION` before `AWS_DEFAULT_REGION`, and reads the Region the SDK binds
+    for the call before either. A shell whose `AWS_REGION` named another Region
+    once downloaded `us.` profiles from an EU stack. A BDA-mode configuration carries no chat or
     extraction model, so both are resolved from the declaration.
     """
 
@@ -917,7 +951,7 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
         boto3 does not read `AWS_REGION`, so the stack is found in
         `AWS_DEFAULT_REGION`'s Region while `stack_region()` would answer
-        `AWS_REGION`'s, unless the bridge names the Region the lookup used.
+        `AWS_REGION`'s, unless the binding names the Region the lookup used.
         """
         monkeypatch.setenv("AWS_REGION", "us-east-1")
         monkeypatch.setenv("AWS_DEFAULT_REGION", EU_STACK_REGION)
@@ -927,27 +961,31 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         assert self._round_trip(client, tmp_path) == self._expected()
 
     @mock_aws
-    def test_with_no_region_given_the_bridge_names_the_lookups_region(
+    def test_with_no_region_given_the_binding_names_the_lookups_region(
         self, aws_credentials, config_env, monkeypatch
     ):
-        """The bridged Region is the resolved one, whichever Region that is.
+        """The bound Region is the resolved one, whichever Region that is.
 
         A stack outside the EU, so that an answer fixed to the Region the other
         tests use cannot pass.
         """
+        from idp_common.regional_models import stack_region
+
         monkeypatch.setenv("AWS_REGION", EU_STACK_REGION)
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
         _create_stack("us-west-2")
 
-        IDPClient(stack_name=STACK).config._configure_config_env(STACK)
+        _, bound = _bound(IDPClient(stack_name=STACK).config)
 
-        assert os.environ["AWS_REGION"] == "us-west-2"
+        assert bound["AWS_REGION"] == "us-west-2"
+        assert os.environ["AWS_REGION"] == EU_STACK_REGION
+        assert stack_region() == EU_STACK_REGION
 
     @mock_aws
     def test_with_only_aws_region_set_the_stack_is_found_there(
         self, aws_credentials, config_env, monkeypatch, tmp_path
     ):
-        """boto3 does not read `AWS_REGION`; the bridge hands it to the lookup.
+        """boto3 does not read `AWS_REGION`; the SDK hands it to the lookup.
 
         The stack exists only in the EU Region `AWS_REGION` names, so a lookup
         left to boto3 (which resolves no Region here) cannot find it.
@@ -962,7 +1000,7 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         client = IDPClient(stack_name=STACK)
 
         assert self._round_trip(client, tmp_path) == self._expected()
-        assert os.environ["AWS_DEFAULT_REGION"] == EU_STACK_REGION
+        assert "AWS_DEFAULT_REGION" not in os.environ
 
     @mock_aws
     def test_with_no_region_given_and_the_region_from_the_profile(
@@ -1103,9 +1141,9 @@ class TestUploadWritesRealItems:
         )
 
         def stored_classes():
-            config = ConfigurationManager(region=aws_credentials).get_configuration(
-                "Config", version="tuning"
-            )
+            config = ConfigurationManager(
+                table_name=_table(aws_credentials).name, region=aws_credentials
+            ).get_configuration("Config", version="tuning")
             return config.model_dump(mode="python")["classes"]
 
         before = stored_classes()
@@ -1209,9 +1247,9 @@ class TestUploadWritesRealItems:
         assert result.version_created is False
         assert "Could not read configuration profile 'tuning'" in (result.error or "")
         assert "nothing was uploaded" in (result.error or "")
-        stored = ConfigurationManager(region=aws_credentials).get_configuration(
-            "Config", version="tuning"
-        )
+        stored = ConfigurationManager(
+            table_name=_table(aws_credentials).name, region=aws_credentials
+        ).get_configuration("Config", version="tuning")
         dumped = stored.model_dump(mode="python")
         assert [c["$id"] for c in dumped["classes"]] == ["W2"]
         assert dumped["notes"] == "v1"
@@ -2438,9 +2476,9 @@ class TestActivateSyncsBdaBlueprints:
             validate=False,
         )
         existing = "arn:aws:bedrock:us-east-1:1:data-automation-project/already-there"
-        ConfigurationManager(region=aws_credentials).set_bda_project_arn(
-            "bda", existing, "synced"
-        )
+        ConfigurationManager(
+            table_name=_table(aws_credentials).name, region=aws_credentials
+        ).set_bda_project_arn("bda", existing, "synced")
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
@@ -2723,7 +2761,7 @@ class TestTheStackNameIsPassedNotExported:
         for name in ("stack-one", "stack-two"):
             operation = self._bda_profile(aws_credentials, tmp_path, name=name)
             table = boto3.resource("dynamodb", region_name=aws_credentials).Table(
-                os.environ["CONFIGURATION_TABLE_NAME"]
+                _physical_id(aws_credentials, name, "ConfigurationTable")
             )
             table.put_item(
                 Item={"Configuration": "BdaProject#bda", "ProjectArn": project}

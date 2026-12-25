@@ -7,6 +7,7 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { getTestRunStatus } from '../../graphql/generated';
 import TestRunStatusLabel from './TestRunStatusLabel';
+import { colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -198,7 +199,7 @@ const TestRunnerStatus = ({
         </Badge>
         <div style={{ marginTop: '4px' }}>
           {getProgressDetails().map((detail) => (
-            <div key={detail} style={{ fontSize: '0.9em', color: '#666' }}>
+            <div key={detail} style={{ fontSize: '0.9em', color: colorTextBodySecondary }}>
               ▸ {detail}
             </div>
           ))}

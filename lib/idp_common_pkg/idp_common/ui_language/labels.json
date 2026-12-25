@@ -1,0 +1,269 @@
+{
+  "generatedBy": "scripts/generate_agent_ui_labels.py",
+  "locales": {
+    "fr-CA": {
+      "displayName": "Français (Canada)",
+      "labels": [
+        {
+          "id": "navigation.quickStart.button",
+          "en": "Quick Start",
+          "label": "Démarrage rapide"
+        },
+        {
+          "id": "navigation.documents.upload",
+          "en": "Upload Documents",
+          "label": "Téléverser des documents"
+        },
+        {
+          "id": "navigation.configuration.section",
+          "en": "Configuration",
+          "label": "Configuration"
+        },
+        {
+          "id": "navigation.configuration.viewEdit",
+          "en": "View/Edit Configuration",
+          "label": "Afficher/modifier la configuration"
+        },
+        {
+          "id": "configuration.profiles.header",
+          "en": "Configuration Profiles",
+          "label": "Profils de configuration"
+        },
+        {
+          "id": "configuration.versionsTable.badgeActive",
+          "en": "Active",
+          "label": "Actif"
+        },
+        {
+          "id": "configSchema.classification.sectionLabel",
+          "en": "Classification",
+          "label": "Classification"
+        },
+        {
+          "id": "configSchema.classification.documentShape.sectionLabel",
+          "en": "Advanced - known document shape",
+          "label": "Avancé : forme de document connue"
+        },
+        {
+          "id": "configSchema.extraction.sectionLabel",
+          "en": "Extraction",
+          "label": "Extraction"
+        },
+        {
+          "id": "configSchema.extraction.mode.title",
+          "en": "Extraction mode",
+          "label": "Mode d’extraction"
+        },
+        {
+          "id": "configSchema.summarization.sectionLabel",
+          "en": "Summarization (Optional)",
+          "label": "Synthèse (facultatif)"
+        },
+        {
+          "id": "navigation.assistants.section",
+          "en": "Assistants",
+          "label": "Assistants"
+        },
+        {
+          "id": "navigation.assistants.agentChat",
+          "en": "Agent Chat",
+          "label": "Clavardage avec l’agent"
+        },
+        {
+          "id": "topNavigation.role.admin",
+          "en": "Admin",
+          "label": "Administrateur"
+        },
+        {
+          "id": "navigation.extensions.section",
+          "en": "Extensions",
+          "label": "Extensions"
+        },
+        {
+          "id": "navigation.testStudio.section",
+          "en": "Test Studio",
+          "label": "Studio de test"
+        },
+        {
+          "id": "navigation.testStudio.sets",
+          "en": "Test Sets",
+          "label": "Jeux de tests"
+        }
+      ],
+      "extensions": [
+        {
+          "featureId": "confbench-testset",
+          "en": "Test Set - ConfBench",
+          "label": "Jeu de tests - ConfBench"
+        },
+        {
+          "featureId": "decision-model-decider",
+          "en": "Decision Model: Strands Decider",
+          "label": "Modèle de décision : Strands Decider"
+        },
+        {
+          "featureId": "docs-by-status",
+          "en": "Sample: Document Status (feature add-on)",
+          "label": "Exemple : statut des documents (extension)"
+        },
+        {
+          "featureId": "idp-auto-optimizer",
+          "en": "Auto Optimizer (Beta)",
+          "label": "Auto Optimizer (Beta)"
+        },
+        {
+          "featureId": "idp-data-generator",
+          "en": "Test Set Generator",
+          "label": "Générateur de jeux de tests"
+        },
+        {
+          "featureId": "idp-monitor",
+          "en": "Monitor (Beta)",
+          "label": "Monitor (Beta)"
+        },
+        {
+          "featureId": "pii-anonymizer",
+          "en": "PII Anonymization",
+          "label": "PII Anonymization"
+        },
+        {
+          "featureId": "sample-health-insurance-review",
+          "en": "Sample: Health Insurance Review",
+          "label": "Exemple : révision d’assurance maladie"
+        }
+      ]
+    },
+    "ko": {
+      "displayName": "한국어",
+      "labels": [
+        {
+          "id": "navigation.quickStart.button",
+          "en": "Quick Start",
+          "label": "빠른 시작"
+        },
+        {
+          "id": "navigation.documents.upload",
+          "en": "Upload Documents",
+          "label": "문서 업로드"
+        },
+        {
+          "id": "navigation.configuration.section",
+          "en": "Configuration",
+          "label": "구성"
+        },
+        {
+          "id": "navigation.configuration.viewEdit",
+          "en": "View/Edit Configuration",
+          "label": "구성 보기/편집"
+        },
+        {
+          "id": "configuration.profiles.header",
+          "en": "Configuration Profiles",
+          "label": "구성 프로필"
+        },
+        {
+          "id": "configuration.versionsTable.badgeActive",
+          "en": "Active",
+          "label": "Active"
+        },
+        {
+          "id": "configSchema.classification.sectionLabel",
+          "en": "Classification",
+          "label": "Classification"
+        },
+        {
+          "id": "configSchema.classification.documentShape.sectionLabel",
+          "en": "Advanced - known document shape",
+          "label": "Advanced - known document shape"
+        },
+        {
+          "id": "configSchema.extraction.sectionLabel",
+          "en": "Extraction",
+          "label": "Extraction"
+        },
+        {
+          "id": "configSchema.extraction.mode.title",
+          "en": "Extraction mode",
+          "label": "Extraction mode"
+        },
+        {
+          "id": "configSchema.summarization.sectionLabel",
+          "en": "Summarization (Optional)",
+          "label": "Summarization (Optional)"
+        },
+        {
+          "id": "navigation.assistants.section",
+          "en": "Assistants",
+          "label": "어시스턴트"
+        },
+        {
+          "id": "navigation.assistants.agentChat",
+          "en": "Agent Chat",
+          "label": "에이전트 채팅"
+        },
+        {
+          "id": "topNavigation.role.admin",
+          "en": "Admin",
+          "label": "관리자"
+        },
+        {
+          "id": "navigation.extensions.section",
+          "en": "Extensions",
+          "label": "확장 기능"
+        },
+        {
+          "id": "navigation.testStudio.section",
+          "en": "Test Studio",
+          "label": "테스트 스튜디오"
+        },
+        {
+          "id": "navigation.testStudio.sets",
+          "en": "Test Sets",
+          "label": "테스트 세트"
+        }
+      ],
+      "extensions": [
+        {
+          "featureId": "confbench-testset",
+          "en": "Test Set - ConfBench",
+          "label": "Test Set - ConfBench"
+        },
+        {
+          "featureId": "decision-model-decider",
+          "en": "Decision Model: Strands Decider",
+          "label": "Decision Model: Strands Decider"
+        },
+        {
+          "featureId": "docs-by-status",
+          "en": "Sample: Document Status (feature add-on)",
+          "label": "Sample: Document Status (feature add-on)"
+        },
+        {
+          "featureId": "idp-auto-optimizer",
+          "en": "Auto Optimizer (Beta)",
+          "label": "Auto Optimizer (Beta)"
+        },
+        {
+          "featureId": "idp-data-generator",
+          "en": "Test Set Generator",
+          "label": "Test Set Generator"
+        },
+        {
+          "featureId": "idp-monitor",
+          "en": "Monitor (Beta)",
+          "label": "Monitor (Beta)"
+        },
+        {
+          "featureId": "pii-anonymizer",
+          "en": "PII Anonymization",
+          "label": "PII Anonymization"
+        },
+        {
+          "featureId": "sample-health-insurance-review",
+          "en": "Sample: Health Insurance Review",
+          "label": "Sample: Health Insurance Review"
+        }
+      ]
+    }
+  }
+}

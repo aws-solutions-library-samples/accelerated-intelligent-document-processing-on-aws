@@ -179,6 +179,64 @@ def classes_not_sent(statuses: object) -> list:
     ]
 
 
+def missing_profile_refusal(
+    config_manager: Any, version: Optional[str], direction: str
+) -> Optional[str]:
+    """Why a blueprint operation on profile ``version`` must not run, or None.
+
+    Every blueprint operation reads the profile's classes, and
+    ``get_configuration`` answers ``None`` for a profile that does not exist,
+    which the callers used to reduce to an empty class list. An empty class list
+    from a profile that exists is a real instruction: keep nothing. From a profile
+    that does not exist it means "could not find out", and the two have opposite
+    safe actions. The orphaned-blueprint cleanup took the second for the first and
+    deleted every blueprint the stack owns; a sync created a project and a profile
+    record for a name no profile has, and in replace mode from the service wrote an
+    empty class list into it.
+
+    ``version`` falsy is refused too: ``get_configuration`` reads the bare
+    ``Config`` key for it, a record that describes no profile.
+
+    Reads only. Raises what ``get_configuration`` raises, which every caller
+    treats as a failed operation, so a profile whose existence cannot be read is
+    not operated on either.
+    """
+    if version and (
+        config_manager.get_configuration(config_type="Config", version=version)
+        is not None
+    ):
+        return None
+    return missing_profile_message(version, direction)
+
+
+def missing_profile_message(version: Optional[str], direction: str) -> str:
+    """The refusal :func:`missing_profile_refusal` gives, for a caller that has
+    already read the profile and found it absent."""
+    cleanup = direction == "cleanup_orphaned"
+    if not version:
+        return (
+            "Orphaned-blueprint cleanup needs a configuration profile: its classes "
+            "are what decide which blueprints are kept, and none was named. Running "
+            "without one would treat every blueprint the stack owns as an orphan "
+            "and delete it. No blueprint was deleted."
+            if cleanup
+            else "Blueprint sync needs a configuration profile, and none was named."
+        )
+    if cleanup:
+        return (
+            f"Configuration profile '{version}' does not exist on this stack, so "
+            "the orphaned-blueprint cleanup cannot tell which blueprints to keep "
+            "— it would treat every blueprint the stack owns as an orphan and "
+            "delete it, including the ones belonging to profiles that do exist. "
+            "No blueprint was deleted."
+        )
+    return (
+        f"Configuration profile '{version}' does not exist on this stack, so "
+        "there are no document classes to sync with a blueprint project. "
+        "Nothing was created or changed."
+    )
+
+
 def _has_visible_text(text: str) -> bool:
     """False for text that is empty, whitespace, or zero-width spaces only."""
     return bool(text.replace("\u200b", "").strip())
@@ -232,6 +290,8 @@ class BlueprintService:
         region: Optional[str] = None,
         backend: Optional[str] = None,
         stack_name: Optional[str] = None,
+        configuration_table_name: Optional[str] = None,
+        configuration_bucket: Optional[str] = None,
     ):
         """
         Args:
@@ -247,7 +307,20 @@ class BlueprintService:
                 serving several stacks in one process (the SDK) passes it, because
                 a process-wide variable would carry one stack's name into the next
                 stack's call.
+            configuration_table_name: The configuration table this service reads
+                and writes, both through its ``ConfigurationManager`` and directly
+                (the ``BdaProject#`` records). When omitted it is
+                ``CONFIGURATION_TABLE_NAME`` as ``idp_common.deployment_env.getenv``
+                reads it. Captured here, once, because the per-class sync runs on
+                worker threads, which do not inherit a caller's scope.
+            configuration_bucket: The configuration bucket for the revisions the
+                manager cuts, on the same terms.
         """
+        from idp_common import deployment_env
+
+        # The Region a caller's deployment scope binds when none is passed (the
+        # SDK binds one per call); outside a scope ``None``, boto3's own answer.
+        region = region or deployment_env.bound_region()
         self.dataAutomationProjectArn = dataAutomationProjectArn
         self.region = region
         self.backend = (
@@ -265,7 +338,16 @@ class BlueprintService:
         # configuration table, so the region matters as much here as on the read:
         # `idp-cli config-sync-blueprints --region eu-west-1` resolved the table name in
         # eu-west-1 and used to write the classes to the ambient region.
-        self.config_manager = ConfigurationManager(region=region)
+        self.configuration_table_name = (
+            configuration_table_name
+            or deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+            or None
+        )
+        self.config_manager = ConfigurationManager(
+            table_name=self.configuration_table_name,
+            region=region,
+            bucket=configuration_bucket,
+        )
         self.max_workers = int(os.environ.get("BDA_SYNC_MAX_WORKERS", "5"))
         # Every property the transform has dropped on this instance, in the order it
         # was dropped, for diagnostics. What a caller is *reported* comes from the
@@ -416,7 +498,7 @@ class BlueprintService:
         """
         import boto3
 
-        table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+        table_name = self.configuration_table_name
         if not table_name:
             # Reaching this means the object was built without the table this
             # method reads, which `__init__` already refuses: it constructs a
@@ -2444,6 +2526,10 @@ class BlueprintService:
         classes_modified = False
         status_lock = threading.Lock()
 
+        # Submitted without copying the caller's context: the workers read only
+        # values this instance captured in `__init__` (Region, configuration table
+        # and manager). Anything added here that reads `deployment_env.getenv` must
+        # enter `deployment_env.restored(...)` in each task, as discovery does.
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
                 executor.submit(
@@ -2885,10 +2971,19 @@ class BlueprintService:
                     f"Invalid sync_mode: {sync_mode}. Must be one of {valid_modes}"
                 )
 
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
+            # Refused before the project is read or the profile written: a profile
+            # that does not exist is not one with no classes (see
+            # `missing_profile_refusal`).
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
             )
-            classess = getattr(config_item, "classes", []) if config_item else []
+            if config_item is None:
+                raise ValueError(missing_profile_message(version, sync_direction))
+            classess = getattr(config_item, "classes", None) or []
 
             classess_status = []
 
@@ -3151,7 +3246,7 @@ class BlueprintService:
             logger.info(f"Successfully deleted BDA project from AWS: {project_arn}")
 
             # Clean up DynamoDB tracking entry
-            configuration_table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+            configuration_table_name = self.configuration_table_name
             if configuration_table_name:
                 try:
                     # See get_or_create_project_for_version: a direct read of the
@@ -3311,6 +3406,22 @@ class BlueprintService:
             )
 
         try:
+            # 0. The profile whose classes decide what is kept. Read first, so a
+            #    profile that does not exist is refused before anything else is
+            #    read or written; read as an empty class list it deleted every
+            #    blueprint the stack owns.
+            config_item = (
+                self.config_manager.get_configuration(
+                    config_type="Config", version=version
+                )
+                if version
+                else None
+            )
+            if config_item is None:
+                refusal = missing_profile_message(version, "cleanup_orphaned")
+                logger.warning(f"Rejecting orphaned blueprint cleanup: {refusal}")
+                return self._cleanup_answer(False, refusal)
+
             # 1. Ownership, from this stack's own records. A failed read raises
             #    into the "Cleanup failed" answer below.
             projects, recorded_orphans = self._recorded_ownership()
@@ -3355,13 +3466,10 @@ class BlueprintService:
                 or []
                 if bp and bp.get("blueprintArn")
             }
-            # 3. The profile's classes, sanitized as the creation path does, or a
-            #    class whose id needed sanitizing would never match its own
-            #    blueprint and cleanup would delete a live one.
-            config_item = self.config_manager.get_configuration(
-                config_type="Config", version=version
-            )
-            current_classes = getattr(config_item, "classes", []) if config_item else []
+            # 3. The profile's classes (read in step 0), sanitized as the creation
+            #    path does, or a class whose id needed sanitizing would never match
+            #    its own blueprint and cleanup would delete a live one.
+            current_classes = getattr(config_item, "classes", None) or []
             expected_prefixes = set()
             for cls in current_classes:
                 doc_class = cls.get(ID_FIELD, cls.get(X_AWS_IDP_DOCUMENT_TYPE, ""))

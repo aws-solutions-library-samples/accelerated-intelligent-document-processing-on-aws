@@ -521,6 +521,28 @@ class TestStatusCommandDocumentId:
         # `--batch-id batch-123/doc1.pdf`, which is not found (#3008).
         assert monitor.call_args.kwargs["batch_id"] is None
 
+    def test_waiting_hands_the_region_to_the_monitors_hints(self, runner):
+        """The hints printed if the wait stops read the stack in the same Region."""
+        with (
+            patch("idp_sdk.IDPClient"),
+            patch("idp_cli.cli._monitor_progress", return_value=0) as monitor,
+        ):
+            runner.invoke(
+                cli,
+                [
+                    "status",
+                    "--stack-name",
+                    "test-stack",
+                    "--region",
+                    "us-west-2",
+                    "--document-id",
+                    "batch-123/doc1.pdf",
+                    "--wait",
+                ],
+            )
+
+        assert monitor.call_args.kwargs["region"] == "us-west-2"
+
 
 class TestStatusCommandOptions:
     """Test various option combinations."""

@@ -235,6 +235,29 @@ describe('compound filters', () => {
       'invoices-a',
     ]);
   });
+
+  it('orders labelled values by the label shown, collated, and keeps the value for filtering', () => {
+    const runs = ['COMPLETE', 'FAILED', 'ABORTED'].map((status) => ({ status }));
+    const french: Record<string, string> = { COMPLETE: 'TERMINÉE', FAILED: 'ÉCHEC', ABORTED: 'INTERROMPUE' };
+    const options = runFilteringOptions(runs, { status: (value) => french[value] }, 'fr-CA');
+    // By the stored code this would be ABORTED, COMPLETE, FAILED; by UTF-16 code unit, ÉCHEC would come last.
+    expect(options.map((option) => [option.value, option.label])).toEqual([
+      ['FAILED', 'ÉCHEC'],
+      ['ABORTED', 'INTERROMPUE'],
+      ['COMPLETE', 'TERMINÉE'],
+    ]);
+  });
+
+  it('collates for the locale it is given', () => {
+    const runs = [{ testSetName: 'zeta' }, { testSetName: 'äpple' }];
+    const names = (locale: string) =>
+      runFilteringOptions(runs, {}, locale)
+        .filter((option) => option.propertyKey === 'testSetName')
+        .map((option) => option.value);
+    // Swedish sorts ä after z; English sorts it with a.
+    expect(names('sv')).toEqual(['zeta', 'äpple']);
+    expect(names('en')).toEqual(['äpple', 'zeta']);
+  });
 });
 
 // ---------------------------------------------------------------------------

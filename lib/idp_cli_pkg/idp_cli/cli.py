@@ -2795,14 +2795,15 @@ def _process_impl(
                 "[yellow]Upload the file as a configuration profile, then process "
                 "under that profile:[/yellow]"
             )
+            where = escape(f" --region {region}" if region else "")
             console.print(
                 f"   [cyan]idp-cli config-upload --stack-name {escape(stack_name)}"
-                f" --config-file {escape(str(config))}"
+                f"{where} --config-file {escape(str(config))}"
                 " --config-profile <name>[/cyan]"
             )
             console.print(
-                f"   [cyan]idp-cli process --stack-name {escape(stack_name)} ..."
-                " --config-profile <name>[/cyan]"
+                f"   [cyan]idp-cli process --stack-name {escape(stack_name)}{where}"
+                " ... --config-profile <name>[/cyan]"
             )
             sys.exit(1)
 
@@ -2904,7 +2905,13 @@ def _process_impl(
                 client=client,
                 batch_id=result_batch_id,
                 refresh_interval=refresh_interval,
+                region=region,
             )
+
+        # A test run is scored once its documents finish, and its scores are read
+        # by its id with `test-result`, which `status` does not show.
+        if test_set:
+            display.show_test_result_instructions(stack_name, result_batch_id, region)
 
     except Exception as e:
         logger.error(f"Error processing batch: {e}", exc_info=True)
@@ -3650,6 +3657,7 @@ def _rerun_inference_impl(
                 batch_id=batch_id,
                 refresh_interval=refresh_interval,
                 document_ids=queued_ids,
+                region=region,
             )
 
     except Exception as e:
@@ -3890,6 +3898,7 @@ def status(
                     batch_id=None if document_id else identifier,
                     refresh_interval=refresh_interval,
                     document_id=document_id,
+                    region=region,
                 )
             )
         else:
@@ -5233,7 +5242,7 @@ def _monitor_progress(
     client,
     batch_id: Optional[str],
     refresh_interval: int,
-    # stack_name, region and resources are legacy, kept for callers not yet
+    # stack_name and resources are legacy, kept for callers not yet
     # migrated; document_ids and document_id say which documents to watch.
     stack_name: Optional[str] = None,
     document_ids: Optional[list] = None,
@@ -5255,7 +5264,9 @@ def _monitor_progress(
             ``batch.get_documents_status``. A document id is never passed to
             ``batch.get_status``, which reads it as a batch id and answers
             "Batch not found" (#2961, #3008).
-        region: (legacy) AWS region
+        region: The Region the command was given. The hints printed when the
+            watch stops name it, so they read the same stack; a legacy caller
+            passing ``stack_name`` instead of a client also builds the client in it
         resources: (legacy, unused) kept for signature compatibility
         document_id: Watch this one document (``status --document-id --wait``);
             the same as ``document_ids=[document_id]``
@@ -5302,9 +5313,11 @@ def _monitor_progress(
 
     def show_hints() -> None:
         if batch_id:
-            display.show_monitoring_instructions(hint_stack_name, batch_id)
+            display.show_monitoring_instructions(hint_stack_name, batch_id, region)
         else:
-            display.show_document_monitoring_instructions(hint_stack_name, watched)
+            display.show_document_monitoring_instructions(
+                hint_stack_name, watched, region
+            )
 
     display.show_monitoring_header(label, kind=kind)
     # The stack the hints below name. Every current caller passes a client and no
@@ -5975,8 +5988,8 @@ def remove_residual_resources_from_deleted_stacks(
 
     HOW IT IDENTIFIES IDP RESOURCES:
     1. Scans CloudFormation in multiple regions for IDP stacks
-    2. Identifies IDP stacks by their Description ("AWS GenAI IDP Accelerator")
-       or naming patterns (IDP-*, PATTERN1/2/3, etc.)
+    2. Identifies IDP stacks only by a Description beginning with
+       "AWS GenAI IDP Accelerator", never by the stack's name
     3. Tracks both ACTIVE stacks (protected) and DELETED stacks (cleanup targets)
     4. Only targets resources that belong to stacks in DELETE_COMPLETE state
     5. Resources from active stacks are NEVER touched
@@ -5998,6 +6011,7 @@ def remove_residual_resources_from_deleted_stacks(
     - Multi-region stack discovery (customizable with --check-stack-regions)
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
+    - A live stack of any solution protects the resources named after it
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
@@ -7185,6 +7199,11 @@ def config_delete(
 
     Removes the specified configuration profile, and its revision history, from
     the stack. Cannot delete the 'default' profile or the currently active one.
+
+    Cannot delete a profile that a configuration prefix mapping or an attribute
+    mapping names, enabled or disabled: delete or repoint the mapping first. A
+    profile whose mappings cannot be read is refused too. The refusal is the Web
+    UI's, and nothing is deleted when it applies.
 
     A Bedrock Data Automation or Textract Insights project the profile links is
     deleted with it, as the Web UI deletes it: only when this deployment created
@@ -9609,16 +9628,19 @@ def bootstrap(
 
         client = IDPClient(stack_name=stack_name, region=region)
         # Table AND bucket: the bootstrap saves a configuration profile, and a
-        # save without CONFIGURATION_BUCKET cannot record the profile's revision
-        # (refused outright for a profile that already has history, #1778).
+        # save without the bucket cannot record the profile's revision (refused
+        # outright for a profile that already has history, #1778). Both are bound
+        # for this command's context, with the Region, never written to
+        # os.environ, and the table is also passed to the manager explicitly.
         config_table_name = client.config._configure_config_env(stack_name)
-        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table_name
 
         from idp_common.config.configuration_manager import ConfigurationManager
 
         # The table name above was resolved in `region`; the manager must read
         # and write it there too (see ConfigurationManager's region docstring).
-        config_manager = ConfigurationManager(region=region)
+        config_manager = ConfigurationManager(
+            table_name=config_table_name, region=region
+        )
         test_set_bucket = _os.environ.get("TEST_SET_BUCKET")
 
         result = bootstrap_mod.run_bootstrap(

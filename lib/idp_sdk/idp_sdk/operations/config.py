@@ -6,6 +6,7 @@
 import logging
 from typing import TYPE_CHECKING, Any, Callable, List, Optional
 
+from idp_sdk._core.call_scope import isolated_calls
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import (
     IDPProcessingError,
@@ -65,18 +66,36 @@ def _failed_cleanup_arns(cleanup: dict) -> list:
     ]
 
 
+@isolated_calls
 class ConfigOperation:
-    """Configuration management operations."""
+    """Configuration management operations.
+
+    Every public method runs inside ``deployment_env.isolated()``
+    (``isolated_calls``), and the stack's configuration table, bucket and Region
+    are bound there (``_configure_config_env``), never in ``os.environ``. So one
+    process can run operations for several stacks or Regions, from several threads
+    at once, without one call reading another's values.
+    """
 
     def __init__(self, client):
         self._client = client
+
+    def _resolved_region(self):
+        """The Region these operations reach: ``idp_sdk.resolve_region``'s answer.
+
+        ``--region`` when given, else boto3's default session, else ``AWS_REGION``.
+        The last is the case that needs this: boto3 does not read ``AWS_REGION``,
+        so a client built with the client's own ``None`` would find no Region.
+        """
+        from idp_sdk._core.region import resolve_region
+
+        return resolve_region(self._client._region)
 
     def _cloudformation_client(self):
         """The CloudFormation client every stack lookup here uses."""
         import boto3
 
-        # Enhancement 8: use self._client._region consistently
-        return boto3.client("cloudformation", region_name=self._client._region)
+        return boto3.client("cloudformation", region_name=self._resolved_region())
 
     def _lookup_stack_resources(self, stack_name: str, logical_ids) -> dict:
         """Physical IDs for the requested logical IDs, in one read.
@@ -88,7 +107,7 @@ class ConfigOperation:
 
         return stack_resources(
             stack_name,
-            self._client._region,
+            self._resolved_region(),
             logical_ids,
             cfn=self._cloudformation_client(),
         )
@@ -160,55 +179,52 @@ class ConfigOperation:
 
     def _configure_config_env(self, stack_name: str) -> str:
         """
-        Point `idp_common` at this stack's configuration table AND bucket.
+        Point `idp_common` at this stack's configuration table, bucket and Region,
+        for the current call only.
 
-        Both, because revision history lives in two places: the counters and index
-        in DynamoDB, the recorded configurations in S3 under the Configuration
-        bucket. `ConfigRevisionStore` treats a missing `CONFIGURATION_BUCKET` as
-        "history disabled" and silently does nothing — so setting only the table
-        (which is all the SDK used to do) meant every CLI/SDK save skipped cutting
-        a revision, every history listing came back empty, and deleting a profile
-        left its revision bodies orphaned in S3. The Lambdas always had both set,
-        which is why this was invisible until the CLI read a real stack.
+        The values are bound with `idp_common.deployment_env.bind`, a context
+        variable, never written to `os.environ`. A process can hold several
+        `IDPClient`s for different stacks or Regions (a notebook, the MCP server, a
+        thread pool), and a process-wide variable written here was read by every
+        other call in flight: one stack's save could land in the other stack's
+        table, or cut its revision in the other stack's bucket. Every public method
+        of the operation classes that call this runs inside
+        `deployment_env.isolated()` (`idp_sdk._core.call_scope.isolated_calls`),
+        so the binding ends when the call returns and the caller's context and
+        environment are as they were.
 
-        Also bridges the resolved region into the environment, as the backstop for
-        clients built too deep in `idp_common` to be handed one explicitly. The
-        constructors that a CLI command reaches directly take `region=` (see
-        `ConfigurationManager`), but some are several frames down with no region in
-        scope — `bedrock.model_utils._load_model_limits_from_dynamodb`, on
-        `config-upload`'s own validation path, builds a `ConfigurationManager` with
-        no caller able to pass one. Without this bridge that read lands in the
-        ambient region, fails, and is swallowed by a total `except`, so the upload
-        validates against on-disk default limits instead of the stack's and can
-        reject a config that is legitimately above a default cap.
+        Table AND bucket, because revision history lives in two places: the
+        counters and index in DynamoDB, the recorded configurations in S3 under the
+        Configuration bucket. `ConfigRevisionStore` treats a missing bucket as
+        "history disabled" and silently does nothing, so binding only the table
+        meant every CLI/SDK save skipped cutting a revision. A stack with no
+        bucket binds an empty one, so a bucket another stack left in the
+        environment is not used for this one.
 
-        Both region variables, because the two readers prefer different ones.
-        `AWS_DEFAULT_REGION` is the variable boto3 consults for a client built with
-        no explicit region, which is the client case above (`_core/publish.py`
-        uses the same bridge for the same reason). `AWS_REGION` is the one
-        `idp_common.regional_models.stack_region` reads first, and that answer
-        picks the Region's inference profile for every model key a configuration
-        leaves out (`RegionalModelDefaults`). Bridging only the first left a shell
-        whose `AWS_REGION` names another Region resolving those keys for that
-        Region, so `config-download` from an EU stack wrote `us.` profiles into
-        the file, which a re-upload then stores as explicit values.
+        The Region, because some readers are too deep in `idp_common` to be handed
+        one: `bedrock.model_utils._load_model_limits_from_dynamodb`, on
+        `config-upload`'s own validation path, builds a `ConfigurationManager`
+        with no caller able to pass one, and `regional_models.stack_region` picks
+        the Region's inference profile for every model key a configuration leaves
+        out (`RegionalModelDefaults`). Both read the bound Region before the
+        environment, so `config-download` from an EU stack resolves those keys for
+        the EU even when the shell's `AWS_REGION` names another Region. So do
+        `BedrockClient`, the discovery classes and the bootstrap's test-set upload
+        (`synthesis.packet_io`) when they are given no Region. boto3's own Region
+        resolution does not see the binding, so each of those passes it
+        explicitly (`idp_common/config/README.md` lists them).
 
-        The Region bridged is `idp_sdk.resolve_region`'s answer: `--region` when given,
-        otherwise the Region boto3's default session resolves, which is the one
-        the lookup below (`_cloudformation_client`) reaches, so it names the
-        Region the stack is actually found in. When nothing resolves (or a test
-        double stands in for boto3), nothing is bridged.
+        The Region bound is `idp_sdk.resolve_region`'s answer: `--region` when
+        given, otherwise the Region boto3's default session resolves, which is the
+        one the lookup below (`_cloudformation_client`) reaches. When nothing
+        resolves (or a test double stands in for boto3), no Region is bound and
+        the environment's is read as before.
 
         Returns the configuration table's physical ID.
         """
-        import os
+        from idp_common import deployment_env
 
-        from idp_sdk._core.region import resolve_region
-
-        region = resolve_region(self._client._region)
-        if region:
-            os.environ["AWS_DEFAULT_REGION"] = region
-            os.environ["AWS_REGION"] = region
+        region = self._resolved_region()
 
         found = self._lookup_stack_resources(
             stack_name, {"ConfigurationTable", "ConfigurationBucket"}
@@ -219,16 +235,20 @@ class ConfigOperation:
             raise IDPResourceNotFoundError(
                 f"ConfigurationTable not found in stack '{stack_name}'"
             )
-        os.environ["CONFIGURATION_TABLE_NAME"] = config_table
 
         config_bucket = found.get("ConfigurationBucket")
-        if config_bucket:
-            os.environ["CONFIGURATION_BUCKET"] = config_bucket
-        else:
+        if not config_bucket:
             logger.warning(
                 f"Stack '{stack_name}' has no ConfigurationBucket; configuration "
                 f"revision history is unavailable for this stack"
             )
+        # Undone when the call ends: every public method that reaches here runs
+        # inside `deployment_env.isolated()` (`isolated_calls`).
+        deployment_env.bind(
+            configuration_table=config_table,
+            configuration_bucket=config_bucket,
+            region=region or None,
+        )
 
         return config_table
 
@@ -598,7 +618,7 @@ class ConfigOperation:
         from idp_common.review_queues.queue_defs import production_queue_lookup
         from idp_common.review_queues.store import ReviewStore
 
-        store = ReviewStore(table, region=self._client._region)
+        store = ReviewStore(table, region=self._resolved_region())
         return production_queue_lookup(store.queue_defs)
 
     def migrate(
@@ -1505,9 +1525,9 @@ class ConfigOperation:
         name = self._client._require_stack(stack_name)
         # Table AND bucket: the save cuts a revision, and a save without
         # CONFIGURATION_BUCKET cannot record one (#1778).
-        config_table = self._configure_config_env(name)
-        os.environ["CONFIGURATION_TABLE_NAME"] = config_table
-        config_manager = ConfigurationManager(region=self._client._region)
+        config_manager = ConfigurationManager(
+            table_name=self._configure_config_env(name), region=self._client._region
+        )
         test_set_bucket = (
             os.environ.get("TEST_SET_BUCKET") if generate_test_set else None
         )
@@ -1614,83 +1634,78 @@ class ConfigOperation:
                 success=False, deleted_version=config_version, error=str(e)
             )
 
-    def _refuse_cleanup_without_a_real_profile(
+    def _refuse_without_a_real_profile(
         self,
         manager: "ConfigurationManager",
         config_version: Optional[str],
+        direction: str,
         mode: str,
     ) -> Optional[ConfigSyncBdaResult]:
-        """Refuse an orphaned-blueprint cleanup whose profile does not exist.
+        """Refuse a blueprint sync or cleanup whose profile does not exist.
 
         Returns a failing ``ConfigSyncBdaResult`` to return, or ``None`` to proceed.
 
-        The cleanup's main safety mechanism is the class list it reads from the named
-        profile: every blueprint the stack owns that no class accounts for, and no
-        other project uses, is deleted. `cleanup_orphaned_blueprints` turns a
-        `get_configuration` that answers `None` into `current_classes = []` and then
-        deletes everything, reporting `success=True` with a deletion count — an
-        answer no caller can tell apart from a correct one.
+        Every direction reads the named profile's classes, and `get_configuration`
+        answers `None` for a profile that does not exist, which the service used to
+        reduce to an empty class list. For the orphaned-blueprint cleanup that list
+        decides what is kept, so every blueprint the stack owns was deleted and the
+        answer was `success=True` with a deletion count, which no caller can tell
+        apart from a correct one. A sync created a blueprint project for the name and
+        a tracking row for a profile nobody has, and `bda_to_idp` in replace mode
+        wrote an empty class list into it.
 
-        Two inputs reach that state, and they need different checks.
+        A name that is not a profile -- a typo in `--config-profile`, or a
+        whitespace-only value -- finds no record. That is the likelier input and, for
+        the cleanup, the more destructive, because `--config-profile lendnig` deletes
+        `lending`'s live blueprints along with everything else. A whitespace-only name
+        needs no clause of its own: it is truthy, so it reaches the lookup, and
+        `Config#   ` names nothing.
 
-        A name that is not a profile — a typo in `--config-profile`, or a
-        whitespace-only value — finds no record. That is the likelier one and the more
-        destructive, because `--config-profile lendnig` deletes `lending`'s live
-        blueprints along with everything else. A whitespace-only name needs no clause
-        of its own: it is truthy, so it reaches the lookup, and `Config#   ` names
-        nothing. A `.strip()` test was written here and removed as redundant — no
-        input distinguished it from the lookup, and mutating it away left the suite
-        green, which is what a redundant guard looks like from outside.
-
-        `None` is not a failed lookup and so is checked separately: `_read_record`
-        builds the key as `Config#<version>` only when the version is truthy, so
-        `version=None` reads the **bare** `Config` key, which #1230 showed can hold a
-        record nothing else can see. Left to the lookup, that would *succeed* on a
-        record describing no profile. `None` reaches here when the caller named no
-        profile and the resolution above found none active. An empty *string* does not
-        reach either check — the resolution treats it as "not specified" and
-        substitutes the active profile, the same reading `config-download` gives it.
+        `None` is not a failed lookup and is checked separately
+        (`missing_profile_refusal` does both): `_read_record` builds the key as
+        `Config#<version>` only when the version is truthy, so `version=None` reads
+        the **bare** `Config` key, which #1230 showed can hold a record nothing else
+        can see. `None` reaches here when the caller named no profile and the
+        resolution above found none active. An empty *string* does not reach either
+        check -- the resolution treats it as "not specified" and substitutes the
+        active profile, the same reading `config-download` gives it.
 
         Deliberately **not** covered: a profile that exists and declares no classes.
-        That is a real instruction to keep nothing, and deleting every prefixed
-        blueprint is the right response. The distinction this method draws is between
-        "keep nothing" and "could not find out what to keep", which arrive at the
-        service identically and have opposite safe actions.
+        That is a real instruction to keep nothing. The distinction drawn here is
+        between "keep nothing" and "could not find out what to keep", which arrive at
+        the service identically and have opposite safe actions. The `syncBdaIdp`
+        resolver and the service itself refuse the same inputs with the same message.
         """
-        if not config_version:
-            return ConfigSyncBdaResult(
-                success=False,
-                direction="cleanup_orphaned",
-                mode=mode,
-                cleanup_deleted_count=0,
-                cleanup_failed_count=0,
-                error=(
-                    "Orphaned-blueprint cleanup needs a configuration profile: its "
-                    "classes are what decide which blueprints are kept, and no "
-                    "profile is active on this stack. Name one explicitly. Running "
-                    "without one would treat every blueprint carrying the stack's "
-                    "prefix as an orphan and delete it."
-                ),
-            )
+        from idp_common.blueprints.service import missing_profile_refusal
 
-        if manager.get_configuration("Config", version=config_version) is None:
-            return ConfigSyncBdaResult(
-                success=False,
-                direction="cleanup_orphaned",
-                mode=mode,
-                cleanup_deleted_count=0,
-                cleanup_failed_count=0,
-                error=(
-                    f"Configuration profile '{config_version}' does not exist on "
-                    f"this stack, so the orphaned-blueprint cleanup cannot tell "
-                    f"which blueprints to keep — it would treat every blueprint "
-                    f"carrying the stack's prefix as an orphan and delete it, "
-                    f"including the ones belonging to profiles that do exist. Run "
-                    f"`idp-cli config-list` to see the profiles that do."
-                ),
+        if not config_version and direction == "cleanup_orphaned":
+            error = (
+                "Orphaned-blueprint cleanup needs a configuration profile: its "
+                "classes are what decide which blueprints are kept, and no "
+                "profile is active on this stack. Name one explicitly. Running "
+                "without one would treat every blueprint the stack owns as an "
+                "orphan and delete it."
             )
+        elif not config_version:
+            error = (
+                "Blueprint sync needs a configuration profile, and no profile is "
+                "active on this stack. Name one explicitly."
+            )
+        else:
+            error = missing_profile_refusal(manager, config_version, direction)
+            if error is None:
+                return None
+            error += " Run `idp-cli config-list` to see the profiles on this stack."
 
-        return None
+        cleanup = direction == "cleanup_orphaned"
+        return ConfigSyncBdaResult(
+            success=False,
+            direction=direction,
+            mode=mode,
+            cleanup_deleted_count=0 if cleanup else None,
+            cleanup_failed_count=0 if cleanup else None,
+            error=error,
+        )
 
     def sync_blueprints(
         self,
@@ -1738,7 +1753,9 @@ class ConfigOperation:
             **kwargs: Additional parameters.
 
         Returns:
-            ConfigSyncBdaResult with sync status and details.
+            ConfigSyncBdaResult with sync status and details. ``success`` is False,
+            and nothing is read from or written to a project, when the profile does
+            not exist or none is named and none is active, in every direction.
         """
         config_version = resolve_config_profile(config_profile, config_version)
 
@@ -1763,8 +1780,11 @@ class ConfigOperation:
                         config_version = v.get("versionName")
                         break
 
-            # `cleanup_orphaned` is validated HERE, before the project resolution
-            # below, and the placement is the whole of the check.
+            # Every direction is validated HERE, before the project resolution
+            # below, and the placement is the whole of the check. `cleanup_orphaned`
+            # is the destructive case and is described first; a sync of a profile
+            # that does not exist created a project for the name, and `bda_to_idp`
+            # in replace mode wrote a profile record under it.
             #
             # The cleanup decides what is an orphan by building the set of expected
             # blueprint-name prefixes from the named profile's classes, and
@@ -1795,12 +1815,11 @@ class ConfigOperation:
             # `_sanitize_project_name(None)` for `None`. Validating afterwards meant
             # the useful message never arrived and a cleanup could create a project
             # on its way to refusing.
-            if direction == "cleanup_orphaned":
-                refusal = self._refuse_cleanup_without_a_real_profile(
-                    manager, config_version, mode
-                )
-                if refusal is not None:
-                    return refusal
+            refusal = self._refuse_without_a_real_profile(
+                manager, config_version, direction, mode
+            )
+            if refusal is not None:
+                return refusal
 
             # Get or create the project ARN, on the service blueprint_service selects
             from idp_common.blueprints.backend import linked_project_for_sync
