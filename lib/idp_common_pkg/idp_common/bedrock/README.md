@@ -618,6 +618,18 @@ shape for the same model still streams. A call
 stopped mid-stream is not metered, because Bedrock reports usage in the stream's last
 event.
 
+A streamed call can also be stopped by the caller. `stream_watch` is a callable that
+returns a new watch for each attempt: an object whose `feed(text)` is given every text
+and tool-input delta of the reply, never reasoning, and returns True to stop reading.
+The client then closes the stream, which ends the generation, and returns the reply
+assembled so far with the `stopReason` `stopped_by_watch`
+(`converse_stream.STOPPED_BY_WATCH`, not a value Bedrock sends), the watch's `fired`
+value as `stoppedByWatch`, and no `usage`, for the reason above; its metering entry
+holds only `requests: 1`, so a caller that prices the call must fill in the tokens.
+Simple extraction passes `idp_common.extraction.repetition.RepetitionStreamWatch` to
+stop a reply that has fallen into a repetition loop (#3083, see the
+[extraction README](../extraction/README.md)).
+
 Simple-mode extraction streams; every other caller uses `converse` unless it passes
 `stream=True`. The flag is ignored for a Lambda hook and an OpenAI Responses model, and
 a structured-output request is sent unstreamed under a botocore whose `ConverseStream`

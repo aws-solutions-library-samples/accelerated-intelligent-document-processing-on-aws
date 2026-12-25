@@ -68,7 +68,7 @@ def _build_dir(root: Path) -> Path:
 # --- manifest -----------------------------------------------------------------------
 
 
-def test_cache_classes_are_immutable_only_for_hashed_assets():
+def test_hashed_assets_are_immutable_and_other_files_outside_monaco_are_not():
     assert webui_bundle.cache_class("assets/index-C_5S1Czb.js") == "immutable"
     assert webui_bundle.cache_class("assets/all.en-GB-CIY-xvRn.js") == "immutable"
     assert webui_bundle.cache_class("assets/pdf.worker-BgryrOlp.mjs") == "immutable"
@@ -83,8 +83,33 @@ def test_cache_classes_are_immutable_only_for_hashed_assets():
         assert webui_bundle.cache_class(path) == "no-cache", path
 
 
-def test_the_publisher_and_the_deployer_share_one_hashed_asset_rule():
+def test_the_versioned_editor_files_are_immutable():
+    for path in (
+        "monaco/0.55.1/vs/loader.js",
+        "monaco/0.55.1/vs/editor/editor.main.js",
+        "monaco/0.55.1/vs/base/browser/ui/codicons/codicon/codicon.ttf",
+        "monaco/0.55.1/LICENSE",
+        "monaco/0.55.1/ThirdPartyNotices.txt",
+        "monaco/1.0.0-rc.1/vs/loader.js",
+    ):
+        assert webui_bundle.cache_class(path) == "immutable", path
+    for path in (
+        "monaco/vs/loader.js",
+        "monaco/latest/vs/loader.js",
+        "monaco/0.55/vs/loader.js",
+        "monaco/0.55.1",
+        "monaco/0.55.1/",
+        "nested/monaco/0.55.1/vs/loader.js",
+    ):
+        assert webui_bundle.cache_class(path) == "no-cache", path
+
+
+def test_the_publisher_and_the_deployer_share_the_immutable_path_rules():
     assert webui_bundle.HASHED_ASSET.pattern == _deployer().HASHED_ASSET.pattern
+    assert (
+        webui_bundle.VERSIONED_EDITOR_ASSET.pattern
+        == _deployer().VERSIONED_EDITOR_ASSET.pattern
+    )
 
 
 def test_content_types_come_from_a_fixed_table():

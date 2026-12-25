@@ -92,3 +92,45 @@ describe('entitlement-source without intl', () => {
     expect(unverifiedReason('auto')).toContain('FeaturePlatformSubscriptionMode=auto');
   });
 });
+
+describe('the reason a Terraform host cannot install a release', () => {
+  // The sentence terraform_unavailable_reason in lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py writes.
+  const serverReason = (featureId: string) =>
+    `${featureId} is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module (its catalog entry does not list ssm in hostValueSources). It can be installed on this host once a release of it reads host values from Parameter Store.`;
+
+  const prompt = (reason: string, messages: Record<string, string>) =>
+    render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={messages}>
+        <InstallPrompt
+          featureDisplayName="PII Anonymization"
+          loading={false}
+          onInstall={vi.fn()}
+          errorMessage={null}
+          installTool="terraform"
+          terraformUnavailable={reason}
+        />
+      </IntlProvider>,
+    );
+
+  it('renders the known server sentence through its message, with the extension ID', () => {
+    prompt(serverReason('pii-anonymizer'), {
+      ...CATALOGS['fr-CA'],
+      'featurePage.terraform.unavailableNoModule': 'TRADUIT {featureId}',
+    });
+    expect(screen.getByTestId('terraform-unavailable')).toHaveTextContent('TRADUIT pii-anonymizer');
+    expect(screen.queryByText(/is not yet available for Terraform deployments/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the English of the known sentence when the catalog has no translation', () => {
+    prompt(serverReason('pii-anonymizer'), {});
+    expect(screen.getByTestId('terraform-unavailable')).toHaveTextContent(serverReason('pii-anonymizer'));
+  });
+
+  it('shows any other reason as the server sent it', () => {
+    prompt('Some other reason from a newer server.', {
+      'featurePage.terraform.unavailableNoModule': 'TRADUIT {featureId}',
+    });
+    expect(screen.getByTestId('terraform-unavailable')).toHaveTextContent('Some other reason from a newer server.');
+    expect(screen.queryByText(/TRADUIT/)).not.toBeInTheDocument();
+  });
+});

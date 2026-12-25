@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { Table, Box, SpaceBetween, Badge, Header, ButtonDropdown } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import useElementWidth from '../../hooks/use-element-width';
 import { useDebounce } from '../../hooks/useDebounce';
 
@@ -12,6 +13,79 @@ interface ConfigurationComparisonProps {
   versions: string[];
   configs: Record<string, unknown>;
 }
+
+const messages = defineMessages<{
+  invalidTitle: NoMessageValues;
+  invalidBody: NoMessageValues;
+  missing: NoMessageValues;
+  notSet: NoMessageValues;
+  columnField: NoMessageValues;
+  noDifferences: NoMessageValues;
+  identical: NoMessageValues;
+  exportCsv: NoMessageValues;
+  exportJson: NoMessageValues;
+  export: NoMessageValues;
+  header: { readonly versions: string };
+}>({
+  invalidTitle: {
+    id: 'configuration.comparison.invalidTitle',
+    defaultMessage: 'Invalid comparison data',
+    description: 'Configuration comparison: title shown when the configurations to compare are missing.',
+  },
+  invalidBody: {
+    id: 'configuration.comparison.invalidBody',
+    defaultMessage: 'Unable to compare configurations due to missing data.',
+    description: 'Configuration comparison: text under "Invalid comparison data".',
+  },
+  missing: {
+    id: 'configuration.comparison.missing',
+    defaultMessage: 'Missing',
+    description:
+      'Configuration comparison: badge in a cell when the setting is absent from that profile or revision (le paramètre, masculine).',
+  },
+  notSet: {
+    id: 'configuration.comparison.notSet',
+    defaultMessage: 'Not set',
+    description: 'Configuration comparison: badge in a cell when the setting has no value in that profile (le paramètre, masculine).',
+  },
+  columnField: {
+    id: 'configuration.comparison.columnField',
+    defaultMessage: 'Field',
+    description:
+      'Configuration comparison table: column header for the path of the setting that differs. The other columns are profile or revision names.',
+  },
+  noDifferences: {
+    id: 'configuration.comparison.noDifferences',
+    defaultMessage: 'No differences found',
+    description: 'Configuration comparison: shown when the compared configurations are identical.',
+  },
+  identical: {
+    id: 'configuration.comparison.identical',
+    defaultMessage: 'The selected configuration profiles are identical.',
+    description: 'Configuration comparison: text under "No differences found".',
+  },
+  exportCsv: {
+    id: 'configuration.comparison.exportCsv',
+    defaultMessage: 'Export as CSV',
+    description: 'Configuration comparison: item of the Export menu that downloads the differences as a CSV file.',
+  },
+  exportJson: {
+    id: 'configuration.comparison.exportJson',
+    defaultMessage: 'Export as JSON',
+    description: 'Configuration comparison: item of the Export menu that downloads the differences as a JSON file.',
+  },
+  export: {
+    id: 'configuration.comparison.export',
+    defaultMessage: 'Export',
+    description: 'Configuration comparison: menu button that downloads the differences.',
+  },
+  header: {
+    id: 'configuration.comparison.header',
+    defaultMessage: 'Config differences between versions: [{versions}]',
+    description:
+      'Configuration comparison: heading of the table of differences. {versions} is the comma-separated list of the profile or revision names compared.',
+  },
+});
 
 // --- Word-level diff (used when exactly two versions are compared) -----------
 // Tokenize keeping whitespace so re-joined output is faithful to the original.
@@ -22,6 +96,12 @@ type DiffToken = { value: string; type: 'common' | 'removed' | 'added' };
 // Longest-common-subsequence word diff. Skipped for very large inputs to avoid
 // the O(n*m) table blowing up (falls back to plain full-text rendering).
 const MAX_DIFF_TOKENS = 4000;
+
+// Record keys of a stored profile that are not configuration settings, so never compared.
+const IGNORED_FIELDS = new Set(['UpdatedAt', 'Description', 'CreatedAt', 'IsActive', 'Configuration', 'version_name']);
+
+// Internal marker for a setting absent from one side; shown as the Missing badge, never as text.
+const MISSING = '<missing>';
 const diffTokens = (a: string, b: string): DiffToken[] | null => {
   const at = tokenize(a);
   const bt = tokenize(b);
@@ -122,6 +202,7 @@ export const fitColumnWidths = (available: number, valueColumns: number): { fiel
 };
 
 const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonProps): React.JSX.Element => {
+  const intl = useIntl();
   const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>();
   const fitWidth = useDebounce(measuredWidth, REFIT_DELAY_MS);
 
@@ -130,8 +211,12 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
     return (
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="m">
-          <b>Invalid comparison data</b>
-          <Box variant="p">Unable to compare configurations due to missing data.</Box>
+          <b>
+            <FormattedMessage {...messages.invalidTitle} />
+          </b>
+          <Box variant="p">
+            <FormattedMessage {...messages.invalidBody} />
+          </Box>
         </SpaceBetween>
       </Box>
     );
@@ -140,7 +225,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
   // Find differences between configurations with deep diff support for classes and rules
   const findDifferences = (configsToCompare: Record<string, unknown>) => {
     const differences: { field: string; values: Record<string, string> }[] = [];
-    const ignoredFields = new Set(['UpdatedAt', 'Description', 'CreatedAt', 'IsActive', 'Configuration', 'version_name']);
+    const ignoredFields = IGNORED_FIELDS;
 
     // Check if an array contains identity-keyed objects (e.g., classes, rule_classes with $id fields)
     const isIdentityKeyedArray = (arr: unknown): boolean => {
@@ -218,7 +303,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
 
     // Stringify a value for comparison (handles arrays, objects, primitives)
     const stringifyValue = (value: unknown): string => {
-      if (value === null || value === undefined) return '<missing>';
+      if (value === null || value === undefined) return MISSING;
       if (typeof value === 'string') return value.trim();
       if (typeof value === 'object') return JSON.stringify(value);
       return String(value).trim();
@@ -226,7 +311,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
 
     // Numeric-aware comparison: treats "5" and "5.0" as equal
     const isNumeric = (v: unknown): boolean => {
-      if (v === '<missing>') return false;
+      if (v === MISSING) return false;
       if (typeof v === 'number') return true;
       if (typeof v === 'string' && v.trim() !== '') return !Number.isNaN(Number(v));
       return false;
@@ -288,8 +373,18 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
   // Format a single value for display (used for 3+ version comparisons, where a
   // pairwise diff doesn't apply). Shows the full value in a scrollable box.
   const formatValue = (value: unknown): React.ReactNode => {
-    if (value === '<missing>') return <Badge color="grey">Missing</Badge>;
-    if (value === undefined) return <Badge color="grey">Not set</Badge>;
+    if (value === MISSING)
+      return (
+        <Badge color="grey">
+          <FormattedMessage {...messages.missing} />
+        </Badge>
+      );
+    if (value === undefined)
+      return (
+        <Badge color="grey">
+          <FormattedMessage {...messages.notSet} />
+        </Badge>
+      );
     if (value === null) return <Badge color="grey">null</Badge>;
     if (typeof value === 'boolean') return value ? 'true' : 'false';
     const text = prettify(String(value));
@@ -297,7 +392,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
   };
 
   // Whether a stored value is "present" (renders as an absence badge otherwise).
-  const isAbsent = (value: string): boolean => value === '<missing>';
+  const isAbsent = (value: string): boolean => value === MISSING;
 
   // Render a diff cell for the two-version case. `side` picks which version's
   // perspective this column shows.
@@ -306,7 +401,12 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
     const aVal = item.values[va];
     const bVal = item.values[vb];
     const own = side === 'left' ? aVal : bVal;
-    if (isAbsent(own)) return <Badge color="grey">Missing</Badge>;
+    if (isAbsent(own))
+      return (
+        <Badge color="grey">
+          <FormattedMessage {...messages.missing} />
+        </Badge>
+      );
     // If either side is missing, there's nothing to diff against — show full value.
     if (isAbsent(aVal) || isAbsent(bVal)) return <span style={scrollBoxStyle}>{prettify(own)}</span>;
     const tokens = diffTokens(prettify(aVal), prettify(bVal));
@@ -319,6 +419,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
 
   // Export functions
   const exportToCSV = () => {
+    // The CSV file stays English by design (column header and 'Not set'), like every export.
     const headers = ['Field', ...versions];
     const rows = differences.map((diff) => [diff.field, ...versions.map((version) => diff.values[version] || 'Not set')]);
 
@@ -361,7 +462,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
   const columnDefinitions = [
     {
       id: 'field',
-      header: 'Field',
+      header: intl.formatMessage(messages.columnField),
       // Config paths are long and dotted, with no natural break points.
       cell: (item: { field: string; values: Record<string, string> }) => <span style={{ overflowWrap: 'anywhere' }}>{item.field}</span>,
       sortingField: 'field',
@@ -384,8 +485,12 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
         {differences.length === 0 ? (
           <Box textAlign="center" color="inherit">
             <SpaceBetween size="m">
-              <b>No differences found</b>
-              <Box variant="p">The selected configuration profiles are identical.</Box>
+              <b>
+                <FormattedMessage {...messages.noDifferences} />
+              </b>
+              <Box variant="p">
+                <FormattedMessage {...messages.identical} />
+              </Box>
             </SpaceBetween>
           </Box>
         ) : (
@@ -403,24 +508,24 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
                 actions={
                   <ButtonDropdown
                     items={[
-                      { text: 'Export as CSV', id: 'csv' },
-                      { text: 'Export as JSON', id: 'json' },
+                      { text: intl.formatMessage(messages.exportCsv), id: 'csv' },
+                      { text: intl.formatMessage(messages.exportJson), id: 'json' },
                     ]}
                     onItemClick={({ detail }) => {
                       if (detail.id === 'csv') exportToCSV();
                       if (detail.id === 'json') exportToJSON();
                     }}
                   >
-                    Export
+                    <FormattedMessage {...messages.export} />
                   </ButtonDropdown>
                 }
               >
-                Config differences between versions: [{versions.join(', ')}]
+                <FormattedMessage {...messages.header} values={{ versions: versions.join(', ') }} />
               </Header>
             }
             empty={
               <Box textAlign="center" color="inherit">
-                No differences found
+                <FormattedMessage {...messages.noDifferences} />
               </Box>
             }
           />
