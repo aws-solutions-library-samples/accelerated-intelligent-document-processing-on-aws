@@ -29,8 +29,9 @@ export default defineConfig(({ mode }) => ({
     // the `virtual:i18n-catalogs` module (see the plugin header). Vitest reads this
     // config too, so tests see the same virtual modules as the build.
     i18nCatalogs({ catalogDir: resolve(__dirname, 'src/i18n') }),
-    // Copy the installed Monaco editor to monaco/vs/ in the build and serve it there
-    // in development, so the editor loads from this origin (src/monaco-loader-config.ts).
+    // Copy the installed Monaco editor to monaco/<version>/vs/ in the build and serve
+    // it there in development, so the editor loads from this origin
+    // (src/monaco-loader-config.ts).
     monacoAssets(),
   ],
 

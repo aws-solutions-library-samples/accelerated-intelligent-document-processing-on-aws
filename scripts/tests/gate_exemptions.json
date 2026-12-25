@@ -3237,15 +3237,15 @@
       "reason": "A capability grant, not a gate exemption: it is what a story session may do, and it withholds rather than excuses. Registered so the vocabulary match on the name is accounted for rather than silently dropped. Closed over DEVTOOLS_TOOLS_AT_PIN, the tool universe the pinned chrome-devtools-mcp serves, which the suite also checks against the server's own recorded tools/list under default flags: every one of those tools is either granted under mcp__ux-story__ or denied there by name in STORY_DISALLOWED_TOOLS, and every mcp__chrome-devtools__ name is denied because that server is never registered in a story flow, so a tool added by a version bump fails the closure until somebody decides which. The relay serves only STORY_BROWSER_TOOLS whatever the lists say, a second layer the same suite pins against the recorded server. Same shape as EXPERT_ALLOWED_TOOLS.",
       "memberKind": "tool name"
     },
-    "scripts/ux_test_proxy.py::EGRESS_ALLOWED_STATIC_HOSTS": {
+    "scripts/ux_test_proxy.py::EGRESS_ALLOWED_DEPLOYED_UI_HOSTS": {
       "kind": "capability",
-      "turnsOff": "nothing in any gate; it is the part of the UX browser's egress allowlist that is not derived from the review stack's own UI environment",
+      "turnsOff": "nothing in any gate; it is the part of the UX browser's egress allowlist, in deployed-stack mode only, that is not derived from the stack's own UI environment",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_ux_test_proxy.py",
-      "reason": "The confined Chrome's only network path is this proxy, which tunnels CONNECT only to the hosts the stack's UI environment names (its Cognito pools, SSM, execute-api and Function URL hosts, and its buckets by exact name) plus this list. One member, cdn.jsdelivr.net, from which @monaco-editor/react loads the editor at run time. Pinned to its exact members, because a host added here becomes reachable by the MR's own UI code running in that browser, so adding one is a deliberate edit to the pin rather than a one-word change.",
+      "reason": "The confined Chrome's only network path is this proxy, which tunnels CONNECT only to the hosts the stack's UI environment names (its Cognito pools, SSM, execute-api and Function URL hosts, and its buckets by exact name), plus, when the run renders a deployed stack's web UI rather than a local build, its web host and this list. One member, cdn.jsdelivr.net, from which the web UI of a stack on release 0.7.0 or earlier loads the Monaco editor at run time; later web UIs, and every local build of the MR's own UI, serve the editor from their own origin, so a local-build run is not given it. Pinned to its exact members, because a host added here becomes reachable by the page code running in that browser, so adding one is a deliberate edit to the pin rather than a one-word change. It can be emptied, and this entry removed, once no stack the stories run against is on 0.7.0 or earlier.",
       "memberKind": "CONNECT host:port"
     },
     "scripts/ux_test_proxy.py::VPC_ENDPOINT_ALLOWED_NETWORKS": {
