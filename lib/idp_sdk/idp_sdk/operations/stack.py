@@ -265,6 +265,11 @@ class StackOperation:
                     cleanup_result = deployer.cleanup_retained_resources(
                         stack_identifier
                     )
+                    # What this second cleanup run had to say (a retained role
+                    # it settled, #3135); the first run's are in the result.
+                    result.setdefault("warnings", []).extend(
+                        deployer.take_delete_notes()
+                    )
             finally:
                 # Last, because it can wait up to 25 minutes for Lambda to release
                 # the functions' network interfaces (#3071), and the cleanup above
@@ -284,7 +289,8 @@ class StackOperation:
                 stack_id=result.get("stack_id"),
                 error=result.get("error"),
                 cleanup_result=cleanup_result,
-                warnings=list(result.get("warnings") or []),
+                # Each once, in the order the cleanups reported them.
+                warnings=list(dict.fromkeys(result.get("warnings") or [])),
             )
 
         except Exception as e:
@@ -1021,6 +1027,7 @@ class StackOperation:
         import boto3
 
         from idp_sdk._core import apigw_logging_role
+        from idp_sdk._core import terraform_deploy as tf
 
         warnings: List[str] = []
         try:
@@ -1038,6 +1045,17 @@ class StackOperation:
                 apigw_logging_role.ABSENT,
             ):
                 retained["other"] = [r for r in others if r.get("physical_id") != role]
+                # The retained account setting no longer names this role, if it
+                # ever did after the deploy: say what it names now.
+                if settled.setting is not None:
+                    for entry in retained["other"]:
+                        if entry.get("type") in tf.API_GATEWAY_ACCOUNT_TYPES and (
+                            f"/{role})" in str(entry.get("display_name") or "")
+                        ):
+                            entry["display_name"] = tf.api_gateway_account_display(
+                                settled.setting,
+                                role_missing=settled.setting.endswith(f"/{role}"),
+                            )
             elif settled.action in (
                 apigw_logging_role.IN_USE,
                 apigw_logging_role.REPAIRED,
@@ -1277,8 +1295,10 @@ class StackOperation:
         stack_id: Optional[str] = None
 
         def deleted() -> StackMonitorResult:
+            warnings: List[str] = []
             if clean_up_after_delete and stack_id:
                 deployer._cleanup_additional_resources(stack_id)
+                warnings = list(dict.fromkeys(deployer.take_delete_notes()))
             elif clean_up_after_delete:
                 logger.info(
                     "Stack %s was already gone; its retained resources were not "
@@ -1290,6 +1310,7 @@ class StackOperation:
                 operation=operation,
                 status="DELETE_COMPLETE",
                 stack_name=name,
+                warnings=warnings,
             )
 
         while True:

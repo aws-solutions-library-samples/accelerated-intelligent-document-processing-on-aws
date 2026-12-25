@@ -1591,6 +1591,9 @@ def deploy(
             ):
                 result = client.stack.monitor(operation=operation)
 
+            # After a DELETE: what its cleanup has to say (#3135).
+            for warning in result.warnings or []:
+                console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
             # Show results
             if result.success:
                 console.print(
@@ -1994,6 +1997,11 @@ def delete(
                 with console.status("[bold cyan]Monitoring DELETE...[/bold cyan]"):
                     result = client.stack.monitor(operation="DELETE")
 
+                # What the cleanup after the delete has to say, such as a
+                # retained role it kept (#3135), as a delete this command started
+                # prints it.
+                for warning in result.warnings or []:
+                    console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
                 if result.success:
                     console.print("\n[green]✓ Stack deleted successfully![/green]")
                     console.print(f"Stack: {escape(str(stack_name))}")
