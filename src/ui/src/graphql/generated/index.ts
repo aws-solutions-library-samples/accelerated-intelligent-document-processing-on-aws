@@ -1114,6 +1114,7 @@ export const getDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
         }
       }
       Pages {
@@ -1216,6 +1217,7 @@ export const getDocumentVersion = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
         }
       }
       Pages {
@@ -2369,6 +2371,7 @@ export const listDocumentsByDateRange = /* GraphQL */ `
             code
             message
             rootCause
+            lowerBound
           }
         }
         Pages {
@@ -3036,6 +3039,7 @@ export const onUpdateDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
         }
       }
       Pages {

@@ -667,6 +667,7 @@ mapping there is injective, so no two documents share an object:
   the lowercased class). Neither ever repoints another class's table. A class whose
   name holds one of the escaped characters therefore moves to the alternate table at
   upgrade, and its earlier rows stay in the earlier one.
+- `resolve_section_table_name(section_type, table_locations)` answers which table holds a class's rows, from a mapping of the section tables that exist to their locations: a candidate (`section_table_candidates`, in the writer's order) that already holds the class's data (`table_belongs_to_class`), otherwise the first that does not exist, which is the one the writer will create, and None when both hold other classes' data. With no mapping it returns the legacy name. The writer and the analytics agent's schema prompt (`agents/analytics/schema_provider.py`) both use these helpers, so the agent names the tables the writer creates.
 - An encoded name longer than `MAX_ENCODED_NAME` (600) characters is replaced by `~h`
   plus the SHA-256 of the value, which keeps the key under S3's 1,024-byte limit; each
   non-ASCII byte takes three characters, so a long key in Korean reaches it. No escape
@@ -688,7 +689,7 @@ outcome (the failure is logged as an error). A writer that declines returns `sta
 an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
 several data sets in one call, and the workflow tracker records the execution's metering
 as reported only on a 200, so passing one writer's 409 on would leave metering that was
-written unrecorded and let a later redelivery count it twice. The sections,
+written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. The sections,
 document-review and rule-validation
 writers pass a `legacy_key`, and so does the metering writer for an execution-named
 object, because a redelivery in the same hour replaces it; the evaluation writers and
@@ -831,6 +832,19 @@ def handler(event, context):
         'statusCode': 200,
         'body': "Successfully saved data to reporting bucket"
     }
+```
+
+That is the shape of the success response. When a writer declines or fails a data
+set (a result whose `statusCode` is not 2xx), the deployed Lambda
+(`src/lambda/save_reporting_data/index.py`) still answers 200, names the data sets in
+`notSaved` and changes the body:
+
+```python
+{
+    'statusCode': 200,
+    'body': "Saved data to reporting bucket, except: sections",
+    'notSaved': ['sections'],
+}
 ```
 
 ## Dependencies

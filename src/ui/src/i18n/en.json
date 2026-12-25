@@ -12167,6 +12167,14 @@
     "defaultMessage": "These pages appear to contain {count} separate {className} records, but only the first was extracted — the rest are not in the result.",
     "description": "Text of the popover behind a section's record count when records may be missing. {count} is the number of records the pages appear to contain (2 or more); {className} is the section's class."
   },
+  "documents.sections.multiInstance.suspectedBodyAtLeast": {
+    "defaultMessage": "These pages appear to contain at least {count} separate {className} records, but only the first was extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and the count is a lower bound: the section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts (2 or more). {className} is the section's class."
+  },
+  "documents.sections.multiInstance.suspectedBodyAtLeastNoClass": {
+    "defaultMessage": "These pages appear to contain at least {count} separate records, but only the first was extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts (2 or more)."
+  },
   "documents.sections.multiInstance.suspectedBodyNoClass": {
     "defaultMessage": "These pages appear to contain {count} separate records, but only the first was extracted — the rest are not in the result.",
     "description": "Text of the popover behind a section's record count when records may be missing, for a section without a class. {count} is the number of records the pages appear to contain (2 or more)."
