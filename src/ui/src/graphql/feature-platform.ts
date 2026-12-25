@@ -22,6 +22,11 @@ export const LIST_CATALOG_FEATURES = /* GraphQL */ `
       latestVersion
       iconUrl
       description
+      translations {
+        locale
+        displayName
+        description
+      }
       docsUrl
       showInNav
       source
