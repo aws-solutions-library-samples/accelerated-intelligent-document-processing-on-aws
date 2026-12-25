@@ -486,15 +486,6 @@ def show_batch_submission_summary(results: Dict):
     console.print()
 
 
-def _region_flag(region: Optional[str]) -> str:
-    """`` --region <region>`` for a hint, or nothing when the command was given none.
-
-    A command run with ``--region`` reads the stack in that Region; a hint without
-    it reads the stack in the default Region, which is another stack or none.
-    """
-    return f" --region {escape(str(region))}" if region else ""
-
-
 def show_monitoring_instructions(
     stack_name: str, batch_id: str, region: Optional[str] = None
 ):
@@ -509,7 +500,9 @@ def show_monitoring_instructions(
     # Escaped: an id or stack name holding brackets would otherwise be read as a
     # style tag and dropped from the command the user copies.
     stack, batch = escape(str(stack_name)), escape(str(batch_id))
-    where = _region_flag(region)
+    # A command run with --region reads the stack in that Region; a hint
+    # without it reads the stack of that name in the default Region.
+    where = escape(f" --region {region}" if region else "")
     console.print("To monitor progress:")
     console.print(
         f"  [cyan]idp-cli status --stack-name {stack}{where} --batch-id {batch}[/cyan]",
@@ -539,10 +532,11 @@ def show_test_result_instructions(
         test_run_id: The test run's id
         region: The Region the command was given, named in the hint when set
     """
+    where = escape(f" --region {region}" if region else "")
     console.print("To get the test run's results once it is evaluated:")
     console.print(
         f"  [cyan]idp-cli test-result --stack-name {escape(str(stack_name))}"
-        f"{_region_flag(region)} --test-run-id {escape(str(test_run_id))} "
+        f"{where} --test-run-id {escape(str(test_run_id))} "
         "--wait[/cyan]",
         soft_wrap=True,
     )
@@ -564,6 +558,7 @@ def show_document_monitoring_instructions(
         region: The Region the command was given, named in the hint when set
     """
     shown = document_ids[:MAX_DOCUMENT_HINTS]
+    where = escape(f" --region {region}" if region else "")
     console.print(
         "To check a document:" if len(shown) == 1 else "To check each document:"
     )
@@ -572,7 +567,7 @@ def show_document_monitoring_instructions(
         # as two commands.
         console.print(
             f"  [cyan]idp-cli status --stack-name {escape(str(stack_name))}"
-            f"{_region_flag(region)} --document-id {escape(document_id)}[/cyan]",
+            f"{where} --document-id {escape(document_id)}[/cyan]",
             soft_wrap=True,
         )
     hidden = len(document_ids) - len(shown)

@@ -490,6 +490,46 @@ class TestInputSourceDispatch:
         # Nothing was submitted and nothing was built, so nothing was paid for.
         assert client.batch.process.called is False
         assert mock_cls.called is False
+        # No --region given, so the remedy names none.
+        assert "--region" not in result.output
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_config_remedy_names_the_commands_region(
+        self, runner, tmp_path, command
+    ):
+        """Pasted as printed, the remedy uploads to and processes on the same stack."""
+        directory = tmp_path / "documents"
+        directory.mkdir()
+        config = tmp_path / "config.yaml"
+        config.write_text("classes: []\n", encoding="utf-8")
+        patcher, mock_cls, client = patched_client()
+        try:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--region",
+                    "us-west-2",
+                    "--dir",
+                    str(directory),
+                    "--config",
+                    str(config),
+                ],
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 1, result.output
+        assert (
+            "idp-cli config-upload --stack-name my-stack --region us-west-2 "
+            "--config-file"
+        ) in result.output
+        assert (
+            "idp-cli process --stack-name my-stack --region us-west-2 ... "
+            "--config-profile <name>"
+        ) in result.output
 
     def test_the_config_refusal_is_about_the_option_not_the_file(
         self, runner, tmp_path

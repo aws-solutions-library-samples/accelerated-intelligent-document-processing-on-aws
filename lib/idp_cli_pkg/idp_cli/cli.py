@@ -2795,7 +2795,7 @@ def _process_impl(
                 "[yellow]Upload the file as a configuration profile, then process "
                 "under that profile:[/yellow]"
             )
-            where = f" --region {escape(str(region))}" if region else ""
+            where = escape(f" --region {region}" if region else "")
             console.print(
                 f"   [cyan]idp-cli config-upload --stack-name {escape(stack_name)}"
                 f"{where} --config-file {escape(str(config))}"
