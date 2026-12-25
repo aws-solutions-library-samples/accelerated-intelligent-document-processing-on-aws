@@ -921,7 +921,9 @@ reopened session. The chat searches a reply only when `resultFormat` is true, so
 Code Intelligence answer quoting the format's example table stays text; a reply
 stored before the mark was recorded has no `resultFormat` and is searched, as it
 always was. A turn that calls the Analytics agent and another agent is searched
-whole. The two are measured against one fixture
+whole. `structured_data_detected`, which makes the chat show a placeholder until a
+table or chart arrives, is yielded under the same gate, so a bare JSON table from
+another agent is handed on as its JSON but announced as nothing and shown as text. The two are measured against one fixture
 table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
 the recorded reply above: the vitest suite beside it checks the copy and
 `scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change

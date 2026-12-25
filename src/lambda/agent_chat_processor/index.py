@@ -379,9 +379,9 @@ def _persist_chat_turn(
 
     ``result_format`` is stored on the assistant reply as ``resultFormat`` when it
     is given: whether an agent told the result format returned a result object in
-    this turn (see ``stream_agent_response``). The chat client searches a stored
-    reply for a result object only when it is true, and a reply stored without it
-    (before it was recorded) the way it always did.
+    this turn (see ``stream_agent_response``). The chat client does not search a
+    stored reply for a result object when it is false, and searches one stored
+    without it (before it was recorded) the way it always did.
 
     ``persist_user_message=False`` is used when the invoker (the agent_chat
     resolver on the non-streaming path) has ALREADY stored the user message and
