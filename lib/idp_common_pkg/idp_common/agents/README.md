@@ -906,6 +906,31 @@ sub-agent tool does the same for each sub-agent's result, so an Analytics table 
 chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
 prose answer holding a code block is handed on whole.
 
+Agent Chat chooses the result object in the reply it receives with the same
+object-selection rule: `src/ui/src/utils/agent-response-json.ts` is a TypeScript
+copy of `find_agent_response_json` and `is_valid_agent_response`. It finds the `}`
+that closes each candidate with string values skipped, so a `{` or `}` inside a
+header, a cell or a chart label is part of that string, parses the candidate with
+`JSON.parse`, and takes the last valid result. It does not copy the
+`RESULT_FORMAT_AGENT_IDS` gate: the final reply reaches the chat with no agent id,
+so every final reply is searched, and a result-format example quoted in a prose
+answer is still taken as the result there. The two are measured against one fixture
+table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
+the recorded reply above: the vitest suite beside it checks the copy and
+`scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change
+to the rule goes into both, with its cases added to the table. The parsers differ in
+two ways no result type depends on, and which the table cannot show because each
+side parses the expected values with its own parser: Python's decoder accepts `NaN`
+and `Infinity` and `JSON.parse` does not, and an integer beyond 2^53 decodes exactly
+in Python and is rounded by `JSON.parse`.
+
+The orchestrator's prompt describes each result type in the shape it is passed on
+in: a text answer's `content`, a table's `headers` and `rows`, and a chart's
+Chart.js `data` (with its `datasets`), `options` and `type`.
+`tests/unit/agents/orchestrator/test_orchestrator_result_shape_prompt.py` checks
+that, and that every example in `load_result_format_description` is a valid result
+and its schema block names only the fields those examples use.
+
 ### A system prompt names only tools its agent registers
 
 An agent's system prompt is the model's only guide to choosing among its tools,

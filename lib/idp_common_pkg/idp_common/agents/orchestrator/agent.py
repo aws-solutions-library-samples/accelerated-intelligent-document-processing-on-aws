@@ -341,15 +341,10 @@ def create_orchestrator_agent(
 6. **Process** the responses and format your final answer appropriately
 
 # Agent Response Format
-Specialized agents return JSON responses in this structure:
-```json
-{{
-  "responseType": "text" | "table" | "plotData",
-  "content": "...",        // For text responses
-  "tableData": {{...}},    // For table responses  
-  "plotData": {{...}}      // For plot responses
-}}
-```
+Specialized agents return a JSON object whose `responseType` is "text", "table" or "plotData", with these fields:
+- Text: `{{"responseType": "text", "content": "..."}}`
+- Table: `{{"responseType": "table", "headers": [{{"id": "...", "label": "...", "sortable": true}}], "rows": [{{"id": "...", "data": {{...}}}}]}}`
+- Chart: `{{"responseType": "plotData", "data": {{"labels": [...], "datasets": [{{"label": "...", "data": [...]}}]}}, "options": {{...}}, "type": "bar"}}`, where `data` is Chart.js data holding the `datasets` list, and `options` and `type` are its Chart.js options and chart type
 
 # How to Format Your Final Response
 
@@ -376,8 +371,8 @@ When an agent returns structured data:
 - The UI will handle rendering
 
 Example:
-- Agent returns: `{{"responseType": "table", "tableData": {{...}}}}`
-- You respond: `{{"responseType": "table", "tableData": {{...}}}}`
+- Agent returns: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
+- You respond: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
 
 # Agent Selection Guidelines
 - Match the query to the agent whose description and sample queries are most relevant
