@@ -960,3 +960,64 @@ def test_an_unreadable_reporting_bucket_key_is_not_read_as_absent(values):
     ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
     with pytest.raises(hv.HostValueSourceError):
         hv.published_reporting_bucket_kms_key(ssm, "h")
+
+
+_BACKFILL = "arn:aws:states:us-east-1:111122223333:stateMachine:h-GSIBackfill"  # arn-partition-ok: test value
+
+
+def test_the_backfill_state_machine_is_a_host_value_of_revision_six():
+    assert "TrackingIndexBackfillStateMachineArn" in hv.HOST_VALUE_NAMES
+    assert hv.TRACKING_INDEX_BACKFILL_NAME == "TrackingIndexBackfillStateMachineArn"
+    assert int(hv.TRACKING_INDEX_BACKFILL_REVISION) == 6
+    assert int(hv.CONTRACT_REVISION) >= int(hv.TRACKING_INDEX_BACKFILL_REVISION)
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        ({}, None, ["ContractRevision"]),
+        (
+            {
+                "ContractRevision": "5",
+                "TrackingIndexBackfillStateMachineArn": _BACKFILL,
+            },
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {
+                "ContractRevision": "6",
+                "TrackingIndexBackfillStateMachineArn": _BACKFILL,
+            },
+            _BACKFILL,
+            ["ContractRevision", "TrackingIndexBackfillStateMachineArn"],
+        ),
+        (
+            {"ContractRevision": "6"},
+            None,
+            ["ContractRevision", "TrackingIndexBackfillStateMachineArn"],
+        ),
+    ],
+)
+def test_the_backfill_state_machine_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_tracking_index_backfill(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {
+            "ContractRevision": "6",
+            "TrackingIndexBackfillStateMachineArn": _Error("ThrottlingException"),
+        },
+    ],
+)
+def test_an_unreadable_backfill_state_machine_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_tracking_index_backfill(ssm, "h")

@@ -85,6 +85,10 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "ReportingBucketKmsKeyArn",
     "ReportingBucketName",
     "TestSetBucketName",
+    # Revision 6: the state machine that backfills the tracking table's index on
+    # an upgrade, for an extension that lists Test Studio runs through
+    # idp_common.agents.common.caller_context.studio_run_submissions.
+    "TrackingIndexBackfillStateMachineArn",
     "TrackingTableArn",
     "TrackingTableName",
     "UserPoolClientId",
@@ -117,8 +121,10 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 CONTRACT_REVISION_NAME = "ContractRevision"
 #: The revision a host of this release publishes. Revision 4 adds the host value
 #: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), revision 5
-#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host value
-#: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`).
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host values
+#: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`) and
+#: ``TrackingIndexBackfillStateMachineArn``
+#: (:data:`TRACKING_INDEX_BACKFILL_REVISION`).
 CONTRACT_REVISION = "6"
 #: The revision that added the host value ``LoggingBucketName``.
 LOGGING_BUCKET_REVISION = "4"
@@ -133,6 +139,14 @@ REPORTING_BUCKET_KMS_KEY_REVISION = "6"
 #: host creates. Published, like ``ReportingBucketName``, when the host has a
 #: reporting bucket.
 REPORTING_BUCKET_KMS_KEY_NAME = "ReportingBucketKmsKeyArn"
+#: The revision that added the host value ``TrackingIndexBackfillStateMachineArn``.
+TRACKING_INDEX_BACKFILL_REVISION = "6"
+#: ``/idp/<host>/TrackingIndexBackfillStateMachineArn``: the state machine that
+#: backfills the tracking table's ``TypeDateIndex`` after an upgrade, the value the
+#: host sets on its own functions as ``TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN``.
+#: An extension that calls ``caller_context.studio_run_submissions`` sets that
+#: variable from it, and needs ``states:ListExecutions`` on it.
+TRACKING_INDEX_BACKFILL_NAME = "TrackingIndexBackfillStateMachineArn"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -810,6 +824,18 @@ def published_reporting_bucket_kms_key(ssm: Any, host: str) -> Optional[str]:
     if published_contract_revision(ssm, host) < int(REPORTING_BUCKET_KMS_KEY_REVISION):
         return None
     return _read_optional(ssm, parameter_name(host, REPORTING_BUCKET_KMS_KEY_NAME))
+
+
+def published_tracking_index_backfill(ssm: Any, host: str) -> Optional[str]:
+    """The host's tracking-index backfill state machine (the host value
+    ``TrackingIndexBackfillStateMachineArn``), or None when the host does not
+    publish it: a host of a contract revision earlier than
+    :data:`TRACKING_INDEX_BACKFILL_REVISION`, or one deployed without it. Read only
+    from a host whose ``ContractRevision`` is that revision or later. Raises
+    :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(TRACKING_INDEX_BACKFILL_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, TRACKING_INDEX_BACKFILL_NAME))
 
 
 def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:

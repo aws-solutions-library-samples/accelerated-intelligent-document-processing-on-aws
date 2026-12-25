@@ -346,3 +346,45 @@ def test_the_feature_platform_publishes_the_key_to_extensions():
     assert output["Export"]["Name"] == {
         "Fn::Sub": "${MainStackName}-ReportingBucketKmsKeyArn"
     }
+
+
+def test_the_feature_platform_publishes_the_index_backfill_state_machine():
+    """``caller_context.studio_run_submissions`` refuses unless
+    ``TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`` names the host's backfill state
+    machine, so an extension that calls it needs that ARN: the host value
+    ``TrackingIndexBackfillStateMachineArn`` (contract revision 6) carries the
+    value the host sets on its own functions.
+    """
+    root = _doc(TEMPLATE)
+    own = {
+        name: resource["Properties"]["Environment"]["Variables"][
+            "TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN"
+        ]
+        for name, resource in root["Resources"].items()
+        if "TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN"
+        in json.dumps(
+            ((resource.get("Properties") or {}).get("Environment") or {}).get(
+                "Variables", {}
+            )
+        )
+    }
+    assert own and set(map(json.dumps, own.values())) == {
+        json.dumps({"Fn::Ref": "BackfillStateMachine"})
+    }
+    passed = _resource(TEMPLATE, "FeaturePlatformStack")["Properties"]["Parameters"]
+    assert passed["TrackingIndexBackfillStateMachineArn"] == {
+        "Fn::Ref": "BackfillStateMachine"
+    }
+
+    platform = _doc(FEATURE_PLATFORM)
+    name = "TrackingIndexBackfillStateMachineArn"
+    assert platform["Parameters"][name].get("Default") == ""
+    parameter = platform["Resources"][f"HostValue{name}Parameter"]
+    assert parameter["Properties"]["Name"] == {
+        "Fn::Sub": f"/idp/${{MainStackName}}/{name}"
+    }
+    assert parameter["Properties"]["Value"] == {"Fn::Ref": name}
+    output = platform["Outputs"][name]
+    assert output["Value"] == {"Fn::Ref": name}
+    assert output["Condition"] == parameter["Condition"]
+    assert output["Export"]["Name"] == {"Fn::Sub": f"${{MainStackName}}-{name}"}

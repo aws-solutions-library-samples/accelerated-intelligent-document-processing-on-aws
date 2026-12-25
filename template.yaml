@@ -4818,6 +4818,10 @@ Resources:
         # key that encrypts the bucket's objects as the host value
         # ReportingBucketKmsKeyArn (this key, or CustomerManagedEncryptionKeyArn).
         ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
+        # Published as the host value TrackingIndexBackfillStateMachineArn, the
+        # value the stack's own functions read as
+        # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.
+        TrackingIndexBackfillStateMachineArn: !Ref BackfillStateMachine
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.

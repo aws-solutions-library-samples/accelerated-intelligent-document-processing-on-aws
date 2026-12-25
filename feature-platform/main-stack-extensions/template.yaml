@@ -296,6 +296,15 @@ Parameters:
       CustomerManagedEncryptionKeyArn, which encrypts the bucket the main stack
       creates.
 
+  TrackingIndexBackfillStateMachineArn:
+    Type: String
+    Default: ''
+    Description: >-
+      The main stack's tracking-index backfill state machine (its
+      TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN). Published as the host value
+      TrackingIndexBackfillStateMachineArn for an extension that lists Test
+      Studio runs. Leave blank to skip it.
+
   ConfigurationBucketName:
     Type: String
     Default: ''
@@ -500,6 +509,7 @@ Conditions:
   HasSellerBuckets: !Not [!Equals [!Join ['', !Ref SellerBucketObjectArns], '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   HasLoggingBucket: !Not [!Equals [!Ref LoggingBucketName, '']]
+  HasTrackingIndexBackfillStateMachine: !Not [!Equals [!Ref TrackingIndexBackfillStateMachineArn, '']]
   HasSimulatorControlEndpoint: !Not [!Equals [!Ref SimulatorControlEndpoint, '']]
   HasSimulatorControlFunctionArn: !Not [!Equals [!Ref SimulatorControlFunctionArn, '']]
   # A Terraform host: its extension pages serve Terraform modules, never a
@@ -2507,8 +2517,8 @@ Resources:
   # CloudFormation. Revision 3 adds the client values the API resolver stack
   # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
   # value LoggingBucketName (below), revision 5 the simulator control
-  # endpoint below, and revision 6 the host value ReportingBucketKmsKeyArn
-  # (below). Revisions add names within
+  # endpoint below, and revision 6 the host values ReportingBucketKmsKeyArn and
+  # TrackingIndexBackfillStateMachineArn (below). Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2701,6 +2711,20 @@ Resources:
       Type: String
       Description: Host value ReportingBucketKmsKeyArn for extensions (same value as the export).
       Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
+
+  # A host value (with its export below) from contract revision 6: the state
+  # machine that backfills the tracking table's TypeDateIndex after an upgrade.
+  # An extension that calls caller_context.studio_run_submissions sets
+  # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN from it; it needs a host of
+  # revision 6 or later.
+  HostValueTrackingIndexBackfillStateMachineArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasTrackingIndexBackfillStateMachine
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/TrackingIndexBackfillStateMachineArn'
+      Type: String
+      Description: Host value TrackingIndexBackfillStateMachineArn for extensions (same value as the export).
+      Value: !Ref TrackingIndexBackfillStateMachineArn
 
   HostValueReportingBucketNameParameter:
     Type: AWS::SSM::Parameter
@@ -3162,4 +3186,14 @@ Outputs:
     Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
     Export:
       Name: !Sub '${MainStackName}-ReportingBucketKmsKeyArn'
+
+  TrackingIndexBackfillStateMachineArn:
+    Condition: HasTrackingIndexBackfillStateMachine
+    Description: >-
+      The main stack's tracking-index backfill state machine. An extension that
+      lists Test Studio runs checks its newest execution (states:ListExecutions)
+      before reading the tracking table's TypeDateIndex.
+    Value: !Ref TrackingIndexBackfillStateMachineArn
+    Export:
+      Name: !Sub '${MainStackName}-TrackingIndexBackfillStateMachineArn'
 

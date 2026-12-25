@@ -179,6 +179,7 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
         "ReportingBucketKmsKeyArn",
         "ReportingBucketName",
         "TestSetBucketName",
+        "TrackingIndexBackfillStateMachineArn",
         "TrackingTableArn",
         "TrackingTableName",
         "UserPoolClientId",
