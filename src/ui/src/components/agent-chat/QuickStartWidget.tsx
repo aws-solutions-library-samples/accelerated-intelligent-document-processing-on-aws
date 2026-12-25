@@ -9,6 +9,13 @@ import AgentChatLayout from './AgentChatLayout';
 import { WELCOME_PATH } from '../../routes/constants';
 import { isQuickStartEnabled } from '../../utils/quick-start-flag';
 import { TourHotspot } from '../../contexts/tourHotspots';
+import {
+  colorBackgroundButtonPrimaryDefault,
+  colorBackgroundButtonPrimaryHover,
+  colorBackgroundContainerContent,
+  colorBorderDividerDefault,
+  colorTextButtonPrimaryDefault,
+} from '@cloudscape-design/design-tokens';
 import './QuickStartWidget.css';
 
 const messages = defineMessages<{
@@ -146,6 +153,20 @@ const pinToStyle = (pin: Pin): React.CSSProperties => {
   else style.right = pin.dx;
   return style;
 };
+
+/**
+ * The Cloudscape colours `QuickStartWidget.css` uses, as custom properties of the widget's
+ * root. A stylesheet cannot import a design token, and Cloudscape's own custom properties
+ * carry a per-release hashed suffix, so the stylesheet reads these instead and they follow
+ * the Cloudscape theme, dark mode included.
+ */
+const THEME_PROPERTIES = {
+  '--quick-start-widget-launcher-background': colorBackgroundButtonPrimaryDefault,
+  '--quick-start-widget-launcher-background-hover': colorBackgroundButtonPrimaryHover,
+  '--quick-start-widget-launcher-text': colorTextButtonPrimaryDefault,
+  '--quick-start-widget-panel-background': colorBackgroundContainerContent,
+  '--quick-start-widget-divider': colorBorderDividerDefault,
+} as React.CSSProperties;
 
 /** The page width, in pixels, that must be left beside the open panel for it to reserve its room. */
 export const DOCK_MIN_PAGE_WIDTH = 800;
@@ -370,7 +391,7 @@ const QuickStartWidget = (): React.JSX.Element | null => {
   const handleCorner = `${pin.corner[0] === 't' ? 'b' : 't'}${pin.corner[1] === 'l' ? 'r' : 'l'}`;
 
   return (
-    <div className="quick-start-widget">
+    <div className="quick-start-widget" style={THEME_PROPERTIES}>
       <div ref={launcherRef} className="quick-start-widget-launcher-wrap" style={launcherWrapStyle}>
         <TourHotspot hotspotId="quick-start-launcher" side="left">
           <button
