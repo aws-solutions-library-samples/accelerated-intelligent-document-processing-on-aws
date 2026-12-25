@@ -1234,7 +1234,8 @@ def _all_mappers() -> dict:
     return all_mappers()
 
 
-#: Every mapper that ignores a difference in an argument the template sets. Each
+#: Every mapper that ignores a difference in an argument the template sets, or in
+#: one the template leaves unset that is written at run time. Each
 #: member is registered, with its own reason, in scripts/tests/gate_exemptions.json
 #: under ``terraform/translator/idp_tf/aws_mappers.py::ignore_changes``.
 PINNED_IGNORE_CHANGES = {
@@ -1268,6 +1269,7 @@ PINNED_IGNORE_CHANGES = {
         "encryption_configuration[0].job_bookmarks_encryption",
     ),
     "AWS::IAM::ManagedPolicy": ("description",),
+    "AWS::OpenSearchServerless::AccessPolicy": ("description",),
 }
 
 

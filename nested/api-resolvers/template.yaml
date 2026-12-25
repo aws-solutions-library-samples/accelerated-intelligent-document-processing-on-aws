@@ -5756,7 +5756,8 @@ Resources:
             ResponseParameters:
               method.response.header.Content-Type: "integration.response.header.Content-Type"
               # The object's Cache-Control, which WebUIDeployment sets per file:
-              # immutable for the hashed assets, no-cache for index.html and
+              # immutable for the hashed assets and the Monaco editor's files
+              # under monaco/<version>/, no-cache for index.html and
               # runtime-config.json. Without this mapping API Gateway drops the
               # header, and those classes take effect only under CloudFront.
               method.response.header.Cache-Control: "integration.response.header.Cache-Control"

@@ -2618,7 +2618,19 @@ Delete a configuration profile, together with its revision history and the Bluep
 mode project it owns. The project handling is the Web UI's delete's: a Bedrock Data Automation or Textract
 Insights project the profile links is deleted when this deployment created it for that
 profile and no other profile links it, and then the blueprints this stack created for it
-that no other project uses. Unlike the Web UI, it does not refuse a stack-managed profile, or a profile a configuration prefix mapping or attribute mapping still names.
+that no other project uses. Like the Web UI, it refuses a profile that a configuration
+prefix mapping or attribute mapping names, or whose mappings cannot be read, with the Web
+UI's message in `error` and nothing deleted. Unlike the Web UI, it does not refuse a
+stack-managed profile.
+
+`config.delete()`, `config.activate()` and `config.sync_bda()` hand the stack name to the
+blueprint service, which uses it to name projects and to recognise the blueprints this
+stack created, rather than setting `STACK_NAME` in the process environment, so a process
+that has its own `STACK_NAME` (a Lambda function in another stack) keeps it. The
+configuration operations do still point `idp_common` at a stack by setting
+`CONFIGURATION_TABLE_NAME`, `CONFIGURATION_BUCKET`, `AWS_REGION` and
+`AWS_DEFAULT_REGION` for each call, so do not run configuration operations for two
+stacks at the same time from threads of one process.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to delete
