@@ -142,8 +142,11 @@ class Boom:
 # cleanup_log_groups
 # ---------------------------------------------------------------------------
 
-ORPHAN_LAMBDA_GROUP = f"/{DEAD_STACK}-PATTERN2-ABC123/lambda/OCRFunction"
-LIVE_LAMBDA_GROUP = f"/{LIVE_STACK}-PATTERN2-ABC123/lambda/OCRFunction"
+# The nested pattern stack's name, `<root>-PATTERNSTACK-<suffix>`, as
+# CloudFormation generates it. The nested stack is not seeded, as for a stack
+# CloudFormation has stopped listing, so each group is its root's.
+ORPHAN_LAMBDA_GROUP = f"/{DEAD_STACK}-PATTERNSTACK-1KYVZN4WE8VGC/lambda/OCRFunction"
+LIVE_LAMBDA_GROUP = f"/{LIVE_STACK}-PATTERNSTACK-1KYVZN4WE8VGC/lambda/OCRFunction"
 ORPHAN_GLUE_GROUP = (
     f"/aws-glue/crawlers-role/{DEAD_STACK}-DocumentSectionsCrawlerRole-1AB"
 )
@@ -203,14 +206,11 @@ def test_orphaned_log_groups_are_deleted_and_the_live_stack_keeps_its_own(cleanu
 
 @pytest.mark.unit
 def test_an_appsync_log_group_is_never_deleted_by_the_log_group_sweep(cleanup):
-    """Defect: the AppSync arm of the log-group filter can never delete anything.
+    """An AppSync execution-log group is never deleted by the log-group sweep.
 
-    ``cleanup_log_groups`` treats ``/aws/appsync/apis/...IDP...`` as an IDP log
-    group, but ``extract_stack_name_from_log_group`` handles only the
-    ``/<name>/lambda/`` and Glue-crawler shapes and returns ``""`` for this one —
-    so the method ``continue``s past it every time
-    (``cleanup_orphaned.py:693-695``). The arm at ``cleanup_orphaned.py:684-687``
-    is therefore unreachable in effect.
+    An AppSync execution-log group is named after the API's id, not a stack, so
+    ``extract_stack_name_from_log_group`` returns ``""`` for it and
+    ``cleanup_log_groups`` passes over it.
 
     Observable consequence: an orphaned AppSync execution-log group is billed
     indefinitely and never reported, not even as skipped. It is not a safety
@@ -229,24 +229,23 @@ def test_an_appsync_log_group_is_never_deleted_by_the_log_group_sweep(cleanup):
 
 
 @pytest.mark.unit
-def test_a_log_group_from_an_unrecognised_stack_is_skipped_not_deleted(cleanup):
+def test_a_log_group_from_an_unrecognised_stack_is_left_alone(cleanup):
     """A stack the tool never verified as IDP must be left alone.
 
-    ``UNKNOWN`` is the state for a stack that is neither active nor a confirmed
-    deleted IDP stack — including a stack that still exists in a region the run
-    did not scan. Deleting on ``UNKNOWN`` would turn an unscanned region into a
-    data-loss event.
+    ``IDP-somebody-else`` is not a stack CloudFormation lists, which is also
+    the state of a stack deleted more than 90 days ago or never deployed by
+    CloudFormation. Its log group is attributed to no stack at all, so it is
+    neither deleted nor reported, like every other log group of the account
+    that no listed stack owns.
     """
     logs = boto3.client("logs", region_name="us-east-1")
-    stranger = "/IDP-somebody-else-PATTERN2-XY/lambda/Fn"
+    stranger = "/IDP-somebody-else-PATTERNSTACK-1KYVZN4WE8VGC/lambda/Fn"
     logs.create_log_group(logGroupName=stranger)
 
     results = cleanup.cleanup_log_groups(auto_approve=True)
 
     assert stranger in surviving_log_groups()
-    assert results["skipped"] == [
-        f"{stranger} (stack: IDP-somebody-else - not verified IDP)"
-    ]
+    assert results == {"deleted": [], "skipped": [], "errors": []}
 
 
 @pytest.mark.unit
@@ -306,6 +305,79 @@ def test_a_log_group_deletion_failure_is_reported_as_an_error(cleanup, monkeypat
         f"Failed to delete {ORPHAN_LAMBDA_GROUP}: AccessDenied"
     ]
     assert results["deleted"] == [f"{ORPHAN_GLUE_GROUP} (stack: {DEAD_STACK})"]
+
+
+PLAIN_TEMPLATE = json.dumps(
+    {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Description": "Feature Platform extensions - nested stack",
+        "Resources": {"Queue": {"Type": "AWS::SQS::Queue", "Properties": {}}},
+    }
+)
+
+
+@pytest.mark.unit
+def test_every_shape_a_deleted_deployment_leaves_is_swept_and_live_ones_kept(aws):
+    """The groups of a deleted deployment go in every naming shape; no live one does.
+
+    The deleted deployment has a Feature Platform nested stack, whose
+    Description is not the solution's, so its groups are swept as the root's.
+    The live deployment has the same groups, and another solution's live stack
+    is named after the deleted one (``IDP-dead-lma``); every one of their
+    groups must survive, which is read back from the fake rather than from the
+    result lists.
+    """
+    cfn = boto3.client("cloudformation", region_name="us-east-1")
+    stacks = [
+        (DEAD_STACK, True, IDP_TEMPLATE),
+        (f"{DEAD_STACK}-FeaturePlatformStack-1LVS1P88HRKXZ", True, PLAIN_TEMPLATE),
+        (LIVE_STACK, False, IDP_TEMPLATE),
+        (f"{LIVE_STACK}-FeaturePlatformStack-2MWT2Q99ISLYA", False, PLAIN_TEMPLATE),
+        (f"{DEAD_STACK}-lma", False, PLAIN_TEMPLATE),
+    ]
+    for name, deleted, template in stacks:
+        cfn.create_stack(StackName=name, TemplateBody=template)
+        if deleted:
+            cfn.delete_stack(StackName=name)
+
+    def deployment_groups(stack: str, features: str) -> List[str]:
+        return [
+            f"/{stack}/lambda/ImageBootstrapFunction",
+            f"/{features}/lambda/RegisterFeatureFunction",
+            f"/{features}/apigateway/FeatureApi",
+            f"/aws/lambda/{stack}-CircuitBreakerManager",
+            f"/aws/lambda/{stack}-DashboardMergerFunction-a6cNYlBIMkFj",
+            f"{stack}-UpdateSettingsFunctionLogGroup-Pv3mZA9M10JM",
+            f"/aws/vendedlogs/states/{stack}-data-mart-migration",
+        ]
+
+    dead = deployment_groups(
+        DEAD_STACK, f"{DEAD_STACK}-FeaturePlatformStack-1LVS1P88HRKXZ"
+    )
+    live = deployment_groups(
+        LIVE_STACK, f"{LIVE_STACK}-FeaturePlatformStack-2MWT2Q99ISLYA"
+    )
+    stranger = [
+        f"/{DEAD_STACK}-lma/lambda/Fn",
+        f"{DEAD_STACK}-lma-FnLogGroup-aBcD1234EfGh",
+        f"/aws/lambda/{DEAD_STACK}-idp-data-generator-runtime-manager",
+    ]
+    logs = boto3.client("logs", region_name="us-east-1")
+    for name in dead + live + stranger:
+        logs.create_log_group(logGroupName=name)
+
+    instance = OrphanedResourceCleanup(region="us-east-1")
+    instance.discover_idp_stacks(regions=["us-east-1"])
+    results = instance.cleanup_log_groups(auto_approve=True)
+
+    assert surviving_log_groups() == set(live + stranger)
+    assert sorted(results["deleted"]) == sorted(
+        f"{name} (stack: {DEAD_STACK})" for name in dead
+    )
+    assert sorted(results["skipped"]) == sorted(
+        f"{name} (stack: {LIVE_STACK} - active)" for name in live
+    )
+    assert results["errors"] == []
 
 
 @pytest.mark.unit
