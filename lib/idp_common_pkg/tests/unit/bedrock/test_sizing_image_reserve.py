@@ -108,7 +108,7 @@ def test_image_window_tokens_takes_the_worst_count_not_the_largest():
     from idp_common.bedrock.sizing import image_window_tokens
 
     ten_full = 10 * estimate_image_tokens(2600, 3600, None)
-    twenty_clamped = 20 * estimate_image_tokens(1444, 2000, None)
+    twenty_clamped = 20 * estimate_image_tokens(2000, 2000, None)
     assert ten_full > twenty_clamped
     assert image_window_tokens(None, 20) == ten_full
 
@@ -116,13 +116,26 @@ def test_image_window_tokens_takes_the_worst_count_not_the_largest():
 def test_image_window_tokens_prices_by_family():
     from idp_common.bedrock.sizing import image_window_tokens
 
-    sonnet5 = image_window_tokens("us.anthropic.claude-sonnet-5", 20)
-    assert sonnet5 == 20 * estimate_image_tokens(
-        1444, 2000, "us.anthropic.claude-sonnet-5"
-    )
     assert image_window_tokens("us.amazon.nova-2-lite-v1:0", 20) == 20 * 232
     assert image_window_tokens("us.amazon.nova-micro-v1:0", 20) == 0
     assert image_window_tokens("us.anthropic.claude-sonnet-5", 0) == 0
+
+
+@pytest.mark.parametrize("model_id", AGENTIC_MODELS)
+def test_image_window_tokens_bounds_every_default_page_as_sent(model_id):
+    """The property, not the constant: for every count, every default page at
+    the size that request sends it costs no more than the cap books for it."""
+    from idp_common.bedrock.sizing import image_window_tokens
+
+    for images in range(1, 21):
+        booked = image_window_tokens(model_id, images)
+        for page in PAGES:
+            w, h = _sent_size(page, 2 * images)
+            assert images * estimate_image_tokens(w, h, model_id) <= booked, (
+                model_id,
+                images,
+                (w, h),
+            )
 
 
 def test_an_unknown_model_shards_under_the_window_cap():

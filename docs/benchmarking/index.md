@@ -306,7 +306,7 @@ or extraction, and cost the same per document in both cells.
 | `intconf` | integrated + separate confidence × 1 list doc, repeats=4 | Re-verifies the integrated-confidence row-loss hazard; the one finding a single-sample grid cannot settle |
 | `advverify` | advanced × integrated + separate × 1 list doc, repeats=4 | Re-verifies the **tool-decline** list-loss hazard (an agent that declines the table tool returning the whole list as `null`). Run with `--set extraction_model=sonnet5` |
 | `astravalue` | Sonnet 5 vs OpenAI GPT-6 Astra, simple + advanced, 4 docs (3–26 pages) × **5 repeats** (100 runs) | **Does a frontier model at 5× the per-token price earn it for IDP?** See below |
-| `astracap` | The same pair plus the 25-page-shard arms on `scale_3200` (66 pages, ~790K tokens), repeats=2 | The **ceiling** arm: a document too large for *both* models in simple mode, so the finding is where the 1.05M window stops helping and sharding takes over. Expensive — opt in deliberately |
+| `astracap` | The same pair plus the 25-page-shard arms on `scale_3200` (66 pages, ~306K tokens on Sonnet 5 and ~284K on Astra), repeats=2 | The **ceiling** arm: a document both models refuse in simple mode (Sonnet 5 by its window, Astra for a reason other than its token window, not re-measured), so the finding is where one request stops working and sharding takes over. Expensive — opt in deliberately |
 | `opus55value` | Claude Opus 5.5 vs Claude Opus 5, simple + advanced, 2 docs (3–9 pages) × **5 repeats** (40 runs) | **Is the newer Opus actually cheaper for the same result?** The comparator is Opus 5 rather than the default, because the claim is a ratio and a ratio needs its denominator on the same documents. See below |
 | `full` | core + all one-axis sweeps — including the **extraction-model sweep**, which is what puts a model in the published guide | The deep study for the paper (expensive) |
 
@@ -464,8 +464,8 @@ count before you commit the wall-clock.
 
 The premium cells below live in their own `model_premium_cells` registry, **not** in
 `core_cells`, because `core_cells` feeds `core` / `coresynth` / `corefast` / `full`:
-putting seven model-pinned cells there inflated the standard grid by 37% and — on any
-document over ~11 pages — added cells that are *expected* to fail, which makes a
+putting seven model-pinned cells there inflated the standard grid by 37% and — on the
+longest fixtures (`scale_3200`, 66 pages) — added cells that are *expected* to fail, which makes a
 release regression gate unreadable.
 
 ### Is a premium model worth it?

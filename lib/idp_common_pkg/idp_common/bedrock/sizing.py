@@ -95,14 +95,18 @@ def image_reserve_tokens(images: int) -> int:
 # The largest page image the shipped OCR settings produce: pages render at 300 dpi
 # and are then fitted inside this box (``ocr.service.DEFAULT_TARGET_WIDTH`` and
 # ``DEFAULT_TARGET_HEIGHT``, asserted equal by a test). US Letter and A4 at 300 dpi
-# fit inside it, so pricing this box never under-prices a default page. A
-# configuration that renders larger pages is priced as this box, which for Claude
-# changes nothing (its tier cap binds first).
+# fit inside it, so pricing this box never under-prices a default page sent at
+# full size. A page clamped to the many-image dimension keeps its aspect ratio, so
+# the clamped box is NOT an upper bound on a clamped page (US Letter clamps to
+# 1545x2000, wider than the box's 1444x2000); a clamped page is therefore priced as
+# a square of that dimension, which bounds every aspect ratio. A configuration that
+# renders larger pages is priced as this box, which for Claude changes nothing
+# (its tier cap binds first).
 _MAX_DEFAULT_PAGE_PX = (2600, 3600)
 # Above this many image blocks Bedrock caps every image at 2,000 px per side
 # (``image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD`` and
-# ``image.BEDROCK_MANY_IMAGE_MAX_DIMENSION``, mirrored here so this module stays
-# free of PIL and boto3; a test asserts they are equal). The loader fits pages for
+# ``image.BEDROCK_MANY_IMAGE_MAX_DIMENSION``, mirrored here so this module does
+# not import PIL; a test asserts they are equal). The loader fits pages for
 # TWICE the attached count, because a ``view_image`` result can add a copy of a
 # page to the same request (see ``ExtractionService._load_document_images``).
 _MANY_IMAGE_COUNT_THRESHOLD = 20
@@ -115,8 +119,9 @@ def image_window_tokens(model_id: str | None, images: int) -> int:
 
     Each image is priced by ``model_utils.estimate_image_tokens`` for
     ``model_id`` at the size it is sent: the largest default page
-    (:data:`_MAX_DEFAULT_PAGE_PX`), reduced to the many-image dimension cap when
-    the request is sized for more than that many blocks. The result is the worst
+    (:data:`_MAX_DEFAULT_PAGE_PX`), or, when the request is sized for more than
+    the many-image threshold of blocks, a square of the many-image dimension cap
+    (which bounds a clamped page of any aspect ratio). The result is the worst
     over every count from 1 to ``images``, because a smaller count is sent at
     full size and can cost more in total (ten full-size pages against twenty
     clamped ones on the legacy rule). 0 for a text-only model. Used as a hard
@@ -133,10 +138,11 @@ def image_window_tokens(model_id: str | None, images: int) -> int:
     w0, h0 = _MAX_DEFAULT_PAGE_PX
     for count in range(1, max(0, int(images)) + 1):
         if count * _VIEW_IMAGE_COPY_FACTOR > _MANY_IMAGE_COUNT_THRESHOLD:
-            scale = min(1.0, _MANY_IMAGE_MAX_DIMENSION / max(w0, h0))
+            # Any page clamped to this dimension fits a square of it.
+            side = min(_MANY_IMAGE_MAX_DIMENSION, max(w0, h0))
+            w, h = side, side
         else:
-            scale = 1.0
-        w, h = int(w0 * scale), int(h0 * scale)
+            w, h = w0, h0
         worst = max(worst, count * estimate_image_tokens(w, h, model_id))
     return worst
 

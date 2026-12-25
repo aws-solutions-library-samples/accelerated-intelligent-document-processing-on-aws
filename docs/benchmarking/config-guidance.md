@@ -1496,9 +1496,10 @@ already gets right at a fraction of the price.
 Three results, in the order they matter.
 
 **Simple mode refuses at this size, and refusing is the right behaviour.** All six simple-mode
-runs are turned away up front as too long for one request — on Astra as on Sonnet 5, although
-Astra's nominal window is 1,050,000 tokens, so the nominal figure is not the usable one once page
-images are in the request. Nothing is attempted and nothing wrong is returned: the whole $1.05
+runs are turned away up front as too long for one request — on Astra as on Sonnet 5. By each
+family's image rule the request is about 306,000 tokens on Sonnet 5, over its window, and about
+284,000 on Astra, well inside its 1,050,000, so Astra's refusal is not its token window; the
+request byte limit is the likelier cause, and it was not re-measured. Nothing is attempted and nothing wrong is returned: the whole $1.05
 is the OCR and classification that preceded the refusal.
 
 **Both models hold the ceiling on the agentic path at default shards:** 3,200 of 3,200 rows at
