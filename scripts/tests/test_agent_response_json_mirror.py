@@ -21,11 +21,12 @@ values hold `{` and `}`.
 from __future__ import annotations
 
 import json
-import subprocess
+import re
 from pathlib import Path
 
 import pytest
 
+from idp_common.agents.common import response_utils
 from idp_common.agents.common.response_utils import (
     find_agent_response_json,
     is_valid_agent_response,
@@ -33,15 +34,7 @@ from idp_common.agents.common.response_utils import (
 
 pytestmark = pytest.mark.unit
 
-REPO_ROOT = Path(
-    subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=Path(__file__).resolve().parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 FIXTURES = (
     REPO_ROOT
@@ -83,6 +76,15 @@ def test_the_mirror_and_its_suite_still_read_this_table():
     # module would pass while nothing checked the client.
     assert "findAgentResponseJson" in MIRROR.read_text(encoding="utf-8")
     assert FIXTURES.name in MIRROR_SUITE.read_text(encoding="utf-8")
+
+
+def test_the_scan_bound_is_the_same_on_both_sides():
+    # The table cannot reach the bound, so the two constants are compared here.
+    match = re.search(
+        r"export const MAX_FAILED_DECODES = (\d+);", MIRROR.read_text(encoding="utf-8")
+    )
+    assert match is not None
+    assert int(match.group(1)) == response_utils.MAX_FAILED_DECODES
 
 
 def test_the_table_covers_the_recorded_reply():
