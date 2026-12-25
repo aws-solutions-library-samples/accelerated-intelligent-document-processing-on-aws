@@ -23,7 +23,6 @@ import boto3
 
 from idp_common import page_tokens
 from idp_common.cognito_groups import groups_from_claim
-from idp_common.config_scope import caller_sub_from_claims
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -199,7 +198,7 @@ def _caller_claims(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def _caller_sub(event: Dict[str, Any]) -> str:
     """The caller's verified Cognito ``sub``, or ``""``."""
-    return caller_sub_from_claims(_caller_claims(event)) or ""
+    return str(_caller_claims(event).get("sub") or "").strip()
 
 
 def _caller_is_admin(event: Dict[str, Any]) -> bool:
