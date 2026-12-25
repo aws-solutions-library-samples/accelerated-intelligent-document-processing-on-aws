@@ -1114,8 +1114,10 @@ The label stack has:
 - The tags `ManagedBy=Terraform`, `ReadOnly=true`, and a `Purpose` tag saying to update
   it only with `terraform apply`.
 - One resource, an `AWS::CloudFormation::WaitConditionHandle`, which creates nothing
-  and costs nothing. Its metadata records the version and that the deployment is
-  managed by Terraform.
+  and costs nothing. Its metadata records the version, that the deployment is
+  managed by Terraform, and a hash of the parameters and outputs, so every apply that
+  changes a setting or an output also updates the stack (CloudFormation performs no
+  update when only parameter values or outputs change).
 - The deployment's settings as parameters, under their CloudFormation names
   (`AdminEmail`, `LogLevel`, and so on), with the values Terraform applied, so the
   console's Parameters tab shows them as it would for a CloudFormation stack. Each
@@ -2483,7 +2485,22 @@ CloudFormation deployment of the same version, but these things differ:
   document end to end and destroyed, in `us-west-2` with Terraform, by `make
   stacktest-terraform-no-cloudformation`, which release validation runs against each
   release's headless module. The GovCloud module is validated offline on every pull
-  request but has not been applied.
+  request, and has been applied in a commercial Region (`us-west-2`, with Terraform,
+  the document knowledge base on OpenSearch Serverless as the module sets it): it
+  created no CloudFront resource and no Lambda function URL, served the web UI through
+  API Gateway, was updated to the commercial `lending-package-sample` preset (the
+  module's own preset names GovCloud model IDs, which a commercial Region rejects),
+  processed a sample document end to end, re-planned with no changes, and was
+  destroyed. It has not been applied in a GovCloud Region, so GovCloud service and
+  model availability are untested.
+- A deployment whose document knowledge base uses OpenSearch Serverless (the GovCloud
+  module's setting, or `KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS`) plans one
+  in-place change to the collection's data access policy after its first apply,
+  because the custom resource that creates the index adds its own principal to the
+  policy at run time. The next apply removes that principal, and later plans show no
+  change. The knowledge base's service role stays in the policy throughout. Terraform
+  never changes that policy's description, which keeps whatever the index custom
+  resource last wrote.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.

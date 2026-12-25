@@ -676,6 +676,17 @@ OSS_ACCESS_POLICY = DataMapper(
     spec=_OSS_POLICY_SPEC,
     import_id="{name}/{type}",
     stable_name=("Name", "name"),
+    # The template sets no Description on its one access policy. The knowledge
+    # base's index custom resource writes one when it adds its own principal, and
+    # the provider cannot clear it, so the difference could only make an update
+    # the service refuses, failing every later apply.
+    ignore_changes=("description",),
+    ignore_reason=(
+        "description: written at run time by the knowledge base's index custom "
+        "resource, and the provider cannot clear it, so a plan to remove it is an "
+        "update the service refuses (No changes detected in policy or policy "
+        "description)"
+    ),
 )
 OSS_SECURITY_POLICY = DataMapper(
     tf_type="aws_opensearchserverless_security_policy",
