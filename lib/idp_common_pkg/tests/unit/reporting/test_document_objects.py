@@ -228,7 +228,8 @@ def test_without_pyarrow_older_names_are_left_and_the_reason_reported(s3, monkey
     key = _legacy_key(RUN_DOCS[0])
     _put(s3, key, [RUN_DOCS[0]])
     current = _current_keys(RUN_DOCS[1])[0]
-    _put(s3, current, [RUN_DOCS[1]])
+    # The owner metadata the writer stamps decides without reading the rows.
+    _put(s3, current, [RUN_DOCS[1]], owner=d._digest(RUN_DOCS[1]))
     monkeypatch.setattr(d, "parquet_reader_available", lambda: False)
     monkeypatch.setattr(d, "stored_document_ids", lambda *a: None)
 
@@ -240,3 +241,33 @@ def test_without_pyarrow_older_names_are_left_and_the_reason_reported(s3, monkey
     sweep = d.delete_deleted_runs_objects(s3, BUCKET, lambda run_id: False)
     assert sweep.unverified == [key]
     assert sweep.to_dict()["readerMissing"] is True
+
+
+def test_an_earlier_name_sharing_a_current_names_first_part_is_not_taken(s3):
+    """`inbox_invoice.pdf_...` is `inbox/invoice.pdf`'s earlier name, and its first
+    part is the current name of a document called `inbox`."""
+    theirs = "evaluation_metrics/document_metrics/date=2026-12-24/inbox_invoice.pdf_x_results.parquet"
+    _put(s3, theirs, ["inbox/invoice.pdf"])
+    mine = "evaluation_metrics/document_metrics/date=2026-12-24/inbox_y_results.parquet"
+    _put(s3, mine, ["inbox"], owner=d._digest("inbox"))
+
+    result = d.delete_document_objects(s3, BUCKET, ["inbox"])
+
+    assert result.deleted == [mine]
+    assert theirs in _all_keys(s3)
+
+
+def test_the_sweep_lists_the_runs_it_treats_as_deleted(s3):
+    for document_id in RUN_DOCS + ["inbox/a.pdf"]:
+        _put(s3, _current_keys(document_id)[0], [document_id])
+    result = d.delete_deleted_runs_objects(s3, BUCKET, lambda run_id: False)
+    assert result.runs == [RUN]
+    assert result.to_dict()["runs"] == [RUN]
+
+
+def test_the_sweep_confirms_a_current_name_before_choosing_it(s3):
+    key = _current_keys(RUN_DOCS[0])[0]
+    # Named for RUN's document, but holding another document's rows.
+    _put(s3, key, ["somewhere/else.pdf"])
+    result = d.delete_deleted_runs_objects(s3, BUCKET, lambda run_id: False)
+    assert key not in result.deleted

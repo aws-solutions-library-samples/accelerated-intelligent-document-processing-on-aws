@@ -4005,6 +4005,9 @@ idp-cli clean-test-run-reporting --stack-name my-stack --apply
 **Behavior:**
 - Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject` on the reporting bucket and `dynamodb:GetItem` on the tracking table
 - Rows of a run that still exists, and of any document outside a run's folder, are never selected
+- A folder is recognised as a run's by its name shape alone, so an upload folder of your own named like `<name>-YYYYMMDD-HHMMSS` is treated as a deleted run; the report lists every folder it treats as one, so check it before using `--apply`
+- Every object is deleted only after its owner metadata, or for an object written by an earlier release its rows, confirm the document it belongs to
+- Besides the S3 and DynamoDB permissions, it reads the stack (`cloudformation:DescribeStacks`, or the stack's Parameter Store contract) to find the bucket and table
 - An object whose name matches a deleted run but whose rows cannot be read is left in place and counted as unverified
 - Listing the whole bucket takes about a minute per hundred thousand objects, and each object stored under an earlier release's name whose run is gone is read to confirm whose rows it holds, so a bucket with many such objects takes several minutes or more; `--since` and `--until` narrow both
 

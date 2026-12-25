@@ -2367,7 +2367,7 @@ Resources:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
+    # checkov:skip=CKV_AWS_116: "A synchronous resolver; its asynchronous self-invocation only deletes a deleted run's reporting rows, which idp-cli clean-test-run-reporting removes if that event is lost"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
       PackageType: Image

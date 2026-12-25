@@ -9576,8 +9576,21 @@ def clean_test_run_reporting(
                 f"read. Install it from this checkout with {install} and run the "
                 "command again.[/yellow]"
             )
+    runs = result.get("runs") or []
+    if runs:
+        console.print(
+            f"Folders treated as deleted test runs ({len(runs)}), matched by the "
+            "run-id name shape and the absence of a run record:"
+        )
+        for run_id in runs[:50]:
+            console.print(f"  • {escape(str(run_id))}")
+        if len(runs) > 50:
+            console.print(f"  … and {len(runs) - 50} more")
     if not apply and result["deletedCount"]:
-        console.print("Run again with --apply to delete them.")
+        console.print(
+            "Check that none of those folders is your own upload folder, then run "
+            "again with --apply to delete them."
+        )
 
 
 @cli.command(name="bootstrap")

@@ -12,11 +12,17 @@ database. This module removes exactly those objects.
 
 **Which objects are a document's.** A file name the writer builds is the encoded
 document id followed by ``_`` or by ``.parquet``. The encoding never produces
-``_`` and is injective, so the part of a file name before its first ``_`` (or
-before ``.parquet``) names one document and no other: matching it against the
-encoded ids of the documents being deleted selects exactly their objects, and
-never an object of a document whose id merely starts with the same characters,
+``_`` and is injective, so among the names the writer builds, the part of a file
+name before its first ``_`` (or before ``.parquet``) names one document and no
+other, and never a document whose id merely starts with the same characters,
 such as another run's. The ``~h`` form a very long id takes is the same rule.
+
+A name match alone is not proof, though, because a bucket can also hold names
+an earlier release wrote: the object ``inbox_invoice.pdf_....parquet`` of the
+document ``inbox/invoice.pdf`` has the same first part as an object of a
+document named ``inbox``. So every object a name selects is deleted only once
+its owner is confirmed: by the owner metadata the writer stamps on everything it
+writes (one ``HeadObject``), or, for an object written before that, by its rows.
 
 Earlier releases wrote the document id with ``/`` and ``\\`` replaced by ``_``
 (:func:`~idp_common.reporting.object_names.legacy_document_name`), which is
@@ -105,6 +111,9 @@ class CleanupResult:
     #: True when pyarrow is not installed, so no object's rows could be read and
     #: every object that needed reading is in ``unverified``.
     reader_missing: bool = False
+    #: For the sweep: the run ids whose objects were chosen, each a folder with
+    #: the run-id shape and no run record.
+    runs: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -114,6 +123,7 @@ class CleanupResult:
             "deleted": list(self.deleted),
             "unverified": list(self.unverified),
             "readerMissing": self.reader_missing,
+            "runs": list(self.runs),
         }
 
 
@@ -325,9 +335,10 @@ def delete_document_objects(
 ) -> CleanupResult:
     """Delete the reporting objects holding the rows of ``document_ids``.
 
-    Only objects whose name the writer gives one of these documents are
-    deleted, and an object under a document's earlier, ambiguous name only once
-    its rows are confirmed to be these documents' (see the module docstring).
+    Only objects whose name the writer gives one of these documents, now or in
+    an earlier release, are considered, and each is deleted only once its owner
+    metadata or its rows confirm it holds these documents' rows only (see the
+    module docstring).
     ``since`` and ``until`` bound the ``date=`` partitions listed. With
     ``dry_run`` nothing is deleted and :attr:`CleanupResult.deleted` lists what
     would be. A failed delete raises; deleting again is safe.
@@ -344,12 +355,14 @@ def delete_document_objects(
         s3_client, bucket, since=since, until=until, workers=workers
     )
     result.listed = len(keys)
-    chosen = [key for key in keys if file_name_document_part(key) in current]
+    # Every name match is confirmed, current names included: see the module
+    # docstring for the earlier name that shares a current name's first part.
+    chosen: List[str] = []
     to_check = [
         key
         for key in keys
-        if file_name_document_part(key) not in current
-        and _legacy_owner_candidate(key, legacy)
+        if file_name_document_part(key) in current
+        or _legacy_owner_candidate(key, legacy)
     ]
     result.reader_missing = bool(to_check) and not parquet_reader_available()
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -415,7 +428,10 @@ def delete_deleted_runs_objects(
 
     For runs deleted before deleting a run removed its reporting rows. An object
     is chosen when every document it holds rows for is under a folder with the
-    run-id shape whose run ``run_exists`` says is gone. The document comes from
+    run-id shape whose run ``run_exists`` says is gone. The match is by the
+    folder's name shape: an upload folder named like a run, with no run record,
+    is treated as a deleted run, which is why the default is a dry run and
+    :attr:`CleanupResult.runs` lists the run ids found. The document comes from
     the file name when the writer's current encoding names it, and otherwise from
     the object's rows (an earlier release's name, or the ``~h`` digest form),
     which needs pyarrow; an object that cannot be read is counted in
@@ -434,13 +450,17 @@ def delete_deleted_runs_objects(
     result = CleanupResult(listed=len(keys))
     chosen: List[str] = []
     to_read: List[str] = []
+    # Objects a current name assigns to a gone run's document, with that
+    # document's id: confirmed by owner metadata or rows before deletion, as in
+    # delete_document_objects.
+    to_confirm: List[tuple] = []
     for key in keys:
         part = file_name_document_part(key)
         decoded = decode_name_component(part) if part else None
         if decoded is not None and "/" in decoded:
             run_id = run_id_of_document(decoded)
             if run_id and gone(run_id):
-                chosen.append(key)
+                to_confirm.append((key, decoded))
             continue
         if part and part.startswith("~h"):
             to_read.append(key)
@@ -457,9 +477,22 @@ def delete_deleted_runs_objects(
         result.reader_missing = True
         to_read, result.unverified = [], list(to_read)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        confirmed = list(
+            pool.map(
+                lambda pair: _holds_only(s3_client, bucket, pair[0], {pair[1]}),
+                to_confirm,
+            )
+        )
         contents = list(
             pool.map(lambda key: stored_document_ids(s3_client, bucket, key), to_read)
         )
+    gone_runs: Set[str] = set()
+    for (key, document_id), verdict in zip(to_confirm, confirmed):
+        if verdict is True:
+            chosen.append(key)
+            gone_runs.add(run_id_of_document(document_id) or "")
+        elif verdict is None:
+            result.unverified.append(key)
     for key, stored in zip(to_read, contents):
         if stored is None:
             result.unverified.append(key)
@@ -467,6 +500,8 @@ def delete_deleted_runs_objects(
         runs = {run_id_of_document(document_id) for document_id in stored}
         if None not in runs and all(gone(run_id) for run_id in runs if run_id):
             chosen.append(key)
+            gone_runs.update(run_id for run_id in runs if run_id)
+    result.runs = sorted(run_id for run_id in gone_runs if run_id)
     if dry_run:
         result.deleted = chosen
         return result
