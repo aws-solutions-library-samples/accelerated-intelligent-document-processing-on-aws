@@ -6042,15 +6042,15 @@ def load_test(
 )
 @click.option(
     "--check-stack-regions",
-    default="us-east-1,us-west-2,eu-central-1",
-    help="Comma-separated list of regions to check for IDP stacks (default: us-east-1,us-west-2,eu-central-1)",
+    default=None,
+    help="Comma-separated list of regions to check for IDP stacks (default: every region enabled for the account). Limiting it leaves the other regions unchecked, which the summary reports",
 )
 def remove_residual_resources_from_deleted_stacks(
     region: str,
     profile: Optional[str],
     dry_run: bool,
     auto_approve: bool,
-    check_stack_regions: str,
+    check_stack_regions: Optional[str],
 ):
     """
     Remove residual AWS resources left behind from deleted IDP stacks
@@ -6064,20 +6064,26 @@ def remove_residual_resources_from_deleted_stacks(
     safely identifies and removes ONLY those residual resources.
 
     HOW IT IDENTIFIES IDP RESOURCES:
-    1. Scans CloudFormation in multiple regions for IDP stacks
+    1. Scans CloudFormation for IDP stacks in every region enabled for the
+       account, or in the --check-stack-regions you name
     2. Identifies IDP stacks only by a Description beginning with
        "AWS GenAI IDP Accelerator", never by the stack's name
     3. Tracks both ACTIVE stacks (protected) and DELETED stacks (cleanup targets)
     4. Only targets resources that belong to stacks in DELETE_COMPLETE state
     5. Resources from active stacks are NEVER touched
-    6. Before deleting a global resource (CloudFront distribution, response
-       headers policy, IAM policy, S3 bucket), confirms in EVERY enabled
-       region that no stack of that name still exists. A region that cannot
-       be read leaves the resource in place and is reported as an error
-       (exit 1).
+    6. Deletes a global resource (CloudFront distribution, response headers
+       policy, IAM policy, S3 bucket) only when every enabled region's stacks
+       were listed in full, or when you limited the regions with
+       --check-stack-regions, and then confirms in EVERY enabled region that
+       no stack of that name still exists. A region that cannot be read leaves
+       the resource in place and is reported as an error (exit 1). With
+       --check-stack-regions, the regions left out are reported under STACK
+       DISCOVERY as not checked: a live stack there whose name differs only in
+       letter case does not protect its global resources.
 
     PERMISSIONS:
-    Discovery needs cloudformation:ListStacks in every region it checks.
+    Discovery needs ec2:DescribeRegions and cloudformation:ListStacks in
+    every region it checks.
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
     enabled region. The network interface cleanup needs
@@ -6086,13 +6092,13 @@ def remove_residual_resources_from_deleted_stacks(
     cloudformation:DescribeStackEvents.
 
     SAFETY FEATURES:
-    - Multi-region stack discovery (customizable with --check-stack-regions)
+    - Stack discovery in every enabled region (limit with --check-stack-regions)
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
     - A live stack of any solution protects the resources named after it
     - If a region's stack listing fails part-way, nothing whose owner
-      depends on that region is deleted; it is reported as an error, or as
-      a warning when no deleted IDP stack was found
+      depends on that region is deleted; it is reported as an error (exit 1),
+      even when no deleted IDP stack was found
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
@@ -6131,13 +6137,17 @@ def remove_residual_resources_from_deleted_stacks(
       # Auto-approve all deletions (USE WITH CAUTION)
       idp-cli remove-deleted-stack-resources --yes
 
-      # Check additional regions for stacks
-      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2,eu-central-1,eu-west-1
+      # Check only some regions for stacks (the others are reported as not checked)
+      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2
     """
     try:
-        # Parse regions list
-        regions_list = _comma_separated_values(check_stack_regions)
-        if not regions_list:
+        # Parse regions list; None scans every region enabled for the account
+        regions_list = (
+            None
+            if check_stack_regions is None
+            else _comma_separated_values(check_stack_regions)
+        )
+        if regions_list is not None and not regions_list:
             console.print(
                 "[red]✗ Error: --check-stack-regions contains no regions. Give one or "
                 "more region names, comma-separated.[/red]"

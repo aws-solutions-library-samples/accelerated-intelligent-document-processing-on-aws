@@ -44,6 +44,7 @@ export type AgentChatMessage = {
   content: Scalars['String']['output'];
   isProcessing?: Maybe<Scalars['Boolean']['output']>;
   messageType?: Maybe<Scalars['String']['output']>;
+  resultFormat?: Maybe<Scalars['Boolean']['output']>;
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
   timestamp: Scalars['String']['output'];
@@ -5167,7 +5168,7 @@ export type GetChatMessagesQueryVariables = Exact<{
 }>;
 
 
-export type GetChatMessagesQuery = { getChatMessages?: Array<{ role: string, content: string, timestamp: string, isProcessing?: boolean | null, sessionId?: string | null, messageType?: string | null, toolMetadata?: { toolName?: string | null, toolUseId?: string | null } | null } | null> | null };
+export type GetChatMessagesQuery = { getChatMessages?: Array<{ role: string, content: string, timestamp: string, isProcessing?: boolean | null, sessionId?: string | null, messageType?: string | null, resultFormat?: boolean | null, toolMetadata?: { toolName?: string | null, toolUseId?: string | null } | null } | null> | null };
 
 export type GetCircuitBreakerStatusQueryVariables = Exact<{ [key: string]: never; }>;
 

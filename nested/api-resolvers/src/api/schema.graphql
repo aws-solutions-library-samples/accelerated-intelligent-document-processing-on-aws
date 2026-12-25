@@ -2132,6 +2132,11 @@ type AgentChatMessage @aws_cognito_user_pools @aws_iam {
   sessionId: String
   messageType: String
   toolMetadata: ToolMetadata
+  # On an assistant reply: whether an agent told to reply in the result format
+  # (the Analytics agent) returned a result object in that turn. The chat looks
+  # for a table or chart in the reply only when it is true. Null on a reply
+  # stored before it was recorded.
+  resultFormat: Boolean
 }
 
 # Chat-with-Document async messages.

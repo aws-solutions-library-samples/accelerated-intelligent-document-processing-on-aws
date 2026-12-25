@@ -367,9 +367,21 @@ def _data_results_recorder(session_id, owner_sub):
 
 
 def _persist_chat_turn(
-    session_id, user_id, surface, prompt, assistant_text, persist_user_message=True
+    session_id,
+    user_id,
+    surface,
+    prompt,
+    assistant_text,
+    persist_user_message=True,
+    result_format=None,
 ):
     """Persist a chat turn to the history tables.
+
+    ``result_format`` is stored on the assistant reply as ``resultFormat`` when it
+    is given: whether an agent told the result format returned a result object in
+    this turn (see ``stream_agent_response``). The chat client does not search a
+    stored reply for a result object when it is false, and searches one stored
+    without it (before it was recorded) the way it always did.
 
     ``persist_user_message=False`` is used when the invoker (the agent_chat
     resolver on the non-streaming path) has ALREADY stored the user message and
@@ -406,17 +418,18 @@ def _persist_chat_turn(
             )
         if assistant_text:
             assistant_ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-            messages_table.put_item(
-                Item={
-                    "PK": session_id,
-                    "SK": assistant_ts,
-                    "role": "assistant",
-                    "content": assistant_text,
-                    "timestamp": assistant_ts,
-                    "isProcessing": False,
-                    "ExpiresAfter": expires_after,
-                }
-            )
+            assistant_item = {
+                "PK": session_id,
+                "SK": assistant_ts,
+                "role": "assistant",
+                "content": assistant_text,
+                "timestamp": assistant_ts,
+                "isProcessing": False,
+                "ExpiresAfter": expires_after,
+            }
+            if result_format is not None:
+                assistant_item["resultFormat"] = bool(result_format)
+            messages_table.put_item(Item=assistant_item)
         visible = visible_chat_text(prompt)
         last_message = visible[:100] + "..." if len(visible) > 100 else visible
         # Count only the messages THIS call stored.
@@ -499,8 +512,16 @@ def get_cached_boto3_session():
 # installed, events are dropped with a warning — there is no AppSync fallback.
 #
 # A sink is a callable: sink(session_id, content, method, is_processing,
-# tool_metadata) -> None (it may be sync; it is invoked from async code).
+# tool_metadata) -> None (it may be sync; it is invoked from async code). The
+# final message (``assistant_final_response``) also passes ``result_format``.
 _active_sink = None
+
+# The key of the event the orchestrator's sub-agent tool yields when an agent
+# told the result format returned a result object: ``RESULT_FORMAT_EVENT`` in
+# ``idp_common.agents.common.response_utils``, spelled out here because the
+# suites that load this module stub idp_common. ``test_result_format_flag.py``
+# asserts the two are equal.
+_RESULT_FORMAT_EVENT = "result_format_result"
 
 
 def set_sink(sink) -> None:
@@ -637,7 +658,14 @@ class ThinkingFilter:
 
 
 async def publish_stream_update(
-    appsync_client, session_id, content, method, message_id, is_processing=True, tool_metadata=None
+    appsync_client,
+    session_id,
+    content,
+    method,
+    message_id,
+    is_processing=True,
+    tool_metadata=None,
+    result_format=None,
 ):
     """
     Publish a streaming update to the active emission sink.
@@ -656,6 +684,9 @@ async def publish_stream_update(
         message_id: Unique ID for this message
         is_processing: Whether the agent is still processing
         tool_metadata: Optional tool metadata for tool-related messages
+        result_format: For the final message, whether an agent told the result
+            format returned a result object in this turn; passed to the sink only
+            when given
 
     Returns:
         None
@@ -676,12 +707,14 @@ async def publish_stream_update(
 
         # Route the event to the streaming sink. The sink mirrors the same
         # payload shape the UI consumes.
+        extra = {} if result_format is None else {"result_format": bool(result_format)}
         _active_sink(
             session_id=str(session_id),
             content=cleaned_content,
             method=method,
             is_processing=bool(is_processing),
             tool_metadata=tool_metadata,
+            **extra,
         )
         logger.info(f"Published message via stream sink: {method}")
         return None
@@ -691,9 +724,18 @@ async def publish_stream_update(
         return None
 
 
-async def stream_agent_response(appsync_client, orchestrator, prompt, session_id):
+async def stream_agent_response(
+    appsync_client, orchestrator, prompt, session_id, turn=None
+):
     """
     Stream agent responses in real-time.
+
+    ``turn``, a dict when given, receives ``result_format``: whether a sub-agent
+    told the result format returned a result object (the orchestrator's
+    ``_RESULT_FORMAT_EVENT``). It is sent on the final message as
+    ``resultFormat`` and stored with the reply, because the final reply is the
+    orchestrator's and the chat client has no other way to tell an Analytics
+    table from another agent's prose quoting the format's example.
     
     This function processes the user's prompt through the orchestrator and
     streams the response chunks as they're generated, providing a real-time
@@ -719,6 +761,9 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
         sent_tool_use_ids = set()  # Track which nested tool use IDs we've already announced
         tool_input_buffers = {}  # Track input text sent for each tool use ID
         skip_content = False  # Flag to skip content containing JSON markers
+        result_format = False
+        if turn is not None:
+            turn["result_format"] = False
 
         async def release_held_text():
             """
@@ -965,6 +1010,18 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                     # Continue processing - the orchestrator will handle the error gracefully
                     continue
                 
+                # A result from an agent told the result format: recorded for the
+                # final message, not streamed.
+                elif isinstance(tool_data, dict) and tool_data.get(_RESULT_FORMAT_EVENT):
+                    result_format = True
+                    if turn is not None:
+                        turn["result_format"] = True
+                    logger.info(
+                        "Result-format result from %s: %s",
+                        tool_data.get("agent_id"),
+                        tool_data.get("responseType"),
+                    )
+
                 # Check if this is a structured data detection event (special case - not streamed to FE)
                 elif isinstance(tool_data, dict) and "structured_data_detected" in tool_data:
                     response_type = tool_data.get("responseType")
@@ -1217,11 +1274,12 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                 # Publish the final response
                 await publish_stream_update(
                     appsync_client,
-                    session_id, 
-                    displayed_text, 
-                    "assistant_final_response", 
-                    message_id, 
-                    False
+                    session_id,
+                    displayed_text,
+                    "assistant_final_response",
+                    message_id,
+                    False,
+                    result_format=result_format,
                 )
                 
                 logger.info(f"Completed streaming for session {session_id}")
@@ -1547,8 +1605,9 @@ def _handle_turn(event, context):
                 )
 
             # Stream the agent response
+            turn = {}
             final_text = loop.run_until_complete(
-                stream_agent_response(None, orchestrator, prompt, session_id)
+                stream_agent_response(None, orchestrator, prompt, session_id, turn=turn)
             )
             logger.info(f"Streaming completed successfully for session {session_id}")
             surface = "quick_start" if method == "quick_start" else "chat"
@@ -1559,6 +1618,7 @@ def _handle_turn(event, context):
                 prompt,
                 final_text,
                 persist_user_message=persist_user_message,
+                result_format=turn.get("result_format"),
             )
         finally:
             # Clean up orchestrator resources (MCP clients, etc.)
