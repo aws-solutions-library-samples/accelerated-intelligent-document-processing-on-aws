@@ -16,7 +16,9 @@ writes and queries were refused. ``test_every_reporting_bucket_principal_is_cove
 derives the principals from ``template.yaml`` and ``nested/api-resolvers/template.yaml``,
 the two templates that receive ``ReportingBucketKmsKeyArn``, so a new principal there
 holding S3 access to the bucket fails until it is given the key or added to a list
-below. The other nested stacks are not passed the key; a principal in one of them
+below. Conditional policy entries are read in both arms, and a standalone
+``AWS::IAM::Policy`` or ``AWS::IAM::ManagedPolicy`` resource that grants S3 access to
+the bucket is reported as well. The other nested stacks are not passed the key; a principal in one of them
 that read the bucket directly would need the parameter wired to that stack first, and
 is not seen by this test.
 """
@@ -73,7 +75,14 @@ VIA_S3 = {
     }
 }
 
-PRINCIPAL_TYPES = {"AWS::Serverless::Function", "AWS::IAM::Role"}
+# A standalone policy resource is read too: one that grants S3 access to the
+# bucket is reported by the coverage test, so its principals can be given the key.
+PRINCIPAL_TYPES = {
+    "AWS::Serverless::Function",
+    "AWS::IAM::Role",
+    "AWS::IAM::Policy",
+    "AWS::IAM::ManagedPolicy",
+}
 
 
 class _CfnLoader(yaml.SafeLoader):
@@ -104,17 +113,31 @@ def _resource(path: Path, name: str) -> dict:
     return _doc(path)["Resources"][name]
 
 
+def _arms(entry: Any) -> list[Any]:
+    """The entry, or both arms of an ``Fn::If`` around it, flattened."""
+    if isinstance(entry, dict) and "Fn::If" in entry:
+        _, when_true, when_false = entry["Fn::If"]
+        return _arms(when_true) + _arms(when_false)
+    if isinstance(entry, list):
+        return [a for e in entry for a in _arms(e)]
+    return [entry]
+
+
 def _policies(resource: dict) -> list[Any]:
-    policies = resource["Properties"].get("Policies", []) or []
-    return policies if isinstance(policies, list) else [policies]
+    """Policy entries of a function or role, both arms of a conditional entry
+    included, plus the document of a standalone IAM policy resource."""
+    properties = resource.get("Properties") or {}
+    entries = _arms(properties.get("Policies", []) or [])
+    if "PolicyDocument" in properties:
+        entries.append({"PolicyDocument": properties["PolicyDocument"]})
+    return [e for e in entries if isinstance(e, dict)]
 
 
 def _statements(resource: dict) -> list[Any]:
-    """Statements of a SAM function's inline policies or an IAM role's policies."""
+    """Statements of a SAM function's inline policies, an IAM role's policies or
+    an IAM policy resource's document."""
     out: list[Any] = []
     for policy in _policies(resource):
-        if not isinstance(policy, dict):
-            continue
         if "Statement" in policy:
             out.extend(policy["Statement"])
         elif "PolicyDocument" in policy:
@@ -201,8 +224,6 @@ def _branches(statement: Any) -> list[dict]:
 def _touches_the_reporting_bucket(resource: dict) -> bool:
     """Whether a policy of the resource grants S3 access to the reporting bucket."""
     for policy in _policies(resource):
-        if not isinstance(policy, dict):
-            continue
         if "Statement" in policy or "PolicyDocument" in policy:
             continue
         # SAM policy templates: S3ReadPolicy / S3CrudPolicy / S3WritePolicy.
