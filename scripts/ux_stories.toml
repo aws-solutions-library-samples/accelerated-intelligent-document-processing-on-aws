@@ -235,12 +235,13 @@ since = "0.6.0"
 origin = "smoke"
 
 [stories.match]
-docs = ["quick-start.md#web-ui"]
+docs = ["quick-start.md#web-ui", "quick-start.md#in-french-canada-or-korean"]
 terms = ["quick start"]
 ui_paths = [
     "src/ui/src/components/agent-chat/QuickStart*",
     "src/ui/src/components/agent-chat/AgentChatLayout.tsx",
     "src/ui/src/components/welcome/**",
+    "src/ui/src/hooks/use-agent-chat.ts",
 ]
 
 [[stories]]

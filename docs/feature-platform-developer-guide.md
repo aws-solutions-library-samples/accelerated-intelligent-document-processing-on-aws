@@ -196,6 +196,8 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
 | `LoggingBucketName` (the host's access-log bucket) | On every host with the Feature Platform that has a logging bucket, from 0.7.1 (contract revision 4) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
+| `ReportingBucketKmsKeyArn` (the KMS key that encrypts the reporting bucket's objects: the host's own key for the bucket it creates, or the host's `ReportingBucketKmsKeyArn` parameter for an existing bucket) | When the host knows the reporting bucket's key, from 0.7.1 (contract revision 6): not on a host given an existing bucket without `ReportingBucketKmsKeyArn` |
+| `TrackingIndexBackfillStateMachineArn` (the state machine that backfills the tracking table's `TypeDateIndex` after an upgrade; see [Listing Test Studio runs](#listing-test-studio-runs)) | On every host with the Feature Platform, from 0.7.1 (contract revision 6) |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
 
@@ -356,6 +358,7 @@ a host that does not publish it is revision 1.
 | 3 | 0.7.1 | the client values the config, Test Studio, chat, attributes and tenancy commands read: `TestRunnerFunctionName`, `TestSetResolverFunctionName`, `TestResultsResolverFunctionArn`, `AbortTestRunsResolverFunctionArn`, `ReprocessDocumentResolverFunctionArn`, `ReviewQueuesResolverFunctionArn`, `HttpApiEndpoint`, `IdHelperChatMemoryTableName`, `ReportingDatabaseName`, `TenantIsolationMode`, `TenantGrantSource` and `AllowedSignUpEmailDomain`, published by the API resolver nested stack |
 | 4 | 0.7.1 | the host value `LoggingBucketName` (with its `<MainStackName>-LoggingBucketName` export), where an extension's custom-resource bridge bucket logs its access on a Terraform install (see [The bridge bucket's access log](#the-bridge-buckets-access-log)) |
 | 5 | 0.7.1 | `FeaturePlatformSimulatorControlEndpoint`, the marketplace simulator's IAM-authorized control endpoint, published only when the stack parameter of that name is set (`SIMULATOR_CONTROL_ENDPOINT_NAME` in `host_values.py`). Like `HostDeploymentTool` it has no export and no extension reads it; `idp-feature-cli` does |
+| 6 | 0.7.1 | the host value `ReportingBucketKmsKeyArn` (with its `<MainStackName>-ReportingBucketKmsKeyArn` export), the key an extension that reads the reporting bucket's objects, or writes Athena query results there, grants itself `kms:Decrypt` and `kms:GenerateDataKey` on (see [Reading reporting data](#reading-reporting-data)), and the host value `TrackingIndexBackfillStateMachineArn` (with its `<MainStackName>-TrackingIndexBackfillStateMachineArn` export), which an extension that lists Test Studio runs needs (see [Listing Test Studio runs](#listing-test-studio-runs)) |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
 the SDK need, together with some of the host values, to address a host by its name
@@ -378,6 +381,43 @@ and a later host with an earlier client, which ignores names it does not know. A
 extension that reads `EvaluationBaselineBucketName` needs a 0.7.1 or later host: an
 earlier one has neither the parameter nor the export, so the extension's stack
 fails to create there.
+
+#### Reading reporting data
+
+An extension that reads the reporting bucket's Parquet data, directly or through
+Athena, reads the host values `ReportingBucketName` and `ReportingBucketArn` for
+its S3 grant, and `ReportingBucketKmsKeyArn` for its key grant. Athena reads the
+data and writes a query's results with the caller's credentials, so a function that
+queries the bucket needs `kms:Decrypt` and `kms:GenerateDataKey` on that key.
+Scope the grant to Amazon S3 (`kms:ViaService` `s3.<Region>.<URLSuffix>`), as the
+host does for its own functions on an existing bucket's key. Without that grant a
+query against a bucket encrypted with a key the function cannot use is refused. `ReportingBucketKmsKeyArn` is
+published from contract revision 6, so an extension that reads it needs a host of
+that revision or later (0.7.1); on an earlier host its stack fails to create. It is
+also absent from a host given an existing reporting bucket without
+`ReportingBucketKmsKeyArn`, because that host does not know the bucket's key (the
+bucket may use SSE-S3 and need none). An installer that has to decide reads
+`ContractRevision` first, as `published_reporting_bucket_kms_key` in
+`host_values.py` does, and reads an absent value as "no key to grant". No
+extension in this repository reads the reporting bucket.
+
+#### Listing Test Studio runs
+
+An extension that leaves Test Studio runs out of what it reads calls
+`studio_run_submissions()` in `idp_common.agents.common.caller_context`. It refuses
+unless the function's environment sets `TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`
+to the host's tracking-index backfill state machine, because until that state
+machine's newest run after an upgrade has succeeded the tracking table's
+`TypeDateIndex` can be incomplete. Set the variable from the host value
+`TrackingIndexBackfillStateMachineArn`, and give the function's role
+`states:ListExecutions` on that ARN and `dynamodb:Query` on
+`<TrackingTableArn>/index/TypeDateIndex`, the index it reads the runs from, with
+`TRACKING_TABLE_NAME` set from `TrackingTableName` (see
+[Features that check the caller or use the analytics tools](#features-that-check-the-caller-or-use-the-analytics-tools)). The
+value is published from contract revision 6, so an extension that reads it needs a
+host of that revision or later (0.7.1); an installer that has to decide reads
+`ContractRevision` first, as `published_tracking_index_backfill` in
+`host_values.py` does.
 
 #### The bridge bucket's access log
 
@@ -1509,8 +1549,10 @@ access of the tools you use:
   Annotator), `run_athena_query` also leaves out the rows of Test Studio runs,
   which needs `dynamodb:Query` on the tracking table's `TypeDateIndex`
   (`TRACKING_TABLE_NAME`) and `states:ListExecutions` on the host's tracking-index
-  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, which is not
-  a host value). Without them those callers' queries are refused.
+  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, from the host
+  value `TrackingIndexBackfillStateMachineArn`; see
+  [Listing Test Studio runs](#listing-test-studio-runs)). Without them those
+  callers' queries are refused.
 
 See [Agent tools answer as the caller](../lib/idp_common_pkg/idp_common/agents/README.md#agent-tools-answer-as-the-caller)
 for what each check applies.

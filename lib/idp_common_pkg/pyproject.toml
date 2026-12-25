@@ -31,6 +31,9 @@ exclude = [
 "idp_common.discovery.prompts" = ["*.jinja2"]
 "idp_common.review_queues" = ["status_object.schema.json"]
 "idp_common.rule_validation.z3.config" = ["*.yaml"]
+# The web UI labels the chat agents name, per UI language
+# (scripts/generate_agent_ui_labels.py writes it).
+"idp_common.ui_language" = ["labels.json"]
 
 [project]
 name = "idp_common"

@@ -205,6 +205,14 @@ DEFAULT_FORM_BY_PROPERTY = {
         "AWS::CloudFormation::Stack",
         "/Parameters/pCustomerManagedEncryptionKeyArn",
     ): "arn",
+    # The key of the bucket the stack creates, passed to the Feature Platform stack
+    # with the existing bucket's key on the other branch (#3129). New, so no stack
+    # has an earlier form; an ARN, because it is published as the host value
+    # ReportingBucketKmsKeyArn that extensions name in a policy's Resource.
+    (
+        "AWS::CloudFormation::Stack",
+        "/Parameters/ReportingBucketKmsKeyArn/!If[]",
+    ): "arn",
     # ImageRepository is new with the prebuilt images, so no stack has an earlier
     # form; the ARN is what the unified stack's repository has always been given.
     ("AWS::ECR::Repository", "/EncryptionConfiguration/KmsKey"): "arn",

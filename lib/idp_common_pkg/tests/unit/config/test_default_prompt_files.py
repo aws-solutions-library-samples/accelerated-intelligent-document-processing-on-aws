@@ -439,3 +439,29 @@ def test_every_classification_prompt_field_links_its_own_default_file():
     ]
     assert not missing, f"no help-text link to these prompts' files: {missing}"
     assert "system_defaults/base-classification.yaml)" not in template
+
+
+def test_the_wheel_ships_the_chat_agents_ui_labels(built_wheel, tmp_path):
+    """``idp_common/ui_language/labels.json`` is in the wheel and loads from it.
+
+    The chat agents read it on every translated turn; a wheel without it (a dropped
+    package-data or MANIFEST.in entry) would leave every function image in English.
+    """
+    with zipfile.ZipFile(built_wheel) as zf:
+        assert "idp_common/ui_language/labels.json" in zf.namelist()
+        zf.extractall(tmp_path / "site")
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import idp_common; "
+        "assert idp_common.__file__.startswith(sys.argv[1]), idp_common.__file__; "
+        "from idp_common.ui_language import language_instruction; "
+        "print(len(language_instruction('fr-CA')))"
+    )
+    proc = subprocess.run(  # nosec B603 - fixed argv, no shell
+        [sys.executable, "-I", "-c", script, str(tmp_path / "site")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert int(proc.stdout) > 0

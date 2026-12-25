@@ -1312,8 +1312,9 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
-- agent and chat responses, which come from the model. A suggested prompt's label is
-  translated; the prompt it sends stays English;
+- the prompt a suggested chat prompt sends (its label is translated);
+- the answers on the **Document Analytics** page and in the **Troubleshoot** dialog, which come
+  from the model; the chats answer in the chosen language, as described after this list;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
@@ -1346,6 +1347,12 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   its English text;
 - document data, always: extracted values, document class names, configuration content and file
   names appear as they were written.
+
+**Chat answers follow the language.** Quick Start, Agent Chat and the document chat answer in
+the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as
+that language shows them (see
+[Quick Start in French (Canada) or Korean](quick-start.md#in-french-canada-or-korean)). A
+document chat profile's own system prompt can still ask for another language.
 
 A message without a translation in the chosen language is shown in English;
 `make ui-i18n-coverage` lists those messages by id, per language.

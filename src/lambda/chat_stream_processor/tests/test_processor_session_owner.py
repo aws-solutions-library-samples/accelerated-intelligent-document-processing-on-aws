@@ -103,6 +103,7 @@ def _stubs(factory) -> dict[str, types.ModuleType]:
     made["idp_common.config.hook_only"] = hook_only
     mod("idp_common.utils")
     mod("idp_common.utils.log_sanitizer", sanitize_event_for_logging=lambda e, *a: e)
+    mod("idp_common.ui_language", resolve_ui_locale=lambda value: None)
     return made
 
 

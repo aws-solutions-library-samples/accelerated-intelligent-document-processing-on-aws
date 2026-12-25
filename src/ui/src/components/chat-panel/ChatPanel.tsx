@@ -577,6 +577,8 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             prompt,
             s3Uri: objectKey,
             modelId: effectiveModelId,
+            // The UI's language: the answer is written in it.
+            locale: intl.locale,
           },
           credentials: creds,
           onEvent: (event) => handleUpdate(event as ChatDocumentUpdate),
@@ -601,6 +603,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             method: 'chat',
             s3Uri: objectKey,
             modelId: effectiveModelId,
+            locale: intl.locale,
           },
         });
         const reply = await pollForAssistantReply({
@@ -631,6 +634,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             method: 'chat',
             s3Uri: objectKey,
             modelId: effectiveModelId,
+            locale: intl.locale,
           },
         });
       }

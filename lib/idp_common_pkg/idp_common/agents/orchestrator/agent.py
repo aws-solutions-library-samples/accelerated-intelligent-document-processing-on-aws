@@ -18,6 +18,7 @@ from strands import tool
 
 from idp_common import deployment_env
 
+from ...ui_language import language_instruction
 from ..common.config import DEFAULT_AGENT_MODEL_ID
 from ..common.cost_metrics import with_cost_hook
 from ..common.strands_bedrock_model import create_strands_bedrock_model
@@ -43,13 +44,18 @@ def create_orchestrator_agent(
             ``idp_common.chat_session_agents.SessionAgentGate`` for this turn: a
             data agent's tool reports its result to it before handing the result
             on, and an opt-in agent's tool asks it before running. It is not
-            forwarded to the sub-agents.
+            forwarded to the sub-agents. ``ui_locale``, the language the user's
+            web UI is in, adds :func:`idp_common.ui_language.language_instruction`
+            to the orchestrator's prompt, which writes every reply; it is not
+            forwarded to the sub-agents either, whose answers the orchestrator
+            rewrites.
 
     Returns:
         strands.Agent: Configured orchestrator agent instance
     """
 
     session_gate = kwargs.pop("session_gate", None)
+    ui_locale = kwargs.pop("ui_locale", None)
 
     # Create tool functions for each specialized agent
     tools = []
@@ -367,6 +373,7 @@ Example:
 - If a subagent or several subagents result in error after 2 times of retry, reply gracefully by mentioning the error that has occurred and STOP retrying the agents.
 
 """
+    system_prompt += language_instruction(ui_locale)
 
     # Get model ID using modern configuration system (reads user-changed values from DynamoDB)
     try:
