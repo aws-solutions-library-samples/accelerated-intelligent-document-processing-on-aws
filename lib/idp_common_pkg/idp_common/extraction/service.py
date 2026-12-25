@@ -8739,7 +8739,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # post-merge reconcile guarantees explainability_info[field][i] lines up
         # with inference_result[field][i] for every list field.
         merged_assessment = self._reconcile_assessment_to_data(
-            merged_assessment, extracted_fields
+            merged_assessment,
+            extracted_fields,
+            class_schema=self._class_schema or None,
         )
 
         # Robustness: INTEGRATED confidence comes inline from the extraction
@@ -9094,6 +9096,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     max_escalation_rounds=confidence_cfg.max_escalation_rounds,
                     deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
                     model_id=confidence_cfg.model,
+                    # The schema the authoritative reconcile above uses, so the
+                    # recovery slices expect the same row columns it does.
+                    class_schema=self._class_schema or None,
                 )
             )
             retry_metering = utils.merge_metering_data(
@@ -10176,7 +10181,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
     @staticmethod
     def _reconcile_assessment_to_data(
-        assessment: dict[str, Any], extraction_results: dict[str, Any]
+        assessment: dict[str, Any],
+        extraction_results: dict[str, Any],
+        class_schema: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Force per-field assessment to index-align with the extracted data.
 
@@ -10187,7 +10194,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         """
         from idp_common.assessment.batching import reconcile_assessment_to_data
 
-        return reconcile_assessment_to_data(assessment, extraction_results)
+        return reconcile_assessment_to_data(
+            assessment, extraction_results, class_schema=class_schema
+        )
 
     def _assess_results_batched(
         self,
