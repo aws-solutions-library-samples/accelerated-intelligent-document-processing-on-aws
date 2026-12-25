@@ -81,9 +81,12 @@ logger = logging.getLogger(__name__)
 # 116,000 tokens beside an 88,000-token shard, over its 180,000-token window. So
 # the shard budget is ALSO held under a hard window cap,
 # :func:`image_window_tokens`, which prices the images one agent can carry with
-# ``estimate_image_tokens`` at the size they are sent. That cap binds for no model
-# in ``model_config_limits.yaml`` (their plans are unchanged), and it is what
-# keeps the property ``test_sizing_image_reserve.py`` pins true for every model.
+# ``estimate_image_tokens`` at the size they are sent. At the default
+# ``context_buffer`` and ``max_images_per_agent`` that cap binds for no model in
+# ``model_config_limits.yaml`` (their plans are unchanged); a much smaller buffer
+# can make it bind on the 300K Nova models (below about 0.035), which is the cap
+# doing its job. It is what keeps the property ``test_sizing_image_reserve.py``
+# pins true for every model.
 _TOKENS_PER_IMAGE = 1600
 
 
@@ -100,8 +103,9 @@ def image_reserve_tokens(images: int) -> int:
 # the clamped box is NOT an upper bound on a clamped page (US Letter clamps to
 # 1545x2000, wider than the box's 1444x2000); a clamped page is therefore priced as
 # a square of that dimension, which bounds every aspect ratio. A configuration that
-# renders larger pages is priced as this box, which for Claude changes nothing
-# (its tier cap binds first).
+# renders larger pages is priced as this box, which changes nothing for Claude
+# (its tier cap binds first) or Nova (a flat figure per image), but under-prices
+# the two rules that scale with area: OpenAI's patches and the legacy (w*h)/750.
 _MAX_DEFAULT_PAGE_PX = (2600, 3600)
 # Above this many image blocks Bedrock caps every image at 2,000 px per side
 # (``image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD`` and
@@ -646,10 +650,12 @@ def compute_sizing_plan(
     image_reserve = image_reserve_tokens(max_images_per_agent)
     prompt_overhead = max(0, int(prompt_overhead_tokens or 0))
     # The hard cap: the page text, the prompt and the images at their real cost
-    # must fit the window itself. ``max_images_per_agent: 0`` (no limit) is
-    # priced at the page ceiling, which bounds an ordinary shard; with the page
-    # ceiling off as well nothing bounds the count, so it is priced at the
-    # many-image threshold, past which each image is cheaper (it is clamped).
+    # must fit the window itself. With ``max_images_per_agent: 0`` (no limit)
+    # nothing bounds the attached count, and this is best-effort: it prices the
+    # page ceiling (or the many-image threshold when that is off too), but the
+    # repack in ``plan_shards`` can put more pages than the page ceiling in one
+    # shard, so the request-size guard (``fit_images_in_request``) is then the
+    # only real backstop.
     window_images = image_window_tokens(
         model_id,
         max_images_per_agent

@@ -2307,9 +2307,10 @@ Key behaviors:
   ceiling of 2,600 x 3,600 px, clamped to 2,000 px when the request is sized for
   more than 20 blocks; the worst over every image count; 0 for the text-only Nova
   Micro). At the shipped `max_images_per_agent: 20` it changes no plan for a model
-  the limits file knows; with the image cap off (`0`) it prices `max_pages_per_shard`
-  images instead, so a raised page ceiling can lower a listed model's budget, which is
-  the correct answer for that configuration. It binds for a
+  the limits file knows at the default `context_buffer`. With the image cap off (`0`)
+  the cap is best-effort: it prices `max_pages_per_shard` images (or 20 when that is
+  off too), but the repack can put more pages than that in one shard, so the
+  request-size guard is then the only real backstop. It binds for a
   model the file does not know, such as an application inference profile ARN,
   whose fallback limits carry an 8,000-token output cap and whose images are
   priced by the legacy (w*h)/750 rule: there a full shard with ten 300-dpi pages
