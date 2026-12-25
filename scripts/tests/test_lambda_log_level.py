@@ -72,6 +72,7 @@ from typing import Any
 import gate_premises
 import pytest
 import yaml
+from repo_files import files_by_directory
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -218,9 +219,15 @@ def _is_test_file(rel: str) -> bool:
     )
 
 
+#: Listed once for all functions, because each listing starts a ``git`` process.
+_PY_BY_DIRECTORY = files_by_directory(
+    Path(rel) for rel in gate_premises.tracked_files("*.py", include_untracked=True)
+)
+
+
 def _tracked_python_under(rel_dir: str) -> list[str]:
-    files = gate_premises.tracked_files(f"{rel_dir}/**", include_untracked=True)
-    return [f for f in files if f.endswith(".py") and not _is_test_file(f)]
+    files = [p.as_posix() for p in _PY_BY_DIRECTORY.get(Path(rel_dir), [])]
+    return [f for f in files if not _is_test_file(f)]
 
 
 def _code_dir(template: str, name: str) -> str | None:

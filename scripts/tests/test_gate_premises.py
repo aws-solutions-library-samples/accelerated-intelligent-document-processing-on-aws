@@ -24,14 +24,21 @@ Writing the missing test produced a better answer than pinning: the tuple was
 **redundant**, because its member is already a key in the component map. So it is gone,
 and what remains is the property it was standing in for, checked against the publisher's
 source rather than mirrored from it. A genuinely new call site fails here.
+
+The last section covers :func:`gate_premises.load_template`, which hands one parsed
+template to every gate in the process: that it parses a content once, that a rewritten
+file is read again, and that the result does not depend on PyYAML's C parser.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.util
+from pathlib import Path
 
 import gate_premises
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -134,3 +141,70 @@ def test_every_forced_rebuild_directory_is_a_known_build_input() -> None:
         "independent. Derive it from whatever the publisher reads, or — only if that is "
         "impossible — add a literal list here together with its pin."
     )
+
+
+# --------------------------------------------------------------------------- #
+# The shared template loader
+# --------------------------------------------------------------------------- #
+
+#: One of each thing the two YAML parsers could read differently: the short-form tags on
+#: a scalar, a sequence and a mapping, nested tags, and the implicitly typed scalars.
+_TEMPLATE = """\
+AWSTemplateFormatVersion: 2010-09-09
+Conditions:
+  Both: !And [!Condition IsProd, !Equals [!Ref Stage, "on"]]
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-data"
+      Tags: !If [Both, [{Key: a, Value: 1}], !Ref AWS::NoValue]
+      Import: !ImportValue
+        Fn::Sub: "${Host}-export"
+      Text: |
+        first
+          second
+      Literals: [on, yes, ~, 010, 1_000, 1.5e3, 12:30:45, 2026-01-02, "2026-01-02"]
+"""
+
+
+def test_two_loads_of_one_template_share_one_parse(tmp_path: Path) -> None:
+    (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
+
+    first = gate_premises.load_template("template.yaml", tmp_path)
+
+    assert gate_premises.load_template("template.yaml", tmp_path) is first
+
+
+def test_a_rewritten_template_is_read_again(tmp_path: Path) -> None:
+    """Two gates write a temporary template into the checkout and delete it, so an
+    answer kept per path would describe a file that is no longer there."""
+    template = tmp_path / "template.yaml"
+    template.write_text(_TEMPLATE, encoding="utf-8")
+    gate_premises.load_template("template.yaml", tmp_path)
+
+    template.write_text("Resources: {Other: {Type: B}}\n", encoding="utf-8")
+
+    assert gate_premises.load_template("template.yaml", tmp_path) == {
+        "Resources": {"Other": {"Type": "B"}}
+    }
+
+
+def test_a_template_reads_the_same_without_the_c_parser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PyYAML built without libyaml has no ``CSafeLoader``. ``repr`` compares the types
+    and the key order too, which ``==`` would let through (``True == 1``)."""
+    (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
+    expected = gate_premises.load_template("template.yaml", tmp_path)
+
+    monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    spec = importlib.util.spec_from_file_location(
+        "_gate_premises_without_libyaml", gate_premises.__file__
+    )
+    assert spec is not None and spec.loader is not None
+    without = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(without)
+
+    assert issubclass(without.CfnLoader, yaml.SafeLoader)
+    assert repr(without.load_template("template.yaml", tmp_path)) == repr(expected)
