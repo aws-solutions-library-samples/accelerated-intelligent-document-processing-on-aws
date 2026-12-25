@@ -23,6 +23,7 @@ from idp_common.agents.common.caller_context import (
     caller_scope,
 )
 from idp_common.agents.common.config import configure_logging
+from idp_common.agents.common.response_utils import RESULT_FORMAT_AGENT_IDS
 from idp_common.agents.factory import agent_factory
 from idp_common.api_adapter import caller_safe_error_summary
 from idp_common.chat_session_agents import orchestrator_selection, requested_agents
@@ -172,7 +173,10 @@ def process_agent_query(
             # agent run alone hands its result to nothing else.
             agent_id = agent_ids[0]
             logger.info(f"Using single agent: {agent_id}")
-            
+            # Only an agent told the result format has its reply searched for
+            # the result object; another agent's prose may quote an example.
+            find_result_anywhere = agent_id in RESULT_FORMAT_AGENT_IDS
+
             agent = agent_factory.create_agent(
                 agent_id=agent_id,
                 config=config,
@@ -185,7 +189,13 @@ def process_agent_query(
         else:
             # Multiple agents - use orchestrator
             logger.info(f"Using orchestrator with {len(agent_ids)} agents: {agent_ids}")
-            
+            # Not searched: the orchestrator writes a text answer as prose, which
+            # can relay a format example another agent quoted. Its prompt tells
+            # it to pass a table or chart through as the raw JSON, which the
+            # default path parses; a reply that puts a sentence before that JSON
+            # is still shown as text.
+            find_result_anywhere = False
+
             agent = agent_factory.create_orchestrator_agent(
                 agent_ids=agent_ids,
                 config=config,
@@ -232,7 +242,9 @@ def process_agent_query(
         
         # Parse the response using the new parsing function
         try:
-            result = parse_agent_response(response)
+            result = parse_agent_response(
+                response, find_result_anywhere=find_result_anywhere
+            )
             logger.info(f"Parsed response with type: {result.get('responseType', 'unknown')}")
             return result
         except (json.JSONDecodeError, ValueError) as e:
