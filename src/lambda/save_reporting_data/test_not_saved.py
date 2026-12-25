@@ -35,7 +35,7 @@ def _run(results, caplog):
         patch.dict(os.environ, {"CONFIGURATION_TABLE_NAME": ""}),
         patch("index.Document.from_dict", return_value=document),
         patch("index.SaveReportingData", return_value=reporter),
-        patch("index.put_metric", create=True) as put_metric,
+        patch("index.put_metric") as put_metric,
         caplog.at_level(logging.ERROR),
     ):
         response = handler(dict(EVENT), {})
