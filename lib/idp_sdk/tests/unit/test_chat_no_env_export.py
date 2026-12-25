@@ -176,6 +176,14 @@ class _FakeStackInfo:
 
         self.cfn = _Cfn()
 
+        class _Ssm:
+            # No contract value for the retention: DescribeStacks answers it.
+            @staticmethod
+            def get_parameters(Names):
+                return {"Parameters": []}
+
+        self.ssm = _Ssm()
+
     def get_resources(self):
         return {
             "LookupFunctionName": self.values["LookupFunctionName"],

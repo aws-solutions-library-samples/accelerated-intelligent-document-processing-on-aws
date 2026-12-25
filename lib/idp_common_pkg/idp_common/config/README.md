@@ -1623,9 +1623,8 @@ not write `os.environ`. Nor does the SDK's agent chat
 configuration ones and the agents' own (`deployment_env.AGENT_VARIABLES`: the
 stack name, tracking and memory tables, lookup function, settings parameter,
 Athena database and output location, the Bedrock Region and the data retention
-period), with
-`deployment_env.agent_scope` around the building of each session and around each
-step of a turn's stream, and the agents' tools read them through
+period), with `deployment_env.agent_scope` around the building of each session
+and around each step of a turn's stream, and the agents' tools read them through
 `deployment_env.getenv`. A tool Strands runs on a worker thread inherits the
 binding, because Strands copies the invoking context. Readers that cache per
 process key the cache by the binding (the CloudWatch log-group settings cache,

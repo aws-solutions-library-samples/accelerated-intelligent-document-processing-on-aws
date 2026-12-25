@@ -27,7 +27,8 @@ runs a tool with a copy of the context that invoked it.
 
 The agents of Agent Companion Chat read more than the configuration values: the
 stack name, tracking and memory tables, lookup function, settings parameter,
-Athena database and data retention period among them (:data:`AGENT_VARIABLES`). The SDK's chat binds all of
+Athena database and data retention period among them
+(:data:`AGENT_VARIABLES`). The SDK's chat binds all of
 them with :func:`agent_scope`, so two stacks chatting in one process each read
 their own, and a client their tools build passes ``region_name=bound_region()``.
 """

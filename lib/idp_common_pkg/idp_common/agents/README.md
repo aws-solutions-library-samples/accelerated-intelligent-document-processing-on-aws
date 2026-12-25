@@ -462,10 +462,12 @@ retention period (`DATA_RETENTION_DAYS`) after their last write
 before the flag that describes it. The factory reads `DATA_RETENTION_DAYS` through
 `idp_common.deployment_env.getenv`: a chat Lambda has it in its environment, set
 from the stack's `DataRetentionInDays`, and the SDK's chat binds its stack's value
-in `agent_scope` (the template's default of 365 days when the stack's value cannot
-be read), so two stacks chatting in one process each write their own expiry. An item past its `ExpiresAfter` is not read,
-since DynamoDB deletes expired items some time later and per table. Items written
-before the expiry existed carry none and are still read.
+in `agent_scope`, read from the host's contract (revision 7) or the stack's
+parameters, or the template's default of 365 days when neither answers, so two
+stacks chatting in one process each write their own expiry. An item past its
+`ExpiresAfter` is not read, since DynamoDB deletes expired items some time later
+and per table. Items written before the expiry existed carry none and are still
+read.
 
 ### What the analytics agent's tools read
 
@@ -982,7 +984,7 @@ This tests:
 #### AgentChatResolver
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
 - `AGENT_CHAT_PROCESSOR_FUNCTION`: Processor function name
-- `DATA_RETENTION_DAYS`: TTL for messages (default: 30)
+- `DATA_RETENTION_DAYS`: TTL for messages, the stack's `DataRetentionInDays` (the template's default is 365)
 
 #### AgentChatProcessor
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages

@@ -23,7 +23,7 @@ def _memory_expiry_seconds() -> Optional[int]:
     for the call, so two stacks chatting in one process each write their own
     expiry. ``None`` (no expiry) where nothing sets it.
     """
-    days = deployment_env.getenv("DATA_RETENTION_DAYS", "") or ""
+    days = deployment_env.getenv("DATA_RETENTION_DAYS", "")
     try:
         return int(days) * 24 * 60 * 60 if int(days) > 0 else None
     except ValueError:

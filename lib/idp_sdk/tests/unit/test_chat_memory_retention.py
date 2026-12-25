@@ -74,18 +74,41 @@ class _Cfn:
         return {"Stacks": [{"StackName": StackName, "Parameters": self.parameters}]}
 
 
+class _Ssm:
+    """``GetParameters`` of one host's ``/idp/<host>/*`` contract parameters."""
+
+    def __init__(self, stack_name: str, published):
+        self.stack_name = stack_name
+        self.published = published or {}
+
+    def get_parameters(self, Names):
+        prefix = f"/idp/{self.stack_name}/"
+        return {
+            "Parameters": [
+                {"Name": name, "Value": self.published[name[len(prefix) :]]}
+                for name in Names
+                if name.startswith(prefix) and name[len(prefix) :] in self.published
+            ]
+        }
+
+
 #: stack name -> the ``Parameters`` its ``DescribeStacks`` answers with, or an
 #: exception it raises. Set per test.
 PARAMETERS: dict = {}
+#: stack name -> the ``/idp/<host>/<name>`` values the host publishes, by name.
+#: Empty (no contract) unless a test sets it.
+CONTRACT: dict = {}
 
 
 class _FakeStackInfo:
-    """``StackInfo`` for the two stacks, answering from the Parameter Store contract
-    (which carries no retention) and from ``DescribeStacks`` for the parameters."""
+    """``StackInfo`` for the two stacks: the chat's tables from the contract
+    (``contract_values``), and the retention through the real
+    ``stack_info.stack_parameter`` against :class:`_Ssm` and :class:`_Cfn`."""
 
     def __init__(self, stack_name, region=None):
         self.values = STACKS[stack_name]
         self.cfn = _Cfn(stack_name, PARAMETERS[stack_name])
+        self.ssm = _Ssm(stack_name, CONTRACT.get(stack_name))
 
     def get_resources(self):
         return {"LookupFunctionName": "", "SettingsParameter": ""}
@@ -176,6 +199,7 @@ def chat_world(monkeypatch, aws_credentials):
     monkeypatch.delenv("DATA_RETENTION_DAYS", raising=False)
     deployment_env.clear()
     PARAMETERS.clear()
+    CONTRACT.clear()
     for stack, v in STACKS.items():
         PARAMETERS[stack] = [
             {"ParameterKey": "AdminEmail", "ParameterValue": "x"},
@@ -190,6 +214,7 @@ def chat_world(monkeypatch, aws_credentials):
             _memory_table(v["region"], v["IdHelperChatMemoryTableName"])
         yield monkeypatch
     PARAMETERS.clear()
+    CONTRACT.clear()
 
 
 def _chat(stack: str) -> None:
@@ -287,3 +312,36 @@ def test_the_fallback_is_the_templates_default_retention():
     )
     assert match, f"{DATA_RETENTION_PARAMETER} has no Default in template.yaml"
     assert match.group(1) == DEFAULT_DATA_RETENTION_DAYS
+
+
+def test_a_host_publishing_its_retention_is_read_without_cloudformation(chat_world):
+    """A host of contract revision 7 publishes DataRetentionInDays, so a chat
+    with a host that has no CloudFormation stack to describe (a Terraform host
+    with its label off) still keeps memory for that host's period."""
+    for stack, days in (("StackA", "3"), ("StackB", "45")):
+        CONTRACT[stack] = {
+            "ContractVersion": "1",
+            "ContractRevision": "7",
+            "DataRetentionInDays": days,
+        }
+        PARAMETERS[stack] = RuntimeError("DescribeStacks must not be called")
+    start = time.time()
+    _chat("StackA")
+    _chat("StackB")
+
+    _assert_expires_after_days("StackA", 3, start)
+    _assert_expires_after_days("StackB", 45, start)
+
+
+def test_a_host_of_an_earlier_revision_is_read_through_cloudformation(chat_world):
+    """Revision 6 does not publish the name, so it is not asked for and the
+    stack's parameters answer."""
+    CONTRACT["StackA"] = {
+        "ContractVersion": "1",
+        "ContractRevision": "6",
+        "DataRetentionInDays": "3",
+    }
+    start = time.time()
+    _chat("StackA")
+
+    _assert_expires_after_days("StackA", 7, start)

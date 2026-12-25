@@ -24,7 +24,7 @@ import contextlib
 import logging
 import re
 import uuid
-from typing import TYPE_CHECKING, AsyncGenerator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 import boto3
 
@@ -64,31 +64,37 @@ DATA_RETENTION_PARAMETER = "DataRetentionInDays"
 DEFAULT_DATA_RETENTION_DAYS = "365"
 
 
-def _stack_retention_days(stack_name: str, region: Optional[str], cfn) -> str:
+def _stack_retention_days(
+    stack_name: str, region: Optional[str], cfn: Any, ssm: Any
+) -> str:
     """The stack's ``DataRetentionInDays``, or the template's default.
 
-    Read from the stack's parameters (``DescribeStacks``; a Terraform host's label
-    stack shows the module's parameters the same way). The Parameter Store
-    contract does not carry it. When it cannot be read, or is not a positive whole
-    number, the template's default is returned with a warning, never an empty
-    value: an empty value would write memory that never expires.
+    From the host's Parameter Store contract, which publishes it from revision 7
+    (``stack_info.DATA_RETENTION_REVISION``), otherwise from the stack's
+    parameters (``DescribeStacks``; a Terraform host's label stack shows the
+    module's parameters the same way). When neither answers, or the value is not a
+    positive whole number, the template's default is returned with a warning
+    naming the cause, never an empty value: an empty value would write memory
+    that never expires.
     """
     from idp_sdk._core.stack_info import stack_parameter
 
     try:
-        value = stack_parameter(stack_name, region, DATA_RETENTION_PARAMETER, cfn=cfn)
+        value = stack_parameter(
+            stack_name, region, DATA_RETENTION_PARAMETER, cfn=cfn, ssm=ssm
+        )
     except Exception as error:  # noqa: BLE001 - fail safe to the default below
         logger.warning(
             "Could not read %s of stack %s (%s); chat memory will expire after "
             "the template's default of %s days",
             DATA_RETENTION_PARAMETER,
             stack_name,
-            type(error).__name__,
+            error,
             DEFAULT_DATA_RETENTION_DAYS,
         )
         return DEFAULT_DATA_RETENTION_DAYS
     try:
-        if value is not None and int(value) > 0:
+        if isinstance(value, str) and int(value) > 0:
             return str(int(value))
     except ValueError:
         pass
@@ -193,7 +199,7 @@ class ChatProcessor:
             # How long the conversation memory this chat writes is kept, as the
             # chat Lambdas get it from the stack (DataRetentionInDays).
             "DATA_RETENTION_DAYS": _stack_retention_days(
-                self.stack_name, self.region, info.cfn
+                self.stack_name, self.region, info.cfn, info.ssm
             ),
         }
 
