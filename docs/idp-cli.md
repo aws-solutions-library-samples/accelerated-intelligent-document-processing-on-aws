@@ -259,6 +259,22 @@ downloaded from an EU stack.
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
 
+#### Printed commands name the same deployment
+
+Every `idp-cli` command the CLI prints for you to run next (a "Next steps" line,
+the command that resumes a watch, the remedy in an error message) names the same
+`--stack-name` and, when the command was given them, the same `--region` and
+`--profile`. A stack name alone does not say which deployment it is: pasted
+without them, the command reads the stack of that name in the default Region and
+account. A command that works out its Region before calling AWS, such as
+`deploy`, names the Region it found:
+
+```bash
+idp-cli config-activate --stack-name my-stack --config-profile v3 --region eu-west-1
+# ✗ Failed to activate configuration profile 'v3': ... does not exist
+# Use 'idp-cli config-list --stack-name my-stack --region eu-west-1' to see available versions
+```
+
 ### How idp-cli finds a deployment
 
 `--stack-name` names a deployment, whether CloudFormation or Terraform deployed it.
@@ -1537,7 +1553,8 @@ idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-2026122
 
 Every follow-up command the command prints (that one, and the `idp-cli status`
 commands shown when a watch stops) names the same stack and, when the command
-was given one, the same `--region`.
+was given them, the same `--region` and `--profile` (see
+[Printed commands name the same deployment](#printed-commands-name-the-same-deployment)).
 
 **Examples:**
 
