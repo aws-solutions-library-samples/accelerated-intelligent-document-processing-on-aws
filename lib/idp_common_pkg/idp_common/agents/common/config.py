@@ -88,8 +88,11 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
                 config[key.lower()] = value
 
         if missing_keys:
+            # Unset, or empty: a ``deployment_env`` scope binds ``""`` for a value
+            # the deployment has none of, and the environment is not read then.
             raise ValueError(
-                f"Missing required environment variables: {', '.join(missing_keys)}"
+                f"Missing required environment variables: {', '.join(missing_keys)} "
+                "(not set, or empty for this deployment)"
             )
 
     logger.info(f"Loaded configuration with keys: {list(config.keys())}")
