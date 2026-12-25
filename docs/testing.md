@@ -57,22 +57,26 @@ answer to "is my new suite actually being run?".
 
 ```bash
 make test                                   # everything, auto-discovered
+make test TEST_CPUS=4                       # the same, on at most 4 CPUs
+make test TEST_CPUS=1                       # one suite at a time, output shown live
 make test-list                              # which roots were discovered
 cd lib/idp_common_pkg && make test-unit     # one root, isolated
 make test-integration-all                   # only the integration-marked tests (needs AWS)
 ```
 
+`make test` runs several suites at once, by default on every CPU of the machine, and
+prints each suite's output as one block when that suite ends. `TEST_CPUS` sets how many
+CPUs the running suites share, and `make test-packages-cicd` reads it too.
+
 **`make test` itself runs in neither CI.** CI runs the same suites through three other
 targets — `make test-cicd -C lib/idp_common_pkg`, `make coverage-all-cicd`, which runs
-every suite a coverage tree measures, and `make test-packages-cicd` for the rest — and
-the last of those is a hand-enumerated recipe, so a suite that `make test`
-discovers but nobody adds to it runs locally and on no pull request. 22 registered
-roots holding 506 tests were in exactly that state, including the resolver suites
-covering the download allow-list and the discovery upload target.
-`scripts/tests/test_src_lambda_tests_in_ci.py` now closes that by deriving both
-sides — every directory holding a tracked `test_*.py`, against the paths the two
-recipes run pytest against plus the directories the coverage trees measure — so a root that is in neither is a test failure
-rather than a gap somebody finds by hand months later. A suite that genuinely cannot
+every suite a coverage tree measures, and `make test-packages-cicd` for the rest. The
+last of those runs `scripts/run_all_tests.py --ci`, which calculates its list as every
+registered suite that no coverage tree measures, so registering a suite is what puts it
+on a pull request.
+`scripts/tests/test_src_lambda_tests_in_ci.py` checks the result: every directory
+holding a tracked `test_*.py` must be in one of the three, and one that is in none is a
+test failure. A suite that genuinely cannot
 run in the shared gate goes in the excluded registry [below](#suites-make-test-does-not-run)
 with a reason.
 

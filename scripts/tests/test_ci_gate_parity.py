@@ -302,9 +302,8 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "`scripts` tree."
     ),
     "test-capacity": (
-        "`src/lambda/calculate_capacity` alone, verbosely. `make test` covers it "
-        "via scripts/run_all_tests.py; no CI target does, which makes this a real "
-        "residual and not a duplicate — see the `test` entry."
+        "`src/lambda/calculate_capacity` alone, verbosely. The same suite runs in "
+        "both CIs, under coverage, in `coverage-all-cicd`."
     ),
     "test-capacity-coverage": (
         "`test-capacity` plus a coverage report written to a local htmlcov/ "
@@ -423,14 +422,11 @@ GATES_DELIBERATELY_OUT_OF_CI = {
     ),
     # --- the honest residual --------------------------------------------------
     "test": (
-        "Runs EVERY non-integration suite across ~64 test roots. Neither CI runs "
-        "it; they run `test-cicd -C lib/idp_common_pkg` plus `test-packages-cicd`, "
-        "which between them omit some roots `make test` reaches (the per-Lambda "
-        "suites under src/lambda, for instance). That is a genuine coverage gap "
-        "rather than a duplicate, and it is recorded as one in docs/testing.md. "
-        "Closing it means adding roots to a CI target, not adding `make test` to "
-        "CI: run_all_tests.py has no CI-safety contract and includes suites that "
-        "are slow or environment-dependent."
+        "Runs EVERY non-integration suite. Neither CI runs it; they run the same "
+        "suites in three parts: `coverage-all-cicd`, `test-cicd -C "
+        "lib/idp_common_pkg` and `test-packages-cicd`. "
+        "scripts/tests/test_src_lambda_tests_in_ci.py fails if a suite is in none "
+        "of the three, so this target adds no suite in CI, only a second run."
     ),
 }
 
@@ -1956,8 +1952,8 @@ def test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job() -> No
 #: ``scripts/tests/test_ui_test_discovery.py``, whose three calibrations consult the
 #: installed Vitest. ``coverage-all-cicd`` runs that suite in order to measure it,
 #: which drags the toolchain requirement into a job whose name and ``script:`` block
-#: say nothing about it. ``test-packages-cicd`` no longer runs it: the coverage run is
-#: the one execution of it in CI, so that recipe leaves out every suite a coverage tree
+#: say nothing about it. ``test-packages-cicd`` does not run it: the coverage run is
+#: the one execution of it in CI, and that target leaves out every suite a coverage tree
 #: measures.
 SCRIPTS_SUITE_TARGETS = ("coverage-all-cicd",)
 

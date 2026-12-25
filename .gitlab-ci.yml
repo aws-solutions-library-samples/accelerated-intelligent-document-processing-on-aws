@@ -33,9 +33,9 @@ default:
 # ⚠️ WHY fast_checks IS SPLIT. It used to be one `static_checks` job running lint,
 # typecheck and every pytest suite in sequence, and it took 45 minutes of which 80%
 # was pytest: `test-packages-cicd` alone was 25 min because every one of its pytest
-# invocations ran serial, single-process, on a 16-vCPU runner. The largest of them
-# now run with `-n auto` (see PYTEST_XDIST in the Makefile) AND the job is split,
-# because the two fixes address different halves — xdist shortens each suite, the
+# invocations ran serial, single-process, on a 16-vCPU runner. Its suites now run
+# several at once (see TEST_CPUS in scripts/run_all_tests.py) AND the job is split,
+# because the two fixes address different halves — the first shortens the suites, the
 # split stops the lint half from waiting on the test half. Measured on this
 # repository: a 111-minute merge-request pipeline became 14 minutes, and the stage's
 # cost is now its slowest job rather than the sum.
@@ -456,12 +456,14 @@ unit_tests:
 # (idp_cli, idp_sdk, idp_feature_sdk, main-stack-extensions, the gate suites under
 # scripts/) run once, under coverage, in unit_tests.
 #
-# Many separate pytest invocations; those measured above 20s in CI run `-n auto` —
-# see PYTEST_XDIST in the Makefile for the selection rule and why it is not applied
-# to all of them.
+# scripts/run_all_tests.py runs one pytest process per suite, several at once, and
+# calculates the list, so a new suite needs no edit here.
 package_tests:
   <<: *fast_check_job
   variables:
+    # The CPUs the suites share, equal to KUBERNETES_CPU_LIMIT below. A pod sees every
+    # CPU of its node, so without this the runner would start more than the pod can run.
+    TEST_CPUS: "32"
     # code.aws.dev max pod size (32 CPU / 64Gi) for test speed
     KUBERNETES_CPU_REQUEST: "32"
     KUBERNETES_CPU_LIMIT: "32"

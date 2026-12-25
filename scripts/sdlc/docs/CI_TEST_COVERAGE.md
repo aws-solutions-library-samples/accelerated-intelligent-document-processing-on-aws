@@ -1334,12 +1334,14 @@ things were wrong and both are fixed, because neither fix subsumes the other:
 
 - **`test-packages-cicd` ran every one of its pytest invocations serial,
   single-process, on a 16-vCPU runner** — 25 minutes, with `scripts/tests` alone at
-  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The invocations
-  measured above 20s now run `-n auto`; the rest stay serial because a majority of
-  them finish in under a second, where xdist's worker startup makes a suite
-  *slower*.
-  `PYTEST_XDIST` in the `Makefile` carries the selection rule and how to re-derive
-  it — by timing in CI, not by counting tests, which is a poor proxy here.
+  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The target now runs
+  `scripts/run_all_tests.py --ci`, which runs several suites at once within
+  `TEST_CPUS` CPUs. Only the largest suites get xdist workers, because a majority of
+  the others finish in under a second, where xdist's worker startup makes a suite
+  *slower*. `LARGE_ROOTS` in that script carries the selection rule and how to
+  re-derive it — by timing, not by counting tests, which is a poor proxy here.
+  `package_tests` sets `TEST_CPUS` to its pod's CPU limit, because a pod sees every
+  CPU of its node.
 - **The lint half waited on the test half** for no reason — they share no inputs.
   Splitting the job means the stage costs its slowest member rather than the sum.
 

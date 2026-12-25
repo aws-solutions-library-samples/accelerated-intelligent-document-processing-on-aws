@@ -420,14 +420,17 @@ bare `scripts` entry, which is excluded for one mis-collected file: inherited, i
 would cover `scripts/tests`, `scripts/sdlc/tests`, `scripts/srt/tests` and
 `scripts/security/tests`, which is the whole gate layer.
 
-**Being registered in `RUN_ROOTS` does not mean a suite runs on a pull request.**
+**Being registered in `RUN_ROOTS` is what puts a suite on a pull request.**
 `make test` runs in neither CI. CI runs `make test-cicd -C lib/idp_common_pkg`,
 `make coverage-all-cicd` (every suite a coverage tree measures) and
-`make test-packages-cicd`, and the last is a hand-enumerated recipe — so a new root
-that no coverage tree measures has to be added there as well, on its own `cd <dir> && $(PYTEST_HERMETIC) …` line if it
-defines a module named `index`. `scripts/tests/test_src_lambda_tests_in_ci.py` derives
-both sides and fails until you do; 22 roots holding 506 tests were in `RUN_ROOTS` and
-in neither CI before it was generalised beyond `src/lambda/`. Everything gated goes
-through `$(PYTEST_HERMETIC)`, which strips the AWS environment, so a suite that needs a
+`make test-packages-cicd`, which runs `scripts/run_all_tests.py --ci`: every registered
+root that no coverage tree measures. `scripts/tests/test_src_lambda_tests_in_ci.py`
+fails if a test directory is in none of the three. Everything gated runs with the AWS
+environment stripped, so a suite that needs a
 region or placeholder credentials supplies them from its own `conftest.py` with
 `os.environ.setdefault`.
+
+**Suites run at the same time as each other**, in `make test` and in both CIs, so a
+suite may not depend on being alone: files go in `tmp_path`, never at a fixed path or in
+the source tree, and a server binds to port 0. To look for a clash, compare
+`make test` with `make test TEST_CPUS=1`, which runs one suite at a time.

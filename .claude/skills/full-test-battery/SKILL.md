@@ -206,7 +206,7 @@ time.
 **`make test-packages-cicd` does not run `scripts/tests/`**, nor `idp_sdk`, `idp_cli`,
 `idp_feature_sdk`, `main-stack-extensions`, the seller service or the pii-anonymizer
 hook and feature API. In CI those run once, under coverage, in `make coverage-all-cicd`,
-and the recipe leaves them out so they are not run twice. Locally, run them through
+and this target leaves them out so they are not run twice. Locally, run them through
 `python3 scripts/coverage_all.py --only <tree>` for the gate signal with coverage, or
 `pytest scripts/tests/ -q --tb=no -rf` for a readable failure list. Do not run the two concurrently over one worktree either: two
 pytest processes sharing a rootdir contend on its cache, which produces failures

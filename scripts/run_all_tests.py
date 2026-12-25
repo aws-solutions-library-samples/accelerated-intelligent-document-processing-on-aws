@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Discover and run every Python test suite in the repo, one root at a time.
+"""Discover and run every Python test suite in the repo, several roots at once.
 
 Why not a single ``pytest`` from the repo root? Several packages ship their own
 ``tests/conftest.py``; pytest imports them all as the module ``tests.conftest``
@@ -9,6 +9,12 @@ and aborts with ``ImportPathMismatchError`` / duplicate-plugin errors. Each
 package/Lambda also has its own mini-environment (relative imports, per-dir
 conftest, ``sys.modules`` shims). So each test *root* must run as a SEPARATE
 pytest invocation.
+
+Separate invocations do not have to take turns. The running roots share a number of
+CPUs, ``TEST_CPUS`` (default: every CPU this process may use). A root counts as one CPU,
+or as one per worker if it is in ``LARGE_ROOTS``, and starts when it fits. Its output is
+printed as one block when it ends. ``TEST_CPUS=1`` runs one root at a time and shows
+the output as it is produced, for a debugging run.
 
 The maintenance hazard with a hand-written list of roots (the old ``make test``)
 is that a brand-new test directory is silently never run. This script removes
@@ -27,8 +33,14 @@ over a passing test. Each root's results are written as JUnit XML under
 inspect — the verdict never reads them back, so there is no stale-artifact path
 through it. See ``scripts/standing_failures.py``.
 
+``--ci`` is what ``make test-packages-cicd`` runs in both CIs: the registered roots that
+no coverage tree in ``scripts/check_coverage_debt.py`` measures. ``make
+coverage-all-cicd`` and idp_common's ``test-cicd`` run the others on the same pull
+request. The list is calculated, so registering a root is all it takes to run it in CI.
+
 Usage:
     python scripts/run_all_tests.py            # run the gate (unit-level suites)
+    python scripts/run_all_tests.py --ci       # run the CI package job's share of it
     python scripts/run_all_tests.py --list     # print the plan, run nothing
     python scripts/run_all_tests.py --integration   # run only integration suites
 """
@@ -40,9 +52,13 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import IO, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from first_party_paths import pinned_environment  # noqa: E402
@@ -111,10 +127,7 @@ RUN_ROOTS = [
     "lib/idp_sdk/tests",
     "lib/idp_feature_sdk/tests",
     "feature-platform/main-stack-extensions/tests",
-    # Seller entitlement service (Marketplace signing/entitlement). Already run
-    # explicitly by `make test-packages-cicd`, so it is verified green headless;
-    # registering it here keeps `make test` from hard-erroring on an
-    # unclassified directory, which blocked the whole gate.
+    # Seller entitlement service (Marketplace signing/entitlement).
     "feature-platform/seller-entitlement-service/tests",
     # ConfBench Test Set extension. test_planner.py self-skips unless
     # huggingface_hub + pyarrow are installed (ingest/planner.py imports both at
@@ -319,6 +332,43 @@ RUN_ROOTS = [
     "scripts/srt/tests",
 ]
 
+# --- The slow roots, which start before all others, slowest first --------------
+# A slow root that starts late runs alone at the end while the other CPUs are idle.
+# Re-derive both lists by TIMING, never by counting tests: `test-reports/` holds one
+# JUnit file per root, and the sum of its test times is the root's one-process time.
+# The rest of RUN_ROOTS follows in its own order, which hardly matters: most of those
+# roots take a few seconds.
+
+# Over two minutes in one process. Each gets half of the CPUs as pytest-xdist workers,
+# so that two of them, or one and several small roots, keep the host busy. Smaller
+# roots get no workers, because starting a worker takes longer than most of them run.
+LARGE_ROOTS = (
+    "lib/idp_common_pkg/tests",
+    "scripts/tests",
+    "lib/idp_sdk/tests",
+    "terraform/translator/tests",
+    "feature-platform/main-stack-extensions/tests",
+    "scripts/sdlc/tests",
+    "lib/idp_cli_pkg/tests",
+    "lib/idp_feature_sdk/tests",
+)
+
+# 20 seconds to two minutes in one process.
+MEDIUM_ROOTS = (
+    "src/lambda/complete_section_review",
+    "nested/api-resolvers/src/lambda/configuration_resolver",
+    "nested/api-resolvers/src/lambda/get_file_contents_resolver",
+    "nested/api-resolvers/src/lambda/upload_resolver",
+    "feature-platform/confbench-testset/tests",
+    "src/lambda/calculate_capacity",
+    "patterns/unified/tests",
+    "benchmarks/tests",
+    "nested/api-resolvers/src/lambda/test_set_resolver",
+    "src/lambda/user_management",
+    "src/lambda/queue_processor",
+    "feature-platform/idp-data-generator/feature-api/tests",
+)
+
 # --- Registry 2: roots explicitly EXCLUDED, each with a reason ----------------
 # These are known-not-runnable in the shared gate. Kept here (not silently
 # dropped) so the "unclassified dir" check stays meaningful and the reason is
@@ -411,11 +461,112 @@ def classify(discovered: set[str]) -> tuple[list[str], list[str]]:
     return run, quarantined
 
 
-# Parallelize each root across cores with pytest-xdist. `auto` = one worker per
-# CPU; override with PYTEST_WORKERS (e.g. "4", or "0"/"1" to disable — handy if a
-# suite has cross-test state that misbehaves under xdist). Falls back to serial
-# automatically if pytest-xdist isn't installed.
+def ci_roots(roots: list[str]) -> list[str]:
+    """The roots `make test-packages-cicd` runs: those no coverage tree measures.
+
+    `idp_common` drops out by the same rule, because it is one of the trees.
+    `scripts/tests/test_src_lambda_tests_in_ci.py` checks the result against what CI
+    really runs, working out the coverage side for itself.
+    """
+    from check_coverage_debt import TREES, tree_test_dirs
+
+    measured = {directory for tree in TREES for directory in tree_test_dirs(tree)}
+    return [
+        root
+        for root in roots
+        if not any(root == d or root.startswith(d + "/") for d in measured)
+    ]
+
+
+# pytest-xdist workers for each root of an `--integration` run, which runs one root at a
+# time: "auto" is one per CPU, and "0" or "1" is none. Other runs read TEST_CPUS.
 _PYTEST_WORKERS = os.environ.get("PYTEST_WORKERS", "auto")
+
+# Worker variables that have no effect on the default run or on `--ci`. Setting one is
+# an error: ignored, it would leave somebody believing that a run is capped.
+_REPLACED_BY_TEST_CPUS = ("PYTEST_WORKERS", "PYTEST_XDIST")
+
+_POLL_SECONDS = 0.1
+_STOP_GRACE_SECONDS = 5
+
+
+def _cpu_limit() -> int:
+    """How many CPUs the running roots may count for together."""
+    value = os.environ.get("TEST_CPUS", "")
+    if not value:
+        from coverage_all import cpu_count
+
+        return cpu_count()
+    if not value.isdecimal() or int(value) < 1:
+        raise SystemExit(
+            f"ERROR: TEST_CPUS must be a whole number of 1 or more, not {value!r}."
+        )
+    return int(value)
+
+
+def _cpus_for(root: str, limit: int) -> int:
+    """The CPUs one root counts for, which is also its number of workers."""
+    if root not in LARGE_ROOTS or limit == 1:
+        return 1
+    return max(2, limit // 2)
+
+
+class _Run(NamedTuple):
+    """One root's pytest process while it runs."""
+
+    process: subprocess.Popen[str]
+    # None when the process writes straight to this one's stdout.
+    log: IO[str] | None
+    began: float
+
+
+def _stop(processes: list[subprocess.Popen[str]]) -> None:
+    """End every process. Ctrl-C reaches them too, so give them time to stop first."""
+    for end in ("terminate", "kill"):
+        deadline = time.monotonic() + _STOP_GRACE_SECONDS
+        for process in processes:
+            try:
+                process.wait(max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                getattr(process, end)()
+
+
+def _run_roots(
+    roots: list[str], cpus: dict[str, int], limit: int, start: Callable[[str], _Run]
+) -> Iterator[tuple[str, int, float]]:
+    """Run every root within ``limit`` CPUs; yield (root, exit code, seconds) at each end.
+
+    One loop polls the processes, rather than one thread waiting on each, so that
+    Ctrl-C arrives in the code that can stop them all.
+    """
+    waiting = list(roots)
+    running: dict[str, _Run] = {}
+    try:
+        while waiting or running:
+            free = limit - sum(cpus[root] for root in running)
+            for root in list(waiting):
+                if cpus[root] <= free:
+                    free -= cpus[root]
+                    waiting.remove(root)
+                    running[root] = start(root)
+            ended = [r for r, run in running.items() if run.process.poll() is not None]
+            if not ended:
+                time.sleep(_POLL_SECONDS)
+            for root in ended:
+                run = running.pop(root)
+                seconds = time.monotonic() - run.began
+                code = run.process.returncode
+                result = {0: "passed", 5: "no tests collected"}.get(
+                    code, f"FAILED (exit {code})"
+                )
+                print(f"\n=== {root}: {result} after {seconds:.0f} s ===", flush=True)
+                if run.log:
+                    run.log.seek(0)
+                    print(run.log.read().rstrip(), flush=True)
+                    run.log.close()
+                yield root, code, seconds
+    finally:
+        _stop([run.process for run in running.values()])
 
 
 def _xdist_available() -> bool:
@@ -529,16 +680,23 @@ def _head_commit() -> str:
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
-def run_gate(roots: list[str], integration: bool) -> int:
+def run_gate(roots: list[str], integration: bool, ci: bool = False) -> int:
     marker = "integration" if integration else "not integration"
     python = os.environ.get("PYTHON") or sys.executable
-    # Build the -n flag once. Skip it when disabled or xdist is missing so the
-    # gate still runs (serially) in a minimal environment.
-    parallel = []
-    if _PYTEST_WORKERS not in ("0", "1", "") and _xdist_available():
-        parallel = ["-n", _PYTEST_WORKERS]
-    elif _PYTEST_WORKERS not in ("0", "1", "") and not _xdist_available():
-        print("⚠️ pytest-xdist not installed — running serially", flush=True)
+    xdist = _xdist_available()
+    if not xdist:
+        print("⚠️ pytest-xdist not installed — one process per root", flush=True)
+    if integration:
+        # One root at a time: these suites share the real AWS account they call.
+        order, limit = roots, 1
+        cpus = dict.fromkeys(roots, 1)
+        workers = dict.fromkeys(roots, _PYTEST_WORKERS)
+    else:
+        slow = [root for root in (*LARGE_ROOTS, *MEDIUM_ROOTS) if root in roots]
+        order = [*slow, *(root for root in roots if root not in slow)]
+        limit = _cpu_limit()
+        cpus = {root: _cpus_for(root, limit) if xdist else 1 for root in roots}
+        workers = {root: str(count) for root, count in cpus.items()}
 
     # Pin this checkout's own first-party packages onto every child's PYTHONPATH.
     # Without it `import idp_common` follows the editable-install pointer in the
@@ -573,16 +731,16 @@ def run_gate(roots: list[str], integration: bool) -> int:
     if not integration:
         child_env = hermetic_aws_env(child_env)
 
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    failures: list[str] = []
-    unexplained: list[str] = []
-    observed: set[str] = set()
-    per_root: list[dict[str, object]] = []
-    for root in roots:
-        print(f"\n=== pytest -m '{marker}' {root} ===", flush=True)
+    def start(root: str) -> _Run:
         xml_path = _junit_path(root)
         xml_path.unlink(missing_ok=True)
-        result = subprocess.run(
+        uses_workers = xdist and workers[root] not in ("0", "1", "")
+        parallel = ["-n", workers[root]] if uses_workers else []
+        options = " ".join(["-m", f"'{marker}'", *parallel])
+        print(f"started {root} (pytest {options})", flush=True)
+        # A file, not a pipe: nothing has to drain it while the root runs.
+        log = None if limit == 1 else tempfile.TemporaryFile("w+", errors="replace")
+        process = subprocess.Popen(
             [
                 python,
                 "-m",
@@ -603,11 +761,33 @@ def run_gate(roots: list[str], integration: bool) -> int:
             ],
             cwd=REPO_ROOT,
             env=child_env,
+            stdout=log,
+            stderr=subprocess.STDOUT if log else None,
+            text=True,
         )
+        return _Run(process, log, time.monotonic())
+
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"{len(roots)} test roots on {limit} CPU(s)", flush=True)
+    ended = {
+        root: (code, seconds)
+        for root, code, seconds in _run_roots(order, cpus, limit, start)
+    }
+
+    # Everything below reads the results in the order of `roots`, so that the verdict
+    # and the report never depend on which root finished first.
+    failures: list[str] = []
+    unexplained: list[str] = []
+    observed: set[str] = set()
+    per_root: list[dict[str, object]] = []
+    for root in roots:
+        code, seconds = ended[root]
+        xml_path = _junit_path(root)
         root_failures = failing_node_ids(xml_path, root)
         observed.update(root_failures)
-        # Exit code 5 == "no tests collected for this marker", which is fine.
-        failed = result.returncode not in (0, 5)
+        # Exit code 5 == "no tests collected for this marker", which is fine, except in
+        # the package job: every root it runs is there because it holds tests.
+        failed = code not in ((0,) if ci else (0, 5))
         if failed:
             failures.append(root)
             if not root_failures:
@@ -615,10 +795,11 @@ def run_gate(roots: list[str], integration: bool) -> int:
         per_root.append(
             {
                 "root": root,
-                "exitCode": result.returncode,
+                "exitCode": code,
                 "failed": failed,
                 "failing": sorted(root_failures),
                 "junit": _display_path(xml_path),
+                "seconds": round(seconds, 1),
             }
         )
 
@@ -628,11 +809,12 @@ def run_gate(roots: list[str], integration: bool) -> int:
         for f in failures:
             print(f"  - {f}")
 
-    if integration:
-        # The declared baseline describes the non-integration battery, so an
-        # integration run has nothing to compare against: every declared row
-        # would read as "did not fail here" for the trivial reason that it was
-        # never run. Report and exit on the roots themselves.
+    if integration or ci:
+        # The declared baseline describes the whole non-integration battery, so
+        # neither of these runs can be compared with it: a declared row for a root
+        # they leave out would read as "did not fail here" for the trivial reason
+        # that it was never run. Report and exit on the roots themselves, which also
+        # means that a declared failure is still a failure in CI.
         _write_summary(
             {
                 "schemaVersion": 1,
@@ -717,10 +899,26 @@ def main() -> int:
         action="store_true",
         help="run integration-marked tests instead of the default gate",
     )
+    parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="only the roots no coverage tree measures (make test-packages-cicd)",
+    )
     args = parser.parse_args()
+
+    if not (args.integration or args.list):
+        for name in _REPLACED_BY_TEST_CPUS:
+            if name in os.environ:
+                raise SystemExit(
+                    f"ERROR: {name} has no effect on this run. Set TEST_CPUS to the "
+                    "number of CPUs that all suites may use together, for example "
+                    "TEST_CPUS=4."
+                )
 
     discovered = discover_test_roots()
     run, quarantined = classify(discovered)
+    if args.ci:
+        run = ci_roots(run)
 
     if args.list:
         print(f"RUN ({len(run)} roots):")
@@ -731,7 +929,11 @@ def main() -> int:
             print(f"  - {q}: {QUARANTINE[q]}")
         return 0
 
-    return run_gate(run, integration=args.integration)
+    try:
+        return run_gate(run, integration=args.integration, ci=args.ci)
+    except KeyboardInterrupt:
+        print("\nInterrupted: every running suite was stopped.")
+        return 130
 
 
 if __name__ == "__main__":

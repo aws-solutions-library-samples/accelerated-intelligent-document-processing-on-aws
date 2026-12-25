@@ -1003,55 +1003,31 @@ typecheck-pr: ## Fast local type check of only the files changed vs TARGET_BRANC
 #   3. Stack tests (deploy/validate a   → the "Stack tests" group below
 #      full IDP stack; heavy, manual)     (`stacktest-*`, `api-test`).
 #
-# The repo's Python tests live in ~30 separate roots (packages + per-Lambda
+# The repo's Python tests live in many separate roots (packages + per-Lambda
 # dirs), each with its own conftest/mini-environment — a single `pytest` from
 # the repo root fails because the many `tests/conftest.py` files collide. So
-# `scripts/run_all_tests.py` DISCOVERS every test directory and runs each as an
-# isolated pytest invocation. It also fails if it finds a test dir that isn't
-# registered (RUN or QUARANTINE), so new tests can never be silently skipped —
-# the gap that let the old hand-maintained list here miss ~200 Lambda tests.
+# `scripts/run_all_tests.py` DISCOVERS every test directory and runs each in its
+# own pytest process, several at once. It also fails if it finds a test dir that
+# isn't registered (RUN or QUARANTINE), so new tests can never be silently
+# skipped.
 #
 # `test` itself is NOT a CI target: neither .gitlab-ci.yml nor any workflow in
-# .github/workflows/ invokes it. CI runs `test-packages-cicd` below and
-# `test-cicd -C lib/idp_common_pkg`, and registering a root above buys nothing on
-# a pull request until it is named in one of those two. That is what
-# scripts/tests/test_src_lambda_tests_in_ci.py enforces, over the whole tree.
-
-# Distribute the LARGE suites in `test-packages-cicd` across cores. Same default
-# as lib/idp_common_pkg/Makefile's `PYTEST_PARALLEL`, and for the same reason —
-# `pytest-xdist` is a declared `[test]` dependency and nothing here passed `-n`,
-# so every invocation below ran serial on a 16-vCPU runner.
+# .github/workflows/ invokes it. CI runs the same roots in three parts:
+# `coverage-all-cicd` runs those a coverage tree measures, `test-cicd -C
+# lib/idp_common_pkg` runs that package's, and `test-packages-cicd` below runs the
+# rest. scripts/tests/test_src_lambda_tests_in_ci.py fails if a test directory is in
+# none of the three.
 #
-# ⚠️ The variable NAME differs, and only the default is shared: this file reads
-# `PYTEST_XDIST` and lib/idp_common_pkg/Makefile reads `PYTEST_PARALLEL`. So one
-# override does not cap both, and `PYTEST_PARALLEL=-n 4` on a root target is
-# silently ignored — the target keeps `-n auto` and takes every core, which is the
-# failure you get precisely when you were trying to bound it. Capping a whole run
-# means passing both:
+# Both targets keep the running suites within `TEST_CPUS` CPUs, by default every CPU
+# of the machine. To leave some for other work, or to debug one suite at a time with
+# its output shown live:
 #
-#     make test-packages-cicd PYTEST_XDIST="-n 4"
-#     make test-cicd -C lib/idp_common_pkg PYTEST_PARALLEL="-n 4"
+#     make test TEST_CPUS=8
+#     make test TEST_CPUS=1
 #
-# The two suites that once dominated this target, `scripts/tests` and `lib/idp_sdk`,
-# no longer run in it: `coverage-all-cicd` is their one CI run, and its worker share
-# comes from `coverage_all.worker_share`, never from this variable.
-#
-# ⚠️ Applied PER-SUITE rather than to every invocation, because xdist is not free:
-# spinning up N workers costs a second or two before the first test runs, which is
-# longer than most of these invocations take — a majority finish in under a second.
-# The rule is **above 20s measured in CI**; grep the recipe for $(PYTEST_XDIST) to
-# see which invocations carry it today. Re-derive it by TIMING, not by counting tests: the test
-# count is a poor proxy here, `benchmarks/tests` runs 454 tests in 5s while
-# `src/lambda/complete_section_review` takes 7x longer for 115.
-#
-# ⚠️ Count the `$(PYTEST_HERMETIC)` lines, not the `@echo` headers, if you need to
-# know how many invocations this recipe has. There are far more invocations than
-# echoes — most echoes introduce a GROUP, because suites that each define a module
-# named `index` need one invocation apiece — and a count taken off the echoes is
-# wrong by more than a factor of two.
-#
-# `PYTEST_XDIST=` restores serial execution everywhere, for a debugging run where
-# interleaved worker output breaks `-s`, `--pdb` and live logging.
+# `TEST_CPUS` does not cap `test-cicd -C lib/idp_common_pkg`, which reads
+# `PYTEST_PARALLEL` (for example `PYTEST_PARALLEL="-n 4"`), or
+# `terraform-binary-tests`, which reads `PYTEST_XDIST`.
 PYTEST_XDIST ?= -n auto
 
 test: ## Run every non-integration test suite (auto-discovered; see scripts/run_all_tests.py)
@@ -1063,245 +1039,8 @@ test-integration-all: ## Run every integration-marked suite across all roots (re
 test-list: ## List the discovered test roots (run vs quarantined) without running them
 	$(PYTHON) scripts/run_all_tests.py --list
 
-test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_common_pkg test-cicd nor coverage-all-cicd runs (all green headless, no AWS)
-	@# The suites a coverage tree measures are NOT run here: `make coverage-all-cicd`
-	@# runs each of them, under coverage, in both CIs, and running them a second time
-	@# without coverage cost about 20 minutes of every pull request's longest job for
-	@# no added check. Those are the `scripts` gate suites, idp_sdk, idp_cli,
-	@# idp_feature_sdk, main-stack-extensions, seller-entitlement-service and the
-	@# pii-anonymizer hook, tokenizer and feature API -- every non-fan-out tree in
-	@# scripts/check_coverage_debt.py TREES. scripts/tests/test_src_lambda_tests_in_ci.py
-	@# credits those trees as run, so a suite dropped from here that no tree measures
-	@# fails there. The Lambda and resolver directories a fan-out tree measures are
-	@# still listed below: their runs are seconds each, and several are scoped
-	@# differently from the fan-out's invocation. `make test` runs every root locally.
-	@echo "Running Terraform translator and bridge tests..."
-	cd terraform/translator && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider tests
-	cd terraform/bridge && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
-	@echo "Running the solution profile's build-starter tests..."
-	cd solution-profile/skills/idp-build/starter && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
-	cd feature-platform/feature-template/feature-api && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running pii-anonymizer UI deployer tests..."
-	@# These three ran in NO CI gate until #974. The feature API and hook suites are
-	@# now measured by their coverage trees (see the note at the top of this recipe). `make test` picked them up via
-	@# scripts/run_all_tests.py, but nothing on a PR did — which is how an
-	@# order-dependent failure in the feature API sat unnoticed long enough to be
-	@# written into the docs as a standing failure. All offline (moto), ~2.5s total.
-	cd feature-platform/pii-anonymizer/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running capacity planning Lambda tests..."
-	cd src/lambda/calculate_capacity && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	@echo "Running circuit breaker + queue processor + workflow tracker Lambda tests (slot ownership, counter reconcile + negative repair, decrement floor/idempotency #915 #916, config pin, idempotent start #904)..."
-	$(PYTEST_HERMETIC) -q -p no:cacheprovider \
-	    src/lambda/circuit_breaker_manager \
-	    src/lambda/queue_processor \
-	    src/lambda/workflow_tracker
-	@echo "Running queue_sender Lambda tests (folder-skip, #719 re-upload cleanup, config prefix mappings)..."
-	@# Each Lambda suite imports its own ``index`` module; run each in its own
-	@# directory to prevent the sys.path collision that fails a combined pytest
-	@# invocation across directories. Within one directory that collision does not
-	@# arise, so this names the DIRECTORY rather than ``test_index.py``: a named
-	@# file covers only itself, so a second test module added beside it would reach
-	@# neither CI, and test_src_lambda_tests_in_ci.py cannot see that gap because it
-	@# records a file target as its parent directory.
-	cd src/lambda/queue_sender && $(PYTEST_HERMETIC) . -q -p no:cacheprovider
-	@# reprocess_document_resolver's suite is run below with the other five
-	@# config-version-scope resolvers, as a whole directory rather than one named
-	@# file — a named file covers only itself, which is how a second test module
-	@# added beside it would silently reach no CI.
-	@echo "Running the remaining src/lambda Lambda suites (157 tests that reached NEITHER CI)..."
-	@# Every directory in the repository holding a test_*.py must appear in this
-	@# recipe or in lib/idp_common_pkg's test-unit-cicd — asserted by
-	@# scripts/tests/test_src_lambda_tests_in_ci.py, which derives both sides
-	@# (git ls-files vs these two recipes) rather than listing them.
-	@# Each gets its own invocation for the same reason as queue_sender above:
-	@# they all define a module named ``index``, so a combined pytest run fails
-	@# collection on the basename collision.
-	@#
-	@# Three of them -- external_idp_group_mapping, save_reporting_data and
-	@# test_file_copier -- used to be run with AWS_DEFAULT_REGION pinned on the
-	@# recipe line, because the handler each one imports builds a boto3 client at
-	@# module scope and botocore raises NoRegionError with no region to resolve.
-	@# The pins are gone: each suite now supplies its own region from its own
-	@# conftest.py (save_reporting_data needed no conftest in the end -- its
-	@# region dependency came from idp_common.utils.settings_helper, which was
-	@# building an SSM client at import and now does so lazily). Running them
-	@# through $(PYTEST_HERMETIC) like everything else is what proves that, since
-	@# the wrapper takes the region away rather than handing one over. See #988.
-	cd src/lambda/api_handler && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/batch_pre_processor && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/complete_section_review && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	cd src/lambda/extractbenchpro_dataset_deployer && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/external_idp_group_mapping && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	cd src/lambda/finetuning_deployment_handler && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/job_tracker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/section_vector_sweep && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
-	@# calls it now): the bounded scan wait (#1336) and
-	@# the presence poll (#1310). `crhelper` is a Lambda-layer dependency and not a
-	@# test dependency here, so the suite stubs it in sys.modules before importing
-	@# index.py -- which also means this needs no region pin, as every boto3 client
-	@# is a MagicMock.
-	cd src/lambda/start_codebuild && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# AgentCore gateway custom resource: no toolkit observability on create, and
-	@# Delete removes the log group and delivery resources older versions left
-	@# (#1731). The toolkit is stubbed in sys.modules; the logs client is a real
-	@# botocore client behind a Stubber with an explicit region.
-	cd src/lambda/agentcore_gateway_manager && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# The handlers that were inline code in template.yaml, moved to their own
-	@# directories when every function became an image.
-	cd src/lambda/cognito_email_domain_verify && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/configuration_copy && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/data_mart_migration_dispatcher && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/get_domain && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# Custom-resource handlers under the contract (idp_common.cfn): the Delete
-	@# in each row of its table, and adopt-or-create.
-	cd src/lambda/backfill_gsi_attributes && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/dashboard_merger && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/initialize_counter && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/read_previous_idp_pattern && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/update_settings && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/bedrockkb/src/opensearch_index_custom_resource/tests && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/agentcore_runtime_lambda && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/resolve_oidc_client_secret && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_set_bucket_auto_delete && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_set_bucket_notification && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/webui_client_oauth_urls && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# The upgrade neutraliser: shimming the previous release's functions, the
-	@# exact undo on rollback, and the fail-closed checks (model-validated fakes).
-	cd src/lambda/upgrade_neutraliser && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# The prebuilt web UI's deployer: cache classes, two-generation cleanup, features/,
-	@# re-encryption, invalidation, and the rollback Delete (moto S3, versioned bucket).
-	cd src/lambda/webui_deployer && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# The supplied key's CloudFront decrypt-grant check: verdicts against the key
-	@# policy, and the custom-resource contract's Delete table (botocore Stubber).
-	cd src/lambda/customer_managed_kms_key_grant_check && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# MCP caller interceptor (token -> role and scope, signed caller block, listing
-	@# filters) and the custom resource that attaches it to the gateway. moto for
-	@# Cognito, DynamoDB and Secrets Manager; the gateway is a model-validated fake.
-	cd src/lambda/mcp_identity_interceptor && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/mcp_interceptor_attach && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# MCP credential manager: Admin-only routing, the scoped-Admin rule, the sweep.
-	cd src/lambda/mcp_credential_manager && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# Registers the stack-created MCP client as "Default (stack-created)".
-	cd src/lambda/mcp_default_credential && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_file_copier && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/update_configuration && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/user_management && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/version_check_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Test Studio runner tests (revision pinning + run-id collision #879)..."
-	cd nested/api-resolvers/src/lambda/test_runner && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Test Studio results tests (captured-config format on both storage shapes)..."
-	@# Its own invocation: this directory defines a module named ``index`` too, so a
-	@# combined run collides with test_runner above on the basename.
-	cd nested/api-resolvers/src/lambda/test_results_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the config-version scope suites for the six API resolvers that enforce it..."
-	@# The fail-closed UsersTable scope lookup: an absent `email` claim or a failed
-	@# Query must DENY, an empty page must stay unrestricted. Each resolver gets its
-	@# own invocation because they all define a module named ``index``, so a combined
-	@# pytest run fails collection on the basename collision (same reason as
-	@# queue_sender above). Four of these directories reached NEITHER CI before,
-	@# which is the omission scripts/tests/test_src_lambda_tests_in_ci.py now detects
-	@# over the whole tree rather than just src/lambda (#980).
-	cd nested/api-resolvers/src/lambda/configuration_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/value_protection_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_documents_gsi_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_documents_range_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/reprocess_document_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/sync_bda_idp_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the Inbox and review-queue resolver dispatcher suites..."
-	cd nested/api-resolvers/src/lambda/notifications_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/review_queues_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/bulk_review_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/bulk_review_worker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Chat-with-Document Lambda tests..."
-	$(PYTEST_HERMETIC) -q -p no:cacheprovider \
-	    src/lambda/chat_with_document_processor/tests \
-	    nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests
-	@echo "Running Chat-stream processor tests (incl. vendored-in-sync guard)..."
-	cd src/lambda/chat_stream_processor && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running BDA OCR project custom-resource tests (incl. library drift guard)..."
-	cd src/lambda/bda_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running Textract Insights OCR project custom-resource tests (incl. library drift guard)..."
-	cd src/lambda/textract_insights_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running S3 Vectors custom-resource tests (handler behaviour + IAM scope)..."
-	@# The directory, not just its `tests` subdirectory: test_handler.py sits beside
-	@# handler.py and covers the custom resource's own behaviour, so naming `tests`
-	@# ran the IAM-scope suite and skipped the handler's.
-	cd nested/bedrockkb/src/s3_vectors_manager && $(PYTEST_HERMETIC) . -q -p no:cacheprovider
-	@echo "Running fine-tuning job creator tests (ARN partition passthrough)..."
-	cd src/lambda/finetuning_job_creator && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the remaining API resolver suites (download allow-list, upload target, filtered scans)..."
-	@# These eight directories held 105 tests that reached NEITHER CI. The recipe
-	@# below and scripts/run_all_tests.py were diffed to find them, and
-	@# scripts/tests/test_src_lambda_tests_in_ci.py now derives that diff on every
-	@# run over the WHOLE tree rather than just src/lambda/, which is what #980
-	@# asked for and what kept these eight invisible.
-	@#
-	@# Each gets its own invocation because they all define a module named ``index``,
-	@# so a combined pytest run fails collection on the basename collision.
-	cd nested/api-resolvers/src/lambda/get_file_contents_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/upload_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/finetuning_jobs_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/test_set_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_sample_document_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/discovery_upload_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/delete_agent_chat_session_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_agent_chat_messages_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the KB-ingestion custom-resource suite..."
-	@# It built a boto3 client at import time with no region, so it errored at
-	@# COLLECTION under $(PYTEST_HERMETIC) while passing on a developer machine. It
-	@# now supplies its own region from its own conftest.py, which is what makes
-	@# running it through the wrapper meaningful -- the wrapper takes the region
-	@# away rather than handing one over. See #988. (The multi-document-discovery
-	@# build-run handler that sat beside it is now src/lambda/start_codebuild,
-	@# tested above; #1824.)
-	cd nested/bedrockkb/src/start_ingestion_job_custom_resource && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the feature-platform extension suites that reached neither CI..."
-	@# The three pii-anonymizer suites above were added by #974; these eight are the
-	@# rest of the same tree -- the ConfBench test-set extension, the data generator's
-	@# feature API, the two sample features, the health-insurance-review sample and the
-	@# feature template's UI deployer. confbench-testset's test_planner.py
-	@# self-skips unless huggingface_hub + pyarrow are installed, which they are not in
-	@# CI; the other modules in it run unconditionally.
-	cd feature-platform/confbench-testset && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/bedrockkb/src/get_adjusted_stack_name && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/bedrockkb/src/get_seed_urls && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflow_triggers && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/decision-model-decider/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/feature-template/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-feature/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-feature/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/hook && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the Lambda hook-inference sample suites..."
-	@# Own invocation each: all three define a module named ``index``.
-	cd samples/lambda-hook-inference/GENAIIDP-cohere-parse-hook && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd samples/lambda-hook-inference/GENAIIDP-mistral-ocr-hook && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd samples/lambda-hook-inference/GENAIIDP-w2-copy-consistency && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running benchmark harness tests (what a release report claims, and which config a run executes)..."
-	@# A bug in this tree becomes a wrong published number rather than a visible
-	@# failure, which is what happened at v0.6.5. Pure dict/YAML logic, no AWS, and
-	@# the largest of the suites added here at a couple of seconds.
-	$(PYTEST_HERMETIC) benchmarks/tests -q -p no:cacheprovider
-	@echo "Running unified state-machine structure tests (hook fail-closed ordering, retry/timeout shape)..."
-	@# These parse patterns/unified/statemachine/workflow.asl.json only — no AWS.
-	@# They were registered in scripts/run_all_tests.py but in NEITHER CI, so the
-	@# ASL invariants they pin (e.g. the HookFatalError catcher that must precede
-	@# States.ALL, #919) were unguarded on every PR.
-	$(PYTEST_HERMETIC) patterns/unified/tests -q -p no:cacheprovider
-	@echo "Validating config library files..."
-	$(PYTEST_HERMETIC) config_library/test_config_library.py -q -p no:cacheprovider
-	@echo -e "$(GREEN)✅ All package/Lambda CI suites passed!$(NC)"
+test-packages-cicd: ## CI-safe: run the suites that neither idp_common_pkg test-cicd nor coverage-all-cicd runs (all green headless, no AWS)
+	$(PYTHON) scripts/run_all_tests.py --ci
 
 test-cli: ## Run only IDP CLI tests
 	@echo "Running IDP CLI tests..."

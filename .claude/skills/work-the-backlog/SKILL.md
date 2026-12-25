@@ -1013,16 +1013,15 @@ N × `nproc` workers on `nproc` cores. Cap at `-n <nproc/N>`, floor of 2:
 
 ```bash
 make test-cicd -C lib/idp_common_pkg SKIP_INSTALL=1 PYTEST_PARALLEL="-n 4"   # N=4 on 16 cores
-make test-packages-cicd PYTEST_XDIST="-n 4"                                  # ROOT targets: different variable
+make test-packages-cicd TEST_CPUS=4                                          # and `make test`: a different variable
 ```
 
 ⚠️ **It takes two variables, not one, and the second is the heavier target.**
 `PYTEST_PARALLEL` is declared in `lib/idp_common_pkg/Makefile` and governs that
-makefile only — it appears **nowhere** in the root `Makefile`. Root targets read
-`PYTEST_XDIST`, and that is what every `$(PYTEST_HERMETIC)` line in
-`test-packages-cicd` goes through. The two share a default (`?= -n auto`) and not
-a name, so `PYTEST_PARALLEL="-n 4"` on a root target is **silently ignored** and
-the ~12-minute suite keeps every core — the failure arrives exactly when you were
+makefile only. `make test` and `make test-packages-cicd` read `TEST_CPUS`, the number
+of CPUs all their running suites share, and by default take every CPU. So
+`PYTEST_PARALLEL="-n 4"` on one of those two is **silently ignored** and
+it keeps every core — the failure arrives exactly when you were
 trying to prevent it, and it is invisible because the run succeeds. Measured on
 this loop: three agents told to cap took the host to load 10.74 and then 23.33 on
 16 cores while each believed itself bounded.
@@ -1032,7 +1031,7 @@ is 30% slower in batch wall clock at 2.5x the load, because oversubscription spe
 difference on context switching. Capped runs are also predictable, which matters when you
 are deciding whether a run has hung. Figures in section 5.
 
-⚠️ **`PYTEST_PARALLEL` and `PYTEST_XDIST` are the only correct places for `-n`.** Passing
+⚠️ **`PYTEST_PARALLEL` is the only correct place for `-n`.** Passing
 one through `PYTEST_ARGS` puts two `-n` flags on one command line; pytest then collects
 nothing and exits 5, which reads as a pass to anything checking only for absence of
 failures.
@@ -1278,7 +1277,7 @@ thirty minutes whether or not anything else happens:
 one without the other and the fix for under-dispatching becomes a cause of
 over-dispatching.** Measure load at the moment you dispatch, and if it already exceeds
 `nproc`, dispatch **what fits**, lower each agent's `PYTEST_PARALLEL` and
-`PYTEST_XDIST` accordingly, tell
+`TEST_CPUS` accordingly, tell
 them to run targeted tests first and defer the full suite, and record the rest as
 **deferred rather than satisfied** so the next heartbeat picks it up. Observed working:
 with a whole-tree battery running and load at 16 on 16 cores, two fixers at `-n 2` was
@@ -1543,8 +1542,8 @@ CPUs (305 s, 2026-11-12, after it stopped running the suites coverage measures);
 
 **So the two levers are independent and both matter:** N bounds how many agents run,
 and the worker cap bounds what each one costs — `PYTEST_PARALLEL` for
-`lib/idp_common_pkg` and `PYTEST_XDIST` for root targets, both of which have to be
-passed. Raising N without capping workers makes the run slower, which is why the
+`lib/idp_common_pkg` and `TEST_CPUS` for `make test` and `make test-packages-cicd`,
+both of which have to be passed. Raising N without capping workers makes the run slower, which is why the
 gate tier in section 2 requires the cap.
 
 **So: start at N = 4 on a 16-core host. Cap at 6.** Check before each dispatch:

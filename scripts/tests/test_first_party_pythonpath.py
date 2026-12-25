@@ -771,7 +771,7 @@ def test_the_runner_passes_the_pinned_environment_to_every_child() -> None:
     ``run_all_tests.py`` spawns one pytest per registered root — some forty of them,
     several minutes — and it takes no argument that would narrow the set, so measuring
     this by running it would mean running the entire test gate inside one test. What is
-    measured instead is the call site: the ``subprocess.run`` that launches a root must
+    measured instead is the call site: the ``subprocess.Popen`` that launches a root must
     pass ``env=`` a value derived from ``pinned_environment``, since an omitted ``env``
     inherits the ambient one and is exactly the defect.
     """
@@ -792,7 +792,7 @@ def test_the_runner_passes_the_pinned_environment_to_every_child() -> None:
     )
 
     def _is_pytest_launch(node: ast.AST) -> bool:
-        """A ``subprocess.run`` whose argv literally names ``pytest``.
+        """A ``subprocess.Popen`` whose argv literally names ``pytest``.
 
         Narrow on purpose: the module also shells out to ``git``, and requiring an
         ``env=`` on that call would be asserting something this test has no business
@@ -801,7 +801,7 @@ def test_the_runner_passes_the_pinned_environment_to_every_child() -> None:
         if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "run"
+            and node.func.attr == "Popen"
             and node.args
             and isinstance(node.args[0], ast.List)
         ):
@@ -812,18 +812,18 @@ def test_the_runner_passes_the_pinned_environment_to_every_child() -> None:
         )
 
     launches = [node for node in ast.walk(tree) if _is_pytest_launch(node)]
-    assert launches, "no subprocess.run([... 'pytest' ...]) found to check"
+    assert launches, "no subprocess.Popen([... 'pytest' ...]) found to check"
     for call in launches:
         env_kwargs = [kw for kw in call.keywords if kw.arg == "env"]
         assert env_kwargs, (
-            f"the subprocess.run at line {call.lineno} passes no env=, so that child "
+            f"the subprocess.Popen at line {call.lineno} passes no env=, so that child "
             "inherits the ambient PYTHONPATH"
         )
         assert any(
             isinstance(kw.value, ast.Name) and kw.value.id in pinned_names
             for kw in env_kwargs
         ), (
-            f"the subprocess.run at line {call.lineno} passes an env= that does not "
+            f"the subprocess.Popen at line {call.lineno} passes an env= that does not "
             f"come from pinned_environment (expected one of {sorted(pinned_names)})"
         )
 

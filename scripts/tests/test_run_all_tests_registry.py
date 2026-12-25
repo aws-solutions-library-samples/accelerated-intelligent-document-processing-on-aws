@@ -280,8 +280,8 @@ def test_the_one_test_holding_a_root_back_still_fails(root: str) -> None:
     result = _pytest(root, node)
     assert result.returncode != 0, (
         f"{node} passes now, so QUARANTINE['{root}'] no longer describes anything. "
-        f"Move {root} into RUN_ROOTS, point the `make test-packages-cicd` recipe line "
-        "at the directory instead of its `tests` subdirectory, and delete this entry "
+        f"Move {root} into RUN_ROOTS in place of its `tests` "
+        "subdirectory, and delete this entry "
         f"along with the QUARANTINE entries for {root} and {root}/tests.\n\n"
         + result.stdout[-2000:]
     )
