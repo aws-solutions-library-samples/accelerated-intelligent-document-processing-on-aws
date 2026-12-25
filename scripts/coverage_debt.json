@@ -955,6 +955,7 @@
         "idp_cli/display.py": 100.0,
         "idp_cli/document_history.py": 96.67,
         "idp_cli/fit_check.py": 100.0,
+        "idp_cli/hints.py": 100.0,
         "idp_cli/mcp.py": 82.47,
         "idp_cli/parameters.py": 100.0,
         "idp_cli/review_queues.py": 96.98,
