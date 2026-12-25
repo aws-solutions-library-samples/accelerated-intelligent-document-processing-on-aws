@@ -194,10 +194,14 @@ govcloud_build_images:
     KUBERNETES_CPU_LIMIT: "12"
     KUBERNETES_MEMORY_REQUEST: "16Gi"
     KUBERNETES_MEMORY_LIMIT: "16Gi"
+    # Allow room for staged dependencies and OCI exports in the build container.
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
     KUBERNETES_SERVICE_CPU_REQUEST: "8"
     KUBERNETES_SERVICE_CPU_LIMIT: "8"
     KUBERNETES_SERVICE_MEMORY_REQUEST: "16Gi"
     KUBERNETES_SERVICE_MEMORY_LIMIT: "16Gi"
+    # The Docker service stores BuildKit snapshots and image layers here.
+    KUBERNETES_SERVICE_EPHEMERAL_STORAGE_REQUEST: "50Gi"
     DOCKER_HOST: tcp://127.0.0.1:2375
     IDP_SKIP_DOCKERFILE_IMAGES: "1"
   before_script:

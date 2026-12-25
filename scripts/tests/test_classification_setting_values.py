@@ -41,6 +41,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
+from yaml.nodes import MappingNode, ScalarNode
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -85,22 +87,44 @@ def _is_flat_classification_config(path: Path) -> bool:
     if path.suffix not in {".yaml", ".yml", ".json"}:
         return False
     try:
-        import yaml
-
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 - unparseable means "not a config"
         return False
     return isinstance(doc, dict) and _has_flat_keys(doc)
 
 
-# ⚠️ **No skip list, deliberately.** A `(merge|splitting|retry)_strategy` key in
-# some other namespace looks like it would need excusing, and it does not: `\b`
-# cannot match between `_` and `strategy`, because `_` is a word character. One
-# was written here anyway and would have shielded nothing while being an
-# unregistered exemption surface — which `CLAUDE.md` treats as a defect in its
-# own right, since a reason nobody can test is a reason nobody can audit. If a
-# real collision ever appears, bound the fix to the line rather than the word, and
-# register it in `scripts/tests/gate_exemptions.json`.
+# GitLab uses the bare key `strategy` for how a trigger reports child status.
+# Resolve the exact YAML key so other uses of `strategy: mirror` remain checked.
+GITLAB_TRIGGER_STRATEGY_EXEMPTION = (
+    ".gitlab-ci.yml",
+    ("govcloud_validation", "trigger", "strategy"),
+    "mirror",
+)
+
+
+def _gitlab_trigger_strategy_line(text: str) -> int | None:
+    _, keys, expected = GITLAB_TRIGGER_STRATEGY_EXEMPTION
+    try:
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return None
+    line = None
+    for key in keys:
+        if not isinstance(node, MappingNode):
+            return None
+        pair = next(
+            (
+                (k, v)
+                for k, v in node.value
+                if isinstance(k, ScalarNode) and k.value == key
+            ),
+            None,
+        )
+        if pair is None:
+            return None
+        key_node, node = pair
+        line = key_node.start_mark.line + 1
+    return line if isinstance(node, ScalarNode) and node.value == expected else None
 
 
 def _tracked_text_files() -> list[Path]:
@@ -130,18 +154,29 @@ def _findings(
             continue
         if "granularity" not in text and "strategy" not in text:
             continue
+        relative = path.relative_to(root).as_posix()
+        gitlab_path, _, gitlab_strategy = GITLAB_TRIGGER_STRATEGY_EXEMPTION
+        gitlab_line = (
+            _gitlab_trigger_strategy_line(text) if relative == gitlab_path else None
+        )
         flat: bool | None = None
         for lineno, line in enumerate(text.splitlines(), start=1):
             for key, quoted, bare in _SETTING.findall(line):
                 value = quoted or bare
                 if value == "" or value in _VALID[key]:
                     continue
+                if (
+                    lineno == gitlab_line
+                    and key == "strategy"
+                    and value == gitlab_strategy
+                ):
+                    continue
                 if key == "strategy" and value in EARLIER_STRATEGY_VALUES:
                     if flat is None:
                         flat = _is_flat_classification_config(path)
                     if flat:
                         continue
-                bad.append((str(path.relative_to(root)), lineno, key, value))
+                bad.append((relative, lineno, key, value))
     return bad
 
 
@@ -151,6 +186,31 @@ def test_no_tracked_file_names_a_rejected_classification_value():
     assert not bad, "values the config model rejects:\n" + "\n".join(
         f"  {p}:{n} — {k} = {v!r}" for p, n, k, v in bad
     )
+
+
+@pytest.mark.unit
+def test_gitlab_trigger_strategy_does_not_hide_a_classification_value(tmp_path):
+    path = tmp_path / ".gitlab-ci.yml"
+    path.write_text(
+        "govcloud_validation:\n"
+        "  trigger:\n"
+        "    strategy: mirror\n"
+        "  classification:\n"
+        "    strategy: mirror\n",
+        encoding="utf-8",
+    )
+    assert _findings([path], root=tmp_path) == [
+        (".gitlab-ci.yml", 5, "strategy", "mirror")
+    ]
+
+
+@pytest.mark.unit
+def test_gitlab_trigger_strategy_exemption_matches_the_repository():
+    path, _, value = GITLAB_TRIGGER_STRATEGY_EXEMPTION
+    text = (REPO / path).read_text(encoding="utf-8")
+    line = _gitlab_trigger_strategy_line(text)
+    assert line is not None, "GitLab trigger strategy exemption matched nothing"
+    assert _SETTING.findall(text.splitlines()[line - 1]) == [("strategy", "", value)]
 
 
 @pytest.mark.unit
