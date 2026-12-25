@@ -137,7 +137,10 @@ def _admin_settings_write_guard(is_admin, check_function_names=True):
     With ``check_function_names``, for every caller, Admin or not, it then refuses
     a save that sets or changes a LambdaHook or decision-model function to one the
     pipeline cannot invoke (``idp_common.config.hook_function_names``), rather than
-    letting the profile fail on its first document. A revision restore and a Reset
+    letting the profile fail on its first document. A save that creates a profile
+    is held to more than that by the configuration manager itself, for every
+    caller: every function the new profile names is checked, including one copied
+    unchanged from another profile. A revision restore and a Reset
     to default pass it off, as they skip the manager's other cross-field refusals:
     both compare against a configuration other than the one being edited, so the
     rule would re-check a stored value, and they are the ways out of a bad profile.
@@ -788,7 +791,9 @@ def handler(event, context):
                     },
                 }
             if operation == "listConfigProfileRevisions":
-                return handle_list_profile_revisions(manager, profile)
+                return _with_authors_visible_to(
+                    caller, handle_list_profile_revisions(manager, profile)
+                )
             revision = args.get("revision")
             try:
                 revision = int(revision)
@@ -1961,6 +1966,44 @@ def handle_get_config_versions(manager, allowed_versions=None):
 # A revision is an immutable numbered snapshot of one profile's configuration,
 # cut on every save. All five operations below are already scope-checked at the
 # profile in handler(); they must not re-derive access from anything else.
+
+
+def revision_author_visible_to(caller, created_by):
+    """The ``createdBy`` of a revision as ``caller`` is shown it.
+
+    A revision records the email address of the user whose save cut it. The user
+    directory is an Admin's to read (``listUsers``), so only an Admin is shown
+    another user's address here. Anyone else is shown their own address, and an
+    actor that is not a person's address (``system``, ``feature:<id>``) as it is,
+    and gets ``None`` for a revision another user saved.
+    """
+    if not created_by or caller.get("is_admin"):
+        return created_by
+    text = str(created_by)
+    if "@" not in text:
+        return text
+    own = str(caller.get("email") or "").strip().casefold()
+    if own and text.strip().casefold() == own:
+        return text
+    return None
+
+
+def _with_authors_visible_to(caller, result):
+    """``result`` with each revision's ``createdBy`` as ``caller`` is shown it."""
+    revisions = result.get("revisions") if isinstance(result, dict) else None
+    if not revisions:
+        return result
+    shown = []
+    for revision in revisions:
+        if isinstance(revision, dict) and "createdBy" in revision:
+            revision = {
+                **revision,
+                "createdBy": revision_author_visible_to(
+                    caller, revision.get("createdBy")
+                ),
+            }
+        shown.append(revision)
+    return {**result, "revisions": shown}
 
 
 def handle_list_profile_revisions(manager, profile):

@@ -84,11 +84,11 @@ const SchemaBuilder = ({
     selectedAttributeId,
     setSelectedAttributeId,
     isDirty,
-    addClass,
-    addStandardClasses,
+    addClass: designerAddClass,
+    addStandardClasses: designerAddStandardClasses,
     updateClass: designerUpdateClass,
     removeClass: designerRemoveClass,
-    addAttribute,
+    addAttribute: designerAddAttribute,
     updateAttribute: designerUpdateAttribute,
     renameAttribute: designerRenameAttribute,
     removeAttribute: designerRemoveAttribute,
@@ -100,7 +100,16 @@ const SchemaBuilder = ({
   } = useSchemaDesigner(initialSchema || [], isRuleSchema);
 
   // A read-only builder drops every change, so an input that still reports one (an
-  // onBlur that re-parses, the inspector's engine fix-up) cannot alter the classes.
+  // onBlur that re-parses, the inspector's engine fix-up) cannot alter the classes. The
+  // add actions are dropped here as well as at their call sites, so a control that
+  // reaches one while read-only adds nothing either.
+  const addClass = (name: string, description?: string): void => {
+    if (!readOnly) designerAddClass(name, description);
+  };
+  const addStandardClasses: typeof designerAddStandardClasses = readOnly ? () => {} : designerAddStandardClasses;
+  const addAttribute = (classId: string, attributeName: string, attributeType: string): void => {
+    if (!readOnly) designerAddAttribute(classId, attributeName, attributeType);
+  };
   const updateClass: typeof designerUpdateClass = readOnly ? () => {} : designerUpdateClass;
   const removeClass: typeof designerRemoveClass = readOnly ? () => {} : designerRemoveClass;
   const updateAttribute: typeof designerUpdateAttribute = readOnly ? () => {} : designerUpdateAttribute;

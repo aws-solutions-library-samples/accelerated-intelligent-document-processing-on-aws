@@ -482,7 +482,6 @@ Services with an endpoint that neither tool creates:
 
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
-| `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
 | `ecs` | Starting and reading the extension Terraform runner's task (Terraform host, EnableExtensionTerraformRunner=true) | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Only ExtensionTerraformFunction calls it, and the egress subnets carry that function (see the iam entry), because the task it starts needs a route to IAM anyway. |
 | `ec2` | Finding the default VPC's subnets, and reading VPC Block Public Access, for the extension Terraform runner on a host not in a VPC | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved. |
 | `codebuild` | Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish | No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys. | No function this release deploys calls CodeBuild. |
