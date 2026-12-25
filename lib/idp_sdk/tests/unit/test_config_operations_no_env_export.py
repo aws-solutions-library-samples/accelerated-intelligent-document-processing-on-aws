@@ -212,3 +212,90 @@ def test_one_client_shared_by_two_threads_for_two_stacks(ambient):
         assert not errors, errors
         assert recorder.seen == {stacks[s][1]: _expected(s) for s in stacks}
     assert _environment() == AMBIENT, "a configuration operation wrote os.environ"
+
+
+#: Every operation class whose methods reach `ConfigOperation._configure_config_env`.
+#: A class that calls it and is not decorated would leave the binding in its
+#: caller's context after the call.
+def _binding_classes():
+    from idp_sdk.operations.config import ConfigOperation
+    from idp_sdk.operations.discovery import DiscoveryOperation
+    from idp_sdk.operations.fit_check import FitCheckOperation
+    from idp_sdk.operations.terraform import GenaiIdpTerraformMigration
+
+    return (
+        ConfigOperation,
+        DiscoveryOperation,
+        FitCheckOperation,
+        GenaiIdpTerraformMigration,
+    )
+
+
+@pytest.mark.unit
+def test_every_public_method_of_a_binding_class_runs_in_its_own_context():
+    import inspect
+
+    unwrapped = [
+        f"{cls.__name__}.{name}"
+        for cls in _binding_classes()
+        for name, member in vars(cls).items()
+        if not name.startswith("_")
+        and inspect.isfunction(member)
+        and not hasattr(member, "__wrapped__")
+    ]
+    assert not unwrapped, unwrapped
+
+
+@pytest.mark.unit
+def test_every_class_that_binds_is_decorated():
+    """Found from the source, so a new caller of the binding is covered."""
+    import ast
+    import inspect
+
+    import idp_sdk.operations as operations_package
+
+    root = os.path.dirname(operations_package.__file__)
+    callers = set()
+    for filename in sorted(os.listdir(root)):
+        if not filename.endswith(".py"):
+            continue
+        with open(os.path.join(root, filename), encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            calls = {
+                inner.func.attr
+                for inner in ast.walk(node)
+                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+            }
+            if "_configure_config_env" in calls:
+                callers.add(node.name)
+    decorated = {cls.__name__ for cls in _binding_classes()}
+    assert callers, "no class calls _configure_config_env; the probe is broken"
+    assert callers <= decorated, sorted(callers - decorated)
+    for cls in _binding_classes():
+        assert any(
+            hasattr(member, "__wrapped__")
+            for name, member in vars(cls).items()
+            if not name.startswith("_") and inspect.isfunction(member)
+        ), cls.__name__
+
+
+@pytest.mark.unit
+def test_a_public_generator_or_coroutine_is_refused():
+    from idp_sdk._core.call_scope import isolated_calls
+
+    with pytest.raises(TypeError, match="generator or coroutine"):
+
+        @isolated_calls
+        class _Streams:
+            def items(self):
+                yield 1
+
+    with pytest.raises(TypeError, match="generator or coroutine"):
+
+        @isolated_calls
+        class _Async:
+            async def fetch(self):
+                return 1

@@ -237,10 +237,12 @@ class ConfigOperation:
                 f"Stack '{stack_name}' has no ConfigurationBucket; configuration "
                 f"revision history is unavailable for this stack"
             )
+        # Bound in this call's own context: every public method that reaches here
+        # runs in a copy of its caller's (`isolated_calls`), which discards it.
         deployment_env.bind(
             configuration_table=config_table,
             configuration_bucket=config_bucket,
-            region=region if isinstance(region, str) else None,
+            region=region or None,
         )
 
         return config_table

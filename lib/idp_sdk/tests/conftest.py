@@ -138,6 +138,22 @@ def checkout_build_output():
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_leftover_deployment_binding():
+    """Start every test with no stack bound through `idp_common.deployment_env`.
+
+    A public SDK operation binds its stack's table, bucket and Region in a copy of
+    its caller's context, so nothing outlives the call. A test that drives a
+    private helper directly (`_configure_config_env`, `_run_with_stack`, ...), or a
+    CLI command run in-process, binds in the test's own context instead, and the
+    next test on the same worker would read that stack's values.
+    """
+    from idp_common import deployment_env
+
+    deployment_env._BOUND.set(None)
+    yield
+
+
 @pytest.fixture(scope="session")
 def stack_name():
     """Get stack name from environment."""

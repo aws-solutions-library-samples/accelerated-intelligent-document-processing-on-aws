@@ -493,7 +493,7 @@ def _limits_cache_key() -> tuple:
     """The table and Region the effective limits are read from right now."""
     return (
         deployment_env.getenv("CONFIGURATION_TABLE_NAME") or "",
-        deployment_env.bound_region() or os.environ.get("AWS_REGION") or "",
+        deployment_env.getenv("AWS_REGION") or "",
     )
 
 

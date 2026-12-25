@@ -13,6 +13,7 @@ Adapted from MR #502's ClusterSchemaGenerator with full integration into
 idp_common patterns and BedrockClient infrastructure.
 """
 
+import contextvars
 import io
 import logging
 import os
@@ -679,8 +680,14 @@ class DiscoveryAgent:
         completed = 0
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            # Each task runs in a copy of this thread's context, so a caller's
+            # `idp_common.deployment_env` scope (the SDK binds the stack's table
+            # and Region per call) reaches the workers: a new thread starts with
+            # an empty context, and the model-limits read would otherwise use the
+            # ambient environment's table and Region.
             future_to_idx = {
                 executor.submit(
+                    contextvars.copy_context().run,
                     self.analyze_cluster,
                     cluster_id,
                     cluster_result,
