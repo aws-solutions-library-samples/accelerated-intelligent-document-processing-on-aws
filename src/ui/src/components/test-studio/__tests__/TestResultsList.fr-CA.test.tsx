@@ -86,6 +86,9 @@ describe('the run filter in French (Canada)', () => {
       .map((option) => option.getElement().textContent ?? '');
     expect(suggestions).toEqual(expect.arrayContaining([expect.stringContaining('TERMINÉE'), expect.stringContaining('ÉCHEC')]));
     expect(suggestions.join(' ')).not.toMatch(/COMPLETE|FAILED/);
+    // In the order the French reads (ÉCHEC before TERMINÉE), not the English codes' order.
+    const statusSuggestions = suggestions.filter((text) => /TERMINÉE|ÉCHEC/.test(text));
+    expect(statusSuggestions.map((text) => (text.includes('ÉCHEC') ? 'ÉCHEC' : 'TERMINÉE'))).toEqual(['ÉCHEC', 'TERMINÉE']);
 
     const failed = suggestions.findIndex((text) => text.includes('ÉCHEC'));
     act(() => filter.selectSuggestion(failed + 1, { expandToViewport: true }));

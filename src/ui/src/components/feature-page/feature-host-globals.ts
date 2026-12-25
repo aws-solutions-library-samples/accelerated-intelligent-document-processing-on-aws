@@ -43,12 +43,13 @@ import SafeMarkdown from '../common/SafeMarkdown';
 // call host operations through the SAME transport the host UI uses.
 import { generateClient as hostGenerateClient } from '../../api/client-shim';
 
-// `@cloudscape-design/design-tokens` is a feature-template external but is NOT
-// a direct dependency of the host UI. We intentionally do not import it here.
-// Features that require design tokens at runtime should either (a) add the
-// package as a direct dep of the host UI and register it here, or (b) stop
-// treating it as an external in the feature's vite.config.ts and let it be
-// inlined into the feature bundle.
+// `@cloudscape-design/design-tokens` is a feature-template external. The host UI
+// depends on it directly (for its own colours) but deliberately does NOT register
+// it as a global here, so a feature that imports it as an external still gets
+// undefined at runtime. A feature that needs design tokens should stop treating
+// the package as an external in its vite.config.ts and let it be inlined into
+// the feature bundle; registering the host's copy here is the other option, and
+// a change to the feature-host contract.
 
 interface FeatureHostWindow {
   React?: unknown;
