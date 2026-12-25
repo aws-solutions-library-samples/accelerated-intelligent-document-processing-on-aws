@@ -15,7 +15,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { colorBackgroundCellShaded, colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 import { Box, Button, SpaceBetween, Input, StatusIndicator } from '@cloudscape-design/components';
 
-// Color palette for page range highlighting
+// Color palette for page range highlighting. Hardcoded on purpose: each range needs an
+// identity colour with a translucent fill of the same hue, and no design token has that role.
 const RANGE_COLORS = [
   'rgba(0, 115, 187, 0.25)', // blue
   'rgba(21, 132, 67, 0.25)', // green

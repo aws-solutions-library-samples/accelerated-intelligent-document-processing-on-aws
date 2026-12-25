@@ -6,6 +6,7 @@ import {
   colorBorderDividerDefault,
   colorBorderDividerSecondary,
   colorBorderStatusInfo,
+  colorTextBodyDefault,
   colorTextBodySecondary,
   colorTextHeadingDefault,
   colorTextLinkDefault,
@@ -92,7 +93,7 @@ const ParagraphComponent = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       marginBottom: '1em',
       lineHeight: '1.6',
-      color: colorTextHeadingDefault,
+      color: colorTextBodyDefault,
     }}
   >
     {children}
