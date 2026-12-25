@@ -10,9 +10,8 @@ On a machine sharing one interpreter between checkouts that pointer is rewritten
 by whoever last ran ``make test-cicd``, and the wrong tree produces a green run
 describing other code (#1094).
 
-Placed in THIS directory rather than at an ancestor on purpose: the Makefile runs
-each resolver suite with ``cd <dir> && pytest .``, which makes that directory the
-rootdir, and pytest does not load conftests above the rootdir.
+Placed in THIS directory because pytest loads a conftest for every test beneath it,
+whatever directory pytest is started from.
 """
 
 # This resolver builds a DynamoDB resource at MODULE scope (it reads the config
