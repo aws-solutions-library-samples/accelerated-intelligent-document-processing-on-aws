@@ -13,11 +13,13 @@ profile naming one is accepted, saved, and then fails on its first document.
 :func:`check_hook_function_names` applies the same two rules when a profile is
 saved, so the save is refused instead, naming each setting. Only a value the
 save sets or changes is checked: a value already stored is left to the call-time
-check, so a profile saved before this rule existed stays editable. Save as
-Default compares the profile with the stored ``default``, so there a value
-the profile already holds is checked, which keeps it from spreading. The API
-applies it to an edit save only: a revision restore and a Reset to default are
-the ways back from a bad profile and are not held to it.
+check, so a profile saved before this rule existed stays editable. A save
+that writes somewhere new compares with what is stored there (Save as Default
+with ``default``, Save as Profile with its ``copyOf`` source or else
+``default``), so a value carried over is checked, which keeps it from
+spreading. The API applies it to every save mode except two: a revision
+restore and a Reset to default are the ways back from a bad profile and are
+not held to it.
 """
 
 from __future__ import annotations

@@ -169,6 +169,19 @@ class TestFunctionNamesAreCheckedOnSave:
         default = stack.get_configuration(CONFIG_TYPE_CONFIG, "default")
         assert default.summarization.model_lambda_hook_arn != BAD
 
+    def test_save_as_profile_without_a_source_compares_with_default(self, stack):
+        """With no copyOf the copy is compared with default, so the value is new there."""
+        stored = IDPConfig()
+        stored.summarization.model_lambda_hook_arn = BAD
+        copied = stored.model_dump(mode="json")
+        copied["saveAsVersion"] = True
+
+        result = _save(copied, "Admin", version="copied")
+
+        assert result["success"] is False
+        assert "summarization.model_lambda_hook_arn" in result["error"]["message"]
+        assert stack.get_configuration(CONFIG_TYPE_CONFIG, "copied") is None
+
     def test_a_restore_of_a_revision_holding_another_function_is_allowed(self, stack):
         """A restore is a way out of a bad profile, so it is not held to the rule."""
         stored = IDPConfig()
