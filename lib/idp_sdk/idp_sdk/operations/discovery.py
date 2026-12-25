@@ -302,7 +302,8 @@ class DiscoveryOperation:
             discovery = ClassesDiscovery(
                 input_bucket="local",
                 input_prefix=doc_path.name,
-                region=self._client._region,
+                # The Region the stack was found in, not the shell's AWS_REGION.
+                region=self._client.config._resolved_region(),
                 lambda_hook_staging_bucket=self._hook_staging_bucket(stack_name),
             )
 
@@ -483,7 +484,9 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    # The Region the stack was found in, not the shell's
+                    # AWS_REGION.
+                    region=self._client.config._resolved_region(),
                     version=config_version,
                     lambda_hook_staging_bucket=staging_bucket,
                 )
@@ -497,7 +500,7 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    region=self._client.config._resolved_region(),
                     version=None,
                     lambda_hook_staging_bucket=staging_bucket,
                 )

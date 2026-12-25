@@ -24,7 +24,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
-from idp_common import bedrock, image
+from idp_common import bedrock, deployment_env, image
 from idp_common.bedrock.client import (
     document_blocks_unsupported_reason,
 )
@@ -544,7 +544,9 @@ class RulesDiscovery:
         """
         self.input_bucket = input_bucket
         self.input_prefix = input_prefix
-        self.region = region or os.environ.get("AWS_REGION")
+        # A caller's deployment scope (the SDK binds one per call) before the
+        # environment, so a stack-mode run reaches the stack's Region.
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.version = version
         # Non-fatal advisories raised by the last save (regex-less classes,
         # duplicated rule names). Surfaced in the discovery job's statusMessage.

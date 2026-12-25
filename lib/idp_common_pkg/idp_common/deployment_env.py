@@ -79,7 +79,9 @@ def bind(
     ``configuration_bucket`` is always bound, as ``""`` when the stack has none, so
     a bucket another stack left in the environment is never read for this one.
     ``region`` is bound only when known; with none, the Region variables are read
-    from the environment as before.
+    from the environment as before. Each bind replaces the whole binding, so a
+    bind with no Region inside an outer scope does not keep the outer scope's
+    Region either.
     """
     values = {
         "CONFIGURATION_TABLE_NAME": configuration_table,

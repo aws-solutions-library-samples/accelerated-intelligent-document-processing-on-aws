@@ -1602,7 +1602,9 @@ at once on different threads, where a process-wide variable carries one call's
 value into another call. So the readers of those variables in this library
 (`ConfigurationManager`, `ConfigRevisionStore`, `regional_models.stack_region`,
 `bedrock.model_utils`' model-limits read and its cache key, `BlueprintService`,
-`active_profile`, `hook_only` and the few-shot example builder) read them through
+`active_profile`, `hook_only`, the few-shot example builder, and the discovery
+classes' Region fallback in `ClassesDiscovery`, `RulesDiscovery` and
+`MultiDocumentDiscovery`) read them through
 `deployment_env.getenv`, which answers with the value a
 `deployment_env.deployment_scope(configuration_table=…, configuration_bucket=…,
 region=…)` binds for the current thread or task, and with the environment outside

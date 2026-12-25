@@ -299,3 +299,54 @@ def test_a_public_generator_or_coroutine_is_refused():
         class _Async:
             async def fetch(self):
                 return 1
+
+
+@pytest.mark.unit
+def test_stack_mode_discovery_reaches_the_stacks_region_not_the_shells(
+    ambient, monkeypatch, tmp_path
+):
+    """No ``--region``: the stack is found in boto3's Region, and discovery uses it.
+
+    ``AWS_REGION`` names one Region and the session (``AWS_DEFAULT_REGION``)
+    another. The SDK finds the stack through the session's, so discovery must read
+    and write the configuration there too, not in the Region the shell exports.
+    """
+    import boto3
+
+    from idp_common import deployment_env
+    from idp_sdk.operations.config import ConfigOperation
+    from idp_sdk.operations.discovery import DiscoveryOperation
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+    seen = {}
+
+    class FakeDiscovery:
+        def __init__(self, **kwargs):
+            seen["region"] = kwargs.get("region")
+            seen["bound_region"] = deployment_env.getenv("AWS_REGION")
+            seen["table"] = deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+
+        def discovery_classes_with_document_local(self, **kwargs):
+            return {"schema": {"$id": "W2", "type": "object", "properties": {}}}
+
+    def lookup(self, stack_name, logical_ids):
+        assert self._resolved_region() == "eu-west-1"
+        return {"ConfigurationTable": "table-eu", "ConfigurationBucket": "bucket-eu"}
+
+    document = tmp_path / "doc.pdf"
+    document.write_bytes(b"%PDF-1.4")
+    with (
+        patch.object(ConfigOperation, "_lookup_stack_resources", lookup),
+        patch.object(DiscoveryOperation, "_hook_staging_bucket", lambda s, n: None),
+        patch("idp_common.discovery.classes_discovery.ClassesDiscovery", FakeDiscovery),
+    ):
+        IDPClient(stack_name="stack-eu").discovery.run(str(document))
+
+    assert seen == {
+        "region": "eu-west-1",
+        "bound_region": "eu-west-1",
+        "table": "table-eu",
+    }
+    assert os.environ["AWS_REGION"] == "us-east-1"
