@@ -89,10 +89,10 @@ const messages = defineMessages<{
   },
 });
 
-// A setting only an Admin may change, shown read-only to anyone else. The API marks
-// these in the schema (`adminOnly`) from the same definition its write guard refuses
-// an Author's change to them with (idp_common.config.admin_settings). A disabled
-// fieldset makes every control inside it read-only.
+// A setting only an Admin may change, shown read-only to anyone else, with a note. The
+// API marks these in the schema (`adminOnly`) from the same definition its write guard
+// refuses an Author's change to them with (idp_common.config.admin_settings); the
+// controls inside are rendered read-only by renderField.
 const AdminOnlySetting = ({ group, children }: { group: boolean; children: React.ReactNode }): React.JSX.Element => (
   <SpaceBetween size="xxs">
     {group && (
@@ -100,9 +100,7 @@ const AdminOnlySetting = ({ group, children }: { group: boolean; children: React
         <FormattedMessage {...messages.adminOnlySection} />
       </Alert>
     )}
-    <fieldset disabled data-admin-only="true" style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-      {children}
-    </fieldset>
+    <div data-admin-only="true">{children}</div>
     {!group && (
       <Box variant="small" color="text-body-secondary">
         <FormattedMessage {...messages.adminOnlyField} />
@@ -819,13 +817,18 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
-  readOnly = false,
+  readOnly: readOnlyProfile = false,
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
   const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
-  // How many Admin-only settings shown read-only enclose the field being rendered.
-  const adminReadOnlyDepth = { current: 0 };
+  // Whether the controls being rendered are read-only: the whole profile is
+  // (`readOnly`), or, while renderField renders an Admin-only setting for a caller who
+  // is not an Admin, that setting is. The render helpers run synchronously, so
+  // renderField sets and restores it around the subtree, and every control inside
+  // picks it up the way it already honours a read-only profile: not editable, but
+  // still focusable and read out, with its expand controls working.
+  let readOnly = readOnlyProfile;
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -852,7 +855,7 @@ const ConfigBuilder = ({
 
   // State for the "expand editor" modal used to edit large text (e.g. prompts) in a
   // roomy full-height textarea instead of the cramped inline field.
-  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string } | null>(null);
+  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string; readOnly: boolean } | null>(null);
 
   // State for tab selection - use controlled props if provided, otherwise local state
   const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
@@ -1026,7 +1029,7 @@ const ConfigBuilder = ({
   };
 
   const updateValue = (path: string, value: unknown): void => {
-    if (readOnly) return;
+    if (readOnlyProfile) return;
     // Don't create properties for empty/meaningless values, BUT preserve empty arrays
     // as they represent intentional user deletions of list items
     // IMPORTANT: Don't filter out boolean false values - they are meaningful!
@@ -1256,10 +1259,8 @@ const ConfigBuilder = ({
 
     // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
     const adminReadOnly = (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading;
-    // The render helpers run synchronously, so this counter tells everything rendered
-    // inside a read-only setting that it is: lists and groups there open expanded,
-    // because the disabled fieldset also disables their expand buttons.
-    if (adminReadOnly) adminReadOnlyDepth.current += 1;
+    const enclosingReadOnly = readOnly;
+    if (adminReadOnly) readOnly = true;
     let rendered: React.JSX.Element | null;
     try {
       if (property.type === 'list' || property.type === 'array') {
@@ -1270,7 +1271,7 @@ const ConfigBuilder = ({
         rendered = renderInputField(key, property, value, currentPath);
       }
     } finally {
-      if (adminReadOnly) adminReadOnlyDepth.current -= 1;
+      readOnly = enclosingReadOnly;
     }
     if (rendered && adminReadOnly) {
       // The server refuses the change anyway; this keeps the editor from offering it.
@@ -1381,8 +1382,7 @@ const ConfigBuilder = ({
       }
 
       // User's explicit toggle (if any) wins; otherwise fall back to the default.
-      const isExpanded =
-        adminReadOnlyDepth.current > 0 || (expandedItems[objectKey] !== undefined ? expandedItems[objectKey] === true : defaultExpanded);
+      const isExpanded = expandedItems[objectKey] !== undefined ? expandedItems[objectKey] === true : defaultExpanded;
 
       // Object header similar to list header
       const objectHeader = (
@@ -1497,7 +1497,7 @@ const ConfigBuilder = ({
     };
 
     // Check if list is expanded - default to collapsed
-    const isListExpanded = expandedItems[listKey] === true || adminReadOnlyDepth.current > 0;
+    const isListExpanded = expandedItems[listKey] === true;
 
     // List header with expand/collapse icon and label in the same row
     const listHeader = (
@@ -2058,7 +2058,7 @@ const ConfigBuilder = ({
               <Button
                 variant="inline-link"
                 iconName="expand"
-                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property) })}
+                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property), readOnly })}
               >
                 Expand editor
               </Button>
@@ -2480,7 +2480,7 @@ const ConfigBuilder = ({
             })()}
             onChange={({ detail }) => updateValue(expandEditor.path, detail.value)}
             rows={28}
-            readOnly={readOnly}
+            readOnly={readOnlyProfile || expandEditor.readOnly}
           />
         )}
       </Modal>

@@ -9,7 +9,7 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 
@@ -71,7 +71,9 @@ const inputWithValue = (container: HTMLElement, value: string | number): HTMLInp
   return input as HTMLInputElement;
 };
 
-const readOnly = (input: HTMLInputElement): boolean => input.matches(':disabled') || input.closest('fieldset[disabled]') !== null;
+// Read-only, not disabled: the value stays focusable and read out.
+const readOnly = (input: HTMLInputElement): boolean => input.readOnly && !input.matches(':disabled');
+const editable = (input: HTMLInputElement): boolean => !input.readOnly && !input.matches(':disabled');
 
 describe('Admin-only settings in the configuration editor', () => {
   beforeEach(() => {
@@ -83,14 +85,19 @@ describe('Admin-only settings in the configuration editor', () => {
 
     expect(readOnly(inputWithValue(container, 0.8))).toBe(true);
     expect(readOnly(inputWithValue(container, formValues.summarization.model_lambda_hook_arn))).toBe(true);
-    expect(readOnly(inputWithValue(container, 'some-model'))).toBe(false);
+    expect(editable(inputWithValue(container, 'some-model'))).toBe(true);
     expect(container.textContent).toContain('Only Admins can change these settings');
     expect(container.textContent).toContain('Only Admins can change this setting');
     expect(container.textContent).not.toContain('review queue settings');
   });
 
-  it('show a read-only list open, so it can be read without its disabled expand button', () => {
+  it('keep a read-only list expandable, and its items read-only', () => {
     const { container } = renderBuilder();
+    const expand = container.querySelector<HTMLButtonElement>('[data-admin-only] button[aria-label="Expand list"]');
+    expect(expand, 'the list expand button').not.toBeNull();
+    expect(expand!.disabled).toBe(false);
+
+    fireEvent.click(expand!);
 
     expect(readOnly(inputWithValue(container, formValues.summarization.postHook[0].arn))).toBe(true);
   });
@@ -106,8 +113,8 @@ describe('Admin-only settings in the configuration editor', () => {
     Object.assign(role, { isAdmin: true });
     const { container } = renderBuilder();
 
-    expect(readOnly(inputWithValue(container, 0.8))).toBe(false);
-    expect(readOnly(inputWithValue(container, formValues.summarization.model_lambda_hook_arn))).toBe(false);
+    expect(editable(inputWithValue(container, 0.8))).toBe(true);
+    expect(editable(inputWithValue(container, formValues.summarization.model_lambda_hook_arn))).toBe(true);
     expect(container.querySelector('[data-admin-only]')).toBeNull();
   });
 
