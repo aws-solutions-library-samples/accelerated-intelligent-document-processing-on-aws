@@ -2898,10 +2898,10 @@ def assess_results_batched(
             for k, v in fixed_results.items()
             if isinstance(v, list)
             and v
+            # Against the model's capacity (no operator ceiling): a pinned
+            # ``list_batch_size: 1`` must not give every two-row list a call.
             and len(v)
-            > compute_token_aware_batch_size(
-                confidence_model_id, v, geometry_mode, batch_size
-            )
+            > compute_token_aware_batch_size(confidence_model_id, v, geometry_mode, 0)
         ]
 
         # #2805: the fixed part alone leaves no room for one row, so every slice of

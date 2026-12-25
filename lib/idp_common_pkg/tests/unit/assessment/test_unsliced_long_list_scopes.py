@@ -257,3 +257,27 @@ def test_a_column_answered_with_null_is_marked_unscored_too():
     assert row["hour_ref"]["confidence"] is None
     assert row["credited_kw"]["confidence"] is None
     assert row["counted"] == {"confidence": 0.9}
+
+
+@pytest.mark.unit
+def test_a_pinned_batch_size_of_one_does_not_separate_a_short_list():
+    """The threshold is the model's capacity, not the operator's ceiling."""
+    section = {
+        "customer": "x",
+        "event_hours": _event_hours(4),
+        "site_events": _site_events(3),
+    }
+    svc = LoopsPastTheCeiling()
+    result = assess_results_batched(
+        svc,
+        class_label="demand_response_settlement",
+        extraction_results=section,
+        document_text="...",
+        page_images=[],
+        batch_size=1,
+        confidence_model_id=NOVA_LITE,
+        geometry_mode="ocr_only",
+        escalation_enabled=False,
+    )
+    assert result["split_stats"]["separated_lists"] == []
+    assert all(len(c["site_events"]) == 3 for c in svc.calls)

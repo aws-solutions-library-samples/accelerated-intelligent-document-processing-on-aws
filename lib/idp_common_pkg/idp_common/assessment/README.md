@@ -437,8 +437,9 @@ mode complete correctly on the first try:
    an escalation model with a smaller cap than the primary, whose batch keeps the
    one-row floor.
 
-   The same split is made when a list in the fixed part is longer than the batch
-   the sizer would give it on its own (`split_stats["separated_lists"]` names it).
+   The same split is made when a top-level list in the fixed part is longer than
+   the batch the model's capacity would give it on its own (the operator's
+   `list_batch_size` is not the measure) (`split_stats["separated_lists"]` names it).
    Sent unsliced with every batch, such a list escapes the per-call row ceiling
    (`bedrock.sizing.model_list_batch_ceiling`), and Amazon Nova Lite past that
    ceiling loops to its output budget instead of ending the list. On a 51-page
