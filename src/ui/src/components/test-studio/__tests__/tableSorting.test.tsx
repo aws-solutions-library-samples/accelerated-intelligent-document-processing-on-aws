@@ -86,13 +86,34 @@ describe('the classification errors table', () => {
 describe('the document comparators on the set detail page', () => {
   it('orders documents by name', () => {
     const items = [doc({ objectKey: 'b.pdf' }), doc({ objectKey: 'A.pdf' }), doc({ objectKey: 'c.pdf' })];
-    expect(documentColumn(items, compareByObjectKey('en'))).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
+    expect(
+      documentColumn(
+        items,
+        compareByObjectKey(() => 'en'),
+      ),
+    ).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
   });
 
   it('orders document names in the UI language', () => {
     // French (Canada) orders accents from the end of the word: "côte" before "coté".
     const items = [doc({ objectKey: 'coté.pdf' }), doc({ objectKey: 'côte.pdf' })];
-    expect(documentColumn(items, compareByObjectKey('fr-CA'))).toEqual(['côte.pdf', 'coté.pdf']);
+    expect(
+      documentColumn(
+        items,
+        compareByObjectKey(() => 'fr-CA'),
+      ),
+    ).toEqual(['côte.pdf', 'coté.pdf']);
+  });
+
+  it('keeps one comparator across a language switch, collating for the new language', () => {
+    // The sorting state holds the comparator from the click, and the table matches the sorted
+    // column by it, so the same function has to follow the switch.
+    let language = 'en';
+    const byName = compareByObjectKey(() => language);
+    const items = [doc({ objectKey: 'côte.pdf' }), doc({ objectKey: 'coté.pdf' })];
+    expect(documentColumn(items, byName)).toEqual(['coté.pdf', 'côte.pdf']);
+    language = 'fr-CA';
+    expect(documentColumn(items, byName)).toEqual(['côte.pdf', 'coté.pdf']);
   });
 
   it('sorts a document with no alert count below one with none flagged', () => {

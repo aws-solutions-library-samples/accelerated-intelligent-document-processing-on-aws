@@ -1179,13 +1179,6 @@ const SplitAnalysisSection = ({ split }: { split: SplitAnalysis }): React.JSX.El
 };
 
 /**
- * The attribute table, with the markdown's extra columns (confidence against its
- * threshold, weight) and its nested comparisons as expandable rows: an aggregate
- * attribute — a nested object or a matched list — opens into the field-by-field
- * pairs beneath it, which is where a Hungarian match says which item went with
- * which.
- */
-/**
  * The attribute table's top-level rows in the order `sorting` asks for: by score (a row with no
  * score below zero), or by field name collated for `locale` (`intl.locale`), not the browser's
  * language. The rows as given when nothing is sorted.
@@ -1205,6 +1198,13 @@ export const sortAttributeRows = (
   });
 };
 
+/**
+ * The attribute table, with the markdown's extra columns (confidence against its
+ * threshold, weight) and its nested comparisons as expandable rows: an aggregate
+ * attribute — a nested object or a matched list — opens into the field-by-field
+ * pairs beneath it, which is where a Hungarian match says which item went with
+ * which.
+ */
 const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element => {
   const intl = useIntl();
   const { formatFixed } = useFormatters();

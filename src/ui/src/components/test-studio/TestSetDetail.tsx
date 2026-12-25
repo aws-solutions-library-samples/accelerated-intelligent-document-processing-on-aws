@@ -68,7 +68,6 @@ import RemoveDocumentsModal from './RemoveDocumentsModal';
 import type { TestSetDocumentSectionRef } from '../edit-screen/test-set-editor-slots';
 import { createLatestResponseGuard } from './latestResponseOnly';
 import { formatFixed, formatPercent, useFormatters } from '../../i18n/format';
-import { compareByShownText } from '../../i18n/collate';
 import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
@@ -401,9 +400,26 @@ export const formatSize = (size: number | null | undefined, locale: Locale): str
  * `labelSource`, so a shared `sortingField` marks both headers as sorted at
  * once, and neither can order by what its own column shows.
  */
-/** Documents by name, collated for `locale` (`intl.locale`) rather than the browser's language. */
-export const compareByObjectKey = (locale: string): ((a: TestSetDocumentItem, b: TestSetDocumentItem) => number) =>
-  compareByShownText((item: TestSetDocumentItem) => item.objectKey, locale);
+/**
+ * Documents by name, collated for the locale `locale()` returns (`intl.locale`) when they are
+ * compared, rather than the browser's language. A getter rather than a value so that one
+ * comparator serves every language: the Document column has no `sortingField`, so the table knows
+ * it is the sorted column only while its comparator is the same function, and the sorting state
+ * keeps the comparator from the click, so a language switch must neither replace it nor leave it
+ * collating for the previous language.
+ */
+export const compareByObjectKey = (locale: () => string): ((a: TestSetDocumentItem, b: TestSetDocumentItem) => number) => {
+  let collatorLocale = '';
+  let collator = new Intl.Collator('en');
+  return (a, b) => {
+    const wanted = locale();
+    if (wanted !== collatorLocale) {
+      collator = new Intl.Collator(wanted);
+      collatorLocale = wanted;
+    }
+    return collator.compare(a.objectKey, b.objectKey);
+  };
+};
 
 export const compareByLabelSource = (a: TestSetDocumentItem, b: TestSetDocumentItem): number =>
   (a.labelSource ?? '').localeCompare(b.labelSource ?? '');
@@ -434,9 +450,10 @@ const TestSetDetail = (): React.JSX.Element => {
   const appLayoutLabels = useAppLayoutLabels();
   const { settings } = useSettingsContext();
   const { formatDateTime, locale } = useFormatters();
-  // One comparator per locale: the Document column has no sortingField, so the table knows it
-  // is the sorted column only while its comparator is the same function.
-  const byObjectKey = useMemo(() => compareByObjectKey(locale), [locale]);
+  // One comparator for the page's life, reading the current language (see compareByObjectKey).
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const byObjectKey = useMemo(() => compareByObjectKey(() => localeRef.current), []);
   const testSetBucket = (settings as Record<string, unknown>).TestSetBucket as string | undefined;
 
   const [documents, setDocuments] = useState<TestSetDocumentItem[]>([]);

@@ -111,6 +111,51 @@ describe('useLocaleCollection', () => {
     expect(result.current.collectionProps.sortingColumn?.sortingComparator).toBe(byLength);
   });
 
+  it("drops a column's own comparator on a language switch, back to the default sort", () => {
+    // The comparator in the sorting state was built for the language its header was clicked in.
+    const rows: Row[] = [
+      { name: 'b', count: 1 },
+      { name: 'a', count: 3 },
+      { name: 'c', count: 2 },
+    ];
+    const byCount = (a: Row, b: Row) => (a.count ?? 0) - (b.count ?? 0);
+    const locale = { current: 'en' };
+    const { result, rerender } = renderHook(
+      () => useLocaleCollection(rows, { sorting: { defaultState: { sortingColumn: { sortingField: 'name' } } } }),
+      { wrapper: inLocale(locale) },
+    );
+    act(() => result.current.actions.setSorting({ sortingColumn: { sortingComparator: byCount } }));
+    expect(names(result.current.items)).toEqual(['b', 'c', 'a']);
+    locale.current = 'fr-CA';
+    rerender();
+    expect(names(result.current.items)).toEqual(['a', 'b', 'c']);
+    expect(result.current.collectionProps.sortingColumn?.sortingField).toBe('name');
+  });
+
+  it("drops a column's own comparator on a language switch, back to no sort when there is no default", () => {
+    const rows: Row[] = [
+      { name: 'b', count: 1 },
+      { name: 'a', count: 3 },
+      { name: 'c', count: 2 },
+    ];
+    const byCount = (a: Row, b: Row) => (a.count ?? 0) - (b.count ?? 0);
+    const locale = { current: 'en' };
+    const { result, rerender } = renderHook(() => useLocaleCollection(rows, { sorting: {} }), { wrapper: inLocale(locale) });
+    act(() =>
+      result.current.collectionProps.onSortingChange?.(
+        new CustomEvent('sortingChange', { detail: { sortingColumn: { sortingComparator: byCount } } }),
+      ),
+    );
+    expect(names(result.current.items)).toEqual(['b', 'c', 'a']);
+    rerender();
+    // No switch, no change.
+    expect(names(result.current.items)).toEqual(['b', 'c', 'a']);
+    locale.current = 'ko';
+    rerender();
+    expect(names(result.current.items)).toEqual(['b', 'a', 'c']);
+    expect(result.current.collectionProps.sortingColumn).toBeUndefined();
+  });
+
   it('passes a collection without sorting through untouched', () => {
     const { result } = renderHook(() => useLocaleCollection(ACCENTED, { pagination: { pageSize: 2 } }), {
       wrapper: inLocale({ current: 'fr-CA' }),

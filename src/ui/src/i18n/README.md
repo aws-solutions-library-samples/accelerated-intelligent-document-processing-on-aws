@@ -212,7 +212,13 @@ locale collates for the browser, and French (Canada) orders accents differently 
   use Cloudscape's `useCollection`; it takes the same arguments. A column that names only a
   `sortingField` is collated for `intl.locale` (strings through an `Intl.Collator`, numbers in
   numeric order), and a column with its own `sortingComparator` is left alone. ESLint refuses a
-  direct `useCollection` import outside the hook and tests.
+  named `useCollection` import outside the hook and tests. On a language switch a column the
+  hook sorts stays sorted, in the new language; a column sorted by its own comparator cannot
+  follow (the sorting state holds the comparator from the click), so the table goes back to its
+  default sort.
+- **A comparator the table matches by identity** (a column with no `sortingField`) must stay
+  the same function across a language switch: read the locale through a ref, as
+  `compareByObjectKey` in `TestSetDetail.tsx` does, rather than rebuilding it per locale.
 - **A column that shows a translated value** (a status, type, role) sorts by the label, with
   `compareByShownText(label, intl.locale, storedValue)` from `collate.ts`, so French statuses
   are not ordered by their English codes.

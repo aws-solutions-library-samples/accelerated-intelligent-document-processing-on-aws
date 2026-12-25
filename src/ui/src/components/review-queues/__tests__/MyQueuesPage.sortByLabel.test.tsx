@@ -51,3 +51,24 @@ describe('Home › Queues in Korean', () => {
     expect(table.findRows().map((row) => row.find('a')?.getElement().textContent)).toEqual(['Invoices', 'Claims']);
   });
 });
+
+describe('Home › Queues in French (Canada)', () => {
+  it('lists queues of equal priority by name in the UI language', async () => {
+    // French (Canada) orders accents from the end of the word: "côte" before "coté".
+    Object.assign(role, { canWorkTestSetQueues: false, loading: false });
+    fetchMyReviewQueues.mockResolvedValue({
+      queues: [
+        { name: 'q1', displayName: 'coté', depth: 1, unclaimed: 1, claimed: 0, claimedByMe: 0 },
+        { name: 'q2', displayName: 'côte', depth: 1, unclaimed: 1, claimed: 0, claimedByMe: 0 },
+      ],
+    });
+    render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={{}} onError={() => undefined}>
+        <MyQueuesPage />
+      </IntlProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('côte')).toBeTruthy());
+    const table = createWrapper(document.body).findTable()!;
+    expect(table.findRows().map((row) => row.find('a')?.getElement().textContent)).toEqual(['côte', 'coté']);
+  });
+});

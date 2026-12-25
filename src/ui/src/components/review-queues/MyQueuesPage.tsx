@@ -296,10 +296,12 @@ const MyQueuesPage = (): React.JSX.Element => {
       if (t.testSetId) tasksPerSet.set(t.testSetId, (tasksPerSet.get(t.testSetId) ?? 0) + 1);
     }
     const mineIn = (id: string): number | null => (reviewWork?.testSetTasks ? (tasksPerSet.get(id) ?? 0) : null);
+    // Highest priority first, then by name in the UI's language.
+    const byName = compareByShownText((row: { name: string }) => row.name, intl.locale);
     return [...(production ?? []).map(fromProductionQueue), ...(testSets ?? []).map((t) => fromTestSetQueue(t, mineIn(t.id)))].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name),
+      (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || byName(a, b),
     );
-  }, [production, testSets, reviewWork?.testSetTasks]);
+  }, [production, testSets, reviewWork?.testSetTasks, intl.locale]);
 
   const {
     items,
