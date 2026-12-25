@@ -50,12 +50,14 @@ def extract_json_from_markdown(response: str) -> str:
 # defines, and that the Document Analytics page and Agent Chat render.
 RESPONSE_TYPES = ("text", "table", "plotData")
 
-# The registered agents whose system prompt includes that result format. Only
-# a reply from one of them, or from the orchestrator, whose prompt defines it
-# too, is searched for a result object anywhere in the reply: any other agent
-# answers in prose, and a result-format example it quotes (the Code
-# Intelligence agent explaining this repository, say) must not replace its
-# answer. ``test_response_utils.py`` derives this set from the agents' code.
+# The registered agents whose system prompt includes that result format and
+# asks for it as the whole reply. Only a reply from one of them is searched
+# for a result object anywhere in the reply: any other agent answers in
+# prose, and a result-format example it quotes (the Code Intelligence agent
+# explaining this repository, say) must not replace its answer. The
+# orchestrator is not one of them either: it writes a text answer as prose,
+# which can relay such an example. ``test_response_utils.py`` derives this
+# set from the agents' code.
 RESULT_FORMAT_AGENT_IDS = frozenset({"Analytics-Agent"})
 
 # A bound on the scan in ``find_agent_response_json``: how many ``{`` positions
@@ -159,7 +161,7 @@ def parse_agent_response(
     With ``find_result_anywhere``, the result is the last valid result object
     anywhere in the reply (see ``find_agent_response_json``); pass it for a
     reply from an agent that is told the result format
-    (``RESULT_FORMAT_AGENT_IDS``, or the orchestrator). Otherwise, or when the
+    (``RESULT_FORMAT_AGENT_IDS``). Otherwise, or when the
     reply holds no valid result object, a reply that starts with ``{`` or a code
     fence is parsed as JSON as it is, and anything else is returned as a text
     response holding the whole reply.

@@ -4,10 +4,13 @@
 """Which Document Analytics replies are searched for the result object.
 
 ``process_agent_query`` searches the whole reply for a result object only when
-the agent that wrote it was told the result format: the Analytics agent run
-alone, or the orchestrator. Another agent run alone (the Code Intelligence
+the agent that wrote it is told to reply with the result format alone: the
+Analytics agent run alone. Another agent run alone (the Code Intelligence
 agent, say) answers in prose, and a result-format example it quotes stays part
-of its answer. The model is replaced by a stand-in agent returning a fixed reply.
+of its answer. So does the orchestrator, which writes a text answer as prose
+and can relay such an example; it passes a table or chart through as the raw
+JSON, which the default path parses. The model is replaced by a stand-in agent
+returning a fixed reply.
 """
 
 import json
@@ -81,8 +84,11 @@ def test_the_analytics_agent_alone_has_its_reply_searched(run):
     assert run([ANALYTICS]) == _TABLE
 
 
-def test_the_orchestrator_has_its_reply_searched(run):
-    assert run([ANALYTICS, CODE_INTELLIGENCE]) == _TABLE
+def test_the_orchestrator_keeps_its_prose_answer(run):
+    assert run([ANALYTICS, CODE_INTELLIGENCE]) == {
+        "responseType": "text",
+        "content": _REPLY,
+    }
 
 
 def test_another_agent_alone_keeps_its_prose_answer(run):

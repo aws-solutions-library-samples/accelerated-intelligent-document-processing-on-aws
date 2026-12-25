@@ -880,11 +880,13 @@ returns the last JSON object in the reply that `is_valid_agent_response` accepts
 a `data` object with `datasets`), ignoring the prose around it. It only parses,
 with the standard JSON decoder, and nothing in the reply is evaluated.
 
-Only a reply from an agent that is told the result format is searched: the agents
-in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent) and the orchestrator, whose
-prompt defines it too. Any other agent answers in prose, and a result-format example
-it quotes, such as the Code Intelligence agent explaining how this repository
-formats a table, is part of its answer. `test_response_utils.py` derives that set
+Only a reply from an agent told to reply with the result format alone is searched:
+the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
+answers in prose, and a result-format example it quotes, such as the Code
+Intelligence agent explaining how this repository formats a table, is part of its
+answer. The orchestrator's own reply on the Document Analytics page is not searched
+either: it writes a text answer as prose, which can relay such an example, and
+passes a table or chart through as the raw JSON, which the default path parses. `test_response_utils.py` derives that set
 from the agents' code, so an agent that starts loading the format fails there until
 it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
 Document Analytics and Troubleshoot jobs use, returns the object found; with none,
