@@ -1119,8 +1119,8 @@ Look for:
   **`lambda:InvokeFunctionUrl`** and **`lambda:InvokeFunction`** on
   `ChatStreamProcessorFunction`, the pair the Lambda Developer Guide requires for
   an `AWS_IAM` function URL caller. Without `lambda:InvokeFunction` the call
-  returns a 403 `AccessDeniedException` at invoke time, and function URLs created
-  from October 2025 also refuse a caller without `lambda:InvokeFunctionUrl`.
+  returns a 403 `AccessDeniedException` at invoke time, and the guide's note says
+  function URLs created from October 2025 require `lambda:InvokeFunctionUrl` too.
 - Confirm the browser request is SigV4-signed with Identity Pool credentials; the
   Function URL is `AuthType=AWS_IAM`, so an unsigned request is rejected at the
   function edge before any code runs.
