@@ -12179,6 +12179,22 @@
     "message": "Ces pages semblent contenir {count} enregistrements distincts, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
     "sourceHash": "3120f0ee6ebb6acd"
   },
+  "documents.sections.multiInstance.suspectedBodySome": {
+    "message": "Seuls {extracted} des {count} enregistrements {className} séparés que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "d1a06de4caab2c65"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeast": {
+    "message": "Seuls {extracted} sur au moins {count} enregistrements {className} séparés que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "19e44778845040e1"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass": {
+    "message": "Seuls {extracted} sur au moins {count} enregistrements distincts que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "adc1dfb2bcba2dfa"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeNoClass": {
+    "message": "Seuls {extracted} des {count} enregistrements distincts que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "ca16fda603ee3718"
+  },
   "documents.sections.multiInstance.suspectedHeader": {
     "message": "Il se peut que des enregistrements manquent dans cette section",
     "sourceHash": "dfe64ffb147080fc"

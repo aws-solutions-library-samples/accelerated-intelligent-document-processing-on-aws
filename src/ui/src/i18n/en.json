@@ -12179,6 +12179,22 @@
     "defaultMessage": "These pages appear to contain {count} separate records, but only the first was extracted — the rest are not in the result.",
     "description": "Text of the popover behind a section's record count when records may be missing, for a section without a class. {count} is the number of records the pages appear to contain (2 or more)."
   },
+  "documents.sections.multiInstance.suspectedBodySome": {
+    "defaultMessage": "Only {extracted} of the {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and more than one record was extracted. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted}); {className} is the section's class."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeast": {
+    "defaultMessage": "Only {extracted} of at least {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound: the section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more); {className} is the section's class."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass": {
+    "defaultMessage": "Only {extracted} of at least {count} separate records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more)."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeNoClass": {
+    "defaultMessage": "Only {extracted} of the {count} separate records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and more than one record was extracted, for a section without a class. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted})."
+  },
   "documents.sections.multiInstance.suspectedHeader": {
     "defaultMessage": "Records may be missing from this section",
     "description": "Heading of the popover behind a section's record count in the Document Sections table, when its pages appear to hold more records than were extracted."
