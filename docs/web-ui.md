@@ -1332,9 +1332,13 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names and descriptions extensions are
-  listed under in the extension catalog and the side navigation, which come from each extension's
-  catalog entry.
+- extensions that do not translate their own text, and the name and description of an extension
+  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  side navigation list each extension under the name and description in its catalog entry, in
+  the chosen language where the entry translates them; the extensions bundled with the solution
+  have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
+  English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
+  whose names are kept as their AWS Marketplace listings give them.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;

@@ -2749,6 +2749,29 @@ STDERR:
             sys.exit(1)
         return {"hostValueSources": ["exports", "ssm"]}
 
+    def _marketplace_translations(self, item):
+        """The entry's ``translations`` map, normalised for catalog schema 1.2.
+
+        A malformed map is a hard error, like a malformed hostValueSources: a
+        catalog that silently dropped it would show the English with no sign why.
+        """
+        from idp_feature_sdk.translations import (
+            TranslationsError,
+            normalize_translations,
+        )
+
+        try:
+            return normalize_translations(
+                item.get("translations"),
+                where=(
+                    f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                    f"{item.get('featureId')!r}"
+                ),
+            )
+        except TranslationsError as exc:
+            self.log_error(str(exc))
+            sys.exit(1)
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2781,6 +2804,9 @@ STDERR:
                     "featureId": item["featureId"],
                     "displayName": item.get("displayName") or item["featureId"],
                     "description": item.get("description") or "",
+                    # Schema 1.2: the name and description in other languages,
+                    # keyed by language tag. Always present (possibly empty).
+                    "translations": self._marketplace_translations(item),
                     "iconUrl": item.get("iconUrl") or "",
                     # Optional absolute docs URL; if omitted the UI falls back to
                     # marketplaceListingUrl for the "Learn more" link.
@@ -2862,10 +2888,13 @@ STDERR:
             by_id[entry["featureId"]] = entry
         catalog = {
             # 1.1 adds `regions` (per-region sellerBucket + version-free
-            # templateKey) and `productId` to marketplace entries. Purely
-            # additive — every 1.0 field is still emitted — so the version is
-            # informational and no consumer gates behavior on it.
-            "schemaVersion": "1.1",
+            # templateKey) and `productId` to marketplace entries; 1.2 adds
+            # `translations` (the name and description per language tag) to
+            # every entry. Purely additive — every earlier field is still
+            # emitted, and a host older than 1.2 ignores `translations` and
+            # shows the English — so the version is informational and no
+            # consumer gates behavior on it.
+            "schemaVersion": "1.2",
             "features": sorted(by_id.values(), key=lambda f: f["displayName"].lower()),
         }
         out_path = Path(self._CATALOG_OUTPUT_FILE)
@@ -3034,6 +3063,9 @@ STDERR:
             "featureId": manifest.featureId,
             "displayName": manifest.displayName,
             "description": manifest.description or "",
+            # Schema 1.2: from feature.yaml `translations`, already normalised by
+            # the manifest loader. Always present (possibly empty).
+            "translations": dict(getattr(manifest, "translations", None) or {}),
             "iconUrl": manifest.iconUrl or "",
             "docsUrl": manifest.docsUrl or "",
             # From feature.yaml showInNav (default True): whether the feature

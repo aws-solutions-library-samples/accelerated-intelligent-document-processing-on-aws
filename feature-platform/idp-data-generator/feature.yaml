@@ -25,6 +25,17 @@ description: |
   an existing configuration version, using the SEED generator on an Amazon
   Bedrock AgentCore Runtime. Provides the synthetic-data-generation capability
   the Quick Start onboarding agent discovers and delegates to.
+# The name and description in French (Canada), shown in the extension catalog
+# and the side navigation when the web UI is in French (catalog schema 1.2).
+translations:
+  fr-CA:
+    displayName: "Générateur de jeux de tests"
+    description: |
+      Générez des jeux de tests de documents synthétiques étiquetés à partir du
+      schéma d’une classe de document ou d’une version de la configuration
+      existante, à l’aide du générateur SEED sur Amazon Bedrock AgentCore Runtime.
+      Fournit la génération de données synthétiques que l’agent d’accueil du
+      démarrage rapide découvre et à laquelle il délègue le travail.
 docsUrl: extensions/idp-data-generator
 template:
   path: template.yaml

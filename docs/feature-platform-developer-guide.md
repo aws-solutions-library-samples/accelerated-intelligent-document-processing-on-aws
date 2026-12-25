@@ -34,11 +34,14 @@ on entitlement + a per-Region seller bucket later.
 ### Marketplace catalog schema (1.1)
 
 ```yaml
-schemaVersion: "1.1"
+schemaVersion: "1.2"
 features:
   - featureId: idp-auto-optimizer
     displayName: "Auto Optimizer"
     description: "…"
+    translations:                             # schema 1.2, optional
+      fr-CA:
+        description: "…"
     productCode: "q0k0s3zuuga46hle6fecx547"   # seller-side GetEntitlements
     productId: "prod-a5ee62vs2xa72"           # buyer-side Agreement API
     marketplaceListingUrl: "https://aws.amazon.com/marketplace/pp/prodview-…"
@@ -80,6 +83,11 @@ Four rules the host relies on:
 Legacy schema 1.0 (flat `sellerBucket` + `sellerBucketRegion` + `templateKey`) is
 still accepted as a deprecated single-Region fallback, and is honored **only for
 its own declared Region**. Prefer `regions`.
+
+Schema 1.2 adds the optional `translations` map to every catalog entry, open-source
+and Marketplace alike; see
+[Translating the catalog name and description](#translating-the-catalog-name-and-description).
+It is additive, like 1.1: a host older than 1.2 ignores the map and shows the English.
 
 ## 1. Scaffold
 
@@ -971,7 +979,8 @@ An extension that ignores `locale` keeps working and stays English. The
 built-in labels of Cloudscape components inside it (a table's pagination
 labels, a modal's close button) follow the host language anyway, because
 extensions share the host's Cloudscape. Your extension's `displayName` and
-`description` come from `feature.yaml` and stay English.
+`description` come from its catalog entry, and are translated there: see
+[Translating the catalog name and description](#translating-the-catalog-name-and-description).
 
 To translate your own text:
 
@@ -1633,6 +1642,60 @@ nav until it's installed; it stays discoverable on the **Browse catalog** page
 (`/features`). The two bundled reference samples set `showInNav: false` so
 fresh deployments don't advertise them in the nav. Installed features always
 get a nav entry regardless of this flag.
+
+### Translating the catalog name and description
+
+The extension catalog (**Extensions → Browse catalog**), the side navigation, and
+the extension's page and help panel before it is installed show the
+`displayName` and `description` from its catalog entry, so your extension's own
+bundle cannot translate them (see [Optional: follow the web UI's language](#optional-follow-the-web-uis-language) for the text
+inside your page). Give them in other languages with an optional `translations`
+map, keyed by the language tag the web UI uses (`fr-CA`, `ko`), each with
+`displayName`, `description` or both. In `feature.yaml` for an open-source
+extension:
+
+```yaml
+displayName: "Test Set Generator"
+description: |
+  Generate labeled synthetic document test sets ...
+translations:
+  fr-CA:
+    displayName: "Générateur de jeux de tests"
+    description: |
+      Générez des jeux de tests de documents synthétiques étiquetés ...
+```
+
+and the same `translations` map on the entry in `extensions-marketplace.yaml` for a
+Marketplace extension. `idp-cli publish` copies it into the catalog entry (catalog
+schema 1.2), and the host's `listCatalogFeatures` returns it as `translations`, a
+list of `{ locale, displayName, description }`.
+
+How the UI uses it:
+
+- In French (Canada) it shows the `fr-CA` translation, else a bare `fr` one, else
+  another `fr-*` one; a field the chosen translation lacks stays English. In English,
+  and in a language you give no translation for, it shows the English.
+- A translated name is shown for an installed extension too, in place of the English
+  name its `RegisterFeature` custom resource registered. Without one, the registered
+  name is shown, as before.
+- A host older than this release ignores the map and shows the English, so a release
+  with translations installs on it unchanged.
+
+The rules `idp-feature-cli validate` and `idp-cli publish` apply: a key is a language
+tag (a lowercase language subtag, then optional subtags such as `-CA`); English tags
+(`en`, `en-*`) are refused, because the English is the top-level text; only
+`displayName` (at most 120 characters) and `description` (at most 1,500, half as much
+again as the English limit, since a translation runs longer) are accepted; surrounding
+whitespace is trimmed and an empty field is dropped. In `extensions-marketplace.yaml`,
+which no schema checks, `idp-cli publish` stops on a malformed map rather than writing
+a catalog without it. Write the French by the web UI's French (Canada) rules and
+glossary (`src/ui/src/i18n/glossary.fr-CA.csv`): Quebec usage, `vous`, sentence case,
+`’` and `« »`, and a no-break space before a colon. Keep a product name as it is, as
+**PII Anonymization** does.
+
+Changing only `translations` changes nothing in the extension's stack or bundle: the
+text reaches users with the next publish of the catalog (for a bundled extension, the
+next `idp-cli publish` of the host), so no new extension version is needed for it.
 
 ### Feature documentation (the "Learn more" link)
 

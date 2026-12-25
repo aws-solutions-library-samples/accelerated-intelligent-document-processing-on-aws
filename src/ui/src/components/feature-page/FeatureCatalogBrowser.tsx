@@ -9,6 +9,7 @@ import useCatalogFeatures from '../../hooks/use-catalog-features';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { featureDetailHref } from '../../routes/constants';
+import { extensionDisplayName } from './catalog-translations';
 
 const messages = defineMessages<{
   updateAvailable: NoMessageValues;
@@ -110,6 +111,8 @@ function mergeCatalog(installed: InstalledFeature[], catalog: CatalogFeature[]):
     const availableRegions = c.availableRegions ?? [];
     const existing = byId.get(c.featureId);
     if (existing) {
+      // A translated catalog name replaces the English name the extension registered.
+      existing.displayName = extensionDisplayName(existing.installed, c, c.featureId);
       existing.description = c.description ?? null;
       existing.source = c.source === 'marketplace' ? 'marketplace' : 'oss';
       existing.availableRegions = availableRegions;
