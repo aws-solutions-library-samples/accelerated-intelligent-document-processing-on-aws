@@ -486,7 +486,7 @@ class TestSaveDispatch:
         ) as m:
             results = saver.save(_document(), [requested])
         m.assert_called_once()
-        assert results == [{"statusCode": 200}]
+        assert results == [{"statusCode": 200, "data_type": requested}]
 
     def test_an_unknown_data_type_is_ignored(self, saver):
         # Silently, and that is the intended behaviour: the list comes from
@@ -503,4 +503,7 @@ class TestSaveDispatch:
             patch.object(saver, "save_metering_data", return_value={"b": 2}),
         ):
             results = saver.save(_document(), ["evaluation_results", "metering"])
-        assert results == [{"a": 1}, {"b": 2}]
+        assert results == [
+            {"a": 1, "data_type": "evaluation_results"},
+            {"b": 2, "data_type": "metering"},
+        ]

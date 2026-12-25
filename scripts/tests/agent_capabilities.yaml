@@ -534,8 +534,11 @@ entries:
       Agent Analysis page) runs it directly on the user's own question. Its system
       prompt carries the database overview, and get_table_info returns each
       document-class table's class name and description and the path and
-      description of each of its attributes, all built from the active
-      configuration profile (schema_provider.py, get_config). Every query runs
+      description of each of its attributes, built from the active
+      configuration profile (schema_provider.py, get_config); each table's name
+      comes from the reporting writer's naming rule applied to the section
+      tables glue:GetTables lists in ATHENA_DATABASE (the default name when the
+      listing fails), and a table not created yet is marked so. Every query runs
       within the limits of the caller the turn answers (caller_context.reporting_limits):
       for a caller with a configuration-profile scope or without Test Studio,
       query_scope.scope_query parses the statement with sqlglot, replaces each
