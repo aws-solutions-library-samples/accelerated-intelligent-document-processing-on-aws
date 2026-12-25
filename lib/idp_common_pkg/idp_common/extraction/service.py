@@ -4184,6 +4184,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._instance_probe_requested = True
         return model
 
+    @staticmethod
+    def _carries_probe(model: Any) -> bool:
+        """Whether ``model`` was built by ``_agentic_shard_model`` with the probe."""
+        from idp_common.extraction.runtime import carries_instance_probe
+
+        return carries_instance_probe(model)
+
     def _take_merged_instance_probe(
         self, metering: Any
     ) -> tuple[int | None, dict[str, Any] | None]:
@@ -7778,11 +7785,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # Multi-instance detection probe (#772): read and REMOVE it now, before
             # validation/escalation rebuild the model and before the integrated
             # assessment is lifted, so only declared fields flow on. Popped
-            # unconditionally, like the Simple path — an echoed field must never
-            # reach inference_result.
-            agentic_probe = self._read_instance_probe(extracted_fields)
-            if agentic_probe is not None:
-                instance_probe = agentic_probe
+            # unconditionally on the single-agent path, like the Simple path — an
+            # echoed field must never reach inference_result. On the sharded path
+            # each shard's answer is already gone, and the merged result holds the
+            # field only as the shard model's empty slot, so it is removed only when
+            # that model carries the probe: a class that declares a property of the
+            # same name keeps it (#772).
+            if not shard_payloads or self._carries_probe(type(structured_data)):
+                agentic_probe = self._read_instance_probe(extracted_fields)
+                if agentic_probe is not None:
+                    instance_probe = agentic_probe
             # The sharded path: each shard's answer was removed in the runtime and
             # the merge left the lower bound on metering (#772).
             shard_probe, instance_probe_shards = self._take_merged_instance_probe(
@@ -11011,8 +11023,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         extracted_fields = structured_data.model_dump(mode="json")
         # #772: as on the in-process path, the probe field comes off the merged
         # result before the correction pass, and the shards' persisted answers give
-        # the section its lower-bound count.
-        self._read_instance_probe(extracted_fields)
+        # the section its lower-bound count. Only a model carrying the probe has the
+        # slot to remove; a class declaring a property of that name keeps it.
+        if self._carries_probe(shard_model):
+            self._read_instance_probe(extracted_fields)
         instance_probe, instance_probe_shards = self._take_merged_instance_probe(
             merged_metering
         )

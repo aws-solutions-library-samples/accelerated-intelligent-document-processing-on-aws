@@ -609,3 +609,81 @@ def test_the_correction_pass_does_not_write_the_probe_back():
         plain,
     )
     assert corrected[INSTANCE_PROBE_FIELD] == "kept"
+
+
+# --------------------------------------------------------------------------
+# A class that declares a property of the probe's name keeps it on both routes
+# --------------------------------------------------------------------------
+
+DECLARED = {
+    **SCHEMA,
+    "properties": {
+        **SCHEMA["properties"],
+        INSTANCE_PROBE_FIELD: {"type": "string"},
+    },
+}
+
+
+def test_in_process_sharding_keeps_a_declared_field_of_the_probe_name(monkeypatch):
+    svc = _svc(schema=DECLARED)
+    _prepare_in_process(svc)
+    monkeypatch.setattr(
+        agentic_idp, "default_shard_runner", _runner({0: "declared", 3: "declared"})
+    )
+    with (
+        patch.object(
+            svc,
+            "_build_shard_payloads",
+            return_value=[_payload(0, 3), _payload(3, 6)],
+        ),
+        patch.object(svc, "_build_assess_runner", return_value=None),
+    ):
+        result = svc._invoke_extraction_model(
+            content=[{"text": "extract"}],
+            system_prompt="s",
+            section_info=_section_info(),
+        )
+    assert result.extracted_fields[INSTANCE_PROBE_FIELD] == "declared"
+    assert result.instance_probe is None
+
+
+def test_merge_section_shards_keeps_a_declared_field_of_the_probe_name():
+    svc = _svc(schema=DECLARED)
+    model = svc._agentic_shard_model("Statement")
+    records = _dicts("absent", "absent")
+    for record in records:
+        record["extracted_fields"][INSTANCE_PROBE_FIELD] = "declared"
+    store = _Store({(d["page_start"], d["page_end"]): d for d in records})
+    captured: dict[str, Any] = {}
+
+    def _capture(document, section, result, *args, **kwargs):
+        captured["result"] = result
+
+    p = _sfn_patches(svc, model)
+    with (
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        patch.object(
+            svc,
+            "_validate_and_maybe_escalate",
+            side_effect=lambda **kw: (
+                kw["extracted_fields"],
+                kw["structured_data"],
+                None,
+                None,
+                True,
+            ),
+        ),
+        patch.object(svc, "_check_extraction_completeness"),
+        patch.object(svc, "_save_results", side_effect=_capture),
+    ):
+        svc.merge_section_shards(
+            Document(id="d", input_key="d.pdf", output_bucket="out"),
+            "1",
+            persistence=store,
+        )
+    assert captured["result"].extracted_fields[INSTANCE_PROBE_FIELD] == "declared"
