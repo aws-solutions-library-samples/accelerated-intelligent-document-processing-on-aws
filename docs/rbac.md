@@ -327,9 +327,15 @@ For a caller without Test Studio:
   and the three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
   any Input, Output or Evaluation Baseline object the document owns, which includes
   its evaluation report and its staged ground truth. An object under a run's folder
-  whose document row is gone is refused on its key. `getDocument` refuses a missing
-  key under a run's folder too, so the answer does not say which test-run documents
-  exist. The MCP `status` tool and `get_results` for a batch leave them out of
+  whose document row is gone is refused on its key. `getDocument`,
+  `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+  `listDocumentHistory`, a document chat turn, `revealProtectedValues`,
+  `protectReviewEdits`, the Error Analyzer agent's document tools and the Analytics
+  agent's section search refuse a key no document is tracked under too, wherever it is, with the same message, so the answer says
+  neither which test-run documents nor which runs exist. `getStepFunctionExecution`
+  answers a name no execution has with the refusal an out-of-scope execution gets,
+  for the same reason, to every caller but an Admin and an unscoped caller with
+  Test Studio. The MCP `status` tool and `get_results` for a batch leave them out of
   their counts and pages, and a batch holding nothing else reads as one that does
   not exist; `status` for documents named by id, like `get_results` for one
   document, refuses the request when one of them is a run's document.
@@ -348,10 +354,11 @@ For a caller without Test Studio:
   caller without Test Studio; the queue counts are not adjusted. An item of a run's
   document that an earlier release placed is withdrawn when the document runs again,
   or when a caller without Test Studio who holds it lists or claims their items.
-- **Chat answers as for a document that does not exist.** A chat turn on one
-  (`sendChatDocumentMessage` and the streaming route) gets the reply, the stored
-  transcript and the model check a key that tracks nothing gets, so the chat does
-  not say whether the document exists.
+- **Chat refuses them.** A chat turn on one (`sendChatDocumentMessage` and the
+  streaming route) is refused before it is accepted, with the 403 `getDocument`
+  gives, and a key no document is tracked under gets the same 403, so the chat does
+  not say whether the document exists. The processor, which checks again, answers
+  one as a key that tracks nothing.
 - **Knowledge Base answers that draw on them are withheld.** The knowledge base
   indexes the whole Output bucket, so `queryKnowledgeBase` checks every document an
   answer cites (the same check applies the caller's configuration scope; see
@@ -529,6 +536,13 @@ who sees it. A scoped Author may create a profile only under a name one of their
 **pattern** entries matches, so the new profile is one their scope already covers
 and the create widens no one's access (see
 [Profiles only an Admin writes](#profiles-only-an-admin-writes)).
+
+Each revision records who saved it as `createdBy`, the email address of the user
+whose save cut it (or `system`, or `feature:<id>` for a revision an extension's
+preset wrote). `listConfigProfileRevisions` shows another user's address only to an
+Admin, who may read the user directory (`listUsers`). Every other caller sees their
+own address, `system` and `feature:<id>` as recorded, and `null` for a revision
+another user saved; the revision history shows that as `-`.
 
 ### Running a chosen revision
 
@@ -1360,7 +1374,7 @@ enforcement itself is Layer 2.
 | `listFinetuningJobs`, `getFinetuningJob` | All authenticated — whole-deployment job, model and deployment state, with no per-caller scope (the rows record no owner). The UI surfaces them to Admin and Author only. The projection deliberately carries no dataset location, and `finetuning_jobs_resolver/test_projected_keys.py` pins its key set so that cannot change silently |
 | `validateTestSetForFinetuning`, `listAvailableModels` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, so default-deny refuses them to every caller including Admin |
 | `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one. For a caller without Test Studio, an answer citing a Test Studio run document is withheld (see [Test Studio run documents](#test-studio-run-documents)), and for a caller with a configuration scope, an answer citing a document outside it (see [Scope Enforcement Points](#scope-enforcement-points)) |
-| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, and forward the caller's verified claims, from which the processor enforces `allowedConfigVersions` scope on the target document; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
+| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, then refuse a turn on a document the caller may not read with the 403 `getDocument` gives (the caller's `allowedConfigVersions`, and a Test Studio run's document for a role without Test Studio; an untracked key gets the same 403), and forward the caller's verified claims, from which the processor enforces the scope again; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
 | `onChatDocumentMessageUpdate` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, and the manifest the dispatcher authorizes against carries no subscription fields at all, so default-deny refuses it to every caller including Admin. Its one UI call site is gated off under the `httpapi` transport; replies arrive over the streaming Function URL instead |
 | `listUsers` | **Admin** — it returns every user's email and role. A non-admin reads their own record through `getMyProfile` instead |
 | `getMyProfile` | All authenticated |
@@ -1800,7 +1814,8 @@ every stored document, whatever its profile. It applies the caller's limits itse
 - Every hit then passes the single-document rule (`caller_context.authorize_document`):
   the profile on the document's own tracking row must be in scope, and a Test Studio
   run's document is withheld from a caller without Test Studio. A hit whose
-  document no longer exists is dropped for a scoped caller.
+  document no longer exists is dropped for a scoped caller and for a caller without
+  Test Studio.
 
 A result names a document, a section, its class, pages and profile, and a
 similarity, never page content. When hits were withheld and fewer results than
@@ -1823,7 +1838,12 @@ the limits `caller_context` records for the turn:
   the roles that reach the agent, a Viewer), the subquery also leaves out the rows of every document a
   Test Studio run submitted: those under a run's `<run_id>/` prefix, and those the
   tracking table records as test-run documents. Both are read from the tracking
-  table's `TypeDateIndex`, and reused for up to 30 seconds within one function
+  table's `TypeDateIndex`. A run that has been deleted is no longer listed there,
+  while its documents' reporting rows remain, so the subquery also leaves out every
+  row whose key's first folder has a run id's shape, `<test set name>-YYYYMMDD-HHMMSS`
+  (an upload folder named in that shape is left out with them; the batch ids the
+  SDK and CLI generate end in a random suffix and do not match). The run list is
+  reused for up to 30 seconds within one function
   instance. The index is complete only once the backfill an upgrade starts has
   finished, so the list is read only when the newest execution of the stack's
   `GSIBackfill` state machine succeeded (or there is none); while it runs, or if
