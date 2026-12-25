@@ -50,7 +50,7 @@ def test_every_directory_of_tests_loads_the_sharing():
     directories = {
         path.parent
         for path in tracked_paths(REPO_ROOT, "*.py")
-        if path.name.startswith("test_")
+        if path.name.startswith("test_") or path.name.endswith("_test.py")
     }
     assert directories, "no directory of tests was found"
     missing = sorted(
@@ -129,15 +129,28 @@ def test_loading_a_second_conftest_keeps_the_shared_data():
     assert _new_session().get_service_data("sts") is before
 
 
-def test_a_session_with_its_own_data_path_reads_that_path(tmp_path, monkeypatch):
+@pytest.fixture
+def made_up_service(tmp_path) -> str:
+    """A data directory that holds one service botocore does not have."""
     model = tmp_path / "made-up-service" / "2020-01-01" / "service-2.json"
     model.parent.mkdir(parents=True)
     model.write_text("{}", encoding="utf-8")
+    return str(tmp_path)
 
+
+def test_a_session_with_its_own_data_path_reads_that_path(made_up_service, monkeypatch):
     assert "made-up-service" not in _new_session().get_available_services()
-    monkeypatch.setenv("AWS_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("AWS_DATA_PATH", made_up_service)
     assert "made-up-service" in _new_session().get_available_services()
     monkeypatch.delenv("AWS_DATA_PATH")
+    assert "made-up-service" not in _new_session().get_available_services()
+
+
+def test_a_search_path_added_to_one_session_does_not_reach_another(made_up_service):
+    """boto3 adds a search path after botocore creates the loader, and a test can too."""
+    changed = _new_session()
+    changed.get_component("data_loader").search_paths.append(made_up_service)
+    assert "made-up-service" in changed.get_available_services()
     assert "made-up-service" not in _new_session().get_available_services()
 
 
@@ -158,5 +171,6 @@ def test_credentials_and_region_stay_with_their_session():
 
 def test_the_root_conftest_loads_without_botocore(monkeypatch):
     """A suite that needs no AWS SDK still runs in an environment without one."""
-    monkeypatch.setitem(sys.modules, "botocore.session", None)
+    for name in ("botocore", "botocore.loaders", "botocore.session"):
+        monkeypatch.setitem(sys.modules, name, None)
     runpy.run_path(str(REPO_ROOT / "conftest.py"))

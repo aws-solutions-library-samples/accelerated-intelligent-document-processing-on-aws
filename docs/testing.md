@@ -114,7 +114,8 @@ requires that neither survives.
 
 **AWS sessions in one test process share the data botocore has parsed.** On its own,
 each new session lists every service's data directory and parses its JSON files again,
-which is most of the cost of creating a client in a test. The `conftest.py` at the
+which is most of the cost of creating a client in a test
+(`scripts/tests/shared_botocore_cache.py` has the measurement). The `conftest.py` at the
 repository root makes each session reuse what earlier ones parsed. Every session still
 has its own loader, credentials and region. Two things follow:
 
