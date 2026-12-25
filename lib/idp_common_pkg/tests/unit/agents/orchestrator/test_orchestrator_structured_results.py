@@ -1,0 +1,97 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""A sub-agent's table or chart reaches Agent Chat as structured data.
+
+The orchestrator's sub-agent tool yields ``structured_data_detected`` when a
+sub-agent's result is a table or a chart, which is what makes Agent Chat render
+it, and hands the result JSON to the orchestrator as the tool's last yield. A
+reply with a sentence before the JSON, as the Analytics Agent sometimes writes,
+must be recognised too. The harness is the one in
+``test_orchestrator_session_gate.py``: the model, ``strands.Agent`` and ``@tool``
+are replaced, so each tool is the plain async generator the orchestrator calls.
+"""
+
+import asyncio
+import json
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import pytest
+
+_TABLE = {
+    "responseType": "table",
+    "headers": [{"id": "n", "label": "Nombre", "sortable": True}],
+    "rows": [{"id": "row-0", "data": {"n": 750}}],
+}
+
+
+class _SubAgent:
+    def __init__(self, events):
+        self._events = events
+
+    async def stream_async(self, _query):
+        for event in self._events:
+            yield event
+
+
+def _events(monkeypatch, reply):
+    from idp_common.agents.factory import agent_factory
+    from idp_common.agents.orchestrator import agent as orch
+
+    @contextmanager
+    def create_agent(agent_id, **_kwargs):
+        yield _SubAgent([{"result": reply}])
+
+    captured = {}
+
+    def fake_agent(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(agent_factory, "create_agent", create_agent)
+    with (
+        patch.object(orch, "tool", lambda f: f),
+        patch.object(orch, "create_strands_bedrock_model", lambda **_: object()),
+        patch.object(orch, "get_chat_companion_model_id", lambda: "model"),
+        patch.object(orch.strands, "Agent", fake_agent),
+    ):
+        orch.create_orchestrator_agent(
+            config={}, session=None, agent_ids=["Analytics-Agent"]
+        )
+    tool = captured["tools"][0]
+
+    async def run():
+        return [value async for value in tool("q")]
+
+    return asyncio.run(run())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Perfect! Let me extract just the JSON output:\n\n```json\n"
+        + json.dumps(_TABLE, indent=2)
+        + "\n```",
+        "Perfect! Let me extract just the JSON output: " + json.dumps(_TABLE),
+        "```json\n" + json.dumps(_TABLE) + "\n```",
+        json.dumps(_TABLE),
+    ],
+)
+def test_a_table_is_detected_wherever_it_is_in_the_reply(monkeypatch, reply):
+    events = _events(monkeypatch, reply)
+
+    assert {"structured_data_detected": True, "responseType": "table"} in events
+    assert json.loads(events[-1]) == _TABLE
+
+
+@pytest.mark.unit
+def test_a_prose_reply_is_handed_on_unchanged(monkeypatch):
+    reply = "There were 750 invoices processed."
+    events = _events(monkeypatch, reply)
+
+    assert not any(
+        isinstance(e, dict) and "structured_data_detected" in e for e in events
+    )
+    assert events[-1] == reply

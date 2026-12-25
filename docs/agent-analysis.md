@@ -355,6 +355,12 @@ amounts as the database holds them) are as they would be in English, so a questi
 answered with the same queries in every language. If you ask for another language in the
 question, the agent uses it.
 
+The Code Intelligence agent and external MCP agents are the exception. Their queries go to
+services outside the deployment, so they are not given the UI's language, and when one of
+them is the only agent selected on the Document Analytics page its answer is in English
+unless the question asks for another language. When another agent is selected as well, the
+answer comes from the orchestrator, which writes it in the UI's language.
+
 The page sends the UI's language with each question (`locale` on `submitAgentQuery`), and
 the processor uses it only when it is exactly one of the languages the UI ships translated;
 any other value, or none, is treated as English, and in English the agents' instructions

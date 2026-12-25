@@ -869,6 +869,22 @@ Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a
 change that renames one of them updates the prompt in the same change.
 
+### A result is found wherever it is in the reply
+
+The agents are told to reply with the result JSON alone (`responseType` `text`,
+`table` or `plotData`, as `common/config.py`'s `load_result_format_description`
+defines it), and sometimes write a sentence before it, put it in a code fence or
+add a remark after it. `common/response_utils.py`'s `find_agent_response_json`
+returns the last JSON object in the reply that `is_valid_agent_response` accepts
+(the type's fields are present: a string `content`, `headers` and `rows` lists, or
+a `data` object with `datasets`), ignoring the prose around it. It only parses,
+with the standard JSON decoder, and nothing in the reply is evaluated.
+`parse_agent_response`, which the Document Analytics and Troubleshoot jobs use,
+returns that object; with none, a reply that starts with `{` or a code fence is
+parsed as it is, and any other reply is a text response holding the whole reply.
+The orchestrator uses the same search on each sub-agent's result, so a table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data.
+
 ### A system prompt names only tools its agent registers
 
 An agent's system prompt is the model's only guide to choosing among its tools,
