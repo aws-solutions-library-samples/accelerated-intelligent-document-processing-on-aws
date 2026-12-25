@@ -829,6 +829,11 @@ const ConfigBuilder = ({
   // picks it up the way it already honours a read-only profile: not editable, but
   // still focusable and read out, with its expand controls working.
   let readOnly = readOnlyProfile;
+  // The paths of the Admin-only settings rendered read-only, so updateValue refuses a
+  // change under one even from a control that fires onChange while read-only.
+  const adminReadOnlyPaths = new Set<string>();
+  const isUnderAdminReadOnly = (path: string): boolean =>
+    [...adminReadOnlyPaths].some((p) => path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`));
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -1029,7 +1034,7 @@ const ConfigBuilder = ({
   };
 
   const updateValue = (path: string, value: unknown): void => {
-    if (readOnlyProfile) return;
+    if (readOnlyProfile || isUnderAdminReadOnly(path)) return;
     // Don't create properties for empty/meaningless values, BUT preserve empty arrays
     // as they represent intentional user deletions of list items
     // IMPORTANT: Don't filter out boolean false values - they are meaningful!
@@ -1260,7 +1265,10 @@ const ConfigBuilder = ({
     // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
     const adminReadOnly = (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading;
     const enclosingReadOnly = readOnly;
-    if (adminReadOnly) readOnly = true;
+    if (adminReadOnly) {
+      readOnly = true;
+      adminReadOnlyPaths.add(currentPath);
+    }
     let rendered: React.JSX.Element | null;
     try {
       if (property.type === 'list' || property.type === 'array') {

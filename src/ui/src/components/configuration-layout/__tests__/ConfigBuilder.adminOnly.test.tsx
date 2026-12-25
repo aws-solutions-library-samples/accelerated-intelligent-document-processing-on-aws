@@ -28,7 +28,10 @@ const schema = {
       type: 'object',
       sectionLabel: 'Human review',
       adminOnly: true,
-      properties: { confidence_threshold: { type: 'number', description: 'Threshold' } },
+      properties: {
+        confidence_threshold: { type: 'number', description: 'Threshold' },
+        enabled: { type: 'boolean', description: 'Enabled' },
+      },
     },
     summarization: {
       type: 'object',
@@ -49,7 +52,7 @@ const schema = {
 };
 
 const formValues = {
-  hitl: { confidence_threshold: 0.8 },
+  hitl: { confidence_threshold: 0.8, enabled: false },
   summarization: {
     model: 'some-model',
     model_lambda_hook_arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-x',
@@ -58,11 +61,12 @@ const formValues = {
   },
 };
 
+const onChange = vi.fn();
 const renderBuilder = (locale = 'en', translated: Record<string, string> = {}) =>
   render(
     <IntlProvider locale={locale} messages={translated}>
       <MemoryRouter>
-        <ConfigBuilder schema={schema} formValues={formValues} onChange={vi.fn()} />
+        <ConfigBuilder schema={schema} formValues={formValues} onChange={onChange} />
       </MemoryRouter>
     </IntlProvider>,
   );
@@ -80,6 +84,7 @@ const editable = (input: HTMLInputElement): boolean => !input.readOnly && !input
 describe('Admin-only settings in the configuration editor', () => {
   beforeEach(() => {
     Object.assign(role, { isAdmin: false, canWrite: true, loading: false });
+    onChange.mockClear();
   });
 
   it('are read-only for an Author, with a reason, and other settings stay editable', () => {
@@ -112,6 +117,16 @@ describe('Admin-only settings in the configuration editor', () => {
     const modalTextareas = Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea')).filter((el) => el.rows === 28);
     expect(modalTextareas).toHaveLength(1);
     expect(modalTextareas[0].readOnly).toBe(true);
+  });
+
+  it('ignore a click on a read-only toggle', () => {
+    const { container } = renderBuilder();
+    const toggle = container.querySelector<HTMLInputElement>('[data-admin-only] input[type="checkbox"]');
+    expect(toggle, 'the hitl enabled toggle').not.toBeNull();
+
+    fireEvent.click(toggle!);
+
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('are not shown read-only while the role is still loading', () => {
