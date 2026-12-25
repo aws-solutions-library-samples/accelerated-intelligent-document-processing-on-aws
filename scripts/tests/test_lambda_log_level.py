@@ -112,7 +112,11 @@ CONFIGURE_LOGGING_SOURCE = "lib/idp_common_pkg/idp_common/agents/common/config.p
 
 
 class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+    """SafeLoader that tolerates CloudFormation short-form tags.
+
+    Not ``gate_premises.CfnLoader``: that one reads ``!Ref`` as ``Fn::Ref``, and the
+    checks below compare with ``Ref``.
+    """
 
 
 def _tag_to_python(loader, tag_suffix, node):

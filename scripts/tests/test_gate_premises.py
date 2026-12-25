@@ -25,9 +25,10 @@ Writing the missing test produced a better answer than pinning: the tuple was
 and what remains is the property it was standing in for, checked against the publisher's
 source rather than mirrored from it. A genuinely new call site fails here.
 
-The last section covers :func:`gate_premises.load_template`, which hands one parsed
-template to every gate in the process: that it parses a content once, that a rewritten
-file is read again, and that the result does not depend on PyYAML's C parser.
+The last section covers :func:`gate_premises.load_template`, which most gates read
+templates through: that it parses a content once per process, that a caller's changes and
+a file's old content reach nobody else, and that the result does not depend on PyYAML's C
+parser.
 """
 
 from __future__ import annotations
@@ -168,12 +169,33 @@ Resources:
 """
 
 
-def test_two_loads_of_one_template_share_one_parse(tmp_path: Path) -> None:
-    (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
+def test_two_loads_of_one_template_share_one_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The path makes the content one that no other test has loaded in this process.
+    (tmp_path / "template.yaml").write_text(
+        f"{_TEMPLATE}# {tmp_path}\n", encoding="utf-8"
+    )
+    parses = []
+    load = yaml.load
+    monkeypatch.setattr(
+        yaml, "load", lambda *args, **kw: parses.append(args) or load(*args, **kw)
+    )
 
     first = gate_premises.load_template("template.yaml", tmp_path)
 
-    assert gate_premises.load_template("template.yaml", tmp_path) is first
+    assert gate_premises.load_template("template.yaml", tmp_path) == first
+    assert len(parses) == 1
+
+
+def test_a_caller_that_changes_a_template_changes_only_its_own(tmp_path: Path) -> None:
+    (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
+    first = gate_premises.load_template("template.yaml", tmp_path)
+
+    first["Resources"]["Bucket"]["Properties"].clear()
+
+    second = gate_premises.load_template("template.yaml", tmp_path)
+    assert "BucketName" in second["Resources"]["Bucket"]["Properties"]
 
 
 def test_a_rewritten_template_is_read_again(tmp_path: Path) -> None:
@@ -194,6 +216,9 @@ def test_a_template_reads_the_same_without_the_c_parser(
 ) -> None:
     """PyYAML built without libyaml has no ``CSafeLoader``. ``repr`` compares the types
     and the key order too, which ``==`` would let through (``True == 1``)."""
+    # Otherwise the comparison below is of the Python parser with itself.
+    c_parser = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    assert issubclass(gate_premises.CfnLoader, c_parser)
     (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
     expected = gate_premises.load_template("template.yaml", tmp_path)
 
