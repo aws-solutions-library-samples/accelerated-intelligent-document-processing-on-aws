@@ -340,7 +340,9 @@ def test_a_failed_stack_delete_deletes_no_project(monkeypatch, caplog):
         deployer.delete_stack(STACK, wait=True)
     # The record may be gone with the table, so the projects are named now.
     named = [
-        r.getMessage() for r in caplog.records if "DELETE_FAILED" in r.getMessage()
+        r.getMessage()
+        for r in caplog.records
+        if "DELETE_FAILED" in r.getMessage() and "Textract" in r.getMessage()
     ]
     assert len(named) == 1 and "S1-default" in named[0] and "S1-v2" in named[0]
     assert {"arn:p1", "arn:p2"} <= set(textract.projects)
@@ -380,7 +382,9 @@ def test_a_textract_client_that_cannot_be_built_leaves_the_delete_as_it_was(
     assert not any(c.startswith("delete_") for c in textract.calls)
     # The table went with the stack, so the warning is the last list of them.
     skipped = [
-        r.getMessage() for r in caplog.records if "cleanup skipped" in r.getMessage()
+        r.getMessage()
+        for r in caplog.records
+        if "Textract Insights cleanup skipped" in r.getMessage()
     ]
     assert len(skipped) == 1 and "S1-default" in skipped[0] and "S1-v2" in skipped[0]
 

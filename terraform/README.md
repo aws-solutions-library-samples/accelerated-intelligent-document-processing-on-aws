@@ -354,7 +354,12 @@ outputs plus `TerraformResourceDirectory` and `TerraformResourceDirectoryVersion
 template is passed by URL from the bridge bucket, because with its parameters and
 outputs it exceeds the 51,200 bytes CloudFormation accepts inline; the key carries a
 hash of the content, so a change is a new URL and Terraform updates the stack.
-`enable_cfn_stack_label = false` turns it off. The user-facing description is in
+CloudFormation performs no update when only parameter values or outputs change (it
+answers "No updates are to be performed", which the provider reports as success), so
+the handle's `Metadata.Settings` is an `md5` of the parameters and outputs: any change
+to either is a change to the resource, and the stack's parameters keep showing the
+values in effect, which `idp-cli deploy --terraform` reads back as the deployment's
+kept settings. `enable_cfn_stack_label = false` turns it off. The user-facing description is in
 [docs/terraform.md](../docs/terraform.md#the-read-only-label-stack).
 
 ### The resource directory
@@ -829,14 +834,19 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   the type's settable ones.
 - **A hand mapper's `ignore_changes`** (`SpecMapper.ignore_changes` in
   `aws_mappers.py`, which the pool user's mapper in `aws_mappers_storage.py` also
-  subclasses), for a property the service cannot change after creation.
+  subclasses), for a property the service cannot change after creation, or one the
+  template leaves unset that is written at run time and the provider cannot set back.
   `tests/test_upgrade_safety.py` pins the set and scans the generated HCL of the
   standard template, so an `ignore_changes` that no declaration accounts for fails. Today: a Cognito user pool's
   `username_configuration`, which Cognito fixes at creation and CloudFormation never
   updates, and a pool user's attributes, delivery mediums and message action, which are
   create-only. The second differs from CloudFormation in one case: CloudFormation
   replaces a user whose attributes change, Terraform leaves it. Both let an existing
-  pool be adopted with an `import {}` block instead of being replaced.
+  pool be adopted with an `import {}` block instead of being replaced. The OpenSearch
+  Serverless data access policy's `description` is kept for another reason: the
+  template sets none, the knowledge base's index custom resource writes one at run
+  time, and the provider cannot clear it, so a plan to remove it is an update the
+  service refuses, which would fail every apply after the first.
 - **`TERRAFORM_DIRECTORY_READERS`**, keyed by function logical ID. These functions walk
   the stack tree at run time through CloudFormation: `DataMartRollupFunction`, and
   `AgentCoreMCPHandlerFunction`, whose MCP batch tools read the stack's resources
@@ -1329,7 +1339,9 @@ translation that passes offline is not a deployment that passes.
   reported differences that were all gaps in the tool rather than in the translator;
   the tool now handles them, verified offline only, so a full-stack run has not yet
   passed. The parity numbers above are from the prototype run on one nested stack.
-- An apply of the `--govcloud` module; it is validated offline only. The `--headless`
+- An apply of the `--govcloud` module in a GovCloud Region. It has been applied once in
+  a commercial Region (see [docs/terraform.md](../docs/terraform.md)), so GovCloud
+  service and model availability are untested. The `--headless`
   module is applied, re-planned and destroyed by `make
   stacktest-terraform-no-cloudformation`, which release validation runs against each
   release's headless module. The feature-platform extensions install as their own CloudFormation stacks.
