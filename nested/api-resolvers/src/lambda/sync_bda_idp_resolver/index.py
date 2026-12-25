@@ -450,8 +450,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 f". WARNING: {len(orphaned_arns)} blueprint(s) were removed from the "
                 f"{service} project but could not be deleted, so they remain in the "
                 f"account, "
-                f"and count against the blueprint limit. They are removed by the "
-                f"orphaned-blueprint cleanup — this "
+                f"and count against the blueprint limit. When this stack created the "
+                f"profile's project they are removed by the orphaned-blueprint "
+                f"cleanup — this "
                 f"same operation with direction 'cleanup_orphaned'. Affected: "
                 f"{listed}"
             )
@@ -641,8 +642,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             )
             orphan_note = (
                 f" WARNING: it also left {len(failed_orphans)} blueprint(s) removed "
-                f"from the {service} project but not deleted. Run this operation with "
-                f"direction 'cleanup_orphaned' to remove them."
+                f"from the {service} project but not deleted. When this stack created the "
+                f"profile's project, run this operation with direction "
+                f"'cleanup_orphaned' to remove them; otherwise delete them yourself."
             )
         return {
             "success": False,

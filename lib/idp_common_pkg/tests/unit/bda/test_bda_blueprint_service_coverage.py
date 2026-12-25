@@ -2637,7 +2637,10 @@ class TestCleanupOrphanedBlueprints:
 
         result = service.cleanup_orphaned_blueprints("v1")
 
-        assert result["success"] is True
+        # Refused rather than answered as "nothing to clean up": the sync told
+        # the user to run this, and it examined nothing.
+        assert result["success"] is False
+        assert "was not created by this stack" in result["message"]
         service.blueprint_creator.list_blueprints.assert_not_called()
         service.blueprint_creator.delete_blueprint.assert_not_called()
 

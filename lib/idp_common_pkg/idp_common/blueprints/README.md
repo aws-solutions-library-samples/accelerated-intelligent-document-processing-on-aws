@@ -466,8 +466,11 @@ named `IDP1-TF`, and the cleanup used to delete those (#3101). A blueprint named
 stack that neither an owned project associates nor a row records is therefore left in
 place, because nothing that can be read ties it to this stack rather than to one whose
 name extends it. Every read the decision needs fails the cleanup closed: nothing is
-deleted. A recorded orphan is cleared from the row once it is deleted or no longer
-listed, and one whose delete fails is recorded again.
+deleted. When the profile's project is not one the stack recorded (a profile can link
+any project in the account), the cleanup refuses with `success: False` and examines none
+of its blueprints, and the sync records nothing for it, so its orphans are the user's to
+delete. A recorded orphan is cleared from the row once it is deleted, and one whose
+delete fails is recorded again.
 
 ⚠️ **`cleanup_orphaned_blueprints` is reached by a direction that is not a sync, and it
 has two callers now rather than one.** `ConfigOperation.sync_bda` takes

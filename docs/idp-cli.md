@@ -4376,6 +4376,18 @@ nothing is deleted and the command fails. Within those limits, naming the wrong 
 or letting it fall back to the active one when you meant another, can still delete
 blueprints you wanted. There is no dry run.
 
+When the profile is linked to a project this stack did not create, the command examines
+none of that project's blueprints, deletes nothing and fails saying so; the sync records
+nothing for such a project either, so its orphans are yours to delete.
+
+Run with your own credentials, it needs `dynamodb:Scan` and `dynamodb:UpdateItem` on the
+stack's configuration table, `bedrock:ListBlueprints`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetDataAutomationProject`, `bedrock:UpdateDataAutomationProject` and
+`bedrock:DeleteBlueprint` for Bedrock Data Automation, and `textract:ListBlueprints`,
+`textract:ListProjects`, `textract:GetProject`, `textract:UpdateProject` and
+`textract:DeleteBlueprint` for Textract Insights. Without the listing permissions it
+fails and deletes nothing.
+
 A matching name alone is not enough, because `<stack>-` also starts the name of every
 blueprint of a stack whose name extends this one (`IDP1` and `IDP1-TF`). So a blueprint
 named for this stack that no project of this stack associates and no sync recorded, such

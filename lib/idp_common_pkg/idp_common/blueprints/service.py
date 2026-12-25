@@ -3323,9 +3323,18 @@ class BlueprintService:
                     if item.get("blueprintArn"):
                         candidates[item["blueprintArn"]] = item.get("blueprintVersion")
             elif project_arn:
+                # A profile can link any project in the account, so this one's
+                # blueprints cannot be told apart from another stack's. Said
+                # rather than answered as "nothing to clean up".
                 logger.info(
                     f"Project {project_arn} is not one stack {prefix} recorded, so "
                     "none of its blueprints is a candidate"
+                )
+                return self._cleanup_answer(
+                    False,
+                    f"The profile's project {project_arn} was not created by this "
+                    "stack, so its blueprints were not examined and none was "
+                    "deleted. Delete that project's orphaned blueprints yourself",
                 )
             for arn in recorded_orphans:
                 candidates.setdefault(arn, None)
@@ -3343,8 +3352,6 @@ class BlueprintService:
                 or []
                 if bp and bp.get("blueprintArn")
             }
-            gone = [arn for arn in recorded_orphans if arn not in named]
-
             # 3. The profile's classes, sanitized as the creation path does, or a
             #    class whose id needed sanitizing would never match its own
             #    blueprint and cleanup would delete a live one.
@@ -3387,7 +3394,7 @@ class BlueprintService:
             if orphaned_blueprints:
                 try:
                     in_use = self.blueprint_creator.blueprints_associated_by_projects(
-                        except_live_of=project_arn
+                        except_live_of=project_arn if project_arn in projects else None
                     )
                 except Exception as e:  # noqa: BLE001 - fail closed
                     logger.warning(
@@ -3401,10 +3408,6 @@ class BlueprintService:
                 orphaned_blueprints = [
                     bp for bp in orphaned_blueprints if bp["blueprintArn"] not in in_use
                 ]
-
-            # A recorded orphan the account no longer lists is gone already.
-            for arn in gone:
-                self._forget_orphaned_blueprint(arn, recorded_orphans[arn])
 
             logger.info(
                 f"Found {len(orphaned_blueprints)} orphaned blueprints to delete"
@@ -3468,9 +3471,8 @@ class BlueprintService:
                     if project_arn and project_arn in projects:
                         # Out of the project now, so only the record ties it to
                         # this stack for the next cleanup.
-                        self._record_orphaned_blueprints(
-                            projects[project_arn][0], [blueprint_arn]
-                        )
+                        for key in projects[project_arn]:
+                            self._record_orphaned_blueprints(key, [blueprint_arn])
 
             message = f"Deleted {deleted_count} orphaned blueprints"
             if failed_count > 0:

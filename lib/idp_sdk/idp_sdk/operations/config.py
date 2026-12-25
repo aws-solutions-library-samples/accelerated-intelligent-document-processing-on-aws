@@ -1351,7 +1351,8 @@ class ConfigOperation:
                     if bda_orphaned_arns:
                         logger.error(
                             "BDA sync left %d orphaned blueprint(s) in the account; "
-                            "run the orphaned-blueprint cleanup to remove them: %s",
+                            "when this stack created the profile's project, run the "
+                            "orphaned-blueprint cleanup to remove them: %s",
                             len(bda_orphaned_arns),
                             bda_orphaned_arns,
                         )
@@ -1923,7 +1924,8 @@ class ConfigOperation:
             orphaned_arns = list(bda_service.orphaned_blueprint_arns)
             if orphaned_arns:
                 logger.error(
-                    "BDA sync left %d orphaned blueprint(s) in the account; run the "
+                    "BDA sync left %d orphaned blueprint(s) in the account; when "
+                    "this stack created the profile's project, run the "
                     "orphaned-blueprint cleanup to remove them: %s",
                     len(orphaned_arns),
                     orphaned_arns,

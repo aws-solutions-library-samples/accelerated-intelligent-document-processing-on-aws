@@ -917,7 +917,8 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     for arn in arns:
         console.print(f"    • {escape(str(arn))}")
     console.print(
-        "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
+        "  [yellow]When this stack created the profile's project, they are removed "
+        "by the orphaned-blueprint cleanup (otherwise delete them yourself): run "
         "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
         "cleanup deletes every blueprint this stack owns that the profile does "

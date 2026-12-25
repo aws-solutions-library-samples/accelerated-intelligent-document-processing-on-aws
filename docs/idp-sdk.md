@@ -2709,7 +2709,9 @@ what makes it the only thing that can reach a blueprint no project-scoped read c
 A blueprint is deleted only when it is also named `<stack>-`, is not AWS-managed and no
 other project in the account associates it in either stage; a matching name alone is not
 ownership, because `<stack>-` also starts every blueprint of a stack whose name extends
-this one. When any of that cannot be read, nothing is deleted and `success` is False.
+this one. When any of that cannot be read, nothing is deleted and `success` is False, and
+so it is when the profile's project is not one the stack created: its blueprints are not
+examined.
 Because the survivors are otherwise decided by the profile you name, naming the wrong
 profile can still delete blueprints you wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
