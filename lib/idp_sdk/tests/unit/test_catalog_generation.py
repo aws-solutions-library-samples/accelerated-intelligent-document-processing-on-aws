@@ -707,3 +707,26 @@ def test_the_shipped_marketplace_list_carries_french(monkeypatch):
     pub = IDPPublisher(verbose=False)
     entries = pub._load_marketplace_features()
     assert any(e["translations"].get("fr-CA") for e in entries)
+
+
+def test_marketplace_translations_without_the_feature_sdk_name_the_install(
+    publisher_in_tmp, monkeypatch
+):
+    """Some environments strip the feature trees; the publish then says what to
+    install instead of failing on a bare import error."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_feature_sdk(name, *args, **kwargs):
+        if name.startswith("idp_feature_sdk"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path, "features:\n  - featureId: paid-thing\n    displayName: P\n"
+    )
+    monkeypatch.setattr(builtins, "__import__", no_feature_sdk)
+    with pytest.raises(RuntimeError, match="pip install -e lib/idp_feature_sdk/"):
+        pub.write_catalog_file([])

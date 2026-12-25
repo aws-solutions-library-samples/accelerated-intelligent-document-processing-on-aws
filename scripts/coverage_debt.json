@@ -978,7 +978,8 @@
         "idp_feature_sdk/seller_service.py": 100.0,
         "idp_feature_sdk/simulator_auth.py": 90.57,
         "idp_feature_sdk/stack_parameters.py": 96.34,
-        "idp_feature_sdk/terraform.py": 100.0
+        "idp_feature_sdk/terraform.py": 100.0,
+        "idp_feature_sdk/translations.py": 100.0
       }
     },
     "seller_entitlement": {

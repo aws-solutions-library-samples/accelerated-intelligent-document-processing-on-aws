@@ -1694,9 +1694,9 @@ glossary (`src/ui/src/i18n/glossary.fr-CA.csv`): Quebec usage, `vous`, sentence 
 `’` and `« »`, and a no-break space before a colon. Keep a product name as it is, as
 **PII Anonymization** does.
 
-Changing only `translations` changes nothing in the extension's stack or bundle: the
-text reaches users with the next publish of the catalog (for a bundled extension, the
-next `idp-cli publish` of the host), so no new extension version is needed for it.
+The text reaches users with the next publish of the catalog (for a bundled extension,
+the next `idp-cli publish` of the host). Bump the extension's `version` when you add or
+change translations, as for any other change to `feature.yaml`.
 
 ### Feature documentation (the "Learn more" link)
 

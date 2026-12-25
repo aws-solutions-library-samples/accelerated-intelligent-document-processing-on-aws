@@ -2755,10 +2755,17 @@ STDERR:
         A malformed map is a hard error, like a malformed hostValueSources: a
         catalog that silently dropped it would show the English with no sign why.
         """
-        from idp_feature_sdk.translations import (
-            TranslationsError,
-            normalize_translations,
-        )
+        try:
+            from idp_feature_sdk.translations import (
+                TranslationsError,
+                normalize_translations,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                "idp_feature_sdk is not installed, and extensions-marketplace.yaml "
+                "needs it to check translations. Install it from the checkout: "
+                "pip install -e lib/idp_feature_sdk/"
+            ) from exc
 
         try:
             return normalize_translations(

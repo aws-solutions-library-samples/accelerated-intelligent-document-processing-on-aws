@@ -104,3 +104,19 @@ def test_every_bundled_extension_loads_with_its_translations() -> None:
     }
     assert loaded, "no bundled feature.yaml found"
     assert any("fr-CA" in t for t in loaded.values())
+
+
+def test_a_normaliser_refusal_reaches_the_caller_as_a_manifest_error(
+    demo_feature_project: Path, monkeypatch
+) -> None:
+    """The schema refuses every map the normaliser does today; if the two drift, the
+    normaliser's refusal still reaches the author as a ManifestError."""
+    from idp_feature_sdk import manifest as manifest_module
+
+    def refuse(raw, *, where):
+        raise TranslationsError(f"{where}: refused")
+
+    monkeypatch.setattr(manifest_module, "normalize_translations", refuse)
+    _with(demo_feature_project, "translations:\n  fr-CA:\n    displayName: Démo\n")
+    with pytest.raises(ManifestError, match="feature.yaml: refused"):
+        load_manifest(demo_feature_project)
