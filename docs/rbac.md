@@ -1424,7 +1424,8 @@ copied unchanged from another profile. That covers Save as Profile with or witho
 profile to copy, the PII anonymizer's pairing and the Custom Models create-profile
 flow, an ordinary save to a name that does not exist yet, and a CLI or SDK upload to
 a new profile name. A stored non-prefixed value therefore cannot spread to a new
-profile. When a refused value is the one stored in `default`, or in the profile
+profile through any of these saves; Reset to default onto a new name is the one
+exception, below, and copies `default` as it is. When a refused value is the one stored in `default`, or in the profile
 Save as Profile copies, the refusal names that profile. A new profile
 starts from `default`, so while `default` names a function without the prefix, a
 new profile that keeps that setting is refused; an Admin corrects it in `default`. A

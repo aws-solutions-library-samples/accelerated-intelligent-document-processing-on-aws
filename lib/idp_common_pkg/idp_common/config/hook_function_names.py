@@ -21,7 +21,8 @@ A save that creates a profile is checked in full instead
 (:func:`check_new_profile_hook_function_names`): every function the new profile
 names, including one copied unchanged from another profile with Save as
 Profile's ``copyOf``. That is what keeps a stored name from spreading to new
-profiles. The configuration manager applies it to every save that creates a
+profiles through those saves (a Reset to default onto a new name copies
+``default`` as it is). The configuration manager applies it to every save that creates a
 profile, whoever makes it (the web UI, the SDK and the CLI); the API's write
 guard applies the changed-only rule to every save mode except two. A revision
 restore and a Reset to default are the ways back from a bad profile and are held
