@@ -220,17 +220,60 @@ def test_an_interface_whose_function_still_exists_is_left_to_lambda():
     )
 
 
-def test_a_name_an_active_stack_holds_is_not_read_and_its_interfaces_stay():
-    """Discovery drops a deleted name with an active instance from _deleted_stacks;
-    its deleted instances are then not read at all."""
-    ec2 = _world()
-    cfn = FakeCfn(TREE, EVENTS)
-    c = _cleanup(cfn, ec2, FakeLambda(), [], [_instance("IDP-A", "arn:IDP-A")])
+def test_a_deleted_deployment_of_a_name_a_live_stack_holds_again_is_swept():
+    """Redeploying under the same name is the commonest way to be left with these
+    interfaces. The deleted deployment is read by its id; the live one keeps its
+    interfaces, attached ones and one named for a pinned function name it holds."""
+    tree = {
+        "arn:IDP-A/old": [
+            _fn("IDP-A-QueueSender-AAA"),
+            _fn("IDP-A-Pinned"),
+        ],
+    }
+    ec2 = FakeEc2(
+        {
+            "eni-old": [_desc("IDP-A-QueueSender-AAA"), "available"],
+            "eni-pinned": [_desc("IDP-A-Pinned"), "available"],
+            "eni-live": [_desc("IDP-A-QueueSender-NEW"), "in-use"],
+        }
+    )
+    cfn = FakeCfn(tree)
+    # discover_idp_stacks drops the name from _deleted_stacks: a live stack has it.
+    c = _cleanup(
+        cfn,
+        ec2,
+        FakeLambda(live={"IDP-A-Pinned", "IDP-A-QueueSender-NEW"}),
+        [],
+        [_instance("IDP-A", "arn:IDP-A/old")],
+    )
 
     result = c.cleanup_lambda_enis(auto_approve=True)
 
-    assert ec2.deleted == [] and cfn.reads == [] and ec2.reads == 0
-    assert result["deleted"] == []
+    assert ec2.deleted == ["eni-old"]
+    assert set(ec2.enis) == {"eni-pinned", "eni-live"}
+    assert result["errors"] == []
+
+
+def test_a_throttled_function_check_is_an_error():
+    ec2 = FakeEc2({"eni-root": [_desc("IDP-A-QueueSender-AAA"), "available"]})
+
+    class Throttled(FakeLambda):
+        def get_function(self, FunctionName):  # noqa: N803
+            raise _ClientError("ThrottlingException: Rate exceeded")
+
+    c = _cleanup(
+        FakeCfn(TREE, EVENTS),
+        ec2,
+        Throttled(),
+        ["IDP-A"],
+        [_instance("IDP-A", "arn:IDP-A")],
+    )
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert ec2.deleted == []
+    assert len(result["errors"]) == 1 and "re-run" in result["errors"][0]
+    assert result["warnings"] == []
 
 
 def test_an_older_deployment_of_the_same_name_is_read_too():

@@ -93,8 +93,9 @@ class OrphanedResourceCleanup:
         # Every deleted instance of an IDP stack, not only the last one listed per
         # name: a name deleted and redeployed several times has one id per
         # deployment, and each may have left network interfaces behind. Each is
-        # {name, id, region, deleted}; cleanup_lambda_enis uses only those whose
-        # name _deleted_stacks still holds, so an active name stays protected.
+        # {name, id, region, deleted}, including the deleted instances of a name a
+        # live stack holds again: cleanup_lambda_enis attributes by stack id, and
+        # every other sweep, which matches by name, still uses _deleted_stacks.
         self._deleted_stack_instances: List[Dict] = []
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
@@ -1396,11 +1397,14 @@ class OrphanedResourceCleanup:
         }
         if not self._discovery_complete:
             self.discover_idp_stacks()
-        deleted_names = {name.upper() for name in self._deleted_stacks}
+        # Every deleted instance is read, including one whose name a live stack
+        # holds again: that is the commonest way to be left with these
+        # interfaces. Attribution is by the deleted stack's id, and the live
+        # stack is protected by the two checks below: its interfaces are
+        # attached, and a function it holds under a pinned name still exists.
         by_region: Dict[str, List[Dict]] = {}
         for instance in self._deleted_stack_instances:
-            if instance["name"].upper() in deleted_names:
-                by_region.setdefault(instance["region"], []).append(instance)
+            by_region.setdefault(instance["region"], []).append(instance)
 
         for region in sorted(by_region):
             try:
@@ -1445,11 +1449,17 @@ class OrphanedResourceCleanup:
                 if verdict == "gone":
                     gone.append((function, eni))
                 elif verdict != "exists":
-                    results["warnings"].append(
+                    message = (
                         f"{eni.get('NetworkInterfaceId')} in {region} names "
                         f"{function}, which could not be checked ({verdict[9:]}), "
                         "so it was left"
                     )
+                    if any(mark in verdict for mark in THROTTLING_MARKERS):
+                        results["errors"].append(
+                            f"{message}; re-run the command to remove it"
+                        )
+                    else:
+                        results["warnings"].append(message)
             if not gone:
                 continue
 

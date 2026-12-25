@@ -893,8 +893,9 @@ without `--wait`, or with a release before 0.7.1, run
 [`idp-cli remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources)
 at least 25 minutes after the delete, with `--check-stack-regions` naming the stack's
 Region. It applies the same rule to every deleted IDP stack CloudFormation still
-answers for (about 90 days after the delete): it reads the stack's functions by the
-stack's id, from its resources and its nested stacks' and from their events, and
+answers for (about 90 days after the delete), including an earlier deployment of a
+name a live stack holds again: it reads the stack's functions by the stack's id, from
+its resources and its nested stacks' and from their events, and
 deletes each `available` interface whose description names one of those functions
 exactly and whose function no longer exists. It reads the stacks of a Region only when
 the Region has such an interface, and lists what it cannot resolve under **Warnings**:
