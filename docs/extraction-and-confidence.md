@@ -2859,10 +2859,11 @@ marked not measured use the provider's rule unchecked:
 | any other OpenAI model | 9,984 (an estimate, never metered) | the largest OpenAI rule above |
 | any other model, such as xAI Grok | 11,220 | width x height / 750 |
 
-Two of those figures are deliberately high. The Nova 1 figure is an upper bound,
+Three of those figures are deliberately high. The Nova 1 figure is an upper bound,
 because those models resize each image to one of a fixed set of shapes and the count
-does not follow from its size, and the last row is a conservative fallback for a model
-that documents no rule.
+does not follow from its size; the OpenAI figure for a model no rule names is the
+largest OpenAI rule; and the last row is a conservative fallback for a model that
+documents no rule.
 
 Bedrock also refuses a request whose total **size** is too large, with the same
 *Input is too long* wording and whatever its token count. The accelerator therefore

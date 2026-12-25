@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
 # models with a larger rule it under-states one image, measured for a 300-dpi page as sent to an agent
 # (us-west-2, 2026-12-25): Claude Sonnet 5 reported 4,761 tokens at full size and
 # 3,999 at the 2,000 px the many-image cap clamps a 20-image request to; GPT-6
-# Astra's rule gives 9,984 and 3,705 for the same two sizes; Nova Pro's is 2,610.
+# Astra's rule gives 9,984 and 3,705 for the same two sizes. Nova Pro's rule books
+# 2,610, the largest figure it returns for any image size (the page reports 1,611).
 #
 # It does not overflow the window in practice because the reserve beside it is
 # far larger than what a request uses. The output reserve (89,600 on a 200K

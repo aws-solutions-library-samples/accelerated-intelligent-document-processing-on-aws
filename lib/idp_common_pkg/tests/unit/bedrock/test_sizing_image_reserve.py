@@ -5,7 +5,7 @@
 
 ``sizing._TOKENS_PER_IMAGE`` books a flat 1,600 tokens per attached page image,
 which under-states a page on Claude 4.7+ (4,761 reported for a 300-dpi page),
-GPT-6 Astra (9,984) and Nova 1 (2,610). On every model in
+GPT-6 Astra (9,984) and, as an upper bound, Nova 1 (2,610). On every model in
 ``model_config_limits.yaml`` the output reserve beside it absorbs that, because it
 is subtracted from the input side although Bedrock does not count ``maxTokens``
 against the input window (the measurements are in the comment on the constant).

@@ -2291,7 +2291,8 @@ Key behaviors:
   `max_images_per_agent` images, which under-states a page on several families.
   Measured for a 300-dpi page on 2026-12-25 (us-west-2): Claude Sonnet 5 reported
   4,761 tokens at full size and 3,999 at the 2,000 px the many-image cap clamps a
-  20-image request to; GPT-6 Astra's rule gives 9,984 and 3,705; Nova Pro's 2,610.
+  20-image request to; GPT-6 Astra's rule gives 9,984 and 3,705; Nova Pro's rule books 2,610,
+  its largest figure for any image size (the page reports 1,611).
   On every model in `model_config_limits.yaml` the output reserve absorbs the
   difference, because it is subtracted from the input side although Bedrock does
   not count `maxTokens` against the input window (Sonnet 5 accepted a
