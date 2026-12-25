@@ -117,7 +117,7 @@ flowchart TD
 | **Output escaping** | Snippets and titles HTML-escaped in `markdown_response`; rendered through `SafeMarkdown` | KB.T02 |
 | **Citations** | Every answer names its source documents | KB.T01 |
 | **Encryption** | Customer-managed key on S3 Vectors and the knowledge base; AWS-owned key on OpenSearch Serverless | KB.T03 |
-| **Access policies** | Exact-resource S3 Vectors grants; OpenSearch data access limited to the knowledge base service role; PassRole limited to that role | KB.T03 |
+| **Access policies** | Exact-resource S3 Vectors grants; OpenSearch data access limited to the knowledge base service role and the index custom resource's role, both named in the template, with the index role holding no control-plane grant; PassRole limited to that role | KB.T03 |
 | **Query gating** | `ANY_GROUP` at the dispatcher; Admin-only under tenant isolation | KB.T03, KB.T04 |
 | **Session ownership** | Each knowledge base session recorded against the user who started it in `ChatSessionOwnersTable`; another user's `sessionId` refused | KB.T04 |
 | **Hook-only refusal** | No `RetrieveAndGenerate` call while the active profile is hook-only; 503 when the setting cannot be read | KB.T04 |
