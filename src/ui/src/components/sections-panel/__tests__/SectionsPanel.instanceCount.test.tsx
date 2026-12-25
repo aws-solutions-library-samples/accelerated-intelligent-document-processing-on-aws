@@ -62,6 +62,23 @@ const SECTIONS = [
       },
     ],
   },
+  // #772: a sharded Advanced section, where each shard counted its own pages and
+  // the count is the largest of them: a lower bound, not an exact figure.
+  {
+    Id: 'sec-sharded',
+    Class: 'BrokerageStatement',
+    PageIds: [18, 19],
+    InstanceCount: 4,
+    ProcessingIssues: [
+      {
+        stage: 'extraction',
+        severity: 'warning',
+        code: 'extraction_multi_instance_suspected',
+        message: 'These pages appear to contain at least 4 separate BrokerageStatement records, but extraction returned 1.',
+        lowerBound: true,
+      },
+    ],
+  },
 ];
 const DOC = { objectKey: 'doc', objectStatus: 'COMPLETED' };
 
@@ -108,6 +125,17 @@ describe('InstanceCount GraphQL selection sets', () => {
     ['onUpdateDocument', onUpdateDocument],
   ])('%s requests Sections.InstanceCount', (_name, operation) => {
     expect(String(operation)).toContain('InstanceCount');
+  });
+
+  // Without it the badge below states a sharded section's lower bound as an exact
+  // count, with every other test green (#772).
+  it.each([
+    ['getDocument', getDocument],
+    ['getDocumentVersion', getDocumentVersion],
+    ['listDocumentsByDateRange', listDocumentsByDateRange],
+    ['onUpdateDocument', onUpdateDocument],
+  ])('%s requests Sections.ProcessingIssues.lowerBound', (_name, operation) => {
+    expect(String(operation)).toMatch(/ProcessingIssues\s*\{[^}]*\blowerBound\b[^}]*\}/);
   });
 });
 
@@ -178,6 +206,41 @@ describe('SectionsPanel suspected multi-instance annotation (#753)', () => {
     expect(screen.queryByText(/Each one was extracted as its own instance/)).not.toBeInTheDocument();
   });
 
+  it('states a single-agent count as an exact figure', () => {
+    renderPanel();
+    fireEvent.click(screen.getByText('5'));
+    expect(screen.getByText(/appear to contain 5 separate PayStatement records/)).toBeInTheDocument();
+    expect(screen.queryByText(/at least/)).not.toBeInTheDocument();
+  });
+});
+
+describe('SectionsPanel sharded multi-instance annotation (#772)', () => {
+  it('says "at least" when the count is a lower bound', () => {
+    renderPanel();
+
+    const cell = classCell('sec-sharded');
+    expect(cell.textContent).toContain('BrokerageStatement');
+    expect(cell.textContent).toContain('4');
+
+    fireEvent.click(screen.getByText('4'));
+    expect(screen.getByText(/Records may be missing from this section/)).toBeInTheDocument();
+    expect(screen.getByText(/appear to contain at least 4 separate BrokerageStatement records/)).toBeInTheDocument();
+  });
+
+  it('says "at least" for a section without a class too', () => {
+    const unclassified = { ...SECTIONS[SECTIONS.length - 1], Id: 'sec-sharded-noclass', Class: '' };
+    render(
+      <DocumentVersionProvider runId={null} files={[]}>
+        <SectionsPanel {...({ sections: [unclassified], pages: [], documentItem: DOC } as Record<string, unknown>)} />
+      </DocumentVersionProvider>,
+      { wrapper: English },
+    );
+    fireEvent.click(screen.getByText('4'));
+    expect(screen.getByText(/appear to contain at least 4 separate records/)).toBeInTheDocument();
+  });
+});
+
+describe('SectionsPanel recovered multi-instance annotation', () => {
   it('still uses the factual wording when the count is a real recovered count', () => {
     renderPanel();
     fireEvent.click(screen.getByText('3'));

@@ -1116,8 +1116,11 @@ wire schema dict, so the probe is generated onto the transport model (the same
 
 A lower bound answers the question the detector exists for — whether the class
 needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least
-2" cannot tell 2 from 11. The web UI's record-count badge shows the number
-without "at least"; the issue's message in the Processing issues popover says it.
+2" cannot tell 2 from 11. The issue's details carry `lower_bound: true`, and the
+tracking row's issue item carries it as `lowerBound`, the field the API's
+`ProcessingIssue` type exposes (`details` is not exposed), so the web UI's
+record-count badge in the Document Sections table says "at least N" in its
+popover. The badge itself shows the number.
 
 ## Synthesize mode (`x-aws-idp-multi-instance`, #715)
 
