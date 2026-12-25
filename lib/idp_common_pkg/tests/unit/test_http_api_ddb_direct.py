@@ -510,8 +510,12 @@ def test_group_restricted_ops_enforce_groups(ddb_env):
     # getDocument and deleteAgentJob name no particular group but do require an
     # assigned one (`ANY_GROUP`): document content is not readable by a caller an
     # administrator has not onboarded, which self-service sign-up produces. Any one
-    # group is enough, so the lowest-privilege role stands in for all five.
-    mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Viewer",)))
+    # group is enough. The untracked key "nope" is refused to a role without Test
+    # Studio, so the lowest-privilege role is shown passing the floor on a tracked
+    # document, and a Test Studio role on the untracked key.
+    mod._tracking_table().put_item(Item={"PK": "doc#floor.pdf", "SK": "none"})
+    mod.dispatch("getDocument", _ev({"ObjectKey": "floor.pdf"}, groups=("Viewer",)))
+    mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Author",)))
     with pytest.raises(PermissionError, match="requires an assigned group"):
         mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=()))
     # The date-partition lists return index rows carrying ObjectKey with no
@@ -687,9 +691,37 @@ def test_get_document_is_unchanged_for_an_admin_and_an_unscoped_user(ddb_env):
         out = mod.dispatch("getDocument", _ev({"ObjectKey": "g.pdf"}, groups=groups))
         assert out["ObjectKey"] == "g.pdf"
     assert (
-        mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Viewer",)))
+        mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Author",)))
         is None
     )
+
+
+def test_get_document_answers_a_missing_key_as_a_withheld_one_without_test_studio(
+    ddb_env,
+):
+    # A Viewer or Reviewer is refused a Test Studio run's document. A key no
+    # document is tracked under gets the same refusal, whether or not its folder is
+    # a run's, so the answer does not say which runs exist.
+    mod, ddb = ddb_env
+    table = ddb.Table("TrackingTable")
+    table.put_item(Item={"PK": "testrun#Set-20261224-101010", "SK": "metadata"})
+    table.put_item(
+        Item={"PK": "doc#Set-20261224-101010/a.pdf", "SK": "none", "TestSetId": "s"}
+    )
+    for groups in (("Viewer",), ("Reviewer",)):
+        answers = set()
+        for key in (
+            "Set-20261224-101010/a.pdf",
+            "Set-20261224-101010/missing.pdf",
+            "elsewhere/missing.pdf",
+            "missing.pdf",
+        ):
+            with pytest.raises(PermissionError) as refused:
+                mod.dispatch("getDocument", _ev({"ObjectKey": key}, groups=groups))
+            answers.add(str(refused.value))
+        assert answers == {
+            "Unauthorized: you are not permitted to act on that document."
+        }
 
 
 def test_strict_mode_refuses_get_document_to_an_unscoped_non_admin(
