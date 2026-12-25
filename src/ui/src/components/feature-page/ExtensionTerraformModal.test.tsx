@@ -442,3 +442,32 @@ describe('ExtensionTerraformModal in fr-CA', () => {
     expect(screen.getByText(/l’extension Docs By Status est donc mise à jour comme module Terraform/)).toBeInTheDocument();
   });
 });
+
+describe('ExtensionTerraformModal when the release publishes no module', () => {
+  // The sentence load_verified_module in lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py
+  // writes for a missing module pointer in the host's own bucket, which the resolver sends as is.
+  const where = 's3://artifacts-bucket/idp/extensions/docs-by-status/terraform/module.json';
+  const reason = `docs-by-status is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that ${where} does not exist). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.`;
+
+  it('shows the reason in French (Canada)', async () => {
+    routeApi({
+      getExtensionTerraformConfiguration: () => {
+        throw { errors: [{ message: reason, errorType: 'BadRequest' }] };
+      },
+    });
+    renderWithIntl(
+      <ExtensionTerraformModal
+        featureId="docs-by-status"
+        featureDisplayName="Docs By Status"
+        action="install"
+        onDismiss={vi.fn()}
+        onSucceeded={vi.fn()}
+      />,
+      { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR },
+    );
+
+    expect(await screen.findByText(/docs-by-status n’est pas encore offert pour les déploiements Terraform/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(where.replace(/[.]/g, '\\.')))).toBeInTheDocument();
+    expect(screen.queryByText(/is not yet available for Terraform deployments/)).not.toBeInTheDocument();
+  });
+});
