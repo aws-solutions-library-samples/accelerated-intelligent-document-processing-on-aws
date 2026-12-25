@@ -748,8 +748,8 @@ entries:
       tools and then raises "model_id parameter is required", which it reports as a
       failure to connect. Registration does run (external_mcp/registration.py,
       with a placeholder model id), once per stack and process, the first time a
-      call serving that stack lists or looks up the registered agents, whether or
-      not a request opts in: it reads that stack's secret,
+      call serving that stack lists the registered agents or looks up one that is
+      not built in, whether or not a request opts in: it reads that stack's secret,
       obtains a Cognito token when the entry carries all four Cognito fields, and
       lists each server's tools. The remote tool names and the administrator's
       agent_description become the agent's description, which the orchestrator's
