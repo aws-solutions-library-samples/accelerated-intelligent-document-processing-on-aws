@@ -788,7 +788,11 @@ class TestRemoveDeletedStackResourcesScope:
         assert result.exit_code == 0
         assert surviving == [log_group]
         assert api_calls.of("DeleteLogGroup") == []
-        assert "No deleted IDP stacks found" in result.output
+        # Only the network interface sweep, which matches by the deleted stack's
+        # id rather than by name, runs for such a name.
+        assert "whose name a live stack holds again" in result.output
+        assert "LOG GROUPS" not in result.output
+        assert "LAMBDA NETWORK INTERFACES" in result.output
 
     def test_declining_the_per_resource_prompt_deletes_nothing(self, api_calls):
         """Without `--yes` each resource is confirmed, and "n" must mean no.

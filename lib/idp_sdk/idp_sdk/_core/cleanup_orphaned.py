@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 import click
+from botocore.config import Config
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
@@ -117,10 +118,14 @@ class OrphanedResourceCleanup:
 
         _still_present_elsewhere asks every enabled Region once per deleted stack
         name, so an uncached client would be rebuilt for each of those calls.
+        It retries in adaptive mode, because cleanup_lambda_enis can read the
+        resources and events of every deleted stack of a Region in a row.
         """
         if region not in self._cfn_clients:
             self._cfn_clients[region] = self.session.client(
-                "cloudformation", region_name=region
+                "cloudformation",
+                region_name=region,
+                config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
             )
         return self._cfn_clients[region]
 
@@ -1586,10 +1591,25 @@ class OrphanedResourceCleanup:
         self.discover_idp_stacks(regions=regions)
 
         if not self._deleted_stacks:
+            if not self._deleted_stack_instances:
+                console.print(
+                    "[green]No deleted IDP stacks found - nothing to clean up![/green]"
+                )
+                return {}
+            # Every deleted stack's name is held by a live stack again. The
+            # name-matched sweeps have nothing to do, but the network interface
+            # sweep matches by the deleted stack's id, so it still runs.
             console.print(
-                "[green]No deleted IDP stacks found - nothing to clean up![/green]"
+                "[bold]Deleted IDP stacks whose name a live stack holds again:[/bold]"
             )
-            return {}
+            for instance in self._deleted_stack_instances:
+                console.print(f"  - {instance['name']} ({instance['region']})")
+            console.print()
+            return {
+                "lambda_network_interfaces": self.cleanup_lambda_enis(
+                    dry_run, auto_approve
+                )
+            }
 
         console.print("[bold]Deleted IDP stacks found:[/bold]")
         for stack_name, info in self._deleted_stacks.items():

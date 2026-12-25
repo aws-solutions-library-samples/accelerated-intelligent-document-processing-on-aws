@@ -496,3 +496,25 @@ def test_called_before_discovery_it_discovers_first(monkeypatch):
     c.cleanup_lambda_enis(dry_run=True)
 
     assert calls == [None]
+
+
+def test_run_cleanup_sweeps_interfaces_when_every_deleted_name_is_live_again(
+    monkeypatch,
+):
+    """Discovery drops every deleted name a live stack holds again, which used to
+    end run_cleanup with "nothing to clean up" before the interface sweep ran."""
+    ec2 = FakeEc2({"eni-old": [_desc("IDP-A-QueueSender-AAA"), "available"]})
+    c = _cleanup(
+        FakeCfn({"arn:IDP-A/old": [_fn("IDP-A-QueueSender-AAA")]}),
+        ec2,
+        FakeLambda(),
+        [],
+        [_instance("IDP-A", "arn:IDP-A/old")],
+    )
+    c.account_id = "123456789012"
+    monkeypatch.setattr(c, "discover_idp_stacks", lambda regions=None: None)
+
+    results = c.run_cleanup(auto_approve=True)
+
+    assert list(results) == ["lambda_network_interfaces"]
+    assert ec2.deleted == ["eni-old"]
