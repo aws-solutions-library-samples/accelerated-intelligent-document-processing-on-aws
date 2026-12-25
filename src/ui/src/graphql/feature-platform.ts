@@ -4,11 +4,12 @@
 /**
  * GraphQL operation strings for the feature platform.
  *
- * These are raw strings rather than generated operations because the
- * feature-platform schema fragment is only merged into the main AppSync
- * schema when `EnableFeaturePlatform=true`, and codegen runs against a
- * single schema snapshot. Using raw strings lets the UI compile regardless
- * of whether the feature platform is turned on at build time.
+ * These are raw strings rather than generated operations. The feature
+ * platform's types and fields are declared in the schema of record
+ * (nested/api-resolvers/src/api/schema.graphql) whether or not
+ * `EnableFeaturePlatform` is on, and codegen emits their types, but these
+ * operations are kept as plain strings so the feature platform UI does not
+ * depend on a codegen run.
  *
  * Use with: `import { generateClient } from '../api/client-shim';`
  *           `client.graphql({ query: LIST_INSTALLED_FEATURES });`
@@ -22,6 +23,11 @@ export const LIST_CATALOG_FEATURES = /* GraphQL */ `
       latestVersion
       iconUrl
       description
+      translations {
+        locale
+        displayName
+        description
+      }
       docsUrl
       showInNav
       source

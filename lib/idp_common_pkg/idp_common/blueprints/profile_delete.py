@@ -27,9 +27,11 @@ refused before anything is read or deleted (:func:`refuse_while_mapped`), and so
 is one whose mappings cannot be read. The refusal lives here rather than in one
 caller so that the web UI and ``idp-cli config-delete`` cannot disagree about it.
 
-The stack whose blueprints are recognised is passed in (``stack_name``) rather
-than read from the process environment, so one process deleting profiles of
-several stacks never applies one stack's name to another's blueprints.
+The stack whose blueprints are recognised can be passed in (``stack_name``). The
+SDK passes it, so one process deleting profiles of several stacks never applies
+one stack's name to another's blueprints. When it is omitted, as the configuration
+resolver omits it, ``BlueprintService`` reads ``STACK_NAME`` from the environment,
+which is correct in a Lambda that serves one stack.
 """
 
 from __future__ import annotations

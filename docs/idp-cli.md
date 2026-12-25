@@ -3219,6 +3219,7 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - CloudWatch Logs resource policy entries
 - S3 buckets (automatically emptied before deletion)
 - DynamoDB tables (PITR disabled before deletion)
+- Lambda network interfaces a stack deployed with `DeployInVPC=true` left in its VPC. Only an `available` interface is deleted, only when its description names exactly a function the deleted stack or one of its nested stacks held (read from CloudFormation by the stack's id, including functions an earlier update replaced), and only when that function no longer exists. An interface is never detached or selected by a name prefix. One still attached is listed under **Skipped** when the deleted stack that held its function was among those read, which needs the Region to have an `available` interface whose function no longer exists; a Region with none is not read further. Unlike the other resource types, this one is also read for a deleted deployment of a name a live stack holds again, because it matches by the deleted stack's id rather than by name; the live stack's interfaces are attached, or named for a function that exists, and are left. A stack read or a function check that AWS throttled is reported under **Errors**, so that the command exits 1 and can be re-run. The deleted stacks of a Region are read newest first and only until every orphaned interface there is attributed, so one interface no deleted IDP stack names, such as another solution's, makes it read every deleted IDP stack of the Region, resources and events, with adaptive retries; in December 2026 a dry run over an account holding about 1,300 deleted IDP stacks took about five minutes. What cannot be resolved, such as a stack whose functions could not be read or an orphaned interface no deleted IDP stack names, is listed under **Warnings**, which do not make the command exit 1. See [Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete)
 
 > **Note:** This command targets resources that remain in AWS after IDP stacks have already been deleted. These are typically resources with RetainOnDelete policies or non-empty S3 buckets that CloudFormation couldn't delete. All resources are identified by their naming pattern and verified against the deleted stack registry before deletion.
 
@@ -3229,7 +3230,7 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - `--yes`, `-y`: Auto-approve all deletions (skip confirmations)
 - `--check-stack-regions`: Comma-separated regions to check for stacks (default: `us-east-1,us-west-2,eu-central-1`). Pass `ca-central-1` explicitly to sweep a Canada deployment
 
-**Permissions:** besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1.
+**Permissions:** besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1. The network interface cleanup needs `ec2:DescribeNetworkInterfaces`, `ec2:DeleteNetworkInterface`, `lambda:GetFunction`, `cloudformation:ListStackResources` and `cloudformation:DescribeStackEvents` in each scanned Region. Without `ec2:DescribeNetworkInterfaces` or `ec2:DeleteNetworkInterface` the Region's interfaces are reported under **Errors** and the command exits 1; without one of the other three the interfaces it cannot attribute are listed under **Warnings** and left.
 
 **Examples:**
 
@@ -4371,24 +4372,44 @@ and the outstanding work is a cleanup rather than a re-sync. Remove them with
 
 #### `--direction cleanup-orphaned`
 
-Not a sync. It deletes every BDA blueprint carrying the stack's name prefix that the
-named configuration profile's classes do not account for. That is an **account-wide**
-scan rather than a project-scoped one, which is exactly why it is the only thing that
-can reach a blueprint a replace-mode sync disassociated but could not delete — such a
-blueprint is invisible to every read that goes through the project.
+Not a sync. It deletes the blueprints this stack owns that the named configuration
+profile's classes do not account for. A blueprint is this stack's when the profile's
+project is one the stack created (its configuration table records it) and that project
+associates the blueprint, or when a replace-mode sync recorded it: such a sync removes a
+blueprint from the project before deleting it, so one whose delete failed is invisible
+to every read that goes through the project, and the sync records it in the stack's
+configuration table for this command to find.
 
 ```bash
 idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** A
-blueprint that another project uses is kept: one a profile links (`BdaProjectArn`) or
-one this deployment created and still records. When which blueprints those projects use
-cannot be read, nothing is deleted and the command fails. A blueprint carrying the
-stack's prefix that no such project uses, and the named profile's classes do not account
-for, is deleted, so naming the wrong profile, or letting it fall back to the active one
-when you meant another, can still delete blueprints you wanted. There is no dry run.
+⚠️ **The profile decides what survives.** Every blueprint deleted is also named
+`<stack>-`, is not AWS-managed, and is associated by no other project in the account in
+either stage (another profile's, another deployment's, or anyone else's). When the
+configuration table, the account's blueprints or the other projects cannot be read,
+nothing is deleted and the command fails. Within those limits, naming the wrong profile,
+or letting it fall back to the active one when you meant another, can still delete
+blueprints you wanted. There is no dry run.
+
+When the profile is linked to a project this stack did not create, the command examines
+none of that project's blueprints, deletes nothing and fails saying so; the sync records
+nothing for such a project either, so its orphans are yours to delete.
+
+Run with your own credentials, it needs `dynamodb:Scan` and `dynamodb:UpdateItem` on the
+stack's configuration table, `bedrock:ListBlueprints`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetDataAutomationProject`, `bedrock:UpdateDataAutomationProject` and
+`bedrock:DeleteBlueprint` for Bedrock Data Automation, and `textract:ListBlueprints`,
+`textract:ListProjects`, `textract:GetProject`, `textract:UpdateProject` and
+`textract:DeleteBlueprint` for Textract Insights. Without the listing permissions it
+fails and deletes nothing.
+
+A matching name alone is not enough, because `<stack>-` also starts the name of every
+blueprint of a stack whose name extends this one (`IDP1` and `IDP1-TF`). So a blueprint
+named for this stack that no project of this stack associates and no sync recorded, such
+as one left over from a release before 0.7.1, is left in place; delete it yourself once
+you have confirmed it is yours.
 
 Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
 parameter the service rejects, and reported none.
@@ -4402,14 +4423,14 @@ are still orphaned afterwards.
 typo in `--config-profile`, or a whitespace-only value — is refused with exit 1 and
 nothing is deleted, and so is having no profile at all (you named none and none is
 active). Either way the set of classes to keep would come out empty, which is
-indistinguishable from "keep nothing", so every prefixed blueprint in the account would
-be deleted — and the typo is the worse of the two, because those include the live
+indistinguishable from "keep nothing", so every blueprint the stack owns would be
+deleted — and the typo is the worse of the two, because those include the live
 blueprints of the profile you meant. Name the profile explicitly on a stack with no
 active configuration.
 
 A profile that exists and declares **no classes** is not refused: keeping nothing is a
-real instruction, and every prefixed blueprint is deleted. That is the one case where
-the account-wide sweep is the whole point.
+real instruction, and every blueprint the stack owns that no other project uses is
+deleted.
 
 The same operation is available as `config.sync_bda(direction="cleanup_orphaned")` in
 the SDK and as the `syncBdaIdp` API operation with direction `cleanup_orphaned`. The Web

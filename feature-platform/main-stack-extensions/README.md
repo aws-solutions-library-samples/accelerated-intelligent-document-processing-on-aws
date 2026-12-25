@@ -18,12 +18,11 @@ Nothing here modifies the existing main stack; this directory is self-contained 
 ```
 main-stack-extensions/
 ├── template.yaml                    Self-contained nested stack (parameters reference existing main-stack resources)
-├── appsync/                         Vestigial directory name — AppSync itself was removed
-│   └── feature-platform.graphql     Schema fragment (merged into the schema of record with marker comments)
 ├── lambdas/
 │   ├── list_catalog_features/
 │   ├── list_installed_features/
 │   ├── check_feature_entitlement/
+│   ├── extension_terraform/
 │   ├── get_feature_launch_url/
 │   ├── subscribe_feature/
 │   ├── unsubscribe_feature/
@@ -137,6 +136,6 @@ helper-side description in the
 
 ## Why additive + flag-gated?
 
-The main `template.yaml` declares an `EnableFeaturePlatform` parameter (default `'true'`), and everything in this directory is deployed (or not) by a single nested-stack `AWS::CloudFormation::Stack` resource — `FeaturePlatformStack` — guarded by the `IsFeaturePlatformEnabled` condition. The GraphQL schema fragment in `appsync/feature-platform.graphql` — a vestigial directory name, kept only so existing references still resolve — is merged into `nested/api-resolvers/src/api/schema.graphql`, wrapped in clearly-marked `# === Feature Platform (optional) ===` block comments so it can be lifted back out if needed. That schema file is no longer served by AppSync — AppSync was removed — but it remains the authoritative baseline for field-level RBAC (`scripts/sdlc/scan_api_rbac.py`) and for the dispatcher's argument validation spec (`scripts/sdlc/generate_api_validation_spec.py`), so a new feature field still has to be declared there.
+The main `template.yaml` declares an `EnableFeaturePlatform` parameter (default `'true'`), and everything in this directory is deployed (or not) by a single nested-stack `AWS::CloudFormation::Stack` resource — `FeaturePlatformStack` — guarded by the `IsFeaturePlatformEnabled` condition. The feature platform's GraphQL types live in the schema of record, `nested/api-resolvers/src/api/schema.graphql`, wrapped in clearly-marked `# === Feature Platform (optional) ===` block comments so they can be lifted back out if needed; its Query and Mutation fields are inlined into the main `type Query` and `type Mutation` declarations, under the `Feature Platform (optional) — queries` and `— mutations` markers. This directory holds no copy of them, so that file is the only place to change. That schema file is no longer served by AppSync — AppSync was removed — but it remains the authoritative baseline for field-level RBAC (`scripts/sdlc/scan_api_rbac.py`) and for the dispatcher's argument validation spec (`scripts/sdlc/generate_api_validation_spec.py`), so a new feature field still has to be declared there.
 
 See [`apply-to-main-stack.md`](apply-to-main-stack.md) for exact integration steps.

@@ -122,7 +122,10 @@ and seller buckets permit `GetObject` only, not `ListObjectsV2`).
 
 - A single **`catalog.json`** lists every feature, OSS and marketplace, with
   the metadata the UI needs (displayName, version, `source`, and — for
-  marketplace features — `productCode` + `marketplaceListingUrl`).
+  marketplace features — `productCode` + `marketplaceListingUrl`). From catalog
+  schema 1.2 an entry can also carry `translations`, the name and description in
+  other languages, which the UI shows when it is in that language
+  ([Translating the catalog name and description](feature-platform-developer-guide.md#translating-the-catalog-name-and-description)).
 - `catalog.json` is produced by **`idp-cli publish`**, which merges the
   open-source features it bundles with the curated closed-source list in
   **`config_library/extensions-marketplace.yaml`** (the single checked-in source

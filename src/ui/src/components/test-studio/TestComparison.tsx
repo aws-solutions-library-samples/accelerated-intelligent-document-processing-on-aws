@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useEffect } from 'react';
-import { useIntl } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -37,8 +37,454 @@ import {
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
 import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
+import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
+
+/**
+ * The page's text. The CSV export keeps its English headings, so that tools reading
+ * the file keep working, and the JSON export has no text of its own.
+ */
+const messages = defineMessages<{
+  title: NoMessageValues;
+  titleWithCount: { readonly count: number };
+  loading: NoMessageValues;
+  noData: NoMessageValues;
+  error: { readonly error: string };
+  errorFallback: NoMessageValues;
+  download: NoMessageValues;
+  notAvailable: NoMessageValues;
+  durationMinutes: { readonly minutes: number; readonly seconds: number };
+  durationSeconds: { readonly seconds: number };
+  preferencesTitle: NoMessageValues;
+  preferencesConfirm: NoMessageValues;
+  preferencesCancel: NoMessageValues;
+  wrapLines: NoMessageValues;
+  wrapLinesDescription: NoMessageValues;
+  performanceHeader: NoMessageValues;
+  incompleteRuns: NoMessageValues;
+  noCompletedRuns: NoMessageValues;
+  columnMetric: NoMessageValues;
+  rowTestSet: NoMessageValues;
+  rowContext: NoMessageValues;
+  rowConfigProfile: NoMessageValues;
+  rowFilesProcessed: NoMessageValues;
+  rowFilesCompleted: NoMessageValues;
+  rowFilesFailed: NoMessageValues;
+  rowTotalCost: NoMessageValues;
+  rowAvgCostPerPage: NoMessageValues;
+  rowAverageAccuracy: NoMessageValues;
+  rowAverageWeightedScore: NoMessageValues;
+  rowAverageConfidence: NoMessageValues;
+  rowDuration: NoMessageValues;
+  lowestHeader: NoMessageValues;
+  lowestSelectCount: NoMessageValues;
+  lowestScore: { readonly score: string };
+  lowestEmpty: NoMessageValues;
+  configHeader: NoMessageValues;
+  configEmpty: NoMessageValues;
+  configColumnSetting: NoMessageValues;
+  comparatorHeader: NoMessageValues;
+  comparatorDescription: NoMessageValues;
+  comparatorColumnAttribute: NoMessageValues;
+  accuracyHeader: NoMessageValues;
+  accuracyEmpty: NoMessageValues;
+  additionalMetrics: NoMessageValues;
+  rowWeightedOverallScore: { readonly group: MessageTag };
+  rowPageLevelAccuracy: { readonly group: MessageTag };
+  rowSplitAccuracyWithOrder: { readonly group: MessageTag };
+  rowExtractionMetric: { readonly group: MessageTag; readonly name: string };
+  rowClassificationMetric: { readonly group: MessageTag; readonly name: string };
+  rowAuroc: { readonly group: MessageTag };
+  rowEce: { readonly group: MessageTag };
+  rowBrier: { readonly group: MessageTag };
+  rowEcarb30: { readonly group: MessageTag };
+  rowCoverageRatio: { readonly group: MessageTag };
+  ecarbValue: { readonly percent: string; readonly gain: string };
+  coverageValue: { readonly percent: string; readonly withConfidence: number; readonly total: number };
+  fieldHeader: NoMessageValues;
+  fieldDescription: NoMessageValues;
+  fieldDescriptionWithConfidence: NoMessageValues;
+  fieldViewDetails: { readonly count: number };
+  fieldColumnName: NoMessageValues;
+  costHeader: NoMessageValues;
+  costEmpty: NoMessageValues;
+  columnContext: NoMessageValues;
+  columnServiceApi: NoMessageValues;
+  columnUnit: NoMessageValues;
+  costSubtotal: { readonly context: string };
+  costTotal: NoMessageValues;
+  usageHeader: NoMessageValues;
+  usageEmpty: NoMessageValues;
+}>({
+  title: {
+    id: 'testStudio.comparison.title',
+    defaultMessage: 'Compare Test Runs',
+    description: 'Title of the Test Studio page that compares two or more test runs side by side, while it loads or when it shows nothing.',
+  },
+  titleWithCount: {
+    id: 'testStudio.comparison.titleWithCount',
+    defaultMessage: 'Compare Test Runs ({count, number})',
+    description: 'Title of the Test Studio page that compares test runs. {count} is how many completed test runs the page compares.',
+  },
+  loading: {
+    id: 'testStudio.comparison.loading',
+    defaultMessage: 'Loading comparison...',
+    description: 'Label of the progress bar shown while the comparison of the selected test runs is being computed.',
+  },
+  noData: {
+    id: 'testStudio.comparison.noData',
+    defaultMessage: 'No comparison data available',
+    description: 'Shown on the page comparing test runs when there is nothing to compare, for example fewer than two runs were selected.',
+  },
+  error: {
+    id: 'testStudio.comparison.error',
+    defaultMessage: 'Error: {error}',
+    description: 'Shown on the page comparing test runs when the comparison failed. {error} is the text the server sent, shown as it is.',
+  },
+  errorFallback: {
+    id: 'testStudio.comparison.errorFallback',
+    defaultMessage: 'Error comparing test runs',
+    description: 'Error text on the page comparing test runs when the failure came with no text of its own.',
+  },
+  download: {
+    id: 'testStudio.comparison.download',
+    defaultMessage: 'Download the comparison',
+    description: 'Accessible label of the download menu on the page comparing test runs; its items are the file formats CSV and JSON.',
+  },
+  notAvailable: {
+    id: 'testStudio.comparison.notAvailable',
+    defaultMessage: 'N/A',
+    description: 'Value in a table cell of the page comparing test runs when that run has no value for the row (not available).',
+  },
+  durationMinutes: {
+    id: 'testStudio.comparison.durationMinutes',
+    defaultMessage: '{minutes}m {seconds}s',
+    description: 'How long a test run took, in the Duration row of the page comparing test runs: minutes and seconds.',
+  },
+  durationSeconds: {
+    id: 'testStudio.comparison.durationSeconds',
+    defaultMessage: '{seconds}s',
+    description: 'How long a test run took, in the Duration row of the page comparing test runs, when it took less than a minute.',
+  },
+  preferencesTitle: {
+    id: 'testStudio.comparison.preferences.title',
+    defaultMessage: 'Preferences',
+    description: 'Title of the preferences dialog of the tables on the page comparing test runs.',
+  },
+  preferencesConfirm: {
+    id: 'testStudio.comparison.preferences.confirm',
+    defaultMessage: 'Confirm',
+    description: 'Button of the preferences dialog on the page comparing test runs that applies the choices.',
+  },
+  preferencesCancel: {
+    id: 'testStudio.comparison.preferences.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the preferences dialog on the page comparing test runs that closes it without applying the choices.',
+  },
+  wrapLines: {
+    id: 'testStudio.comparison.preferences.wrapLines',
+    defaultMessage: 'Wrap lines',
+    description: 'Checkbox in the preferences dialog on the page comparing test runs.',
+  },
+  wrapLinesDescription: {
+    id: 'testStudio.comparison.preferences.wrapLinesDescription',
+    defaultMessage: 'Check to see all the text and wrap the lines',
+    description: 'Help text of the Wrap lines checkbox in the preferences dialog on the page comparing test runs.',
+  },
+  performanceHeader: {
+    id: 'testStudio.comparison.performance.header',
+    defaultMessage: 'Performance Metrics',
+    description: 'Heading of the first table on the page comparing test runs: one row per metric, one column per run.',
+  },
+  incompleteRuns: {
+    id: 'testStudio.comparison.performance.incompleteRuns',
+    defaultMessage: 'Some test runs are not complete. Only showing results for completed test runs.',
+    description: 'Warning under the Performance Metrics heading when some of the selected test runs have not finished.',
+  },
+  noCompletedRuns: {
+    id: 'testStudio.comparison.performance.empty',
+    defaultMessage: 'No completed test runs available',
+    description: 'Shown in place of the Performance Metrics table when none of the selected test runs has finished.',
+  },
+  columnMetric: {
+    id: 'testStudio.comparison.column.metric',
+    defaultMessage: 'Metric',
+    description: 'Header of the first column of the metric tables on the page comparing test runs; the other columns are the runs.',
+  },
+  rowTestSet: {
+    id: 'testStudio.comparison.row.testSet',
+    defaultMessage: 'Test Set',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: the test set each run used.',
+  },
+  rowContext: {
+    id: 'testStudio.comparison.row.context',
+    defaultMessage: 'Context',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: the context text given when each run was started.',
+  },
+  rowConfigProfile: {
+    id: 'testStudio.comparison.row.configProfile',
+    defaultMessage: 'Config Profile',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: the configuration profile each run used.',
+  },
+  rowFilesProcessed: {
+    id: 'testStudio.comparison.row.filesProcessed',
+    defaultMessage: 'Files Processed',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: how many files each run processed.',
+  },
+  rowFilesCompleted: {
+    id: 'testStudio.comparison.row.filesCompleted',
+    defaultMessage: 'Files Completed',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: how many files each run completed.',
+  },
+  rowFilesFailed: {
+    id: 'testStudio.comparison.row.filesFailed',
+    defaultMessage: 'Files Failed',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: how many files failed in each run.',
+  },
+  rowTotalCost: {
+    id: 'testStudio.comparison.row.totalCost',
+    defaultMessage: 'Total Cost',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: the estimated cost of each run.',
+  },
+  rowAvgCostPerPage: {
+    id: 'testStudio.comparison.row.avgCostPerPage',
+    defaultMessage: 'Avg Cost/Page',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: the average estimated cost per page.',
+  },
+  rowAverageAccuracy: {
+    id: 'testStudio.comparison.row.averageAccuracy',
+    defaultMessage: 'Average Accuracy',
+    description: 'Row of the Performance Metrics table on the page comparing test runs, followed by an information icon.',
+  },
+  rowAverageWeightedScore: {
+    id: 'testStudio.comparison.row.averageWeightedScore',
+    defaultMessage: 'Average Weighted Overall Score',
+    description: 'Row of the Performance Metrics table on the page comparing test runs, followed by an information icon.',
+  },
+  rowAverageConfidence: {
+    id: 'testStudio.comparison.row.averageConfidence',
+    defaultMessage: 'Average Confidence',
+    description: 'Row of the Performance Metrics table on the page comparing test runs, followed by an information icon.',
+  },
+  rowDuration: {
+    id: 'testStudio.comparison.row.duration',
+    defaultMessage: 'Duration',
+    description: 'Row of the Performance Metrics table on the page comparing test runs: how long each run took.',
+  },
+  lowestHeader: {
+    id: 'testStudio.comparison.lowest.header',
+    defaultMessage: 'Documents with Lowest Weighted Overall Scores Across Tests',
+    description: 'Heading of the table on the page comparing test runs that lists, per run, its documents with the lowest scores.',
+  },
+  lowestSelectCount: {
+    id: 'testStudio.comparison.lowest.selectCount',
+    defaultMessage: 'Select count',
+    description: 'Placeholder of the selector that chooses how many lowest-scoring documents to list per run.',
+  },
+  lowestScore: {
+    id: 'testStudio.comparison.lowest.score',
+    defaultMessage: 'Score: {score}',
+    description: 'Under a document name in the lowest-scores table of the page comparing test runs. {score} is its weighted overall score.',
+  },
+  lowestEmpty: {
+    id: 'testStudio.comparison.lowest.empty',
+    defaultMessage: 'No documents with weighted overall scores found',
+    description: 'Shown in place of the lowest-scores table when no compared run has a scored document.',
+  },
+  configHeader: {
+    id: 'testStudio.comparison.config.header',
+    defaultMessage: 'Configuration Comparison',
+    description: 'Heading of the table on the page comparing test runs that lists the configuration settings that differ between the runs.',
+  },
+  configEmpty: {
+    id: 'testStudio.comparison.config.empty',
+    defaultMessage: 'No configuration differences found - all test runs use identical configurations',
+    description: 'Shown in place of the Configuration Comparison table when every compared run used the same configuration.',
+  },
+  configColumnSetting: {
+    id: 'testStudio.comparison.config.column.setting',
+    defaultMessage: 'Config',
+    description: 'Header of the first column of the Configuration Comparison table: the name of a configuration setting.',
+  },
+  comparatorHeader: {
+    id: 'testStudio.comparison.comparator.header',
+    defaultMessage: 'Comparator Changes',
+    description: 'Heading of the table on the page comparing test runs that lists the attributes evaluated differently between runs.',
+  },
+  comparatorDescription: {
+    id: 'testStudio.comparison.comparator.description',
+    defaultMessage:
+      "Attributes whose applied comparator, threshold or provenance differs between runs. Source: 'configured' means the operator's x-aws-idp-evaluation-method won; 'auto-inferred' means Stickler picked from the field type and name-token.",
+    description:
+      "Description under the Comparator Changes heading. 'configured' and 'auto-inferred' are the values the table shows in parentheses, kept as written; x-aws-idp-evaluation-method is a schema keyword and Stickler a product name, kept as written.",
+  },
+  comparatorColumnAttribute: {
+    id: 'testStudio.comparison.comparator.column.attribute',
+    defaultMessage: 'Attribute',
+    description: 'Header of the first column of the Comparator Changes table: the name of a document attribute.',
+  },
+  accuracyHeader: {
+    id: 'testStudio.comparison.accuracy.header',
+    defaultMessage: 'Average Accuracy and Split Metrics Comparison',
+    description: 'Heading of the table on the page comparing test runs that compares the accuracy and document-split metrics.',
+  },
+  accuracyEmpty: {
+    id: 'testStudio.comparison.accuracy.empty',
+    defaultMessage: 'No accuracy or split metrics data available',
+    description: 'Shown in place of the accuracy table when no compared run has accuracy or split metrics.',
+  },
+  additionalMetrics: {
+    id: 'testStudio.comparison.accuracy.additionalMetrics',
+    defaultMessage: 'Additional Metrics',
+    description: 'Header of the expandable section under the accuracy table of the page comparing test runs.',
+  },
+  rowWeightedOverallScore: {
+    id: 'testStudio.comparison.row.weightedOverallScore',
+    defaultMessage: '<group>Extraction:</group> Weighted Overall Score',
+    description: 'Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey.',
+  },
+  rowPageLevelAccuracy: {
+    id: 'testStudio.comparison.row.pageLevelAccuracy',
+    defaultMessage: '<group>Classification:</group> Page Level Accuracy',
+    description: 'Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey.',
+  },
+  rowSplitAccuracyWithOrder: {
+    id: 'testStudio.comparison.row.splitAccuracyWithOrder',
+    defaultMessage: '<group>Classification:</group> Split Accuracy With Order',
+    description: 'Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey.',
+  },
+  rowExtractionMetric: {
+    id: 'testStudio.comparison.row.extractionMetric',
+    defaultMessage: '<group>Extraction:</group> {name}',
+    description:
+      'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey; {name} is the metric name the server sends, such as Precision, shown as it is.',
+  },
+  rowClassificationMetric: {
+    id: 'testStudio.comparison.row.classificationMetric',
+    defaultMessage: '<group>Classification:</group> {name}',
+    description:
+      'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey; {name} is the metric name the server sends, such as Total Pages, shown as it is.',
+  },
+  rowAuroc: {
+    id: 'testStudio.comparison.row.auroc',
+    defaultMessage: '<group>Confidence:</group> AUROC',
+    description:
+      'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; AUROC is kept as written.',
+  },
+  rowEce: {
+    id: 'testStudio.comparison.row.ece',
+    defaultMessage: '<group>Confidence:</group> ECE',
+    description:
+      'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; ECE is kept as written.',
+  },
+  rowBrier: {
+    id: 'testStudio.comparison.row.brier',
+    defaultMessage: '<group>Confidence:</group> Brier Score',
+    description: 'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey.',
+  },
+  rowEcarb30: {
+    id: 'testStudio.comparison.row.ecarb30',
+    defaultMessage: '<group>Confidence:</group> ECARB@30',
+    description:
+      'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; ECARB@30 is kept as written.',
+  },
+  rowCoverageRatio: {
+    id: 'testStudio.comparison.row.coverageRatio',
+    defaultMessage: '<group>Confidence:</group> Coverage Ratio',
+    description: 'Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey.',
+  },
+  ecarbValue: {
+    id: 'testStudio.comparison.ecarbValue',
+    defaultMessage: '{percent} ({gain}x)',
+    description:
+      'Value of the ECARB@30 row on the page comparing test runs. {percent} is the share of errors caught, already formatted; {gain} is how many times better than random review, already formatted.',
+  },
+  coverageValue: {
+    id: 'testStudio.comparison.coverageValue',
+    defaultMessage: '{percent} ({withConfidence}/{total})',
+    description:
+      'Value of the Coverage Ratio row on the page comparing test runs. {percent} is the share of fields with a confidence score, already formatted; {withConfidence} of {total} fields have one.',
+  },
+  fieldHeader: {
+    id: 'testStudio.comparison.fieldMetrics.header',
+    defaultMessage: 'Field Level Metrics Comparison',
+    description:
+      'Heading of the table on the page comparing test runs that compares each field, shown when the runs used the same test set.',
+  },
+  fieldDescription: {
+    id: 'testStudio.comparison.fieldMetrics.description',
+    defaultMessage: 'Values shown as: Accuracy / Precision / Recall. Color grading based on accuracy.',
+    description: 'Description under the Field Level Metrics Comparison heading: the order of the values in each cell.',
+  },
+  fieldDescriptionWithConfidence: {
+    id: 'testStudio.comparison.fieldMetrics.descriptionWithConfidence',
+    defaultMessage: 'Values shown as: Accuracy / Precision / Recall / AUROC / ECE / Brier / ECARB@30. Color grading based on accuracy.',
+    description:
+      'Description under the Field Level Metrics Comparison heading when the runs have confidence metrics: the order of the values in each cell. AUROC, ECE, Brier and ECARB@30 are kept as written.',
+  },
+  fieldViewDetails: {
+    id: 'testStudio.comparison.fieldMetrics.viewDetails',
+    defaultMessage: '{count, plural, one {View Details (# field)} other {View Details (# fields)}}',
+    description:
+      'Header of the expandable section holding the field table on the page comparing test runs. {count} is how many fields it lists.',
+  },
+  fieldColumnName: {
+    id: 'testStudio.comparison.fieldMetrics.column.fieldName',
+    defaultMessage: 'Field Name',
+    description: 'Header of the first column of the field table on the page comparing test runs.',
+  },
+  costHeader: {
+    id: 'testStudio.comparison.cost.header',
+    defaultMessage: 'Cost Breakdown Comparison',
+    description: 'Heading of the table on the page comparing test runs that compares the estimated cost per service and unit.',
+  },
+  costEmpty: {
+    id: 'testStudio.comparison.cost.empty',
+    defaultMessage: 'No cost breakdown data available',
+    description: 'Shown in place of the cost table when no compared run has a cost breakdown.',
+  },
+  columnContext: {
+    id: 'testStudio.comparison.column.context',
+    defaultMessage: 'Context',
+    description: 'Header of a column of the cost and usage tables on the page comparing test runs: the processing step, such as OCR.',
+  },
+  columnServiceApi: {
+    id: 'testStudio.comparison.column.serviceApi',
+    defaultMessage: 'Service/Api',
+    description: 'Header of a column of the cost and usage tables on the page comparing test runs: the AWS service and API called.',
+  },
+  columnUnit: {
+    id: 'testStudio.comparison.column.unit',
+    defaultMessage: 'Unit',
+    description:
+      'Header of a column of the cost and usage tables on the page comparing test runs: the unit measured, such as pages or tokens.',
+  },
+  costSubtotal: {
+    id: 'testStudio.comparison.cost.subtotal',
+    defaultMessage: '{context} Subtotal',
+    description:
+      'Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, such as OCR, shown as it is.',
+  },
+  costTotal: {
+    id: 'testStudio.comparison.cost.total',
+    defaultMessage: 'Total',
+    description: 'Last row of the cost table on the page comparing test runs: the total cost of each run.',
+  },
+  usageHeader: {
+    id: 'testStudio.comparison.usage.header',
+    defaultMessage: 'Usage Breakdown Comparison',
+    description: 'Heading of the table on the page comparing test runs that compares how much of each service and unit the runs used.',
+  },
+  usageEmpty: {
+    id: 'testStudio.comparison.usage.empty',
+    defaultMessage: 'No usage breakdown data available',
+    description: 'Shown in place of the usage table when no compared run has usage data.',
+  },
+});
+
+/** The metric group in a row label, in grey before the metric's name. */
+const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
 
 interface TestComparisonProps {
   preSelectedTestRunIds?: string[];
@@ -79,6 +525,17 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
   const { formatFixed, formatNumber, formatPercent, formatUsDollars } = useFormatters();
   const intl = useIntl();
   const fixed3 = (value: number): string => formatFixed(value, 3);
+  const na = intl.formatMessage(messages.notAvailable);
+  /** How long a run took, from its start and end, or N/A. */
+  const durationOf = (testRun: Record<string, unknown>): string => {
+    if (!testRun.createdAt || !testRun.completedAt) return na;
+    const duration = new Date(testRun.completedAt as string).getTime() - new Date(testRun.createdAt as string).getTime();
+    const minutes = Math.floor(duration / 60000);
+    const seconds = Math.floor((duration % 60000) / 1000);
+    return minutes > 0
+      ? intl.formatMessage(messages.durationMinutes, { minutes, seconds })
+      : intl.formatMessage(messages.durationSeconds, { seconds });
+  };
   const [comparisonData, setComparisonData] = useState<ComparisonData | null>(null);
   const [comparing, setComparing] = useState(false);
   const [currentAttempt, setCurrentAttempt] = useState(1);
@@ -119,10 +576,12 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
   // Grades by parsing the rendered cell, so the cells it reads (Average Weighted Overall Score and
   // the accuracy segment of the field-level string) stay `toFixed`; give it numbers before localizing them.
+  // A cell that holds no number (N/A, in whichever language) is not graded.
   const getScoreColorGrade = (score: unknown, allScores: unknown[]): React.CSSProperties => {
-    if (!score || score === 'N/A') return {};
-    const numScore = typeof score === 'string' ? parseFloat(score) : score;
-    const validScores = allScores.filter((s) => s && s !== 'N/A').map((s) => (typeof s === 'string' ? parseFloat(s) : s));
+    const asScore = (s: unknown): number => (typeof s === 'string' ? parseFloat(s) : typeof s === 'number' ? s : NaN);
+    const numScore = asScore(score);
+    if (!Number.isFinite(numScore)) return {};
+    const validScores = allScores.map(asScore).filter((s) => Number.isFinite(s));
     if (validScores.length === 0) return {};
 
     const sortedScores = [...validScores].sort((a, b) => Number(b) - Number(a)); // Highest to lowest
@@ -159,14 +618,14 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
     setPreferences: (prefs: { wrapLines: boolean }) => void;
   }): React.JSX.Element => (
     <CollectionPreferences
-      title="Preferences"
-      confirmLabel="Confirm"
-      cancelLabel="Cancel"
+      title={intl.formatMessage(messages.preferencesTitle)}
+      confirmLabel={intl.formatMessage(messages.preferencesConfirm)}
+      cancelLabel={intl.formatMessage(messages.preferencesCancel)}
       preferences={prefs}
       onConfirm={({ detail }) => setPrefs(detail as { wrapLines: boolean })}
       wrapLinesPreference={{
-        label: 'Wrap lines',
-        description: 'Check to see all the text and wrap the lines',
+        label: intl.formatMessage(messages.wrapLines),
+        description: intl.formatMessage(messages.wrapLinesDescription),
       }}
     />
   );
@@ -256,7 +715,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           const errorMessage =
             typedError.errors?.length && typedError.errors.length > 0
               ? typedError.errors.map((e: { message: string }) => e.message).join('; ')
-              : typedError.message || 'Error comparing test runs';
+              : typedError.message || '';
+          // An empty error shows the page's own fallback text, in the UI's language.
           setComparisonData({ error: errorMessage });
         } finally {
           setComparing(false);
@@ -276,7 +736,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       return (
         <span
           title={testRunId}
-          style={{ cursor: 'pointer', color: '#0073bb' }}
+          style={{ cursor: 'pointer', color: colorTextLinkDefault }}
           role="button"
           tabIndex={0}
           onClick={() => {
@@ -979,21 +1439,25 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
   };
 
   if (comparing) {
-    return <ProgressBar status="in-progress" label="Loading comparison..." value={currentAttempt * 20} />;
+    return <ProgressBar status="in-progress" label={intl.formatMessage(messages.loading)} value={currentAttempt * 20} />;
   }
 
   if (!comparisonData) {
     return (
-      <Container header={<TestStudioHeader title="Compare Test Runs" />}>
-        <Box>No comparison data available</Box>
+      <Container header={<TestStudioHeader title={intl.formatMessage(messages.title)} />}>
+        <Box>
+          <FormattedMessage {...messages.noData} />
+        </Box>
       </Container>
     );
   }
 
-  if (comparisonData.error) {
+  if (comparisonData.error !== undefined) {
     return (
-      <Container header={<TestStudioHeader title="Compare Test Runs" />}>
-        <Box>Error: {comparisonData.error}</Box>
+      <Container header={<TestStudioHeader title={intl.formatMessage(messages.title)} />}>
+        <Box>
+          <FormattedMessage {...messages.error} values={{ error: comparisonData.error || intl.formatMessage(messages.errorFallback) }} />
+        </Box>
       </Container>
     );
   }
@@ -1055,6 +1519,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
   const downloadButton = (
     <ButtonDropdown
       variant="normal"
+      ariaLabel={intl.formatMessage(messages.download)}
       {...({ iconName: 'download' } as Record<string, unknown>)}
       items={[
         { id: 'csv', text: 'CSV' },
@@ -1074,7 +1539,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
     <Container
       header={
         <TestStudioHeader
-          title={`Compare Test Runs (${Object.keys(completeTestRuns).length})`}
+          title={intl.formatMessage(messages.titleWithCount, { count: Object.keys(completeTestRuns).length })}
           showPrintButton={true}
           additionalActions={[downloadButton]}
         />
@@ -1084,10 +1549,12 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
         <ComparisonOmittedDetailNotice runs={Object.entries(completeTestRuns).map(([testRunId, testRun]) => ({ ...testRun, testRunId }))} />
         {/* Performance Metrics */}
         <Box>
-          <Header variant="h3">Performance Metrics</Header>
+          <Header variant="h3">
+            <FormattedMessage {...messages.performanceHeader} />
+          </Header>
           {hasIncompleteRuns && (
             <Box variant="awsui-key-label" color="text-status-warning" padding="s">
-              Some test runs are not complete. Only showing results for completed test runs.
+              <FormattedMessage {...messages.incompleteRuns} />
             </Box>
           )}
           {Object.keys(completeTestRuns).length > 0 ? (
@@ -1098,76 +1565,77 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               preferences={<TestComparisonPreferences preferences={preferences} setPreferences={setPreferences} />}
               items={[
                 {
-                  metric: 'Test Set',
+                  metric: intl.formatMessage(messages.rowTestSet),
                   ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.testSetName || 'N/A']),
+                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.testSetName || na]),
                   ),
                 },
                 {
-                  metric: 'Context',
-                  ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.context || 'N/A']),
-                  ),
+                  metric: intl.formatMessage(messages.rowContext),
+                  ...Object.fromEntries(Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.context || na])),
                 },
                 {
-                  metric: 'Config Profile',
-                  metricKey: 'Config Profile',
+                  metric: intl.formatMessage(messages.rowConfigProfile),
+                  metricKey: 'config-profile',
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => [
                       testRunId,
-                      formatConfigVersionLink(
-                        testRun.configVersion as string | undefined,
-                        versions as unknown as UtilsConfigVersion[],
-                        undefined,
-                        testRun.configRevision as number | undefined,
-                        linkConfiguration,
-                      ),
+                      // A run that names no profile reads N/A in the UI's language.
+                      testRun.configVersion
+                        ? formatConfigVersionLink(
+                            testRun.configVersion as string,
+                            versions as unknown as UtilsConfigVersion[],
+                            undefined,
+                            testRun.configRevision as number | undefined,
+                            linkConfiguration,
+                          )
+                        : na,
                     ]),
                   ),
                 },
                 {
-                  metric: 'Files Processed',
+                  metric: intl.formatMessage(messages.rowFilesProcessed),
                   ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.filesCount ?? 'N/A']),
+                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.filesCount ?? na]),
                   ),
                 },
                 {
-                  metric: 'Files Completed',
+                  metric: intl.formatMessage(messages.rowFilesCompleted),
                   ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.completedFiles ?? 'N/A']),
+                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.completedFiles ?? na]),
                   ),
                 },
                 {
-                  metric: 'Files Failed',
+                  metric: intl.formatMessage(messages.rowFilesFailed),
                   ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.failedFiles ?? 'N/A']),
+                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, testRun.failedFiles ?? na]),
                   ),
                 },
                 {
-                  metric: 'Total Cost',
-                  metricKey: 'Total Cost',
+                  metric: intl.formatMessage(messages.rowTotalCost),
+                  metricKey: 'total-cost',
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => [
                       testRunId,
                       testRun.totalCost !== null && testRun.totalCost !== undefined
                         ? formatUsDollars(Number(testRun.totalCost), { fractionDigits: 4 })
-                        : 'N/A',
+                        : na,
                     ]),
                   ),
                 },
                 {
-                  metric: 'Avg Cost/Page',
+                  metric: intl.formatMessage(messages.rowAvgCostPerPage),
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                       const avg = calculateAvgCostPerPage(testRun.totalCost as number, testRun.costBreakdown as CostBreakdown);
-                      return [testRunId, avg !== null ? formatUsDollars(avg, { fractionDigits: 4 }) : 'N/A'];
+                      return [testRunId, avg !== null ? formatUsDollars(avg, { fractionDigits: 4 }) : na];
                     }),
                   ),
                 },
                 {
                   metric: (
                     <>
-                      Average Accuracy
+                      <FormattedMessage {...messages.rowAverageAccuracy} />
                       <MetricInfo metric="Avg Accuracy" />
                     </>
                   ),
@@ -1176,29 +1644,29 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                       testRunId,
                       testRun.overallAccuracy !== null && testRun.overallAccuracy !== undefined
                         ? formatFixed(Number(testRun.overallAccuracy), 3)
-                        : 'N/A',
+                        : na,
                     ]),
                   ),
                 },
                 {
                   metric: (
                     <>
-                      Average Weighted Overall Score
+                      <FormattedMessage {...messages.rowAverageWeightedScore} />
                       <MetricInfo metric="Avg Weighted Score" />
                     </>
                   ),
-                  metricKey: 'Average Weighted Overall Score',
+                  metricKey: 'average-weighted-score',
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                       const avg = averageWeightedScoreOf(testRun);
-                      return [testRunId, avg !== null ? avg.toFixed(3) : 'N/A'];
+                      return [testRunId, avg !== null ? avg.toFixed(3) : na];
                     }),
                   ),
                 },
                 {
                   metric: (
                     <>
-                      Average Confidence
+                      <FormattedMessage {...messages.rowAverageConfidence} />
                       <MetricInfo metric="Avg Confidence" />
                     </>
                   ),
@@ -1207,28 +1675,22 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                       testRunId,
                       testRun.averageConfidence !== null && testRun.averageConfidence !== undefined
                         ? formatPercent(Number(testRun.averageConfidence), { fractionDigits: 1 })
-                        : 'N/A',
+                        : na,
                     ]),
                   ),
                 },
                 {
-                  metric: 'Duration',
-                  ...Object.fromEntries(
-                    Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
-                      if (testRun.createdAt && testRun.completedAt) {
-                        const duration =
-                          new Date(testRun.completedAt as string).getTime() - new Date(testRun.createdAt as string).getTime();
-                        const minutes = Math.floor(duration / 60000);
-                        const seconds = Math.floor((duration % 60000) / 1000);
-                        return [testRunId, minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`];
-                      }
-                      return [testRunId, 'N/A'];
-                    }),
-                  ),
+                  metric: intl.formatMessage(messages.rowDuration),
+                  ...Object.fromEntries(Object.entries(completeTestRuns).map(([testRunId, testRun]) => [testRunId, durationOf(testRun)])),
                 },
               ]}
               columnDefinitions={[
-                { id: 'metric', header: 'Metric', cell: (item: Record<string, unknown>) => item.metric as React.ReactNode, width: 260 },
+                {
+                  id: 'metric',
+                  header: intl.formatMessage(messages.columnMetric),
+                  cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
+                  width: 260,
+                },
                 ...Object.keys(completeTestRuns).map((testRunId) => ({
                   id: testRunId,
                   header: createTestRunHeader(testRunId, true),
@@ -1236,17 +1698,17 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     const value = item[testRunId];
                     let style = {};
 
-                    if (item.metricKey === 'Total Cost') {
+                    if (item.metricKey === 'total-cost') {
                       // Graded from the runs' numbers, not from the formatted cells.
                       style = getCostColorGrade(totalCostOf(completeTestRuns[testRunId]), Object.values(completeTestRuns).map(totalCostOf));
-                    } else if (item.metricKey === 'Average Weighted Overall Score') {
+                    } else if (item.metricKey === 'average-weighted-score') {
                       const allScores = Object.keys(completeTestRuns).map((id) => item[id]);
                       style = getScoreColorGrade(value, allScores);
                     }
 
                     return (
                       <span style={{ ...style, WebkitPrintColorAdjust: 'exact', colorAdjust: 'exact' }}>
-                        {item.metricKey === 'Config Profile' ? (value as React.ReactNode) : String(value)}
+                        {item.metricKey === 'config-profile' ? (value as React.ReactNode) : String(value)}
                       </span>
                     );
                   },
@@ -1255,7 +1717,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               variant="embedded"
             />
           ) : (
-            <Box>No completed test runs available</Box>
+            <Box>
+              <FormattedMessage {...messages.noCompletedRuns} />
+            </Box>
           )}
         </Box>
 
@@ -1273,11 +1737,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     { label: '20', value: '20' },
                     { label: '50', value: '50' },
                   ]}
-                  placeholder="Select count"
+                  placeholder={intl.formatMessage(messages.lowestSelectCount)}
                 />
               }
             >
-              Documents with Lowest Weighted Overall Scores Across Tests
+              <FormattedMessage {...messages.lowestHeader} />
             </Header>
           }
         >
@@ -1397,7 +1861,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         >
                           {doc.docId}
                         </Button>
-                        <div style={{ fontSize: '12px', color: '#666' }}>Score: {formatFixed(doc.score, 3)}</div>
+                        <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
+                          <FormattedMessage {...messages.lowestScore} values={{ score: formatFixed(doc.score, 3) }} />
+                        </div>
                       </div>
                     ) : (
                       ''
@@ -1408,7 +1874,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 contentDensity="compact"
               />
             ) : (
-              <Box>No documents with weighted overall scores found</Box>
+              <Box>
+                <FormattedMessage {...messages.lowestEmpty} />
+              </Box>
             );
           })()}
         </Container>
@@ -1416,10 +1884,20 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
         {/* Breakdown Tables */}
         <SpaceBetween direction="vertical" size="l">
           {/* Configuration Comparison */}
-          <Container header={<Header variant="h3">Configuration Comparison</Header>}>
+          <Container
+            header={
+              <Header variant="h3">
+                <FormattedMessage {...messages.configHeader} />
+              </Header>
+            }
+          >
             {(() => {
               if (!comparisonData.configs || comparisonData.configs.length === 0) {
-                return <Box>No configuration differences found - all test runs use identical configurations</Box>;
+                return (
+                  <Box>
+                    <FormattedMessage {...messages.configEmpty} />
+                  </Box>
+                );
               }
 
               return (
@@ -1435,11 +1913,16 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     };
                   })}
                   columnDefinitions={[
-                    { id: 'setting', header: 'Config', cell: (item: Record<string, unknown>) => String(item.setting), width: 200 },
+                    {
+                      id: 'setting',
+                      header: intl.formatMessage(messages.configColumnSetting),
+                      cell: (item: Record<string, unknown>) => String(item.setting),
+                      width: 200,
+                    },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({
                       id: testRunId,
                       header: createTestRunHeader(testRunId, true),
-                      cell: (item: Record<string, unknown>) => String(item[testRunId] ?? 'N/A'),
+                      cell: (item: Record<string, unknown>) => String(item[testRunId] ?? na),
                     })),
                   ]}
                   variant="embedded"
@@ -1459,11 +1942,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           {comparatorDiff.length > 0 && comparatorDiffSameTestSet && (
             <Container
               header={
-                <Header
-                  variant="h3"
-                  description="Attributes whose applied comparator, threshold or provenance differs between runs. Source: 'configured' means the operator's x-aws-idp-evaluation-method won; 'auto-inferred' means Stickler picked from the field type and name-token."
-                >
-                  Comparator Changes
+                <Header variant="h3" description={intl.formatMessage(messages.comparatorDescription)}>
+                  <FormattedMessage {...messages.comparatorHeader} />
                 </Header>
               }
             >
@@ -1478,7 +1958,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 columnDefinitions={[
                   {
                     id: 'attribute',
-                    header: 'Attribute',
+                    header: intl.formatMessage(messages.comparatorColumnAttribute),
                     cell: (item) => String(item.attribute),
                     width: 260,
                   },
@@ -1503,7 +1983,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         <span title={why || undefined}>
                           {method}
                           {threshold}
-                          <span style={{ color: '#687078' }}>{source}</span>
+                          <span style={{ color: colorTextBodySecondary }}>{source}</span>
                         </span>
                       );
                     },
@@ -1514,7 +1994,13 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           )}
 
           {/* Average Accuracy and Split Metrics Comparison */}
-          <Container header={<Header variant="h3">Average Accuracy and Split Metrics Comparison</Header>}>
+          <Container
+            header={
+              <Header variant="h3">
+                <FormattedMessage {...messages.accuracyHeader} />
+              </Header>
+            }
+          >
             {(() => {
               const hasAccuracyData = Object.values(completeTestRuns).some((testRun) =>
                 withMeasuredValues(testRun.accuracyBreakdown as Record<string, unknown> | null | undefined),
@@ -1524,7 +2010,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               );
 
               if (!hasAccuracyData && !hasSplitData) {
-                return <Box>No accuracy or split metrics data available</Box>;
+                return (
+                  <Box>
+                    <FormattedMessage {...messages.accuracyEmpty} />
+                  </Box>
+                );
               }
 
               const mainItems = [];
@@ -1533,14 +2023,14 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               mainItems.push({
                 metric: (
                   <>
-                    <span style={{ color: '#687078' }}>Extraction:</span> Weighted Overall Score
+                    <FormattedMessage {...messages.rowWeightedOverallScore} values={{ group: metricGroup }} />
                     <MetricInfo metric="Avg Weighted Score" />
                   </>
                 ),
                 ...Object.fromEntries(
                   Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                     const avg = averageWeightedScoreOf(testRun);
-                    return [testRunId, avg !== null ? formatFixed(avg, 3) : 'N/A'];
+                    return [testRunId, avg !== null ? formatFixed(avg, 3) : na];
                   }),
                 ),
               });
@@ -1550,7 +2040,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 mainItems.push({
                   metric: (
                     <>
-                      <span style={{ color: '#687078' }}>Classification:</span> Page Level Accuracy
+                      <FormattedMessage {...messages.rowPageLevelAccuracy} values={{ group: metricGroup }} />
                       <MetricInfo metric="Page Level Accuracy" />
                     </>
                   ),
@@ -1567,7 +2057,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 mainItems.push({
                   metric: (
                     <>
-                      <span style={{ color: '#687078' }}>Classification:</span> Split Accuracy With Order
+                      <FormattedMessage {...messages.rowSplitAccuracyWithOrder} values={{ group: metricGroup }} />
                       <MetricInfo metric="Split Accuracy With Order" />
                     </>
                   ),
@@ -1592,7 +2082,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     columnDefinitions={[
                       {
                         id: 'metric',
-                        header: 'Metric',
+                        header: intl.formatMessage(messages.columnMetric),
                         cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
                         width: 410,
                       },
@@ -1607,7 +2097,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   />
 
                   {/* Additional Metrics in collapsible section */}
-                  <ExpandableSection headerText="Additional Metrics">
+                  <ExpandableSection headerText={intl.formatMessage(messages.additionalMetrics)}>
                     <Container>
                       <Table
                         resizableColumns
@@ -1654,7 +2144,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                   return {
                                     metric: (
                                       <>
-                                        <span style={{ color: '#687078' }}>Extraction:</span> {displayName}
+                                        <FormattedMessage
+                                          {...messages.rowExtractionMetric}
+                                          values={{ group: metricGroup, name: displayName }}
+                                        />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
                                     ),
@@ -1694,7 +2187,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                   return {
                                     metric: (
                                       <>
-                                        <span style={{ color: '#687078' }}>Classification:</span> {displayName}
+                                        <FormattedMessage
+                                          {...messages.rowClassificationMetric}
+                                          values={{ group: metricGroup, name: displayName }}
+                                        />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
                                     ),
@@ -1717,10 +2213,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                           // Confidence metrics (overall)
                           ...(() => {
                             const confidenceMetricKeys = [
-                              { key: 'auroc', label: 'AUROC', metricName: 'AUROC' as const },
-                              { key: 'ece', label: 'ECE', metricName: 'ECE' as const },
-                              { key: 'brier', label: 'Brier Score', metricName: 'Brier' as const },
-                              { key: 'ecarb_30', label: 'ECARB@30', metricName: 'ECARB@30' as const },
+                              { key: 'auroc', label: messages.rowAuroc, metricName: 'AUROC' as const },
+                              { key: 'ece', label: messages.rowEce, metricName: 'ECE' as const },
+                              { key: 'brier', label: messages.rowBrier, metricName: 'Brier' as const },
+                              { key: 'ecarb_30', label: messages.rowEcarb30, metricName: 'ECARB@30' as const },
                             ];
 
                             const metrics = confidenceMetricKeys
@@ -1728,7 +2224,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 const row: Record<string, unknown> = {
                                   metric: (
                                     <>
-                                      <span style={{ color: '#687078' }}>Confidence:</span> {label}
+                                      <FormattedMessage {...label} values={{ group: metricGroup }} />
                                       <MetricInfo metric={metricName} />
                                     </>
                                   ),
@@ -1753,11 +2249,13 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                         ecab.gain !== null &&
                                         ecab.gain !== undefined
                                       ) {
-                                        row[testRunId] =
-                                          `${formatPercent(ecab.pct_errors_caught, { fractionDigits: 0 })} (${formatFixed(ecab.gain, 2)}x)`;
+                                        row[testRunId] = intl.formatMessage(messages.ecarbValue, {
+                                          percent: formatPercent(ecab.pct_errors_caught, { fractionDigits: 0 }),
+                                          gain: formatFixed(ecab.gain, 2),
+                                        });
                                         hasAnyValue = true;
                                       } else {
-                                        row[testRunId] = 'N/A';
+                                        row[testRunId] = na;
                                       }
                                     } else {
                                       // Handle standard metrics with .value
@@ -1768,11 +2266,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                         row[testRunId] = formatFixed(Number(value), 3);
                                         hasAnyValue = true;
                                       } else {
-                                        row[testRunId] = 'N/A';
+                                        row[testRunId] = na;
                                       }
                                     }
                                   } else {
-                                    row[testRunId] = 'N/A';
+                                    row[testRunId] = na;
                                   }
                                 });
 
@@ -1785,7 +2283,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                             const coverageRow: Record<string, unknown> = {
                               metric: (
                                 <>
-                                  <span style={{ color: '#687078' }}>Confidence:</span> Coverage Ratio
+                                  <FormattedMessage {...messages.rowCoverageRatio} values={{ group: metricGroup }} />
                                   <MetricInfo metric="Coverage Ratio" />
                                 </>
                               ),
@@ -1797,14 +2295,17 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 const parsed = parseConfidenceMetrics(testRun.confidenceMetrics);
                                 const coverage = parsed?.coverage;
                                 if (coverage && coverage.ratio !== null && coverage.ratio !== undefined) {
-                                  coverageRow[testRunId] =
-                                    `${formatPercent(coverage.ratio, { fractionDigits: 1 })} (${coverage.fields_with_confidence}/${coverage.fields_total})`;
+                                  coverageRow[testRunId] = intl.formatMessage(messages.coverageValue, {
+                                    percent: formatPercent(coverage.ratio, { fractionDigits: 1 }),
+                                    withConfidence: coverage.fields_with_confidence,
+                                    total: coverage.fields_total,
+                                  });
                                   hasCoverage = true;
                                 } else {
-                                  coverageRow[testRunId] = 'N/A';
+                                  coverageRow[testRunId] = na;
                                 }
                               } else {
-                                coverageRow[testRunId] = 'N/A';
+                                coverageRow[testRunId] = na;
                               }
                             });
 
@@ -1818,7 +2319,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         columnDefinitions={[
                           {
                             id: 'metric',
-                            header: 'Metric',
+                            header: intl.formatMessage(messages.columnMetric),
                             cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
                             width: 410,
                           },
@@ -1871,16 +2372,16 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
             });
 
             const computeMetric = (m: Record<string, number> | undefined) => {
-              if (!m) return { accuracy: 'N/A', precision: 'N/A', recall: 'N/A' };
+              if (!m) return { accuracy: na, precision: na, recall: na };
               const tp = m.tp ?? 0;
               const fp = m.fp ?? 0;
               const tn = m.tn ?? 0;
               const fn = m.fn ?? 0;
               const total = tp + fp + tn + fn;
               return {
-                accuracy: total > 0 ? ((tp + tn) / total).toFixed(3) : 'N/A',
-                precision: tp + fp > 0 ? (tp / (tp + fp)).toFixed(3) : 'N/A',
-                recall: tp + fn > 0 ? (tp / (tp + fn)).toFixed(3) : 'N/A',
+                accuracy: total > 0 ? ((tp + tn) / total).toFixed(3) : na,
+                precision: tp + fp > 0 ? (tp / (tp + fp)).toFixed(3) : na,
+                recall: tp + fn > 0 ? (tp / (tp + fn)).toFixed(3) : na,
               };
             };
 
@@ -1897,10 +2398,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   const fieldConf = confData?.fields?.[fieldName];
 
                   const auroc =
-                    fieldConf?.auroc?.value !== undefined && fieldConf.auroc.value !== null ? fieldConf.auroc.value.toFixed(3) : 'N/A';
-                  const ece = fieldConf?.ece?.value !== undefined && fieldConf.ece.value !== null ? fieldConf.ece.value.toFixed(3) : 'N/A';
+                    fieldConf?.auroc?.value !== undefined && fieldConf.auroc.value !== null ? fieldConf.auroc.value.toFixed(3) : na;
+                  const ece = fieldConf?.ece?.value !== undefined && fieldConf.ece.value !== null ? fieldConf.ece.value.toFixed(3) : na;
                   const brier =
-                    fieldConf?.brier?.value !== undefined && fieldConf.brier.value !== null ? fieldConf.brier.value.toFixed(3) : 'N/A';
+                    fieldConf?.brier?.value !== undefined && fieldConf.brier.value !== null ? fieldConf.brier.value.toFixed(3) : na;
 
                   // Extract ECARB@30
                   const ecabData = (
@@ -1912,31 +2413,37 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     ecabData.pct_errors_caught !== undefined &&
                     ecabData.gain !== null &&
                     ecabData.gain !== undefined
-                      ? `${(ecabData.pct_errors_caught * 100).toFixed(0)}% (${ecabData.gain.toFixed(1)}x)`
-                      : 'N/A';
+                      ? intl.formatMessage(messages.ecarbValue, {
+                          percent: `${(ecabData.pct_errors_caught * 100).toFixed(0)}%`,
+                          gain: ecabData.gain.toFixed(1),
+                        })
+                      : na;
 
                   // Combine accuracy and confidence metrics in one column
                   row[testRunId] = hasConfidenceData
                     ? `${m.accuracy} / ${m.precision} / ${m.recall} / ${auroc} / ${ece} / ${brier} / ${ecab30}`
                     : `${m.accuracy} / ${m.precision} / ${m.recall}`;
-                  row[`${testRunId}_confidence`] = hasConfidenceData ? `${auroc} / ${ece} / ${brier} / ${ecab30}` : 'N/A';
+                  row[`${testRunId}_confidence`] = hasConfidenceData ? `${auroc} / ${ece} / ${brier} / ${ecab30}` : na;
                 });
                 return row;
               });
 
-            const headerDescription = hasConfidenceData
-              ? 'Values shown as: Accuracy / Precision / Recall / AUROC / ECE / Brier / ECARB@30. Color grading based on accuracy.'
-              : 'Values shown as: Accuracy / Precision / Recall. Color grading based on accuracy.';
+            const headerDescription = intl.formatMessage(
+              hasConfidenceData ? messages.fieldDescriptionWithConfidence : messages.fieldDescription,
+            );
 
             return (
               <Container
                 header={
                   <Header variant="h3" description={headerDescription}>
-                    Field Level Metrics Comparison
+                    <FormattedMessage {...messages.fieldHeader} />
                   </Header>
                 }
               >
-                <ExpandableSection headerText={`View Details (${allFieldNames.size} fields)`} defaultExpanded={false}>
+                <ExpandableSection
+                  headerText={intl.formatMessage(messages.fieldViewDetails, { count: allFieldNames.size })}
+                  defaultExpanded={false}
+                >
                   <Table
                     resizableColumns
                     wrapLines={preferences.wrapLines}
@@ -1945,7 +2452,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     columnDefinitions={[
                       {
                         id: 'fieldName',
-                        header: 'Field Name',
+                        header: intl.formatMessage(messages.fieldColumnName),
                         cell: (item: Record<string, unknown>) => String(item.fieldName),
                         width: 300,
                       },
@@ -1954,9 +2461,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         header: createTestRunHeader(testRunId, true),
                         width: hasConfidenceData ? 350 : 200,
                         cell: (item: Record<string, unknown>) => {
-                          const val = String(item[testRunId] ?? 'N/A');
+                          const val = String(item[testRunId] ?? na);
                           const allVals = Object.keys(completeTestRuns).map((id) => {
-                            const v = String(item[id] ?? 'N/A');
+                            const v = String(item[id] ?? na);
                             return v.split('/')[0]?.trim();
                           });
                           const acc = val.split('/')[0]?.trim();
@@ -1978,7 +2485,13 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           })()}
 
           {/* Cost Comparison */}
-          <Container header={<Header variant="h3">Cost Breakdown Comparison</Header>}>
+          <Container
+            header={
+              <Header variant="h3">
+                <FormattedMessage {...messages.costHeader} />
+              </Header>
+            }
+          >
             {(() => {
               const allCostItems = new Set();
 
@@ -2019,7 +2532,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
                   const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
                   const estimatedCost = Number(details.estimated_cost) || 0;
-                  row[testRunId] = estimatedCost > 0 ? formatUsDollars(estimatedCost, { fractionDigits: 4 }) : 'N/A';
+                  row[testRunId] = estimatedCost > 0 ? formatUsDollars(estimatedCost, { fractionDigits: 4 }) : na;
                   row[`${testRunId}__cost`] = estimatedCost;
                 });
 
@@ -2046,7 +2559,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   const contextItems = tableItems.filter((i) => i.context === item.context);
                   const subtotalRow: CostComparisonRow = {
                     context: '',
-                    serviceApi: `${item.context} Subtotal`,
+                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: item.context }),
                     unit: '',
                     isSubtotal: true,
                   };
@@ -2066,7 +2579,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               // Add total row
               const totalRow: CostComparisonRow = {
                 context: '',
-                serviceApi: 'Total',
+                serviceApi: intl.formatMessage(messages.costTotal),
                 unit: '',
                 isTotal: true,
               };
@@ -2090,19 +2603,19 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   columnDefinitions={[
                     {
                       id: 'context',
-                      header: 'Context',
+                      header: intl.formatMessage(messages.columnContext),
                       cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.context),
                       width: 180,
                     },
                     {
                       id: 'serviceApi',
-                      header: 'Service/Api',
+                      header: intl.formatMessage(messages.columnServiceApi),
                       width: 300,
                       cell: (item: CostComparisonRow) => (
                         <span
                           style={{
                             fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? '#0073bb' : 'inherit',
+                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
                           }}
                         >
                           {item.serviceApi}
@@ -2111,7 +2624,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     },
                     {
                       id: 'unit',
-                      header: 'Unit',
+                      header: intl.formatMessage(messages.columnUnit),
                       cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.unit),
                       width: 200,
                     },
@@ -2123,7 +2636,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         <span
                           style={{
                             fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? '#0073bb' : 'inherit',
+                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
                           }}
                         >
                           {(item[testRunId] as string) || formatUsDollars(0, { fractionDigits: 4 })}
@@ -2134,13 +2647,21 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   variant="embedded"
                 />
               ) : (
-                <Box>No cost breakdown data available</Box>
+                <Box>
+                  <FormattedMessage {...messages.costEmpty} />
+                </Box>
               );
             })()}
           </Container>
 
           {/* Usage Comparison */}
-          <Container header={<Header variant="h3">Usage Breakdown Comparison</Header>}>
+          <Container
+            header={
+              <Header variant="h3">
+                <FormattedMessage {...messages.usageHeader} />
+              </Header>
+            }
+          >
             {(() => {
               const allUsageItems = new Set();
 
@@ -2181,7 +2702,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
                   const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
                   const value = Number(details.value) || 0;
-                  row[testRunId] = value > 0 ? formatNumber(value) : 'N/A';
+                  row[testRunId] = value > 0 ? formatNumber(value) : na;
                 });
 
                 return row;
@@ -2200,9 +2721,24 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   preferences={<div />}
                   items={tableItems}
                   columnDefinitions={[
-                    { id: 'context', header: 'Context', cell: (item: Record<string, string>) => item.context, width: 180 },
-                    { id: 'serviceApi', header: 'Service/Api', cell: (item: Record<string, string>) => item.serviceApi, width: 300 },
-                    { id: 'unit', header: 'Unit', cell: (item: Record<string, string>) => item.unit, width: 200 },
+                    {
+                      id: 'context',
+                      header: intl.formatMessage(messages.columnContext),
+                      cell: (item: Record<string, string>) => item.context,
+                      width: 180,
+                    },
+                    {
+                      id: 'serviceApi',
+                      header: intl.formatMessage(messages.columnServiceApi),
+                      cell: (item: Record<string, string>) => item.serviceApi,
+                      width: 300,
+                    },
+                    {
+                      id: 'unit',
+                      header: intl.formatMessage(messages.columnUnit),
+                      cell: (item: Record<string, string>) => item.unit,
+                      width: 200,
+                    },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({
                       id: testRunId,
                       header: createTestRunHeader(testRunId, true),
@@ -2213,7 +2749,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   variant="embedded"
                 />
               ) : (
-                <Box>No usage breakdown data available</Box>
+                <Box>
+                  <FormattedMessage {...messages.usageEmpty} />
+                </Box>
               );
             })()}
           </Container>

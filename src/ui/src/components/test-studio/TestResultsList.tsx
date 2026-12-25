@@ -25,7 +25,7 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
-import TestRunStatusLabel from './TestRunStatusLabel';
+import TestRunStatusLabel, { useTestRunStatusLabel } from './TestRunStatusLabel';
 import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -44,6 +44,7 @@ import {
   serializeRunFilter,
   type RunFilterKey,
 } from './runFilter';
+import { colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -168,7 +169,7 @@ const TestRunIdCell = ({ item, onSelect }: { item: TestRunItem; onSelect: (testR
     type="button"
     style={{
       cursor: 'pointer',
-      color: '#0073bb',
+      color: colorTextLinkDefault,
       textDecoration: 'underline',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
@@ -469,6 +470,7 @@ const TestResultsList = ({
   const paginationLabels = usePaginationLabels();
   const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
   const valuesLabel = usePropertyFilterValuesLabel();
+  const statusLabel = useTestRunStatusLabel();
   const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -557,7 +559,12 @@ const TestResultsList = ({
       ),
     [intl, valuesLabel],
   );
-  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+  // A status suggestion reads as the Status column shows it, in that text's order for the UI's
+  // language; the filter matches the value.
+  const filteringOptions = useMemo(
+    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }, intl.locale),
+    [testRuns, statusLabel, intl.locale],
+  );
 
   const list = useCollection(testRuns, {
     propertyFiltering: {
@@ -794,7 +801,7 @@ const TestResultsList = ({
 
       const abortResult = result.data.abortTestRuns;
       if (abortResult.success) {
-        const { success, warning } = abortSuccessMessages(abortResult);
+        const { success, warning } = abortSuccessMessages(abortResult, intl);
         setSuccessMessage(success);
         if (warning) {
           // Documents the abort could not confirm stopped may still be running.

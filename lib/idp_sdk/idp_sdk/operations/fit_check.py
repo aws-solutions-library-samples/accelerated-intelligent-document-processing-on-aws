@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from idp_sdk._core.call_scope import isolated_calls
 from idp_sdk.exceptions import IDPError, IDPProcessingError, IDPValidationError
 from idp_sdk.models.fit_check import FitCheckResult
 
@@ -36,6 +37,7 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+@isolated_calls
 class FitCheckOperation:
     """``client.fit_check``: one command from sample documents to a fit report."""
 
@@ -243,14 +245,12 @@ class FitCheckOperation:
     def _pricing(self, name: str) -> List[Dict[str, Any]]:
         """The stack's pricing table, as the reporting writer reads it: the
         default pricing with any edits saved on the Pricing page laid over it."""
-        import os
-
         from idp_common.config.configuration_manager import ConfigurationManager
 
-        os.environ["CONFIGURATION_TABLE_NAME"] = (
-            self._client.config._configure_config_env(name)
-        )
-        merged = ConfigurationManager(region=self._client._region).get_merged_pricing()
+        merged = ConfigurationManager(
+            table_name=self._client.config._configure_config_env(name),
+            region=self._client._region,
+        ).get_merged_pricing()
         if merged is None:
             return []
         return list(merged.model_dump(mode="json").get("pricing") or [])

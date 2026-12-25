@@ -274,10 +274,14 @@ def _enforce_test_run_visibility(
     try:
         if not object_key:
             raise PermissionError("no document named")
+        # The execution exists, so its document need not still be tracked; only
+        # the test-run rule applies (a missing execution is answered by
+        # _refuse_missing_execution_to_restricted_caller).
         document_scope.assert_not_hidden_test_run_document(
             claims,
             object_key,
             tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
+            refuse_untracked=False,
         )
     except PermissionError as e:
         logger.warning(
@@ -285,6 +289,46 @@ def _enforce_test_run_visibility(
             "document's (or names none), and the caller has no Test Studio role"
         )
         raise _unauthorized("Execution is outside your configuration scope") from e
+
+
+def _is_missing_execution(error: Exception) -> bool:
+    code = getattr(error, "response", {}).get("Error", {}).get("Code", "")
+    return code == "ExecutionDoesNotExist"
+
+
+def _refuse_missing_execution_to_restricted_caller(
+    event: Dict[str, Any], error: Exception
+) -> None:
+    """Answer a missing execution as an out-of-scope one, for a caller who can be
+    refused one.
+
+    A caller with a configuration scope, or without Test Studio, is refused an
+    existing execution they may not read with ``Execution is outside your
+    configuration scope``. Answering a name no execution has with the error payload
+    instead would say which executions exist, so such a caller gets the refusal for
+    both. An Admin, and an unscoped caller with Test Studio, still get the payload.
+    """
+    if not _is_missing_execution(error):
+        return
+    caller = _get_caller_info(event)
+    if caller["is_admin"]:
+        return
+    refusal = _unauthorized("Execution is outside your configuration scope")
+    if testrun_documents.may_read_test_run_documents(caller["groups"]):
+        try:
+            allowed = _get_user_allowed_config_versions(
+                caller["email"], caller.get("sub", "")
+            )
+        except ScopeLookupError as e:
+            logger.warning("Denying getStepFunctionExecution: %s", e)
+            raise refusal from error
+        if allowed is None:
+            return
+    logger.warning(
+        "Denying getStepFunctionExecution: no such execution, answered as an "
+        "out-of-scope one for a caller with a scope or without Test Studio"
+    )
+    raise refusal from error
 
 
 #: Where :func:`_failure_message` starts the stack trace of a Lambda error payload.
@@ -406,6 +450,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         except Exception as api_error:
             logger.error(f"describe_execution API call failed: {str(api_error)}")
             logger.error(f"Error details: {traceback.format_exc()}")
+            _refuse_missing_execution_to_restricted_caller(event, api_error)
             raise api_error
 
         _enforce_config_version_scope(event, execution_response)

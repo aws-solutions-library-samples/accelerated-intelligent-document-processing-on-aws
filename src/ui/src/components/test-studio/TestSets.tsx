@@ -37,6 +37,7 @@ import { testSetDetailHref, testSetAnnotateHref, testSetReviewedHref } from '../
 import { EDIT_GROUND_TRUTH_LABEL } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
+import { colorTextBodySecondary, colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -766,7 +767,7 @@ const TestSets = (): React.JSX.Element => {
       header: 'Version',
       cell: (item: TestSetItem) => {
         if (!item.latestVersion) {
-          return <span style={{ color: '#5f6b7a' }}>draft</span>;
+          return <span style={{ color: colorTextStatusInactive }}>draft</span>;
         }
         // Shows the active reference, which is what runs score against, and notes
         // when the latest published version is ahead of it.
@@ -776,7 +777,7 @@ const TestSets = (): React.JSX.Element => {
         return (
           <span>
             <Badge color="blue">{label}</Badge>
-            {behind && <span style={{ color: '#5f6b7a', fontSize: '0.85em' }}>{behind}</span>}
+            {behind && <span style={{ color: colorTextBodySecondary, fontSize: '0.85em' }}>{behind}</span>}
           </span>
         );
       },

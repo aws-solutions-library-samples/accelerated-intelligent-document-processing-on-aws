@@ -40,6 +40,7 @@ from pydantic import BaseModel, field_validator
 from idp_common import document_attributes
 from idp_common.config.prefix_mappings import (
     SOURCE_ACTIVE_PROFILE,
+    SOURCE_ATTRIBUTE_MAPPING,
     SOURCE_DOCUMENT_PIN,
     SOURCE_EXPLICIT_REQUEST,
     SOURCE_PREFIX_MAPPING,
@@ -113,6 +114,9 @@ REQUESTED_VIA = frozenset({"api", "mcp", "direct_invoke"})
 
 #: The profile name the queue processor uses when none is active.
 _DEFAULT_PROFILE = "default"
+
+#: The sources of a configuration a mapping assigned, profile and revision both.
+_MAPPING_SOURCES = frozenset({SOURCE_PREFIX_MAPPING, SOURCE_ATTRIBUTE_MAPPING})
 
 #: ``metrics(name, dimensions)``: how the service publishes a count.
 Metrics = Callable[[str, Optional[Dict[str, Any]]], None]
@@ -342,6 +346,7 @@ class ReprocessService:
         revision: Optional[int] = None,
         allowed_versions: Optional[Sequence[str]] = None,
         origin: Optional[ReprocessOrigin] = None,
+        revision_guard: Optional[Callable[[str, int], None]] = None,
     ) -> List[ReprocessOutcome]:
         """Queue each document to run again, and say what happened to each.
 
@@ -357,9 +362,17 @@ class ReprocessService:
         (``SEND_BACK_START``), which is the beginning in Blueprint mode. A document
         that lacks what that start reads is sent back to the beginning.
 
+        ``revision_guard``, when given, is called with ``(profile, revision)`` for
+        each document that would run the revision the caller named, once every
+        configuration is decided and before any document is queued; it raises
+        ``PermissionError`` to refuse the request whole. A revision a prefix or
+        attribute mapping supplies is the mapping's, not the caller's, and is not
+        passed to it.
+
         Raises:
             PermissionError: a document, the named profile, or the profile a
-                prefix mapping assigns is outside ``allowed_versions``.
+                prefix mapping assigns is outside ``allowed_versions``, or
+                ``revision_guard`` refused the revision.
             ValueError: a prefix mapping set to refuse a conflicting profile
                 governs a document. Nothing is queued in either case.
         """
@@ -424,6 +437,11 @@ class ReprocessService:
                 except _ProfileGone as refusal:
                     # This document's own profile is gone; the others still run.
                     gone[object_key] = str(refusal)
+
+        if revision_guard is not None and requested_revision is not None:
+            self._guard_requested_revision(
+                call, checked, pins, requested_revision, revision_guard
+            )
 
         outcomes: List[ReprocessOutcome] = []
         for object_key, answer in checked:
@@ -527,6 +545,36 @@ class ReprocessService:
                 }
             )
         return options
+
+    @staticmethod
+    def _guard_requested_revision(
+        call: _Call,
+        checked: Sequence[Tuple[str, Union[Eligibility, ReprocessOutcome]]],
+        pins: Mapping[str, _Pins],
+        requested_revision: int,
+        guard: Callable[[str, int], None],
+    ) -> None:
+        """Pass each profile the caller's named revision would run on to ``guard``.
+
+        A run from the beginning whose profile a prefix or attribute mapping
+        assigned runs the mapping's revision, so that one is not the caller's. A
+        later start keeps the document's own profile and source but runs the
+        caller's revision, so its source says nothing about the revision.
+        """
+        seen = set()
+        for object_key, answer in checked:
+            pin = pins.get(object_key)
+            if pin is None or not isinstance(answer, Eligibility):
+                continue
+            if pin.revision != requested_revision:
+                continue
+            if answer.start == BEGINNING and pin.source in _MAPPING_SOURCES:
+                continue
+            profile = pin.version or call._active_profile()
+            if profile in seen:
+                continue
+            seen.add(profile)
+            guard(profile, requested_revision)
 
     # ----- scope --------------------------------------------------------------
 

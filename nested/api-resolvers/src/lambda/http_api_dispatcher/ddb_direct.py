@@ -315,8 +315,9 @@ def _get_document(event: Dict[str, Any]) -> Any:
 
     A document a Test Studio run submitted (``idp_common.testrun_documents``) is
     refused, with the same message, to a caller who holds no group that has Test
-    Studio. The answer carries ``IsTestRunDocument`` for every caller it is served
-    to.
+    Studio, and so is a key no document is tracked under, so that neither kind of
+    caller can tell a missing key from a withheld one. The answer carries
+    ``IsTestRunDocument`` for every caller it is served to.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -327,13 +328,21 @@ def _get_document(event: Dict[str, Any]) -> Any:
         document_scope.assert_document_in_scope(
             object_key, scope, config_version_of=lambda _key: version
         )
-    # Decided for an absent row too, from the key alone: answering null for a
-    # missing key under a run's folder and refusing a present one would say which
-    # test-run documents exist.
+    may_read_test_runs = _may_read_test_runs(event)
+    if item is None and not may_read_test_runs:
+        # A caller who is withheld test-run documents is refused a key no document
+        # is tracked under too, with the same message: answering null for a missing
+        # key and refusing one under a run's folder would say which runs exist
+        # (document_scope.assert_not_hidden_test_run_document).
+        logger.warning(
+            "Denied getDocument: no tracked document has that key, and the caller "
+            "has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
     is_test_run = testrun_documents.is_test_run_document(
         object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
     )
-    if is_test_run and not _may_read_test_runs(event):
+    if is_test_run and not may_read_test_runs:
         logger.warning(
             "Denied getDocument: the document was submitted by a Test Studio run, "
             "and the caller has no Test Studio role."

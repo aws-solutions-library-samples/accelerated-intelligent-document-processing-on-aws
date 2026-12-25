@@ -13,6 +13,7 @@ import {
   ColumnLayout,
 } from '@cloudscape-design/components';
 import { X_AWS_IDP_ATTRIBUTES_PROMPT, X_AWS_IDP_CLASS_PROMPT, X_AWS_IDP_IMAGE_PATH } from '../../../constants/schemaConstants';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 /**
  * A few-shot example entry inside a class's `x-aws-idp-examples` array.
@@ -69,6 +70,7 @@ interface ExamplesEditorProps {
  * back using the canonical `x-aws-idp-*` keys.
  */
 const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   const [expandedSections, setExpandedSections] = useState<Record<number, boolean>>({});
 
   const handleAddExample = (): void => {
@@ -123,9 +125,11 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
             {...({ variant: 'h4' } as Record<string, unknown>)}
             description="Add few-shot examples to improve classification and extraction accuracy"
             actions={
-              <Button iconName="add-plus" onClick={handleAddExample}>
-                Add Example
-              </Button>
+              readOnly ? undefined : (
+                <Button iconName="add-plus" onClick={handleAddExample}>
+                  Add Example
+                </Button>
+              )
             }
           >
             Few-Shot Examples ({examples.length})
@@ -150,20 +154,23 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
             expanded={expandedSections[index] || false}
             onChange={() => toggleSection(index)}
             headerActions={
-              <Button
-                iconName="remove"
-                variant="icon"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDeleteExample(index);
-                }}
-              />
+              readOnly ? undefined : (
+                <Button
+                  iconName="remove"
+                  variant="icon"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteExample(index);
+                  }}
+                />
+              )
             }
           >
             <Container>
               <SpaceBetween size="m">
                 <FormField label="Example Name" description="Unique identifier for this example">
                   <Input
+                    readOnly={readOnly}
                     value={(example.name as string) || ''}
                     onChange={({ detail }) => handleUpdateName(index, detail.value)}
                     placeholder="e.g., Invoice Example 1"
@@ -176,6 +183,7 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
                   stretch
                 >
                   <Textarea
+                    readOnly={readOnly}
                     value={readField(example, 'classPrompt')}
                     onChange={({ detail }) => handleUpdateExample(index, 'classPrompt', detail.value)}
                     placeholder="This is an example of the class 'Invoice'. Key characteristics: Has invoice number, date, line items, and total amount."
@@ -189,6 +197,7 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
                   stretch
                 >
                   <Textarea
+                    readOnly={readOnly}
                     value={readField(example, 'attributesPrompt')}
                     onChange={({ detail }) => handleUpdateExample(index, 'attributesPrompt', detail.value)}
                     placeholder={`Expected attributes are:\n{\n  "invoiceNumber": "INV-2024-001",\n  "date": "2024-01-15",\n  "total": 1250.00\n}`}
@@ -202,6 +211,7 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
                   stretch
                 >
                   <Input
+                    readOnly={readOnly}
                     value={readField(example, 'imagePath')}
                     onChange={({ detail }) => handleUpdateExample(index, 'imagePath', detail.value)}
                     placeholder="s3://configuration-bucket/examples/invoice-1.png or config_library/examples/"

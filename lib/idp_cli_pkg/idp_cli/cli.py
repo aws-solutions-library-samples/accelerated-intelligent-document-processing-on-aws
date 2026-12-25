@@ -917,11 +917,12 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     for arn in arns:
         console.print(f"    • {escape(str(arn))}")
     console.print(
-        "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
+        "  [yellow]When this stack created the profile's project, they are removed "
+        "by the orphaned-blueprint cleanup (otherwise delete them yourself): run "
         "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
-        "cleanup is account-wide and deletes every prefixed blueprint the profile "
-        "does not account for, so pass the same --config-profile.[/yellow]"
+        "cleanup deletes every blueprint this stack owns that the profile does "
+        "not account for, so pass the same --config-profile.[/yellow]"
     )
 
 
@@ -5988,7 +5989,10 @@ def remove_residual_resources_from_deleted_stacks(
     PERMISSIONS:
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
-    enabled region.
+    enabled region. The network interface cleanup needs
+    ec2:DescribeNetworkInterfaces, ec2:DeleteNetworkInterface,
+    lambda:GetFunction, cloudformation:ListStackResources and
+    cloudformation:DescribeStackEvents.
 
     SAFETY FEATURES:
     - Multi-region stack discovery (customizable with --check-stack-regions)
@@ -6005,6 +6009,12 @@ def remove_residual_resources_from_deleted_stacks(
     - AppSync APIs
     - IAM policies
     - CloudWatch Logs resource policy entries
+    - S3 buckets and DynamoDB tables
+    - Lambda network interfaces left in the VPC by a stack deployed with
+      DeployInVPC=true: only an available interface whose description names
+      exactly a function the deleted stack (or a nested stack) held, read from
+      CloudFormation, and whose function no longer exists. Never detached.
+      What cannot be resolved is listed under Warnings
 
     CLOUDFRONT TWO-PHASE CLEANUP:
     CloudFront requires distributions to be disabled before deletion:
@@ -6092,9 +6102,25 @@ def remove_residual_resources_from_deleted_stacks(
                 for item in result["skipped"]:
                     console.print(f"    - {escape(str(item))}")
 
+            # What could not be resolved, such as a deleted stack whose
+            # functions could not be read. Reported, and not a failure.
+            if result.get("warnings"):
+                console.print(
+                    f"  [yellow]Warnings ({len(result['warnings'])}):[/yellow]"
+                )
+                for item in result["warnings"]:
+                    console.print(f"    - {escape(str(item))}")
+
             if not any(
                 result.get(key)
-                for key in ["deleted", "disabled", "updated", "errors", "skipped"]
+                for key in [
+                    "deleted",
+                    "disabled",
+                    "updated",
+                    "errors",
+                    "skipped",
+                    "warnings",
+                ]
             ):
                 console.print("  No resources found")
 
@@ -7160,6 +7186,11 @@ def config_delete(
     Removes the specified configuration profile, and its revision history, from
     the stack. Cannot delete the 'default' profile or the currently active one.
 
+    Cannot delete a profile that a configuration prefix mapping or an attribute
+    mapping names, enabled or disabled: delete or repoint the mapping first. A
+    profile whose mappings cannot be read is refused too. The refusal is the Web
+    UI's, and nothing is deleted when it applies.
+
     A Bedrock Data Automation or Textract Insights project the profile links is
     deleted with it, as the Web UI deletes it: only when this deployment created
     it for the profile and no other profile links it. Its blueprints go with it
@@ -7246,8 +7277,8 @@ def config_delete(
     default="bidirectional",
     help=(
         "Sync direction (default: bidirectional). 'cleanup-orphaned' is not a sync: "
-        "it deletes every blueprint carrying the stack's prefix that the profile's "
-        "classes do not account for, account-wide"
+        "it deletes every blueprint this stack owns that the profile's classes do "
+        "not account for and no other project uses"
     ),
 )
 @click.option(
@@ -7267,7 +7298,7 @@ def config_delete(
     is_flag=True,
     help=(
         "Skip the confirmation prompt. Only --direction cleanup-orphaned prompts, "
-        "because only it deletes account-wide"
+        "because only it deletes blueprints outside a sync"
     ),
 )
 @click.option("--region", help="AWS region (optional)")
@@ -7304,14 +7335,14 @@ def config_sync_blueprints(
     Orphaned-blueprint cleanup:
       A replace-mode sync removes a blueprint from the BDA project before deleting
       it, so a delete that fails leaves one that no project-scoped read can see,
-      that still counts against the account's blueprint limit, and that a
-      name-prefix match can still pick up. --direction cleanup-orphaned is the only
-      thing that removes those.
-      It is DESTRUCTIVE and ACCOUNT-WIDE: it deletes every blueprint carrying the
-      stack's name prefix that the named profile's classes do not account for, not
-      just the ones a sync reported. So the profile decides what survives -- naming
-      the wrong one deletes live blueprints. It prompts for confirmation unless
-      --force is given, and --mode is not read.
+      that still counts against the account's blueprint limit. The sync records
+      those, and --direction cleanup-orphaned is the only thing that removes them.
+      It is DESTRUCTIVE: it deletes every blueprint this stack owns (its project
+      associates it, or a sync recorded it) that the named profile's classes do not
+      account for, not just the ones a sync reported, and keeps any blueprint
+      another project in the account uses. So the profile decides what survives --
+      naming the wrong one deletes live blueprints. It prompts for confirmation
+      unless --force is given, and --mode is not read.
 
     Examples:
 
@@ -7344,9 +7375,9 @@ def config_sync_blueprints(
                 f"{escape(str(stack_name))}[/bold blue]"
             )
             console.print(
-                "[bold red]⚠️  This deletes every BDA blueprint carrying this "
-                "stack's prefix that the configuration profile below does not "
-                "account for, account-wide.[/bold red]"
+                "[bold red]⚠️  This deletes every blueprint this stack owns that "
+                "the configuration profile below does not account for and no other "
+                "project uses.[/bold red]"
             )
             console.print(
                 f"Profile deciding what survives: "
@@ -9583,16 +9614,19 @@ def bootstrap(
 
         client = IDPClient(stack_name=stack_name, region=region)
         # Table AND bucket: the bootstrap saves a configuration profile, and a
-        # save without CONFIGURATION_BUCKET cannot record the profile's revision
-        # (refused outright for a profile that already has history, #1778).
+        # save without the bucket cannot record the profile's revision (refused
+        # outright for a profile that already has history, #1778). Both are bound
+        # for this command's context, with the Region, never written to
+        # os.environ, and the table is also passed to the manager explicitly.
         config_table_name = client.config._configure_config_env(stack_name)
-        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table_name
 
         from idp_common.config.configuration_manager import ConfigurationManager
 
         # The table name above was resolved in `region`; the manager must read
         # and write it there too (see ConfigurationManager's region docstring).
-        config_manager = ConfigurationManager(region=region)
+        config_manager = ConfigurationManager(
+            table_name=config_table_name, region=region
+        )
         test_set_bucket = _os.environ.get("TEST_SET_BUCKET")
 
         result = bootstrap_mod.run_bootstrap(

@@ -30,6 +30,8 @@ import { uploadDocument } from '../../graphql/generated';
 
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import useSampleDocuments, { type SampleDocument } from '../../hooks/use-sample-documents';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useConfigPrefixMappings, { type ConfigAssignmentPreview } from '../../hooks/use-config-prefix-mappings';
@@ -366,6 +368,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const intl = useIntl();
   const { settings } = useSettingsContext();
   const { versions, getVersionOptions, saveAsNewVersion } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
   const { listSamples, uploadSample } = useSampleDocuments();
   const { getFile } = useConfigurationLibrary();
   const { previewAssignment } = useConfigPrefixMappings();
@@ -866,6 +869,12 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           value={selectedRevision}
           onChange={setSelectedRevision}
           disabled={isUploading}
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         {prefixMappingNotice}
