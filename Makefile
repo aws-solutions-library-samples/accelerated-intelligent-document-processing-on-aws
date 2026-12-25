@@ -1026,8 +1026,10 @@ typecheck-pr: ## Fast local type check of only the files changed vs TARGET_BRANC
 #     make test TEST_CPUS=1
 #
 # `TEST_CPUS` does not cap `test-cicd -C lib/idp_common_pkg`, which reads
-# `PYTEST_PARALLEL` (for example `PYTEST_PARALLEL="-n 4"`), or
-# `terraform-binary-tests`, which reads `PYTEST_XDIST`.
+# `PYTEST_PARALLEL`, or `terraform-binary-tests`, which reads `PYTEST_XDIST`. A run of
+# every gate needs all three:
+#
+#     make premerge TEST_CPUS=4 PYTEST_XDIST="-n 4" PYTEST_PARALLEL="-n 4"
 PYTEST_XDIST ?= -n auto
 
 test: ## Run every non-integration test suite (auto-discovered; see scripts/run_all_tests.py)

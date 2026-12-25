@@ -82,7 +82,7 @@ SPDX-License-Identifier: MIT-0
 
 - ⚠️ **A new `idp-cli deploy --terraform` deployment keeps its Terraform state in S3 by default,** in the encrypted, versioned, locked bucket `--terraform-state s3` creates. A directory an earlier deploy used keeps the backend it has, so an existing local-state deployment stays local, and a first deploy that finds no state for a name whose label stack exists is refused instead of planning the deployment a second time. **Action:** pass `--terraform-state local` for a throwaway deployment that should keep its state in the directory; the identity running `idp-cli` needs the [state bucket permissions](docs/terraform.md#keeping-the-state-in-s3); move an existing local state with one deploy using `--terraform-state s3` when you want it in S3 ([#1988](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1988)).
 
-- **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set, because `TEST_CPUS` replaces them. See [Testing](docs/testing.md). (#3076)
+- **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
 
 ### Fixed
 

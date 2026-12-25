@@ -465,8 +465,9 @@ def ci_roots(roots: list[str]) -> list[str]:
     """The roots `make test-packages-cicd` runs: those no coverage tree measures.
 
     `idp_common` drops out by the same rule, because it is one of the trees.
-    `scripts/tests/test_src_lambda_tests_in_ci.py` checks the result against what CI
-    really runs, working out the coverage side for itself.
+    `COVERAGE_CICD_SKIP` in the Makefile, which leaves trees out of the CI coverage run,
+    is not read here on purpose: `scripts/tests/test_src_lambda_tests_in_ci.py` reads it,
+    works out the coverage side for itself, and names any suite that neither side runs.
     """
     from check_coverage_debt import TREES, tree_test_dirs
 
@@ -482,8 +483,10 @@ def ci_roots(roots: list[str]) -> list[str]:
 # time: "auto" is one per CPU, and "0" or "1" is none. Other runs read TEST_CPUS.
 _PYTEST_WORKERS = os.environ.get("PYTEST_WORKERS", "auto")
 
-# Worker variables that have no effect on the default run or on `--ci`. Setting one is
-# an error: ignored, it would leave somebody believing that a run is capped.
+# Worker variables that have no effect on the default run or on `--ci`. Setting one
+# without TEST_CPUS is an error: ignored, it would leave somebody believing that a run is
+# capped. Beside TEST_CPUS it is accepted, because `make premerge` passes both to every
+# gate, and `terraform-binary-tests` reads PYTEST_XDIST.
 _REPLACED_BY_TEST_CPUS = ("PYTEST_WORKERS", "PYTEST_XDIST")
 
 _POLL_SECONDS = 0.1
@@ -908,7 +911,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not (args.integration or args.list):
+    if not (args.integration or args.list or os.environ.get("TEST_CPUS")):
         for name in _REPLACED_BY_TEST_CPUS:
             if name in os.environ:
                 raise SystemExit(

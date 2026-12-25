@@ -359,6 +359,8 @@ jobs:
           cfn-lint: "true"
           ui-deps: "true"
 
+      # No TEST_CPUS here, unlike GitLab's package_tests: a hosted runner sees only its
+      # own CPUs, so the default is right. A GitLab pod sees every CPU of its node.
       - name: Run package and Lambda test suites
         id: run-package-tests
         run: make test-packages-cicd

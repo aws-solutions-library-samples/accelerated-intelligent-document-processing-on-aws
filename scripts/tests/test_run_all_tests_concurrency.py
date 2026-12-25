@@ -305,6 +305,20 @@ def test_a_worker_variable_with_no_effect_is_refused(
     assert not machine.suites
 
 
+def test_an_old_worker_variable_is_accepted_beside_the_limit(
+    runner, monkeypatch
+) -> None:
+    """`make premerge TEST_CPUS=4 PYTEST_XDIST="-n 4"` caps the Terraform tests too."""
+    monkeypatch.setattr(runner, "discover_test_roots", lambda: set(runner.RUN_ROOTS))
+    monkeypatch.setattr(sys, "argv", ["run_all_tests.py", "--ci"])
+    monkeypatch.setenv("PYTEST_XDIST", "-n 4")
+    monkeypatch.setenv("TEST_CPUS", "4")
+    machine = Machine().install(monkeypatch, runner)
+
+    assert runner.main() == 0
+    assert machine.suites
+
+
 def test_an_interrupted_run_leaves_no_suite_running(runner, monkeypatch) -> None:
     monkeypatch.setenv("TEST_CPUS", "3")
     machine = Machine().install(monkeypatch, runner)

@@ -1033,7 +1033,8 @@ are deciding whether a run has hung. Figures in section 5.
 
 ⚠️ **`-n` goes in `PYTEST_PARALLEL` for `lib/idp_common_pkg` and in `PYTEST_XDIST` for
 `make terraform-binary-tests`, and nowhere else.** `make test` and `make
-test-packages-cicd` take `TEST_CPUS`, and stop with an error if `PYTEST_XDIST` is set. Passing
+test-packages-cicd` take `TEST_CPUS`, and stop with an error if `PYTEST_XDIST` is set
+without it. To cap `make premerge`, pass all three. Passing
 one through `PYTEST_ARGS` puts two `-n` flags on one command line; pytest then collects
 nothing and exits 5, which reads as a pass to anything checking only for absence of
 failures.
