@@ -218,6 +218,19 @@ def test_unreadable_events_are_a_finding_and_the_current_functions_are_kept():
     assert len(findings) == 1 and "arn:S1" in findings[0]
 
 
+def test_a_nested_stack_an_update_removed_long_ago_is_not_a_finding():
+    class Gone(FakeCfn):
+        def list_stack_resources(self, StackName, NextToken=None):  # noqa: N803
+            if StackName == "arn:S1-ANCIENT":
+                raise _ClientError("Stack with id arn:S1-ANCIENT does not exist")
+            return super().list_stack_resources(StackName, NextToken)
+
+    events = {"arn:S1": [_nested("arn:S1-ANCIENT")]}
+    functions, findings = stack_functions(Gone(TREE, events=events), "arn:S1")
+    assert findings == []
+    assert "S1-DEEP-Fn-CCC" in functions
+
+
 def test_an_unreadable_nested_stack_is_a_finding_and_the_rest_is_read():
     functions, findings = stack_functions(
         FakeCfn(TREE, broken={"arn:S1-PATTERN"}), "arn:S1"
@@ -410,7 +423,10 @@ def test_a_failed_delete_makes_one_pass_without_waiting(monkeypatch):
     result = deployer.delete_stack("S1", wait=True)
     assert ec2.deleted == ["eni-nested"]
     assert clock.sleeps == 0
-    assert any("eni-root" in w for w in result["warnings"])
+    # Held by the functions the failed delete left, not shared with another
+    # deployment, and the warning says so.
+    (warning,) = [w for w in result["warnings"] if "eni-root" in w]
+    assert "ended DELETE_FAILED" in warning and "shared" not in warning
 
 
 def test_a_delete_not_waited_for_touches_no_interface_and_says_so(monkeypatch, caplog):

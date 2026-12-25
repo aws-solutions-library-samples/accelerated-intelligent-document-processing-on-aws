@@ -1224,11 +1224,12 @@ class StackDeployer:
                 result["eni_release"] = {
                     "functions": functions,
                     "complete": result.get("status") == "DELETE_COMPLETE",
+                    "status": result.get("status"),
                 }
                 if not defer_eni_release:
                     self.release_lambda_enis(stack_name, result)
             else:
-                if in_vpc:
+                if in_vpc is not False:
                     logger.warning(
                         "Not waiting for the delete, so the network interfaces "
                         f"Lambda releases after it for {stack_name}'s functions "
@@ -1283,6 +1284,7 @@ class StackDeployer:
             stack_name,
             functions,
             wait_seconds=lambda_enis.DEFAULT_WAIT_SECONDS if complete else 0,
+            held_by_stack=None if complete else str(record.get("status") or "failed"),
         )
         if findings:
             result.setdefault("warnings", []).extend(findings)

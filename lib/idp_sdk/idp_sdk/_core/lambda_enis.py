@@ -147,6 +147,10 @@ def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
         try:
             resources = _stack_resources(cfn, stack)
         except Exception as e:  # noqa: BLE001 - reported, the rest is still read
+            # A nested stack an update removed is answered for about 90 days;
+            # one older than that is gone, which is not a failure to report.
+            if stack != stack_id and "does not exist" in str(e):
+                continue
             findings.append(f"functions of {stack} not read: {e}")
             continue
         for res in resources:
@@ -192,9 +196,14 @@ def release_stack_enis(
     poll_seconds: int = POLL_SECONDS,
     sleep: Optional[Callable[[float], None]] = None,
     clock: Optional[Callable[[], float]] = None,
+    held_by_stack: Optional[str] = None,
 ) -> List[str]:
     """Delete the ``available`` network interfaces of ``functions``, waiting up to
     ``wait_seconds`` for those still attached to come free.
+
+    ``held_by_stack`` is the final status of a delete that did not complete: the
+    interfaces still attached are then reported as held by the stack's own
+    functions, which is why they are attached, rather than as shared.
 
     Call it once the stack is deleted. An interface Lambda is still releasing is
     attached (``in-use``) until Lambda detaches it; it is never forced, and one
@@ -248,7 +257,17 @@ def release_stack_enis(
             )
             announced = True
         sleep(poll_seconds)
-    if attached:
+    if attached and held_by_stack:
+        ids = ", ".join(sorted(e.get("NetworkInterfaceId") or "" for e in attached))
+        finding = (
+            f"the delete of {stack_name} ended {held_by_stack}, so the functions it "
+            f"still holds keep their network interface(s), which were not deleted: "
+            f"{ids}. Delete the stack again once it can complete, with --wait, and "
+            "they are removed then"
+        )
+        logger.warning(finding)
+        findings.append(finding)
+    elif attached:
         ids = ", ".join(sorted(e.get("NetworkInterfaceId") or "" for e in attached))
         finding = (
             f"network interface(s) of {stack_name}'s functions still attached after "

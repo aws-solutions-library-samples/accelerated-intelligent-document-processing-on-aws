@@ -918,9 +918,11 @@ Check that the function each description names no longer exists
 starts with this one's, and delete each with
 `aws ec2 delete-network-interface --network-interface-id <id>`.
 
-A Terraform deployment does not need any of this: its module waits before it deletes
-the roles (see
-[Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)).
+A Terraform deployment mostly avoids this, because its module waits before it deletes
+the roles. Two cases there still need the removal above: an interface a nested
+module's function created that the root's functions also use, and a deployment last
+applied with a module released before 0.7.1. See
+[Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc).
 
 ### Monaco editor (served with the web UI)
 
