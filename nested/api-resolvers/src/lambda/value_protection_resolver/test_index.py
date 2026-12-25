@@ -46,13 +46,20 @@ class _Lambda:
 
 
 class _Tracking:
-    """A tracking table holding the rows a case puts in ``items``, keyed by PK."""
+    """A tracking table holding the rows a case puts in ``items``, keyed by PK.
+
+    Every document key is tracked unless a case says otherwise (a row of ``None``):
+    a role without Test Studio is refused a key no document is tracked under.
+    """
 
     def __init__(self):
         self.items = {}
 
     def get_item(self, Key, **_kwargs):
-        item = self.items.get(Key["PK"])
+        pk = Key["PK"]
+        if pk not in self.items and pk.startswith("doc#"):
+            return {"Item": {"PK": pk}}
+        item = self.items.get(pk)
         return {"Item": item} if item is not None else {}
 
 
