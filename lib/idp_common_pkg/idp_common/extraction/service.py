@@ -4957,6 +4957,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                             if counts
                             else "."
                         )
+                        + (
+                            " The response was stopped mid-reply, so any field or "
+                            "row the model had not yet written is absent from this "
+                            "section."
+                            if stopped
+                            else ""
+                        )
                     ),
                     root_cause=(
                         "repetition loop in the model "

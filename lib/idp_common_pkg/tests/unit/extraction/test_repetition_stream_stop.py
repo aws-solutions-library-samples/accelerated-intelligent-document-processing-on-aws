@@ -413,6 +413,7 @@ class TestExtraction:
         found = [i for i in issues if i.code == svc.REPEATED_ROWS_CODE]
         assert len(found) == 1, codes
         assert "extraction stopped the response" in found[0].message
+        assert "not yet written is absent" in found[0].message
         assert found[0].details["stopped_on_repetition"] == (
             result.stopped_on_repetition
         )

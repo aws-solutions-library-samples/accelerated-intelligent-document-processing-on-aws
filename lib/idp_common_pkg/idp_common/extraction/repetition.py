@@ -265,7 +265,10 @@ class RepetitionStreamWatch:
 
     def _drop_read_prefix(self) -> None:
         """Drop the text before the earliest element still open, so the buffer
-        holds only what a row key may still need rather than the whole reply."""
+        holds only what a row key may still need. In a flat list that is the
+        current row; when the list sits inside an element of an outer array
+        (``instances[0].Rows``), that element stays open, so nothing is dropped
+        and the buffer holds the reply up to the output ceiling."""
         starts = [frame[1] for frame in self._stack if frame[1] is not None]
         keep = min(starts) if starts else self._pos
         if keep < _DROP_AFTER_CHARS:
