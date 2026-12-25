@@ -24,6 +24,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO = Path(__file__).resolve().parents[2]
 PATTERN = REPO / "patterns" / "unified"
 TEMPLATE = PATTERN / "template.yaml"
@@ -35,7 +39,7 @@ SERVICES = re.compile(
 GRANT_RESOURCE = "function:GENAIIDP-*"
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """Reads CloudFormation's short-form tags as plain values."""
 
 

@@ -34,6 +34,10 @@ except ImportError:
     print("ERROR: PyYAML is required. `pip install pyyaml`", file=sys.stderr)
     sys.exit(2)
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UNIFIED_TEMPLATE = REPO_ROOT / "patterns" / "unified" / "template.yaml"
@@ -116,14 +120,14 @@ DATA_PLANE_ALLOWLIST: dict[str, Path] = {
 }
 
 
-def _cfn_tag_loader() -> type[yaml.SafeLoader]:
-    """Return a SafeLoader that tolerates CloudFormation shorthand tags
+def _cfn_tag_loader() -> Any:
+    """Return a safe loader that tolerates CloudFormation shorthand tags
     (``!Ref``, ``!Sub``, ``!If``, ``!GetAtt``, …). We don't care about
     resolving them — we only inspect ``Properties.Tags`` which is plain
     scalar / mapping data.
     """
 
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     def _stub_constructor(loader, node):  # noqa: ARG001

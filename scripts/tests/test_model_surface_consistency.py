@@ -88,6 +88,10 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 PRICING = "config_library/pricing.yaml"
@@ -249,8 +253,8 @@ EOL_BASE_MODELS = {_base_model(m): m for m in EOL_MODELS}
 # ---------------------------------------------------------------------------
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):

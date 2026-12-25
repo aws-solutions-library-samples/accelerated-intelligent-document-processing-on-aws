@@ -23,6 +23,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO = Path(__file__).resolve().parents[2]
 PLATFORM = REPO / "feature-platform"
 RUNNER_TEMPLATE = PLATFORM / "main-stack-extensions" / "template.yaml"
@@ -68,7 +72,7 @@ CREATE_PATTERNS = {
 }
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     pass
 
 
