@@ -384,7 +384,8 @@ Parameters:
       key different from this stack's CustomerManagedEncryptionKey. The functions that write the
       bucket's Parquet files and the ones that query it through Athena (the analytics agent, the
       Test Results resolver) are granted kms:Decrypt/GenerateDataKey on this key, and the
-      reporting crawler kms:Decrypt, each only through Amazon S3. Leave blank if using the
+      reporting crawler kms:Decrypt, each only through Amazon S3. The key's policy must also
+      allow this account's IAM principals to use it. Leave blank if using the
       auto-created reporting bucket or if the existing bucket uses SSE-S3 / a key this stack's
       role already accesses.
 

@@ -13,8 +13,12 @@ in the same bucket.
 The reporting writer had a grant on the stack's own key only (#3091), and the
 functions that query the bucket had none (#3093), so on such a bucket their reads,
 writes and queries were refused. ``test_every_reporting_bucket_principal_is_covered``
-derives the principals from the templates, so a new one holding S3 access to the
-bucket fails here until it is given the key or added to a list below.
+derives the principals from ``template.yaml`` and ``nested/api-resolvers/template.yaml``,
+the two templates that receive ``ReportingBucketKmsKeyArn``, so a new principal there
+holding S3 access to the bucket fails until it is given the key or added to a list
+below. The other nested stacks are not passed the key; a principal in one of them
+that read the bucket directly would need the parameter wired to that stack first, and
+is not seen by this test.
 """
 
 from __future__ import annotations
@@ -186,6 +190,14 @@ def test_the_grant_is_least_privilege(case):
     assert grant["Condition"] == VIA_S3
 
 
+def _branches(statement: Any) -> list[dict]:
+    """The statement, or both branches of an ``Fn::If`` under any condition."""
+    if isinstance(statement, dict) and "Fn::If" in statement:
+        _, when_true, when_false = statement["Fn::If"]
+        return _branches(when_true) + _branches(when_false)
+    return [statement] if isinstance(statement, dict) else []
+
+
 def _touches_the_reporting_bucket(resource: dict) -> bool:
     """Whether a policy of the resource grants S3 access to the reporting bucket."""
     for policy in _policies(resource):
@@ -198,8 +210,8 @@ def _touches_the_reporting_bucket(resource: dict) -> bool:
             if template_name.startswith("S3") and "ReportingBucket" in json.dumps(body):
                 return True
     for statement in _statements(resource):
-        for s in _with_the_key(statement) or [statement]:
-            if not isinstance(s, dict) or "Action" not in s:
+        for s in _branches(statement):
+            if "Action" not in s:
                 continue
             if not any(str(a).startswith("s3:") for a in _actions(s)):
                 continue
