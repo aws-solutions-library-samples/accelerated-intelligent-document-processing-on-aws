@@ -927,10 +927,15 @@ the roles (see
 The code editor behind six surfaces (Configuration, Pricing, Model limits, the
 JSON-schema preview, the page-text editor, and the document viewer's markdown/JSON
 pane) is served from the web UI's own origin, like the rest of the UI: the UI build
-copies the Monaco editor package into `monaco/vs/` beside `index.html`, and the
-editor loads from there. So the browser needs no route to a public content delivery
-network for it, and the content security policy names no third-party script or
-style source.
+copies the Monaco editor package into `monaco/<version>/vs/` beside `index.html`,
+with the package's `LICENSE` and `ThirdPartyNotices.txt` in `monaco/<version>/`, and
+the editor loads from there. So the browser needs no route to a public content
+delivery network for it, and the content security policy names no third-party script
+or style source. The editor's files are served with
+`Cache-Control: public, max-age=31536000, immutable` in both hosting modes, like the
+UI's hashed assets: the directory is named after the editor's npm version, whose
+contents never change, so a browser loads them once and a UI that moves to another
+editor version loads them from a new path.
 
 ### WorkSpaces option (testing)
 

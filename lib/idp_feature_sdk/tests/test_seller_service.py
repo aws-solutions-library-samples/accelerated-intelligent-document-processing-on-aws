@@ -564,11 +564,42 @@ _ENDPOINT = "https://abc123.execute-api.us-east-1.amazonaws.com/prod/activate"
 
 
 class _FakeS3:
-    def __init__(self, error=None):
+    """S3 as a bucket with Object Ownership ``BucketOwnerEnforced`` (the default
+    for new buckets) answers it: a request that sets an ACL is refused."""
+
+    class meta:  # noqa: N801 - botocore's attribute name
+        region_name = "us-east-1"
+
+    def __init__(self, error=None, block_public_policy=False):
         self.puts = []
+        self.policy = None
+        self.calls = []
         self._error = error
+        self._pab = {"BlockPublicPolicy": block_public_policy}
+
+    def get_public_access_block(self, Bucket):  # noqa: N803
+        self.calls.append("get_public_access_block")
+        return {"PublicAccessBlockConfiguration": self._pab}
+
+    def get_bucket_policy(self, Bucket):  # noqa: N803
+        if self.policy is None:
+            raise RuntimeError("NoSuchBucketPolicy")
+        return {"Policy": self.policy}
+
+    def put_bucket_policy(self, Bucket, Policy):  # noqa: N803
+        self.calls.append("put_bucket_policy")
+        self.policy = Policy
+
+    def delete_bucket_policy(self, Bucket):  # noqa: N803
+        self.calls.append("delete_bucket_policy")
+        self.policy = None
 
     def put_object(self, **kwargs):
+        self.calls.append("put_object")
+        if "ACL" in kwargs:
+            raise RuntimeError(
+                "AccessControlListNotSupported: The bucket does not allow ACLs"
+            )
         if self._error:
             raise self._error
         self.puts.append(kwargs)
@@ -644,9 +675,12 @@ def test_pointer_requires_https():
         )
 
 
-def test_pointer_is_published_public_read_for_every_feature():
+def test_pointer_is_published_public_for_every_feature_without_an_acl():
     """Read by an extension running in an arbitrary buyer account, exactly like
-    the template and latest.json beside it."""
+    the template and latest.json beside it. The grant is one bucket-policy
+    statement per pointer object, written before the object, and the object is
+    written with no ACL, which a bucket with ``BucketOwnerEnforced`` Object
+    Ownership refuses (#3059)."""
     s3 = _FakeS3()
     doc = build_activation_pointer(activation_endpoint=_ENDPOINT)
     written = publish_activation_pointer(
@@ -658,10 +692,35 @@ def test_pointer_is_published_public_read_for_every_feature():
     )
     assert len(written) == 2 and len(s3.puts) == 2
     for put in s3.puts:
-        assert put["ACL"] == "public-read"
+        assert "ACL" not in put
         assert put["ContentType"] == "application/json"
         assert json.loads(put["Body"])["activationEndpoint"] == _ENDPOINT
     assert "idp-monitor" in written[1]
+    statements = json.loads(s3.policy)["Statement"]
+    assert sorted(st["Resource"] for st in statements) == sorted(
+        f"arn:aws:s3:::aws-ml-blog-us-east-1/{key}" for key in written
+    )
+    for st in statements:
+        assert st["Effect"] == "Allow" and st["Principal"] == "*"
+        assert st["Action"] == "s3:GetObject"
+    # One policy update for both pointers, in place before either is written.
+    assert s3.calls.count("put_bucket_policy") == 1
+    assert s3.calls.index("put_object") > max(
+        i for i, c in enumerate(s3.calls) if c == "put_bucket_policy"
+    )
+
+
+def test_a_bucket_that_blocks_public_policies_is_refused_before_any_write():
+    s3 = _FakeS3(block_public_policy=True)
+    with pytest.raises(SellerServiceError, match="BlockPublicPolicy") as exc:
+        publish_activation_pointer(
+            s3_client=s3,
+            bucket="b",
+            feature_ids=["f"],
+            document=build_activation_pointer(activation_endpoint=_ENDPOINT),
+        )
+    assert "--private" in str(exc.value)
+    assert s3.puts == [] and s3.policy is None
 
 
 def test_pointer_can_be_published_private():
@@ -674,6 +733,51 @@ def test_pointer_can_be_published_private():
         make_public=False,
     )
     assert "ACL" not in s3.puts[0]
+    assert s3.policy is None
+    assert "get_public_access_block" not in s3.calls
+
+
+def test_a_private_republish_makes_a_public_pointer_private_again():
+    """With an ACL, rewriting the pointer without one made it private. The grant
+    is now a policy statement a rewrite does not touch, so ``--private`` removes
+    the pointer's own statement, and only that one, before writing."""
+    import json as _json
+
+    s3 = _FakeS3()
+    doc = build_activation_pointer(activation_endpoint=_ENDPOINT)
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["f", "g"], document=doc
+    )
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["f"], document=doc, make_public=False
+    )
+    resources = [st["Resource"] for st in _json.loads(s3.policy)["Statement"]]
+    assert resources == ["arn:aws:s3:::b/extensions/g/activation.json"]
+    revoke = max(i for i, c in enumerate(s3.calls) if c == "put_bucket_policy")
+    assert s3.calls[revoke + 1] == "put_object"
+    publish_activation_pointer(
+        s3_client=s3, bucket="b", feature_ids=["g"], document=doc, make_public=False
+    )
+    assert s3.policy is None
+
+
+def test_a_private_publish_that_cannot_read_the_policy_writes_nothing():
+    s3 = _FakeS3()
+    s3.policy = "{}"
+
+    def _denied(Bucket):  # noqa: N803
+        raise RuntimeError("AccessDenied: s3:GetBucketPolicy")
+
+    s3.get_bucket_policy = _denied  # type: ignore[method-assign]
+    with pytest.raises(SellerServiceError, match="Nothing was written"):
+        publish_activation_pointer(
+            s3_client=s3,
+            bucket="b",
+            feature_ids=["f"],
+            document=build_activation_pointer(activation_endpoint=_ENDPOINT),
+            make_public=False,
+        )
+    assert s3.puts == []
 
 
 def test_pointer_publish_failure_is_actionable():

@@ -1285,10 +1285,7 @@ _APIGW_APIS = [{"name": "idp-s-api", "endpointConfiguration": {"types": ["REGION
 _APIGW_OUTPUTS = {
     "ApplicationWebURL": "https://abc123.execute-api.us-east-1.amazonaws.com/api"
 }
-_GOOD_CSP = (
-    "script-src 'self' https://cdn.jsdelivr.net/npm/; "
-    "object-src 'none'; frame-ancestors 'none';"
-)
+_GOOD_CSP = "script-src 'self'; object-src 'none'; frame-ancestors 'none';"
 
 
 def _apigw_probe(
@@ -1426,7 +1423,7 @@ def test_apigw_global_hosting_fails_on_a_blanket_https_script_src(cbd, monkeypat
 def test_apigw_global_hosting_accepts_an_https_host_source(cbd, monkeypatch):
     """A `https://host` source must not trip the blanket-`https:` check."""
     res = _apigw_probe(
-        cbd, monkeypatch, "script-src 'self' https://cdn.jsdelivr.net/npm/;"
+        cbd, monkeypatch, "script-src 'self' https://static.example.com/npm/;"
     )
     assert res["success"] is True
 
@@ -1447,7 +1444,7 @@ def test_apigw_global_hosting_accepts_reordered_script_src_sources(cbd, monkeypa
     res = _apigw_probe(
         cbd,
         monkeypatch,
-        "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/ 'self'; "
+        "script-src 'unsafe-inline' https://static.example.com/npm/ 'self'; "
         "frame-ancestors 'none'",
     )
     assert res["success"] is True

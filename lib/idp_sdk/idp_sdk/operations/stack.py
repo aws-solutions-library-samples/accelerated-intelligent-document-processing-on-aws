@@ -1170,11 +1170,14 @@ class StackOperation:
         Returns:
             StackMonitorResult with final success/status/outputs/error
 
-        A DELETE that completes is followed by the cleanup a waited
-        :meth:`delete` runs (``StackDeployer._cleanup_additional_resources``), among
-        it the retained Knowledge Base roles (#2964), for the stack this call saw
-        being deleted, so ``idp-cli delete --wait`` after a delete that did not wait
-        leaves the same as one that did.
+        A DELETE that completes is followed by the part of a waited
+        :meth:`delete`'s cleanup that the deleted stack's resource list can establish
+        (``StackDeployer._cleanup_additional_resources``), among it the retained
+        Knowledge Base roles (#2964), for the stack this call saw being deleted. The
+        Bedrock Data Automation and Amazon Textract Insights projects and blueprints
+        the stack's blueprint syncs created are not among it: they are known only
+        from configuration-table rows read before the delete, which are gone by now,
+        so delete with ``wait`` from the start to have them removed (#3058).
         """
         import time
 
