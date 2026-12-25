@@ -3469,9 +3469,11 @@ signals make both loud without changing what is extracted:
   `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
   estimates are written into the call's metering entry: output at
   `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
-  replies), input as the preflight's text tokens only, a lower bound, because the
-  preflight's image figure for a model other than Claude is the legacy
-  (width x height)/750 per image, which overstated a 7,750-token Nova request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  replies), input as the preflight's text tokens plus its image tokens when
+  `bedrock.model_utils.image_token_estimate_is_exact` holds for the model (Claude,
+  Nova 2, OpenAI). For Nova 1 the image figure is an upper bound and for a model with no
+  documented rule it is the legacy (width x height)/750, so there the input is the text
+  tokens only, a lower bound. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
   characters) for each of four further runs at temperature 0 without the stop; the
   seventh re-emitted its list
@@ -3559,11 +3561,16 @@ signals make both loud without changing what is extracted:
   `ValidationException` (in the shard path, `from` the agentic `ValueError` whose cause is
   that `ValidationException`; the transient check follows the whole chain) with the section size (from the logged pre-flight estimate,
   `_simple_mode_input_preflight`: text chars/4 + images priced by
-  `bedrock.model_utils.estimate_image_tokens`, which is Claude's 28px-patch count capped
-  at the model's resolution tier — 1,568 tokens before Claude 4.7, 4,784 after. The older
-  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x, 11,223 against a measured
-  4,761, which is how an image **rejection** came to be explained as a token overflow
-  (#994); non-Claude families keep the legacy figure, where over-stating is harmless) and the
+  `bedrock.model_utils.estimate_image_tokens`, which prices an image by the model family's
+  documented rule: Claude's 28px-patch count capped at the model's resolution tier (1,568
+  tokens before Claude 4.7, 4,784 after), Nova 2's flat 232 per image, Nova 1's largest
+  measured figure (2,610), OpenAI's 32px patches times 1.2 after its `auto` resize, and the
+  legacy `(w*h)/750` only for a model with no documented rule, such as xAI Grok. The
+  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x on Claude, 11,223 against a
+  measured 4,761, which is how an image **rejection** came to be explained as a token
+  overflow (#994), and it put a Nova 2 Lite request of 7,750 real input tokens at 116,678.
+  The sources and the measurements behind each rule are in the comments above
+  `estimate_image_tokens`) and the
   remedy; the wording is mode-aware (`_explain_input_overflow`) and the matcher is the shared
   `bedrock_utils.is_input_token_overflow` (also used by summarization). The class name is in
   no retry list, so #787 keeps it hard. The matcher judges a `ClientError` by its code
