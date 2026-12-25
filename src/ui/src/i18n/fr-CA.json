@@ -3028,8 +3028,8 @@
     "sourceHash": "e8ddf768b888c2fd"
   },
   "configuration.promptPreview.divergence.probe": {
-    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. En mode Avancé, elle n’est pas ajoutée lorsqu’une section est divisée en fragments par plages de pages. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
-    "sourceHash": "746e61642599981f"
+    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. Lorsque le mode Avancé divise une section en fragments par plages de pages, chaque fragment est interrogé sur ses propres pages et la section indique la plus grande réponse comme minimum. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
+    "sourceHash": "a690e6e5b7f91005"
   },
   "configuration.promptPreview.divergence.restatesSchema": {
     "message": "<strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
@@ -7732,8 +7732,8 @@
     "sourceHash": "669e1f03cb95acc5"
   },
   "documents.upload.results.objectKey": {
-    "message": "Clé d’objet : {key}",
-    "sourceHash": "2e7a46eff229d9f2"
+    "message": "Clé d’objet : <link>{key}</link>",
+    "sourceHash": "756898aa8e1ae205"
   },
   "documents.upload.results.success": {
     "message": "Téléversé avec succès",
@@ -17014,6 +17014,10 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "message": "Lecture seule. Il ne vous est pas attribué.",
     "sourceHash": "a05d7c38951d9c25"
+  },
+  "testStudio.metrics.notScored": {
+    "message": "Non noté",
+    "sourceHash": "8d57c61c502937a2"
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "message": "La date et l’heure sont en UTC.",

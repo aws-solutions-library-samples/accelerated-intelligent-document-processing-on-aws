@@ -959,6 +959,53 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_label_resource_changes_when_its_settings_do(variant, variant_trees):
+    """CloudFormation performs no update when only a stack's parameter values or
+    outputs change, and the aws provider reports that as success, so the label
+    stack's one resource must change whenever they do. Otherwise the label keeps
+    its first apply's values, and ``idp-cli deploy --terraform`` reads them back as
+    the deployment's settings and re-applies them (measured live: an update that
+    changed ConfigurationPreset left the label on the old preset, and the next
+    deploy without --parameters planned to restore it)."""
+    label = (variant_trees(variant) / "label.tf").read_text()
+    start = label.index("TerraformDeploymentLabel = {")
+    resource = label[start : label.index("Outputs = local.cfn_label_outputs", start)]
+    metadata = resource[resource.index("Metadata = {") :]
+    hashed = re.findall(r"^\s*\w+\s*=\s*md5\(jsonencode\((.*)\)\)\s*$", metadata, re.M)
+    assert len(hashed) == 1, metadata
+    assert "local.cfn_label_parameter_values" in hashed[0], hashed
+    assert "local.cfn_label_outputs" in hashed[0], hashed
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_oss_data_access_policy_ignores_the_description_it_does_not_set(
+    variant, variant_trees
+):
+    """The knowledge base's index custom resource writes a description on the
+    OpenSearch Serverless data access policy, which the template leaves unset, and
+    the provider cannot clear it: the plan then shows the description going to null
+    on every apply, and once nothing else in the policy differs the service refuses
+    that update ("No changes detected in policy or policy description"), failing
+    the apply (measured live on the GovCloud module's second update)."""
+    found = []
+    for module in _modules(variant_trees(variant)):
+        text = _module_text(module)
+        marker = 'resource "aws_opensearchserverless_access_policy" '
+        start = text.find(marker)
+        while start >= 0:
+            block = text[start : text.index("\n}\n", start)]
+            if re.search(r'^\s*type\s+=\s+"data"$', block, re.M):
+                found.append(block)
+            start = text.find(marker, start + 1)
+    if not found:
+        pytest.skip(f"{variant or 'standard'} has no OSS data access policy")
+    for block in found:
+        assert "description =" not in block, block
+        ignored = re.search(r"ignore_changes = \[([^\]]*)\]", block)
+        assert ignored and "description" in ignored.group(1).split(", "), block
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     """In every variant that has the Cognito client, the client ignores later
     changes to its URL lists and ``WebUIClientOAuthUrlsG2`` runs in every hosting

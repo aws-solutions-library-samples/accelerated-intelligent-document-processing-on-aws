@@ -86,7 +86,7 @@ describe('the shipped extraction schema: Multi-instance Section Detection', () =
     expect(visible(PANEL)).toBe(true);
   });
 
-  it('is shown in Advanced mode, which runs detection on its unsharded call', () => {
+  it('is shown in Advanced mode, which runs detection on single-agent and sharded sections', () => {
     renderExtraction({ mode: 'advanced', agentic: { enabled: true }, multi_instance_detection: { enabled: false } });
     expect(visible(PANEL)).toBe(true);
   });

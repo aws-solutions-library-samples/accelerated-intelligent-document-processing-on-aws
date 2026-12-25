@@ -3028,7 +3028,7 @@
     "description": "Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly."
   },
   "configuration.promptPreview.divergence.probe": {
-    "defaultMessage": "<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.",
+    "defaultMessage": "<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.",
     "description": "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode."
   },
   "configuration.promptPreview.divergence.restatesSchema": {
@@ -7732,8 +7732,8 @@
     "description": "Result of one file in the upload results, after the file name and a colon: the upload failed. {error} is the error message."
   },
   "documents.upload.results.objectKey": {
-    "defaultMessage": "Object Key: {key}",
-    "description": "Line under a successful upload result. {key} is the S3 object key the file was stored under."
+    "defaultMessage": "Object Key: <link>{key}</link>",
+    "description": "Line under a successful upload result. {key} is the S3 object key the file was stored under; <link> makes it a link to the document's page."
   },
   "documents.upload.results.success": {
     "defaultMessage": "Uploaded successfully",
@@ -17014,6 +17014,10 @@
   "testStudio.itemEdit.viewOnlyUnassigned": {
     "defaultMessage": "View only. It is not assigned to you.",
     "description": "Read-only notice at the top of an unassigned test-set item's edit page when the user may not claim the document."
+  },
+  "testStudio.metrics.notScored": {
+    "defaultMessage": "Not scored",
+    "description": "Value, in a metrics table of a Test Studio test run or comparison, of an accuracy metric the run has no value for, because nothing was scored against ground truth (for example a test set with no published ground truth)."
   },
   "testStudio.modifiedAfter.customTimeIsUtc": {
     "defaultMessage": "Date and time are in UTC.",
